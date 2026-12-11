@@ -2108,7 +2108,7 @@ button {
 .control-stack dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 .control-metrics dd { color: var(--text); font-size: clamp(20px, 3vw, 30px); font-weight: 650; font-variant-numeric: tabular-nums; }
 .control-stack code { font-size: .92em; overflow-wrap: anywhere; }
-.control-badge { display: inline-block; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 20px; padding: 3px 10px; font-size: 12px; font-weight: 650; }
+.control-badge { display: inline-block; white-space: nowrap; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 20px; padding: 3px 10px; font-size: 12px; font-weight: 650; }
 .control-badge:is([data-status='allowed'], [data-status='completed'], [data-status='leased']) { color: var(--accent); border-color: currentColor; }
 .control-badge:is([data-status='denied'], [data-status='error'], [data-status='blocked'], [data-status^='failed']) { color: var(--danger); border-color: currentColor; }
 .control-filters { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin: 14px 0; }

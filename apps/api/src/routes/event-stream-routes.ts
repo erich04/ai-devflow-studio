@@ -164,6 +164,7 @@ export async function handleEventStreamRequest(req: IncomingMessage, res: Server
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform',
       connection: 'keep-alive', 'x-accel-buffering': 'no' })
     res.flushHeaders()
+    write(': connected\n\n')
     timer = setInterval(() => { void keepalive() }, keepaliveMs)
     timer.unref()
     flush()
