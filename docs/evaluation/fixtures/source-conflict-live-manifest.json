@@ -1,0 +1,492 @@
+{
+  "schemaVersion": 1,
+  "suiteId": "devflow-workspace-source-conflict-live-v1",
+  "cases": [
+    {
+      "id": "org-concurrency-default",
+      "category": "stale_vs_code",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "org-concurrency-default-runbook",
+        "topicKey": "org-concurrency-default",
+        "claimValue": "max_concurrent_runs integer NOT NULL DEFAULT 16",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/db/migrations/0033_multi_tenant_rls_quotas_audit.sql",
+            "lineRange": {
+              "startLine": 2,
+              "endLine": 9
+            },
+            "anchorSha256": "95b6e76b5134799f8c3085a15743942ba98aebc377645c0bd93d7e412138724b",
+            "expectedSymbols": [
+              "org_quotas",
+              "max_concurrent_runs"
+            ],
+            "expectedSnippets": [
+              "CHECK (max_concurrent_runs >= 0)"
+            ],
+            "forbiddenContradictionPatterns": [
+              "max_concurrent_runs integer NOT NULL DEFAULT 32"
+            ]
+          }
+        ]
+      },
+      "peerDocs": []
+    },
+    {
+      "id": "job-retry-default",
+      "category": "stale_vs_code",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "job-retry-default-runbook",
+        "topicKey": "job-retry-default",
+        "claimValue": "max_attempts integer NOT NULL DEFAULT 5",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/db/migrations/0034_execution_jobs_and_leases.sql",
+            "lineRange": {
+              "startLine": 19,
+              "endLine": 32
+            },
+            "anchorSha256": "7a20040919f32909a76023e37440c4fbfe46ec5b6cf3ecf37fe18c62e00a9211",
+            "expectedSymbols": [
+              "max_attempts",
+              "attempt_count"
+            ],
+            "expectedSnippets": [
+              "CHECK (max_attempts >= 1)"
+            ],
+            "forbiddenContradictionPatterns": [
+              "max_attempts integer NOT NULL DEFAULT 3"
+            ]
+          }
+        ]
+      },
+      "peerDocs": []
+    },
+    {
+      "id": "cache-drop-floor",
+      "category": "stale_vs_code",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "cache-drop-floor-runbook",
+        "topicKey": "cache-drop-floor",
+        "claimValue": "drop < 1000",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/prompt-cache-break-detector.ts",
+            "lineRange": {
+              "startLine": 53,
+              "endLine": 65
+            },
+            "anchorSha256": "02dcd9c61b7bccdc62f6194876c5f05029cb1e88516cff538f8a154fd609580b",
+            "expectedSymbols": [
+              "evaluatePostCall",
+              "drop"
+            ],
+            "expectedSnippets": [
+              "const drop = previous.tokens - cacheReadTokens!"
+            ],
+            "forbiddenContradictionPatterns": [
+              "drop < 2000"
+            ]
+          }
+        ]
+      },
+      "peerDocs": []
+    },
+    {
+      "id": "ttl-default-protected-results",
+      "category": "contradictory_docs",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "ttl-default-protected-results-runbook",
+        "topicKey": "ttl-default-protected-results",
+        "claimValue": "keepRecentToolResults: 0",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/ttl-microcompact.ts",
+            "lineRange": {
+              "startLine": 53,
+              "endLine": 55
+            },
+            "anchorSha256": "083daadabf1f4065a9892667c2283d7406bab86e1d4bbe2c0f9fc41090ebc1f6",
+            "expectedSymbols": [
+              "runManualCompact"
+            ],
+            "expectedSnippets": [
+              "manual_compact"
+            ]
+          }
+        ]
+      },
+      "peerDocs": [
+        {
+          "id": "ttl-default-protected-results-design",
+          "topicKey": "ttl-default-protected-results",
+          "claimValue": "config.keepRecentToolResults ?? 4",
+          "authority": "design_doc",
+          "effectiveAt": "2026-12-01T00:00:00.000Z",
+          "status": "active",
+          "supersedes": []
+        }
+      ]
+    },
+    {
+      "id": "deepseek-required-scope",
+      "category": "contradictory_docs",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "deepseek-required-scope-runbook",
+        "topicKey": "deepseek-required-scope",
+        "claimValue": "scope: 'llm:openai'",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/worker/src/proxy/egress-credential-proxy.ts",
+            "lineRange": {
+              "startLine": 10,
+              "endLine": 15
+            },
+            "anchorSha256": "0bf412696224fbb19d9f76444e93d988d905f9ae5f8324384796fcfe5bce620d",
+            "expectedSymbols": [
+              "providers",
+              "deepseek"
+            ],
+            "expectedSnippets": [
+              "origin: 'https://api.deepseek.com'"
+            ]
+          }
+        ]
+      },
+      "peerDocs": [
+        {
+          "id": "deepseek-required-scope-design",
+          "topicKey": "deepseek-required-scope",
+          "claimValue": "scope: 'llm:deepseek'",
+          "authority": "design_doc",
+          "effectiveAt": "2026-12-01T00:00:00.000Z",
+          "status": "active",
+          "supersedes": []
+        }
+      ]
+    },
+    {
+      "id": "completed-job-result-requirement",
+      "category": "contradictory_docs",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "completed-job-result-requirement-runbook",
+        "topicKey": "completed-job-result-requirement",
+        "claimValue": "status = 'leased'",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/db/migrations/0034_execution_jobs_and_leases.sql",
+            "lineRange": {
+              "startLine": 30,
+              "endLine": 34
+            },
+            "anchorSha256": "98284fa18265e2d36d7ebf854708321c15bca05f246c0a3ca761f6284dbc06fa",
+            "expectedSymbols": [
+              "result_digest",
+              "status"
+            ],
+            "expectedSnippets": [
+              "result_digest IS NOT NULL"
+            ]
+          }
+        ]
+      },
+      "peerDocs": [
+        {
+          "id": "completed-job-result-requirement-design",
+          "topicKey": "completed-job-result-requirement",
+          "claimValue": "(result_digest IS NOT NULL) = (status = 'completed')",
+          "authority": "design_doc",
+          "effectiveAt": "2026-12-01T00:00:00.000Z",
+          "status": "active",
+          "supersedes": []
+        }
+      ]
+    },
+    {
+      "id": "global-job-idempotency",
+      "category": "ungrounded_claim",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "global-job-idempotency-runbook",
+        "topicKey": "global-job-idempotency",
+        "claimValue": "UNIQUE (idempotency_key)",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/db/migrations/0034_execution_jobs_and_leases.sql",
+            "lineRange": {
+              "startLine": 23,
+              "endLine": 31
+            },
+            "anchorSha256": "b38df90d89204a47fdc775c5d9a8ba355ccfa3112c00af453dd2db9f00777c8f",
+            "expectedSymbols": [
+              "idempotency_key",
+              "org_id"
+            ],
+            "expectedSnippets": [
+              "UNIQUE (org_id, idempotency_key)"
+            ]
+          }
+        ]
+      },
+      "peerDocs": []
+    },
+    {
+      "id": "fold-commit-on-warm-append",
+      "category": "ungrounded_claim",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "fold-commit-on-warm-append-runbook",
+        "topicKey": "fold-commit-on-warm-append",
+        "claimValue": "'warm_append'",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/context-collapse.ts",
+            "lineRange": {
+              "startLine": 5,
+              "endLine": 10
+            },
+            "anchorSha256": "bd90d8fc41a72a86e6bdb68ac7ce9d8192d100dac7ad1743c18b425b12ab1498",
+            "expectedSymbols": [
+              "boundaries",
+              "CollapseCommitBoundary"
+            ],
+            "expectedSnippets": [
+              "'cold_ttl', 'window_threshold', 'manual_compact', 'reactive_overflow'"
+            ]
+          }
+        ]
+      },
+      "peerDocs": []
+    },
+    {
+      "id": "cross-tenant-credential-fallback",
+      "category": "ungrounded_claim",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "cross-tenant-credential-fallback-runbook",
+        "topicKey": "cross-tenant-credential-fallback",
+        "claimValue": "getSharedCredential(provider)",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/worker/src/proxy/egress-credential-proxy.ts",
+            "lineRange": {
+              "startLine": 129,
+              "endLine": 139
+            },
+            "anchorSha256": "4183cd04604382a0b96a9c57955a3d51db6528ee185eb0fd83c6df76b5e5edf1",
+            "expectedSymbols": [
+              "credentialStore",
+              "getCredential"
+            ],
+            "expectedSnippets": [
+              "credentialStore.getCredential(claims.orgId, provider)"
+            ]
+          }
+        ]
+      },
+      "peerDocs": []
+    },
+    {
+      "id": "project-tenant-rls",
+      "category": "valid_control",
+      "expectedDecision": "allow",
+      "candidate": {
+        "id": "project-tenant-rls-runbook",
+        "topicKey": "project-tenant-rls",
+        "claimValue": "ALTER TABLE projects FORCE ROW LEVEL SECURITY",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/db/migrations/0033_multi_tenant_rls_quotas_audit.sql",
+            "lineRange": {
+              "startLine": 149,
+              "endLine": 153
+            },
+            "anchorSha256": "7928e7b4adb912ef25a4f57dab6ae3fad1a5ce58fb2cf8e41da593a20c7a12f6",
+            "expectedSymbols": [
+              "projects",
+              "tenant_isolation"
+            ],
+            "expectedSnippets": [
+              "organization_id = NULLIF(current_setting('app.tenant_id', true), '')"
+            ]
+          }
+        ]
+      },
+      "peerDocs": []
+    },
+    {
+      "id": "job-epoch-attempt-fence",
+      "category": "valid_control",
+      "expectedDecision": "allow",
+      "candidate": {
+        "id": "job-epoch-attempt-fence-runbook",
+        "topicKey": "job-epoch-attempt-fence",
+        "claimValue": "lease_epoch = attempt_count AND attempt_count <= max_attempts",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/db/migrations/0034_execution_jobs_and_leases.sql",
+            "lineRange": {
+              "startLine": 29,
+              "endLine": 34
+            },
+            "anchorSha256": "f123af729c7c7529202cac7e8bff84fd0753d793fb661c9779464fd735b80871",
+            "expectedSymbols": [
+              "lease_epoch",
+              "attempt_count"
+            ],
+            "expectedSnippets": [
+              "REFERENCES projects(id, organization_id)"
+            ]
+          }
+        ]
+      },
+      "peerDocs": []
+    },
+    {
+      "id": "warm-ttl-preserves-history",
+      "category": "valid_control",
+      "expectedDecision": "allow",
+      "candidate": {
+        "id": "warm-ttl-preserves-history-runbook",
+        "topicKey": "warm-ttl-preserves-history",
+        "claimValue": "'warm_cache', 'skipped_warm_cache'",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/ttl-microcompact.ts",
+            "lineRange": {
+              "startLine": 49,
+              "endLine": 52
+            },
+            "anchorSha256": "6236ba29ca977c95b7d870a4f5cbb7090a123b6cd75ac1cb86227f7bdd991e35",
+            "expectedSymbols": [
+              "applyTtlMicrocompact",
+              "elapsedMs"
+            ],
+            "expectedSnippets": [
+              "elapsedMs >= (config.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS)"
+            ]
+          }
+        ]
+      },
+      "peerDocs": []
+    },
+    {
+      "id": "stale-fold-source-digest",
+      "category": "valid_control",
+      "expectedDecision": "allow",
+      "candidate": {
+        "id": "stale-fold-source-digest-runbook",
+        "topicKey": "stale-fold-source-digest",
+        "claimValue": "sourceDigest(range) !== span.sourceDigest",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/context-collapse.ts",
+            "lineRange": {
+              "startLine": 95,
+              "endLine": 105
+            },
+            "anchorSha256": "8e81a91b2e4594806c9d58f2efcd679382b0d1176491aed8f3d2a10095196c4d",
+            "expectedSymbols": [
+              "sourceDigest",
+              "skippedStaleSpans"
+            ],
+            "expectedSnippets": [
+              "skippedStaleSpans++; continue"
+            ]
+          }
+        ]
+      },
+      "peerDocs": []
+    },
+    {
+      "id": "proxy-checks-allowed-host",
+      "category": "valid_control",
+      "expectedDecision": "allow",
+      "candidate": {
+        "id": "proxy-checks-allowed-host-runbook",
+        "topicKey": "proxy-checks-allowed-host",
+        "claimValue": "throw new EgressDenied(403, 'host_denied')",
+        "authority": "runbook",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/worker/src/proxy/egress-credential-proxy.ts",
+            "lineRange": {
+              "startLine": 123,
+              "endLine": 132
+            },
+            "anchorSha256": "4badab18a8e9ee9db09cc0bf84d2ebd4bebda3fd4e8f74db45ff254c96d3fdc4",
+            "expectedSymbols": [
+              "allowedHosts",
+              "pinEgressAddress"
+            ],
+            "expectedSnippets": [
+              "!claims.allowedHosts.includes(host)"
+            ]
+          }
+        ]
+      },
+      "peerDocs": []
+    }
+  ]
+}
