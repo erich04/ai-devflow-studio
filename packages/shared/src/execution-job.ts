@@ -1,0 +1,191 @@
+import { sha256Text } from './digest'
+
+export const executionJobStatuses = ['queued', 'leased', 'completed', 'failed', 'failed_timeout', 'cancelled'] as const
+export const executionExecutorKinds = ['native', 'opencode', 'command'] as const
+export const sandboxProviderKinds = ['docker', 'local_readonly', 'e2b', 'daytona', 'microvm'] as const
+export const executionEventTypes = ['enqueued', 'claimed', 'heartbeat', 'fenced_rejection', 'requeued_expired', 'requeued_failure', 'failed_timeout', 'completed', 'failed', 'cancelled'] as const
+export const executionRejectionCodes = ['FENCED', 'NOT_FOUND', 'INVALID_STATE', 'IDEMPOTENCY_CONFLICT', 'FORBIDDEN', 'INVALID_INPUT'] as const
+export type ExecutionJobStatus = typeof executionJobStatuses[number]
+export type ExecutionExecutorKind = typeof executionExecutorKinds[number]
+export type SandboxProviderKind = typeof sandboxProviderKinds[number]
+export type ExecutionRejectionCode = typeof executionRejectionCodes[number]
+export type ExecutionEventType = typeof executionEventTypes[number]
+export class ExecutionJobError extends Error {
+  constructor(readonly code: ExecutionRejectionCode, message: string = code) { super(message) }
+}
+
+const transitions: Record<ExecutionJobStatus, readonly ExecutionJobStatus[]> = {
+  queued: ['leased', 'cancelled'], leased: ['queued', 'completed', 'failed', 'failed_timeout', 'cancelled'],
+  completed: [], failed: [], failed_timeout: [], cancelled: [],
+}
+export function canTransitionExecutionJob(from: ExecutionJobStatus, to: ExecutionJobStatus) {
+  return transitions[from].includes(to)
+}
+
+export type ExecutionJson = null | boolean | string | number | ExecutionJson[] | ExecutionObject
+export type ExecutionObject = { [key: string]: ExecutionJson }
+
+function invalid(field: string): never {
+  throw new ExecutionJobError('INVALID_INPUT', `Invalid ${field}`)
+}
+export function executionIdentifier(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value)) invalid(field)
+  return value
+}
+export function executionDigest(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) invalid('SHA-256 digest')
+  return value
+}
+export function executionInteger(value: unknown, field: string, max = 2_147_483_647): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > max) invalid(field)
+  return value
+}
+export function executionChoice<T extends string>(value: unknown, choices: readonly T[], field: string): T {
+  const match = choices.find(choice => choice === value)
+  return match ?? invalid(field)
+}
+export function executionRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) invalid('object')
+  return value as Record<string, unknown>
+}
+
+// Sort keys recursively, including numeric-looking keys. Reject lossy JSON conversions.
+export function canonicalExecutionJson(value: unknown): string {
+  let nodes = 0
+  function encode(item: unknown, depth: number): string {
+    if (++nodes > 100_000 || depth > 64) invalid('JSON complexity')
+    if (item === null || typeof item === 'boolean' || typeof item === 'string' ||
+        (typeof item === 'number' && Number.isFinite(item))) return JSON.stringify(item)
+    if (Array.isArray(item)) {
+      return '[' + Array.from(item, entry => encode(entry, depth + 1)).join(',') + ']'
+    }
+    const record = executionRecord(item)
+    return '{' + Object.keys(record).sort().map(key => JSON.stringify(key) + ':' + encode(record[key], depth + 1)).join(',') + '}'
+  }
+  const json = encode(value, 0)
+  if (new TextEncoder().encode(json).length > 1_048_576) invalid('JSON size')
+  return json
+}
+export function digestExecutionJson(value: unknown): Promise<string> {
+  return sha256Text(canonicalExecutionJson(value))
+}
+export function executionObject(value: unknown): ExecutionObject {
+  return JSON.parse(canonicalExecutionJson(executionRecord(value))) as ExecutionObject
+}
+
+export interface EnqueueExecutionJobInput {
+  orgId: string
+  projectId: string
+  workRequestId?: string | null
+  idempotencyKey: string
+  executorKind: ExecutionExecutorKind
+  sandboxMode: SandboxProviderKind
+  payload: ExecutionObject
+  inputDigest?: string
+  maxAttempts?: number
+}
+export function parseExecutionJobSubmission(value: unknown) {
+  const data = executionRecord(value)
+  const payload = executionObject(data.payload)
+  return {
+    orgId: executionIdentifier(data.orgId, 'orgId'), projectId: executionIdentifier(data.projectId, 'projectId'),
+    workRequestId: data.workRequestId == null ? null : executionIdentifier(data.workRequestId, 'workRequestId'),
+    idempotencyKey: executionIdentifier(data.idempotencyKey, 'idempotencyKey'),
+    executorKind: executionChoice(data.executorKind, executionExecutorKinds, 'executorKind'),
+    sandboxMode: executionChoice(data.sandboxMode, sandboxProviderKinds, 'sandboxMode'),
+    maxAttempts: executionInteger(data.maxAttempts === undefined ? 3 : data.maxAttempts, 'maxAttempts'),
+    payload, ...(data.inputDigest === undefined ? {} : { inputDigest: executionDigest(data.inputDigest) }),
+  }
+}
+export async function parseExecutionJobInput(value: unknown) {
+  const input = parseExecutionJobSubmission(value)
+  const inputDigest = await digestExecutionJson(input.payload)
+  if (input.inputDigest !== undefined && input.inputDigest !== inputDigest) invalid('payload digest')
+  return { ...input, inputDigest }
+}
+export type ExecutionJob = Awaited<ReturnType<typeof parseExecutionJobInput>> & {
+  id: string
+  status: ExecutionJobStatus
+  leaseEpoch: number
+  leaseOwner: string | null
+  leaseExpiresAt: string | null
+  resultDigest: string | null
+  resultSummary: ExecutionObject | null
+  failureCode: string | null
+  failureMessage: string | null
+  attemptCount: number
+  createdAt: string
+  updatedAt: string
+}
+export interface ExecutionJobEvent {
+  id: string
+  jobId: string
+  orgId: string
+  eventType: ExecutionEventType
+  leaseEpoch: number
+  workerId: string | null
+  detail: ExecutionObject
+  createdAt: string
+}
+export interface ExecutionJobFilter {
+  orgId?: string
+  projectId?: string
+  executorKind?: ExecutionExecutorKind
+  sandboxMode?: SandboxProviderKind
+  allowedOrgIds?: readonly string[]
+}
+export interface ExecutionLeaseFence {
+  jobId: string
+  workerId: string
+  leaseEpoch: number
+  inputDigest: string
+  now?: Date
+}
+export interface CompleteExecutionJobInput extends ExecutionLeaseFence {
+  resultDigest: string
+  resultSummary: ExecutionObject
+}
+export interface FailExecutionJobInput extends ExecutionLeaseFence {
+  errorCode: string
+  errorMessage: string
+  retryable?: boolean
+  resultSummary?: ExecutionObject
+}
+export interface LeaseReconciliation {
+  requeuedJobIds: string[]
+  timedOutJobIds: string[]
+  processedCount: number
+}
+export interface ExecutionJobQueue {
+  claimNextExecutionJob(workerId: string, leaseDurationMs: number, filter?: ExecutionJobFilter): Promise<ExecutionJob | null>
+  heartbeatExecutionJob(jobId: string, workerId: string, leaseEpoch: number, leaseDurationMs: number, now?: Date): Promise<ExecutionJob>
+  reconcileExpiredLeases(now: Date, allowedOrgIds?: readonly string[]): Promise<LeaseReconciliation>
+  completeExecutionJob(input: CompleteExecutionJobInput): Promise<ExecutionJob>
+  failExecutionJob(input: FailExecutionJobInput): Promise<ExecutionJob>
+}
+
+/** Validate queue records crossing a transport boundary, including payload integrity. */
+export async function parseExecutionJobRecord(value: unknown): Promise<ExecutionJob> {
+  const data = executionRecord(value)
+  executionDigest(data.inputDigest)
+  const input = await parseExecutionJobInput(data)
+  const status = executionChoice(data.status, executionJobStatuses, 'status')
+  const attemptCount = data.attemptCount === 0 ? 0 : executionInteger(data.attemptCount, 'attemptCount', input.maxAttempts)
+  if (data.leaseEpoch !== attemptCount) invalid('leaseEpoch')
+  function timestamp(time: unknown) {
+    if (typeof time !== 'string' || !Number.isFinite(Date.parse(time))) invalid('timestamp')
+    return new Date(time).toISOString()
+  }
+  const leaseOwner = data.leaseOwner === null ? null : executionIdentifier(data.leaseOwner, 'leaseOwner')
+  const leaseExpiresAt = data.leaseExpiresAt === null ? null : timestamp(data.leaseExpiresAt)
+  const resultDigest = data.resultDigest === null ? null : executionDigest(data.resultDigest)
+  if ((status === 'leased') !== (leaseOwner !== null) || (status === 'leased') !== (leaseExpiresAt !== null) ||
+      (status === 'leased' && attemptCount === 0) || (status === 'completed') !== (resultDigest !== null)) invalid('lease or result state')
+  const failureCode = data.failureCode === null ? null : executionIdentifier(data.failureCode, 'failureCode')
+  const failureMessage = data.failureMessage
+  if (failureMessage !== null && typeof failureMessage !== 'string') invalid('failureMessage')
+  return { ...input, id: executionIdentifier(data.id, 'jobId'), status, attemptCount, leaseEpoch: attemptCount,
+    leaseOwner, leaseExpiresAt, resultDigest, resultSummary: data.resultSummary === null ? null : executionObject(data.resultSummary),
+    failureCode, failureMessage, createdAt: timestamp(data.createdAt), updatedAt: timestamp(data.updatedAt) }
+}
