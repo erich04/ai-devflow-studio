@@ -1,7 +1,7 @@
 import {
   ExecutionJobError, executionDigest, executionIdentifier, executionInteger, executionObject,
   type ExecutionJobQueue, type ExecutionJob, type EnqueueExecutionJobInput, type ExecutionJobEvent,
-  type FailExecutionJobInput, type CompleteExecutionJobInput, parseExecutionJobInput,
+  type FailExecutionJobInput, type CompleteExecutionJobInput, type ExecutionLeaseFence, parseExecutionJobInput,
 } from '@ai-devflow/shared'
 
 export interface ExecutionJobRepository extends ExecutionJobQueue {
@@ -29,7 +29,19 @@ export function replayJob(job: ExecutionJob, input: ParsedJobInput, digestMismat
 }
 export function validateLease(workerId: string, durationMs: number) {
   executionIdentifier(workerId, 'workerId')
+  validateLeaseDuration(durationMs)
+}
+export function validateLeaseDuration(durationMs: number) {
   executionInteger(durationMs, 'leaseDurationMs', 86_400_000)
+}
+export function validateFence(
+  fence: Pick<ExecutionLeaseFence, 'jobId' | 'workerId' | 'leaseEpoch'> & { inputDigest?: string },
+  operation: 'heartbeat' | 'settlement',
+) {
+  executionIdentifier(fence.jobId, 'jobId')
+  executionIdentifier(fence.workerId, 'workerId')
+  executionInteger(fence.leaseEpoch, 'leaseEpoch')
+  if (operation === 'settlement') executionDigest(fence.inputDigest)
 }
 export function completionFields(input: CompleteExecutionJobInput) {
   return { resultDigest: executionDigest(input.resultDigest), resultSummary: executionObject(input.resultSummary) }

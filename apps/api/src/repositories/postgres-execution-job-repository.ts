@@ -6,7 +6,10 @@ import {
 } from '@ai-devflow/shared'
 import type { TeamDbRepositoryClient } from '../db/client'
 import { withTeamDbTransaction, type TeamDbTransactionClient } from '../db/transaction'
-import { completionFields, failureFields, prepareEnqueue, replayJob, validateLease, type ExecutionJobRepository } from './execution-job-repository'
+import {
+  completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
+  validateLeaseDuration, type ExecutionJobRepository,
+} from './execution-job-repository'
 
 const columns = `id, org_id AS "orgId", project_id AS "projectId", work_request_id AS "workRequestId",
   idempotency_key AS "idempotencyKey", executor_kind AS "executorKind", sandbox_mode AS "sandboxMode",
@@ -98,21 +101,24 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
     return result
   }
 
-  heartbeatExecutionJob(id: string, worker: string, epoch: number, duration: number, now?: Date) {
-    validateLease(worker, duration)
+  async heartbeatExecutionJob(id: string, worker: string, epoch: number, duration: number, now?: Date) {
+    validateFence({ jobId: id, workerId: worker, leaseEpoch: epoch }, 'heartbeat')
+    validateLeaseDuration(duration)
     return this.updateLease(id, worker, epoch, now,
       "lease_expires_at=GREATEST(lease_expires_at, COALESCE($4::timestamptz, clock_timestamp()) + $5 * interval '1 millisecond')",
       [duration], 'heartbeat', false)
   }
 
-  completeExecutionJob(input: CompleteExecutionJobInput) {
+  async completeExecutionJob(input: CompleteExecutionJobInput) {
+    validateFence(input, 'settlement')
     const fields = completionFields(input)
     return this.updateLease(input.jobId, input.workerId, input.leaseEpoch, input.now,
       "status='completed', lease_expires_at=NULL, lease_owner=NULL, result_digest=$6, result_summary_json=$7",
       [input.inputDigest, fields.resultDigest, JSON.stringify(fields.resultSummary)], 'completed', true)
   }
 
-  failExecutionJob(input: FailExecutionJobInput) {
+  async failExecutionJob(input: FailExecutionJobInput) {
+    validateFence(input, 'settlement')
     const fields = failureFields(input)
     return this.updateLease(input.jobId, input.workerId, input.leaseEpoch, input.now,
       `status=CASE WHEN $8::boolean AND attempt_count < max_attempts THEN 'queued' ELSE 'failed' END,

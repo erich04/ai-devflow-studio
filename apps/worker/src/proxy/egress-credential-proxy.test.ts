@@ -3,7 +3,7 @@ import http from 'node:http'
 import https from 'node:https'
 import { once } from 'node:events'
 import { createHmac } from 'node:crypto'
-import type { LookupFunction } from 'node:net'
+import type { LookupFunction, TcpSocketConnectOpts } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EgressCredentialProxy, isBlockedEgressHostname, isBlockedEgressIp, mintRunToken, verifyRunToken,
   type EgressProxyOptions, type EgressScope, type RunTokenClaims } from './egress-credential-proxy'
@@ -172,9 +172,13 @@ describe('egress credential boundary',()=>{
     const addresses:string[]=[]
     // Emulate only the public network hop: route the validated IP to a local peer.
     // A second call to DNS or a missing connector lookup fails this test.
-    vi.spyOn(https,'request').mockImplementation(((target:URL, options:http.RequestOptions)=>{
+    vi.spyOn(https,'request').mockImplementation(((target:URL, options:http.RequestOptions & Pick<TcpSocketConnectOpts, 'autoSelectFamily'>)=>{
       expect(target.hostname).toBe('api.openai.com')
       const pin=options.lookup as LookupFunction
+      expect(options.autoSelectFamily).toBe(false)
+      const withoutOptions = vi.fn()
+      Reflect.apply(pin, undefined, [target.hostname, undefined, withoutOptions])
+      expect(withoutOptions).toHaveBeenCalledWith(null, '8.8.8.8', 4)
       pin(target.hostname,{},(err,address,family)=>{
         expect(err).toBeNull();expect(family).toBe(4);expect(address).toBe('8.8.8.8')
         addresses.push(String(address))

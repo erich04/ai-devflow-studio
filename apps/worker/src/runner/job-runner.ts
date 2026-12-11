@@ -11,6 +11,7 @@ export interface TaskExecutionContext {
   sandbox: SandboxProvider
   handle: SandboxHandle
   signal: AbortSignal
+  timeoutMs: number
   runToken: string
   proxyUrl: string
 }
@@ -36,10 +37,10 @@ export interface RunnerEvent {
   outcome: 'idle' | 'completed' | 'failed' | 'requeued' | 'fenced' | 'lease_uncertain' | 'worker_error'
   jobId?: string
 }
-async function executeCommand({ job, sandbox, handle, signal }: TaskExecutionContext): Promise<ExecutionObject> {
+async function executeCommand({ job, sandbox, handle, signal, timeoutMs }: TaskExecutionContext): Promise<ExecutionObject> {
   const argv = job.payload.argv
   if (!Array.isArray(argv) || !argv.length || !argv.every((arg): arg is string => typeof arg === 'string')) throw new Error('Invalid command payload')
-  const result = await sandbox.exec(handle, { argv, signal })
+  const result = await sandbox.exec(handle, { argv, signal, timeoutMs })
   if (result.timedOut || result.exitCode !== 0) throw new Error('Sandbox command failed')
   return { ...result }
 }
@@ -102,7 +103,7 @@ export class JobRunner {
       const runToken = mintRunToken({ ...this.options.egressFor(job), orgId: job.orgId, projectId: job.projectId,
         runId: job.id, jti: randomUUID(), exp: Math.ceil((Date.now() + this.timeout) / 1000) + 1 }, this.options.signingSecret)
       handle = await sandbox.acquire({ workspacePath, env: { DEVFLOW_PROXY_URL: proxyUrl, DEVFLOW_RUN_TOKEN: runToken }, signal })
-      const context = { job, sandbox, handle, signal, runToken, proxyUrl }
+      const context = { job, sandbox, handle, signal, timeoutMs: this.timeout, runToken, proxyUrl }
       const result = await raceAbort(() => (this.options.taskExecutor ?? executeCommand)(context), signal)
       const json = canonicalExecutionJson(result)
       summary = executionObject(JSON.parse(json.replaceAll(runToken, '[REDACTED]')))

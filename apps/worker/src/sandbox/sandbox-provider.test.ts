@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mintRunToken } from '../proxy/run-token'
 import { buildDockerRunArgs, DockerSandboxProvider } from './docker-sandbox-provider'
 import { LocalReadOnlySandboxProvider } from './local-readonly-sandbox-provider'
 import { SandboxReadOnlyError, sandboxEnvironment } from './sandbox-provider'
@@ -12,8 +13,32 @@ let base:string, workspacePath:string
 beforeEach(async()=>{base=await mkdtemp(fileURLToPath(new URL('./.sandbox-test-',import.meta.url))); workspacePath=path.join(base,'work');await mkdir(workspacePath)})
 afterEach(async()=>{await rm(base,{recursive:true,force:true})})
 const success={stdout:'',stderr:'',truncated:false,timedOut:false,exitCode:0}
-const env={DEVFLOW_PROXY_URL:'http://proxy:8080',DEVFLOW_RUN_TOKEN:'signed.run-token'}
+const env={DEVFLOW_PROXY_URL:'http://proxy:8080',DEVFLOW_RUN_TOKEN:'payload.' + 'A'.repeat(43)}
 describe('Docker isolation',()=>{
+  it('accepts signed run tokens with secret-like substrings and rejects raw credential prefixes', () => {
+    const now = 1_800_000_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now * 1000)
+    try {
+      // This fixed jti and clock produce an HMAC containing uppercase SK-.
+      const token = mintRunToken({
+        orgId: 'org', projectId: 'project', runId: 'run', allowedHosts: [], allowedScopes: [],
+        exp: now + 60, jti: 'test-5101',
+      }, 'sandbox-run-token-regression-fixture')
+      expect(token.split('.')[1]).toContain('SK-')
+      expect(sandboxEnvironment({ DEVFLOW_RUN_TOKEN: token }).DEVFLOW_RUN_TOKEN).toBe(token)
+      expect(() => sandboxEnvironment({ CI: token })).toThrow('Unsafe sandbox environment')
+    } finally {
+      clock.mockRestore()
+    }
+    const mac = 'A'.repeat(43)
+    expect(sandboxEnvironment({ DEVFLOW_RUN_TOKEN: 'payloadsk-mid.' + mac }).DEVFLOW_RUN_TOKEN).toBe('payloadsk-mid.' + mac)
+    for (const prefix of ['sk-', 'GHP_', 'gho_', 'github_pat_', 'AKIA0123456789ABCDEF']) {
+      expect(() => sandboxEnvironment({ DEVFLOW_RUN_TOKEN: prefix + 'payload.' + mac })).toThrow()
+    }
+    for (const value of ['unsigned', 'payload.short', 'payload.' + mac + 'A', 'payload.extra.' + mac]) {
+      expect(() => sandboxEnvironment({ DEVFLOW_RUN_TOKEN: value })).toThrow()
+    }
+  })
   it('constructs a single restricted mount and minimal environment, without placing bearer tokens in argv',async()=>{
     const run=vi.fn<CommandRunner>().mockResolvedValue(success)
     const docker=new DockerSandboxProvider({commandRunner:run})
@@ -23,7 +48,8 @@ describe('Docker isolation',()=>{
       '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=64m','--pids-limit=128','--memory=512m','--cpus=1','--network=none',
       '--mount',expect.stringContaining('target=/workspace'),'--env','DEVFLOW_RUN_TOKEN','DEVFLOW_PROXY_URL=http://proxy:8080']))
     expect(options.env?.DEVFLOW_RUN_TOKEN).toBe(env.DEVFLOW_RUN_TOKEN)
-    expect(args.join(' ')).not.toMatch(/signed\.run-token|--privileged|--cap-add|docker\.sock/)
+    expect(args.join(' ')).not.toContain(env.DEVFLOW_RUN_TOKEN)
+    expect(args.join(' ')).not.toMatch(/--privileged|--cap-add|docker\.sock/)
     run.mockResolvedValueOnce({...success,stdout:Buffer.from('snow 雪').toString('base64')})
     expect(await docker.readFile(handle,'a')).toBe('snow 雪')
     await docker.writeFile(handle,'dir/file','bytes')

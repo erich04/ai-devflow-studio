@@ -61,7 +61,7 @@ export async function pinEgressAddress(host: string, resolve: ResolveDns, loopba
   // Node's connector may request either one address or the all-addresses form.
   const pinned: LookupFunction = (requested, options, cb) => {
     if (requested !== host) return cb(new Error('Unexpected DNS name'), '', 0)
-    if (options.all) return cb(null, [{ address, family: pinnedFamily }])
+    if (options?.all) return cb(null, [{ address, family: pinnedFamily }])
     cb(null, address, pinnedFamily)
   }
   return pinned

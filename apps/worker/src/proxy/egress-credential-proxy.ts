@@ -1,7 +1,7 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import https from 'node:https'
 import { once } from 'node:events'
-import { isIP } from 'node:net'
+import { isIP, type TcpSocketConnectOpts } from 'node:net'
 import { verifyRunToken, type EgressScope, type RunTokenClaims } from './run-token'
 import { EgressDenied, pinEgressAddress, resolveEgressDns, validateProviderOrigin, type ResolveDns } from './egress-address'
 export * from './run-token'
@@ -138,8 +138,11 @@ export class EgressCredentialProxy {
       authorizedClaims(req, this.options.signingSecret)
       if (!credential || /[\r\n]/.test(credential)) throw new EgressDenied(502, 'credential_unavailable')
       const transport = target.url.protocol === 'https:' ? https : http
-      const outbound = transport.request(target.url, { method, path, lookup, agent: false,
-        signal: controller.signal, headers: requestHeaders(req, provider, credential) })
+      const options: http.RequestOptions & Pick<TcpSocketConnectOpts, 'autoSelectFamily'> = {
+        method, path, lookup, agent: false, autoSelectFamily: false,
+        signal: controller.signal, headers: requestHeaders(req, provider, credential),
+      }
+      const outbound = transport.request(target.url, options)
       const received = once(outbound, 'response')
       // Keep a listener for late socket errors after response headers have arrived.
       outbound.on('error', () => {})

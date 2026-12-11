@@ -163,6 +163,20 @@ describe('cloud job runner',()=>{
     expect(await queue.getExecutionJob(job.id)).toMatchObject({status:'queued',failureCode:'WORKER_STOPPED'})
     expect(runCostRollupJob()).toMatchObject({projectCost:[],memberCost:[]})
   })
+  it.each([
+    { config: {}, expected: 300_000 },
+    { config: { taskTimeoutMs: 75_000 }, expected: 75_000 },
+  ])('passes the $expected ms task timeout to the default sandbox command', async ({ config, expected }) => {
+    const { queue, sandbox, options } = setup()
+    const { taskTimeoutMs: _fixtureTimeout, ...defaults } = options
+    const exec = vi.spyOn(sandbox, 'exec')
+    const runner = new JobRunner({ ...defaults, ...config })
+    await queue.enqueueExecutionJob(input)
+    expect(await runner.runOnce()).toMatchObject({ outcome: 'completed' })
+    expect(exec).toHaveBeenCalledWith(expect.anything(), {
+      argv: ['pwd'], timeoutMs: expected, signal: expect.any(AbortSignal),
+    })
+  })
   it('runs the default sandbox command and handles a non-zero or disallowed command as failure',async()=>{
     const {queue,options}=setup()
     const runner=new JobRunner(options)

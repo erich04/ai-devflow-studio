@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
-import { digestExecutionJson, executionEventTypes, executionExecutorKinds, executionJobStatuses, sandboxProviderKinds,
+import { digestExecutionJson, ExecutionJobError, executionEventTypes, executionExecutorKinds, executionJobStatuses, sandboxProviderKinds,
   type EnqueueExecutionJobInput, type ExecutionJob } from '@ai-devflow/shared'
 import { splitSqlStatements } from '../db/migrate'
 import { SeedExecutionJobRepository } from './seed-execution-job-repository'
@@ -112,6 +112,36 @@ function database(responses: unknown[][]) {
 const row = { ...input,id:'id',workRequestId:null,status:'leased',inputDigest:await digestExecutionJson(input.payload),
   maxAttempts:3, leaseOwner:'W',leaseEpoch:1,attemptCount:1,leaseExpiresAt:new Date(),createdAt:new Date(),updatedAt:new Date(),
   resultDigest:null,resultSummary:null,failureCode:null,failureMessage:null }
+
+describe('repository fence input validation', () => {
+  it.each(['heartbeat', 'complete', 'fail'] as const)('rejects malformed %s inputs before SQL or audit writes', async operation => {
+    const { repo: seed } = fixture()
+    await seed.enqueueExecutionJob(input)
+    const job = (await seed.claimNextExecutionJob('worker', 1000))!
+    const events = await seed.listExecutionJobEvents(job.id)
+    const postgres = database([])
+    const invalidFields: [string, unknown][] = [
+      ['jobId', 'bad/id'], ['workerId', 'bad worker'], ['leaseEpoch', 0], ['leaseEpoch', 1.5],
+      ['leaseEpoch', NaN], ['leaseEpoch', 2 ** 31],
+    ]
+    if (operation !== 'heartbeat') invalidFields.push(['inputDigest', 'oops'], ['inputDigest', undefined])
+    for (const repo of [seed, postgres.repo]) {
+      for (const [field, value] of invalidFields) {
+        const receipt = { ...complete(job), errorCode: 'EXIT', errorMessage: 'failed' }
+        Reflect.set(receipt, field, value)
+        const rejection = operation === 'heartbeat'
+          ? repo.heartbeatExecutionJob(receipt.jobId, receipt.workerId, receipt.leaseEpoch, 1000)
+          : operation === 'complete' ? repo.completeExecutionJob(receipt) : repo.failExecutionJob(receipt)
+        await expect(rejection).rejects.toBeInstanceOf(ExecutionJobError)
+        await expect(rejection).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+      }
+    }
+    expect(postgres.calls).toEqual([])
+    expect(await seed.getExecutionJob(job.id)).toEqual(job)
+    expect(await seed.listExecutionJobEvents(job.id)).toEqual(events)
+  })
+})
+
 describe('Postgres execution SQL',()=>{
   it('uses unique-index arbitration and compares the committed conflicting row',async()=>{
     const created=database([[{}],[row],[]])

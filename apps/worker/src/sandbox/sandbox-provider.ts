@@ -85,13 +85,19 @@ export function fileLimit(options?: SandboxFileOptions) {
 }
 
 const envKeys = new Set(['DEVFLOW_PROXY_URL','DEVFLOW_RUN_TOKEN','CI','NODE_ENV','TERM','LANG','HOME','PATH','DEVFLOW_JOB_ID'])
+const runTokenShape = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/
+const rawCredentialPrefix = /^(?:sk-|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16})/i
+const secretInValue = /sk-|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|(?:api[_-]?key|secret|password|token)\s*[:=]/i
 export function sandboxEnvironment(env: Readonly<Record<string, string>> = {}) {
   const clean: Record<string, string> = {}
   for (const [key, value] of Object.entries(env)) {
-    if (!envKeys.has(key) || typeof value !== 'string' || /[\x00-\x1f\x7f]/.test(value) ||
-        /sk-|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|(?:api[_-]?key|secret|password|token)\s*[:=]/i.test(value)) {
+    if (!envKeys.has(key) || typeof value !== 'string' || /[\x00-\x1f\x7f]/.test(value)) {
       throw new SandboxSecurityError('Unsafe sandbox environment')
     }
+    const unsafeValue = key === 'DEVFLOW_RUN_TOKEN'
+      ? !runTokenShape.test(value) || rawCredentialPrefix.test(value)
+      : secretInValue.test(value)
+    if (unsafeValue) throw new SandboxSecurityError('Unsafe sandbox environment')
     if (key === 'DEVFLOW_PROXY_URL') {
       const url = new URL(value)
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {

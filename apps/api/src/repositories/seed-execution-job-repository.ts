@@ -4,7 +4,10 @@ import {
   type ExecutionObject, type ExecutionJobFilter, type EnqueueExecutionJobInput, type ExecutionEventType,
   type CompleteExecutionJobInput, type FailExecutionJobInput, type LeaseReconciliation,
 } from '@ai-devflow/shared'
-import { completionFields, failureFields, prepareEnqueue, replayJob, validateLease, type ExecutionJobRepository } from './execution-job-repository'
+import {
+  completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
+  validateLeaseDuration, type ExecutionJobRepository,
+} from './execution-job-repository'
 
 interface SeedOptions {
   projectExists(orgId: string, projectId: string): boolean | Promise<boolean>
@@ -78,7 +81,8 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
   }
 
   async heartbeatExecutionJob(id: string, worker: string, epoch: number, duration: number, now = this.now()) {
-    validateLease(worker, duration)
+    validateFence({ jobId: id, workerId: worker, leaseEpoch: epoch }, 'heartbeat')
+    validateLeaseDuration(duration)
     const job = this.leased(id, worker, epoch, now, null)
     job.leaseExpiresAt = new Date(Math.max(Date.parse(job.leaseExpiresAt!), now.getTime() + duration)).toISOString()
     job.updatedAt = now.toISOString()
@@ -108,18 +112,20 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
   }
 
   async completeExecutionJob(input: CompleteExecutionJobInput) {
+    validateFence(input, 'settlement')
     const now = input.now ?? this.now()
     const fields = completionFields(input)
-    const job = this.leased(input.jobId, input.workerId, input.leaseEpoch, now, input.inputDigest ?? '')
+    const job = this.leased(input.jobId, input.workerId, input.leaseEpoch, now, input.inputDigest)
     Object.assign(job, fields, { status: 'completed', leaseOwner: null, leaseExpiresAt: null, updatedAt: now.toISOString() })
     this.record(job, 'completed', input.workerId, now)
     return structuredClone(job)
   }
 
   async failExecutionJob(input: FailExecutionJobInput) {
+    validateFence(input, 'settlement')
     const now = input.now ?? this.now()
     const fields = failureFields(input)
-    const job = this.leased(input.jobId, input.workerId, input.leaseEpoch, now, input.inputDigest ?? '')
+    const job = this.leased(input.jobId, input.workerId, input.leaseEpoch, now, input.inputDigest)
     const retry = input.retryable && job.attemptCount < job.maxAttempts
     Object.assign(job, fields, { status: retry ? 'queued' : 'failed', leaseOwner: null, leaseExpiresAt: null, updatedAt: now.toISOString() })
     this.record(job, retry ? 'requeued_failure' : 'failed', input.workerId, now)
