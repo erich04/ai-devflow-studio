@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import { digestExecutionJson, parseExecutionJobInput } from '@ai-devflow/shared'
 import type { SandboxProvider } from '../sandbox/sandbox-provider'
+import { SandboxSecurityError } from '../sandbox/sandbox-provider'
 import { createCloudNativeExecutor } from './cloud-native-executor'
 import type { TaskExecutionContext } from './job-runner'
 
@@ -44,6 +45,72 @@ function fixtureSandbox() {
     }) }
 }
 describe('cloud native coding executor', () => {
+  it('rejects providers without a compatible chat protocol', () => {
+    // @ts-expect-error Verify the runtime boundary for untyped configuration.
+    expect(() => createCloudNativeExecutor({provider:'anthropic',model:'mock'})).toThrow('only openai and deepseek')
+  })
+
+  it.each(['duplicate id','unknown tool','missing name','invalid JSON','invalid arguments','invalid finish'])(
+    'validates the complete tool batch before side effects (%s)', async problem => {
+      const sandbox = fixtureSandbox()
+      const calls = [tool('one','write_file',{path:'hello.txt',content:'changed'}),tool('two','list_files',{})]
+      const last = calls[1]!
+      if (problem === 'duplicate id') last.id = 'one'
+      if (problem === 'unknown tool') last.function.name = 'other'
+      if (problem === 'missing name') last.function.name = ''
+      if (problem === 'invalid JSON') last.function.arguments = '{'
+      if (problem === 'invalid arguments') last.function.arguments = '{"unknown":1}'
+      const data = reply(calls)
+      if (problem === 'invalid finish') data.choices[0]!.finish_reason = 'stop'
+      const url = await proxy((_,res)=>res.end(JSON.stringify(data)))
+      await expect(createCloudNativeExecutor({provider:'openai',model:'mock'})(await context(url,sandbox))).rejects.toThrow()
+      expect(sandbox.writeFile).not.toHaveBeenCalled()
+      expect(sandbox.exec).not.toHaveBeenCalled()
+    })
+
+  it.each([new SandboxSecurityError('File denied'),new Error('Sandbox transport lost')])('propagates fatal sandbox errors', async error => {
+    const sandbox = fixtureSandbox()
+    sandbox.readFile.mockRejectedValue(error)
+    let turns = 0
+    const url = await proxy((_,res)=>res.end(JSON.stringify(reply(turns++ ? [] : [tool('one','read_file',{path:'hello.txt'})]))))
+    await expect(createCloudNativeExecutor({provider:'openai',model:'mock'})(await context(url,sandbox))).rejects.toBe(error)
+    expect(turns).toBe(1)
+  })
+
+  it('preserves DeepSeek tool continuity and redacts tool output and final text', async () => {
+    const sandbox = fixtureSandbox()
+    const sensitive = 'API_KEY=' + 'sample-sensitive-text' + ' scoped-run-token'
+    sandbox.readFile.mockResolvedValue(sensitive)
+    const first = reply([tool('one','read_file',{path:'hello.txt'})])
+    const providerField = 'provider-continuation-fixture'
+    Object.assign(first.choices[0]!.message, {reasoning_content:providerField})
+    const final = reply([])
+    final.choices[0]!.message.content = sensitive
+    const requests: string[] = []
+    const url = await proxy(async (req,res)=>{
+      const parts = []
+      for await (const part of req) parts.push(part)
+      requests.push(Buffer.concat(parts).toString())
+      res.end(JSON.stringify(requests.length === 1 ? first : final))
+    })
+    const receipt = await createCloudNativeExecutor({provider:'deepseek',model:'mock'})(await context(url,sandbox))
+    const {messages} = JSON.parse(requests[1]!)
+    expect(messages.at(-2).reasoning_content).toBe(providerField)
+    for (const value of [messages.at(-1).content,receipt.resultSummary.finalMessage]) {
+      expect(value).not.toContain('sample-sensitive-text')
+      expect(value).not.toContain('scoped-run-token')
+    }
+  })
+  it('fails on an unreadable workspace inventory before applying a model edit', async () => {
+    const sandbox = fixtureSandbox()
+    sandbox.exec.mockImplementation(async (_, request) => {
+      expect(request.argv.at(-1)).toContain('onerror=unreadable')
+      return { exitCode:1, stdout:'', stderr:'Permission denied', timedOut:false, truncated:false }
+    })
+    const url = await proxy((_,res) => res.end(JSON.stringify(reply([tool('edit','write_file',{path:'doc',content:'value'})]))))
+    await expect(createCloudNativeExecutor({provider:'openai',model:'mock'})(await context(url,sandbox))).rejects.toThrow('inventory failed')
+    expect(sandbox.writeFile).not.toHaveBeenCalled()
+  })
   it('runs sandbox tools, sends only scoped credentials and hashes the actual multi-turn result', async () => {
     const sandbox = fixtureSandbox()
     const responses = [

@@ -8,14 +8,21 @@ import { TenantEventBus, handleEventStreamRequest } from './event-stream-routes'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); vi.restoreAllMocks() })
-async function fixture() {
+async function fixture(bus = new TenantEventBus(3)) {
   const team = createSeedTeamRepository()
   const session = (await team.resolveBrowserSession('acct-demo-u-yu'))!
   const principal: RequestPrincipal = { session, authentication: { kind: 'session_cookie', tokenRecordId: null } }
-  const bus = new TenantEventBus(3)
+  const resolvePrincipal = vi.fn<() => Promise<RequestPrincipal | null>>(async () => principal)
+  let backpressure = 0
   const server = http.createServer((req, res) => {
+    const write = res.write.bind(res)
+    res.write = (chunk: string) => {
+      const ok = write(chunk)
+      if (!ok) backpressure++
+      return ok
+    }
     void handleEventStreamRequest(req, res, { principal: req.headers.authorization ? principal : null,
-      repository: team.security, bus, keepaliveMs: 15 }).catch(() => res.destroy())
+      resolvePrincipal, repository: team.security, bus, keepaliveMs: 15 }).catch(() => res.destroy())
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -27,10 +34,92 @@ async function fixture() {
   })
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('TCP required')
-  return { url: 'http://127.0.0.1:' + address.port + '/api/events/stream', bus, session, team }
+  return { url: 'http://127.0.0.1:' + address.port + '/api/events/stream', bus, session, team, resolvePrincipal,
+    get backpressure() { return backpressure } }
 }
 
 describe('tenant event streams', () => {
+  it('isolates a throwing listener and enforces both subscriber caps; evicted cursors cannot replay a replacement channel', () => {
+    const bus = new TenantEventBus(2,{maxSubscribersPerOrg:2,maxSubscribers:3,maxIdleOrgs:1})
+    const bad = vi.fn(() => { throw new Error('disconnected') }), good = vi.fn()
+    const send = (orgId: string) => bus.publish({orgId,type:'security_audit.recorded',payload:1})
+    bus.subscribe('a',bad)
+    const stop = bus.subscribe('a',good)
+    expect(() => bus.subscribe('a',vi.fn())).toThrow('subscriber limit')
+    const stopB = bus.subscribe('b',vi.fn())
+    expect(() => bus.subscribe('c',vi.fn())).toThrow('subscriber limit')
+    const cursor = send('a')
+    send('a')
+    expect(bad).toHaveBeenCalledOnce()
+    expect(good).toHaveBeenCalledTimes(2)
+    stop(); stopB()
+    send('b'); send('a'); send('a')
+    bus.subscribe('a',good,cursor)
+    expect(good).toHaveBeenCalledTimes(2)
+  })
+
+  it('responds with HTTP 429 before opening a second subscription', async () => {
+    const f = await fixture(new TenantEventBus(2,{maxSubscribersPerOrg:1}))
+    const headers = {authorization:'fixture'}
+    const controller = new AbortController()
+    try {
+      expect((await fetch(f.url,{headers,signal:controller.signal})).status).toBe(200)
+      const second = await fetch(f.url,{headers})
+      expect(second.status).toBe(429)
+      expect(await second.json()).toEqual({error:'subscriber_limit'})
+    } finally { controller.abort() }
+  })
+
+  it.each(['session revoked','project removed','org archived'])('ends an open stream after %s', async reason => {
+    const f = await fixture()
+    const projectId = f.session.projectMemberships[0]!.projectId
+    const r = await fetch(f.url+'?projectId='+projectId,{headers:{authorization:'fixture'},signal:AbortSignal.timeout(2500)})
+    expect(r.status).toBe(200)
+    if (reason === 'session revoked') f.resolvePrincipal.mockResolvedValue(null)
+    else vi.spyOn(f.team.security,'activeMember').mockResolvedValue(reason === 'project removed'
+      ? {...f.session,projectMemberships:[]} : {...f.session,organizationStatus:'archived'})
+    await r.text()
+    expect(f.resolvePrincipal).toHaveBeenCalled()
+  })
+
+  it('recomputes project visibility on an organization-wide stream', async () => {
+    const f = await fixture()
+    const controller = new AbortController()
+    const r = await fetch(f.url,{headers:{authorization:'fixture'},signal:controller.signal})
+    const projectId = f.session.projectMemberships[0]!.projectId
+    const changed = vi.spyOn(f.team.security,'activeMember').mockResolvedValue({...f.session,projectMemberships:[]})
+    try {
+      const reader = r.body!.getReader()
+      await vi.waitFor(() => expect(changed).toHaveBeenCalled())
+      f.bus.publish({orgId:f.session.organizationId,projectId,type:'execution_job.updated',payload:'revoked-project'})
+      const read = async () => Buffer.from((await reader.read()).value!).toString()
+      expect(await read() + await read()).not.toContain('revoked-project')
+    } finally { controller.abort() }
+  })
+
+  it('resumes ordered replay after real socket backpressure', async () => {
+    const f = await fixture()
+    const projectId = f.session.projectMemberships[0]!.projectId
+    const publish = (payload: string) => f.bus.publish({orgId:f.session.organizationId,projectId,type:'execution_job.updated',payload})
+    const cursor = publish('first')
+    const large = publish('x'.repeat(256*1024)), tail = publish('tail')
+    const controller = new AbortController()
+    try {
+      const r = await fetch(f.url,{headers:{authorization:'fixture','last-event-id':cursor},
+        signal:AbortSignal.any([controller.signal,AbortSignal.timeout(3000)])})
+      const reader = r.body!.getReader()
+      let data = ''
+      while (!data.includes('data: "tail"')) {
+        const {value,done} = await reader.read()
+        if (done) break
+        data += Buffer.from(value).toString()
+      }
+      expect(f.backpressure).toBeGreaterThan(0)
+      expect(data.indexOf(large)).toBeGreaterThanOrEqual(0)
+      expect(data.indexOf(tail)).toBeGreaterThan(data.indexOf(large))
+      expect(data).toContain('data: "tail"')
+    } finally { controller.abort() }
+  })
   it('isolates live and bounded replay by org, cursor and project, and detaches subscribers', () => {
     const bus = new TenantEventBus(2)
     const publish = (orgId: string, projectId: string, payload: number) => bus.publish({ orgId, projectId, type: 'execution_job.updated', payload })

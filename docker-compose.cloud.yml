@@ -63,6 +63,8 @@ services:
           openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj /CN=api -addext subjectAltName=DNS:api,DNS:localhost,IP:127.0.0.1 -keyout /tls/private/api.key -out /tls/public/api.crt
           chmod 644 /tls/public/api.crt
         fi
+        chown node:node /tls/private/api.key
+        chmod 600 /tls/private/api.key
         exec tsx apps/api/src/routes/github-webhook-routes.ts migrate
     volumes: [tls-private:/tls/private, tls-public:/tls/public]
     networks: [database]
@@ -70,6 +72,7 @@ services:
 
   api:
     <<: *cloud-image
+    user: "node"
     command: ["tsx", "apps/api/src/routes/github-webhook-routes.ts", "serve"]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -80,6 +83,7 @@ services:
       NODE_EXTRA_CA_CERTS: /tls/public/api.crt
       DEVFLOW_WORKER_SIGNING_SECRET: ${DEVFLOW_WORKER_SIGNING_SECRET:?Set the worker bearer signing secret}
       DEVFLOW_SESSION_SECRET: ${DEVFLOW_SESSION_SECRET:?Set the browser session signing secret}
+      DEVFLOW_AGENT_CREDENTIAL_KEY: ${DEVFLOW_AGENT_CREDENTIAL_KEY:?Set the provider credential encryption key}
       DEVFLOW_WEB_APP_URL: ${DEVFLOW_WEB_APP_URL:-https://localhost:4311}
       # Set all three to enable the existing browser OAuth login routes.
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
@@ -100,13 +104,15 @@ services:
   worker:
     <<: *cloud-image
     init: true
-    command: ["tsx", "apps/worker/src/index.ts"]
+    command: ["tsx", "apps/worker/src/daemon.ts"]
     depends_on:
       api: { condition: service_healthy }
     environment:
       NODE_EXTRA_CA_CERTS: /tls/public/api.crt
       DEVFLOW_API_BASE_URL: https://api:4310
-      DEVFLOW_WORKER_TOKEN: ${DEVFLOW_WORKER_TOKEN:?Set the signed worker bearer}
+      DEVFLOW_WORKER_TOKEN: ${DEVFLOW_WORKER_TOKEN:-}
+      # For rotation, mount the operator's token directory read-only and set its in-container file path.
+      DEVFLOW_WORKER_TOKEN_FILE: ${DEVFLOW_WORKER_TOKEN_FILE:-}
       DEVFLOW_WORKER_ID: ${DEVFLOW_WORKER_ID:?Set the ID from the bearer}
       DEVFLOW_EGRESS_SIGNING_SECRET: ${DEVFLOW_EGRESS_SIGNING_SECRET:?Set the run token signing secret}
       DEVFLOW_WORKSPACE_ROOT: ${DEVFLOW_WORKSPACE_ROOT:?Set an absolute dedicated host workspace}
@@ -120,10 +126,8 @@ services:
       DEVFLOW_MODEL: ${DEVFLOW_MODEL:?Set an OpenAI-compatible chat model}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       DEVFLOW_OPENAI_ORIGIN: ${DEVFLOW_OPENAI_ORIGIN:-}
       DEVFLOW_DEEPSEEK_ORIGIN: ${DEVFLOW_DEEPSEEK_ORIGIN:-}
-      DEVFLOW_ANTHROPIC_ORIGIN: ${DEVFLOW_ANTHROPIC_ORIGIN:-}
     volumes:
       - tls-public:/tls/public:ro
       # Only the trusted worker controls Docker. Job containers mount their own lease directory.

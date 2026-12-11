@@ -15,6 +15,14 @@ function signed(overrides: object) {
 }
 
 describe('worker credentials', () => {
+  it('bounds signing and verification using the complete wire token size', () => {
+    const large = {orgIds: Array.from({length:100}, (_,i) => 'tenant-' + i + 'x'.repeat(65))}
+    const validMac = signed(large)
+    expect(Buffer.byteLength(validMac)).toBeGreaterThan(8192)
+    expect(() => mintWorkerToken({...claims,...large},key)).toThrow('too large')
+    expect(() => verifyWorkerToken(validMac,key)).toThrow('Invalid worker token')
+    expect(resolve({authorization:'Bearer ' + validMac})).toBeNull()
+  })
   it('verifies canonical MACs and exposes only the signed principal in both supported headers', () => {
     const token = mintWorkerToken(claims, key)
     expect(verifyWorkerToken(token, key)).toEqual({ ...claims, kind: 'worker' })

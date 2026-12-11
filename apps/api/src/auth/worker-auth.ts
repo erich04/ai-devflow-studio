@@ -4,6 +4,7 @@ import { workerActions, type WorkerPrincipal } from '../routes/worker-job-routes
 
 type WorkerClaims = Omit<WorkerPrincipal, 'kind'> & { exp: number; iat?: number }
 type SignedWorkerClaims = WorkerPrincipal & { exp: number; iat: number }
+const maxTokenBytes = 8192
 export type HeaderInput = Headers | Record<string, string | string[] | undefined>
 
 export function singleHeader(headers: HeaderInput, name: string): string | undefined {
@@ -37,12 +38,12 @@ export function mintWorkerToken(claims: WorkerClaims, signingSecret: string | Bu
   const now = Math.floor(Date.now() / 1000)
   const signed = validate({ ...claims, kind: 'worker', iat: claims.iat ?? now }, now)
   const encoded = Buffer.from(JSON.stringify(signed)).toString('base64url')
-  if (encoded.length > 32768) throw new Error('Worker claims too large')
+  if (encoded.length + 44 > maxTokenBytes) throw new Error('Worker claims too large')
   return encoded + '.' + mac(encoded, signingSecret).toString('base64url')
 }
 
 export function verifyWorkerToken(token: string, signingSecret: string | Buffer, nowMs = Date.now()): SignedWorkerClaims {
-  const parts = typeof token === 'string' && token.length <= 32812 && /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/.exec(token)
+  const parts = typeof token === 'string' && token.length <= maxTokenBytes && /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/.exec(token)
   if (!parts) throw new Error('Invalid worker token')
   const received = Buffer.from(parts[2]!, 'base64url')
   if (received.toString('base64url') !== parts[2] || !timingSafeEqual(mac(parts[1]!, signingSecret), received)) throw new Error('Invalid worker signature')

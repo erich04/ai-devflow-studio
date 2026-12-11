@@ -22,7 +22,7 @@ export function isBlockedEgressIp(ip: string, allowTunFakeIp = false): boolean {
   const mapped = /^::ffff:([0-9a-f]+):([0-9a-f]+)$/.exec(canonical)
   if (mapped) {
     const hi = parseInt(mapped[1]!, 16), lo = parseInt(mapped[2]!, 16)
-    return ipv4Blocked([hi >>> 8, hi & 255, lo >>> 8, lo & 255].join('.'), allowTunFakeIp)
+    return ipv4Blocked([hi >>> 8, hi & 255, lo >>> 8, lo & 255].join('.'), false)
   }
   // Public global unicast only. Also exclude transition and documentation prefixes.
   const [prefix, subnet] = canonical.split(':')
@@ -30,7 +30,7 @@ export function isBlockedEgressIp(ip: string, allowTunFakeIp = false): boolean {
   // Globally reachable exceptions to 2001::/23 that were already accepted.
   // https://www.iana.org/assignments/iana-ipv6-special-registry/
   const globalProtocolAssignment = /^2001:(?:1::[123]$|3:|4:112:|3[0-9a-f]:)/.test(canonical)
-  return !/^[23]/.test(canonical) || prefix === '2002' ||
+  return !/^[23][0-9a-f]{3}:/.test(canonical) || prefix === '2002' ||
     (prefix === '2001' && ((second < 0x200 && !globalProtocolAssignment) || second === 0xdb8)) ||
     (prefix === '3fff' && second < 0x1000)
 }
@@ -49,8 +49,7 @@ export function validateProviderOrigin(origin: string, loopbackOverride: boolean
   try { url = new URL(origin) } catch { throw new EgressDenied(403, 'ssrf_host_blocked') }
   const host = url.hostname.replace(/^\[|\]$/g, '')
   const literal = /^https?:\/\/(\[[^\]]+\]|[^/:?#]+)(?::[0-9]+)?\/?$/i.exec(origin)
-  const mappedTun = allowTunFakeIp === true && host.startsWith('::ffff:') && isBlockedEgressIp(host) && !isBlockedEgressIp(host, true)
-  if (!literal || (literal[1]!.toLowerCase() !== url.hostname && !mappedTun) || url.username || url.password) throw new EgressDenied(403, 'ssrf_host_blocked')
+  if (!literal || literal[1]!.toLowerCase() !== url.hostname || url.username || url.password) throw new EgressDenied(403, 'ssrf_host_blocked')
   if (loopbackOverride) {
     if (url.port && (host === '127.0.0.1' || host === '::1')) return { url, host, loopback: true }
     throw new EgressDenied(403, 'ssrf_host_blocked')

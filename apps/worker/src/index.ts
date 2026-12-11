@@ -1,6 +1,5 @@
 import { rollupTokenUsage, type TokenUsage } from '@ai-devflow/shared'
 import { pathToFileURL } from 'node:url'
-import { runCloudWorkerCli } from './daemon'
 
 export function runCostRollupJob(tokenUsage: TokenUsage[] = []) {
   return {
@@ -11,7 +10,7 @@ export function runCostRollupJob(tokenUsage: TokenUsage[] = []) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await runCloudWorkerCli()
+  console.log(JSON.stringify(runCostRollupJob(), null, 2))
 }
 
 export * from './runner/job-runner'

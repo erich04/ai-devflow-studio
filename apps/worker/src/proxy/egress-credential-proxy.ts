@@ -140,7 +140,7 @@ export class EgressCredentialProxy {
       if (!credential || /[\r\n]/.test(credential)) throw new EgressDenied(502, 'credential_unavailable')
       const transport = target.url.protocol === 'https:' ? https : http
       const options: http.RequestOptions & Pick<TcpSocketConnectOpts, 'autoSelectFamily'> = {
-        method, path: path === '/chat/completions' && target.url.origin === config.origin && provider !== 'github' ? '/v1' + path : path,
+        method, path: path === '/chat/completions' && (provider === 'openai' || provider === 'deepseek') ? '/v1' + path : path,
         lookup, agent: false, autoSelectFamily: false,
         signal: controller.signal, headers: requestHeaders(req, provider, credential),
       }

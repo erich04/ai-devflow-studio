@@ -195,10 +195,13 @@ describe('egress credential boundary',()=>{
 })
 
 it('opens only the benchmarking subnet when an operator explicitly enables TUN addressing', async () => {
-  for (const ip of ['198.18.0.0','198.19.255.255','::ffff:198.18.1.2','::ffff:c613:ffff']) {
+  for (const ip of ['198.18.0.0','198.18.0.1','198.19.255.255']) {
     expect(isBlockedEgressIp(ip)).toBe(true)
     expect(isBlockedEgressIp(ip, false)).toBe(true)
     expect(isBlockedEgressIp(ip, true)).toBe(false)
+  }
+  for (const ip of ['2::1','20::1','200::1','3::1','300::1','::ffff:198.18.0.1','::ffff:c613:ffff']) {
+    for (const enabled of [false,true]) expect(isBlockedEgressIp(ip, enabled)).toBe(true)
   }
   for (const ip of ['169.254.169.254','0.0.0.1','127.0.0.1','10.0.0.1','172.16.0.1','192.168.1.1','100.64.0.1','224.0.0.1','255.255.255.255']) {
     expect(isBlockedEgressIp(ip, true)).toBe(true)
@@ -210,9 +213,22 @@ it('opens only the benchmarking subnet when an operator explicitly enables TUN a
   for (const enable of [false,true]) {
     const credentialStore = { getCredential: vi.fn(() => null) }
     const {url} = await serve({allowTunFakeIp:enable, credentialStore,
-      resolveDns:async()=>[{address:'::ffff:198.18.0.2',family:6}]})
+      resolveDns:async()=>[{address:'198.18.0.1',family:4}]})
     const res = await post(url + endpoint,token)
     expect(await res.json()).toEqual({error:enable ? 'credential_unavailable' : 'ssrf_dns_blocked'})
     expect(credentialStore.getCredential).toHaveBeenCalledTimes(enable ? 1 : 0)
   }
+})
+
+it.each(['openai','deepseek'] as const)('normalizes %s chat paths for custom provider origins exactly once', async provider => {
+  const target = await upstream((req,res)=>res.end(req.url))
+  const host = 'model.example'
+  const {url} = await serve({providerOrigins:{[provider]:'https://' + host}, resolveDns:async()=>[{address:'8.8.8.8',family:4}]})
+  vi.spyOn(https,'request').mockImplementation(((origin: URL, options: http.RequestOptions)=>{
+    expect(origin.hostname).toBe(host)
+    return http.request(target, {path:options.path,method:options.method})
+  }) as typeof https.request)
+  const token = mintRunToken(claims(`llm:${provider}`,host),secret)
+  for (const path of ['/chat/completions','/v1/chat/completions'])
+    expect(await (await post(url + '/v1/llm/' + provider + path, token)).text()).toBe('/v1/chat/completions')
 })

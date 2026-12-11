@@ -1,5 +1,6 @@
-import { chmod, chown, mkdir, realpath, stat } from 'node:fs/promises'
+import { chmod, chown, mkdir, readFile, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { executionIdentifier, type ExecutionJob } from '@ai-devflow/shared'
 import { EgressCredentialProxy, validateProviderOrigin, type CredentialStore, type EgressProxyOptions } from './proxy/egress-credential-proxy'
 import { createCloudNativeExecutor, type CloudNativeOptions } from './runner/cloud-native-executor'
@@ -7,10 +8,11 @@ import { HttpExecutionJobQueue } from './runner/http-execution-job-queue'
 import { JobRunner, type JobRunnerOptions } from './runner/job-runner'
 import { DockerSandboxProvider } from './sandbox/docker-sandbox-provider'
 import { LocalReadOnlySandboxProvider } from './sandbox/local-readonly-sandbox-provider'
+import type { SandboxProvider, SandboxHandle } from './sandbox/sandbox-provider'
 
 export interface CloudWorkerConfig extends CloudNativeOptions {
   apiBaseUrl: string
-  workerToken: string
+  workerToken: string | (() => string | Promise<string>)
   workerId: string
   signingSecret: string | Buffer
   workspaceRoot: string
@@ -33,12 +35,13 @@ export interface CloudWorkerConfig extends CloudNativeOptions {
 export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   const { sandboxMode, signingSecret, provider, model, workerId } = config
   executionIdentifier(workerId, 'workerId')
-  if (Buffer.byteLength(signingSecret) < 32 || !config.workerToken.trim() ||
+  const token = config.workerToken
+  if (Buffer.byteLength(signingSecret) < 32 || (typeof token !== 'function' && !token?.trim()) ||
       !['docker', 'local_readonly'].includes(sandboxMode) || !path.isAbsolute(config.workspaceRoot)) throw new Error('Invalid worker configuration')
   const native = createCloudNativeExecutor({ provider, model, ...(config.maxTurns !== undefined && { maxTurns: config.maxTurns }),
     ...(config.maxToolOutputBytes !== undefined && { maxToolOutputBytes: config.maxToolOutputBytes }) })
-  const queue = new HttpExecutionJobQueue(config.apiBaseUrl, () => config.workerToken)
-  const sandbox = sandboxMode === 'docker' ? new DockerSandboxProvider({
+  const queue = new HttpExecutionJobQueue(config.apiBaseUrl, typeof token === 'function' ? token : () => token)
+  const providerSandbox = sandboxMode === 'docker' ? new DockerSandboxProvider({
     ...(config.internalProxyNetwork && { internalProxyNetwork: config.internalProxyNetwork }),
   }) : new LocalReadOnlySandboxProvider()
   const override = config.testUpstreamOverrides?.[provider]
@@ -46,24 +49,48 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   const { host } = validateProviderOrigin(origin, Boolean(override), config.allowTunFakeIp)
   const modelScope = `llm:${provider}` as const
   const root = await realpath(config.workspaceRoot)
-  // The operator owns the parent. Jobs may only access their dedicated lease directory.
-  async function workspaceFor(job: ExecutionJob) {
-    const lease = path.join(root, executionIdentifier(job.id, 'jobId') + '-' + job.leaseEpoch)
-    await mkdir(lease, { recursive: true, mode: 0o700 })
-    if (await realpath(lease) !== lease) throw new Error('Invalid lease directory')
-    const dir = path.join(lease, 'workspace')
-    await mkdir(dir, { recursive: true, mode: 0o700 })
-    if (await realpath(dir) !== dir) throw new Error('Invalid lease workspace')
-    if (sandboxMode === 'docker') {
-      if (process.getuid?.() === 0) await chown(dir, 65534, 65534)
-      else {
-        // Rootless hosts cannot chown to the container UID. Only the mount itself
-        // is shared with that UID. Other host users cannot traverse its parent.
-        if (((await stat(lease)).mode & 0o077) !== 0) throw new Error('Private lease directory required')
-        await chmod(dir, 0o707)
-      }
-    }
-    return dir
+  const workspaceFor = (job: ExecutionJob) => path.join(root, executionIdentifier(job.id, 'jobId') + '-' + job.leaseEpoch, 'workspace')
+  const workspaces = new Set<string>()
+  const handles = new Map<SandboxHandle, string>()
+  async function removeAttempt(lease: string) {
+    if (!workspaces.has(lease) || path.dirname(lease) !== root || await realpath(root) !== root)
+      throw new Error('Invalid attempt cleanup path')
+    await rm(lease, { recursive: true, force: true, maxRetries: 3 })
+    workspaces.delete(lease)
+  }
+  const sandbox: SandboxProvider = {
+    kind: providerSandbox.kind,
+    exec: providerSandbox.exec.bind(providerSandbox),
+    readFile: providerSandbox.readFile.bind(providerSandbox),
+    writeFile: providerSandbox.writeFile.bind(providerSandbox),
+    async acquire(options) {
+      const dir = options.workspacePath
+      const lease = path.dirname(dir)
+      if (path.dirname(lease) !== root || path.basename(dir) !== 'workspace' || await realpath(root) !== root)
+        throw new Error('Invalid attempt workspace')
+      // Exclusive creation prevents adoption or deletion of another process's directory.
+      await mkdir(lease, { mode: 0o700 })
+      workspaces.add(lease)
+      try {
+        await mkdir(dir, { mode: 0o700 })
+        if (sandboxMode === 'docker') {
+          if (process.getuid?.() === 0) await chown(dir, 65534, 65534)
+          else {
+            if (((await stat(lease)).mode & 0o077) !== 0) throw new Error('Private lease directory required')
+            await chmod(dir, 0o707)
+          }
+        }
+        const handle = await providerSandbox.acquire(options)
+        handles.set(handle, lease)
+        return handle
+      } catch (error) { await removeAttempt(lease); throw error }
+    },
+    async release(handle) {
+      await providerSandbox.release(handle)
+      const lease = handles.get(handle)
+      handles.delete(handle)
+      if (lease) await removeAttempt(lease)
+    },
   }
   const proxy = new EgressCredentialProxy({ signingSecret, credentialStore: config.credentialStore,
     ...(config.providerOrigins && { providerOrigins: config.providerOrigins }),
@@ -88,7 +115,13 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
     ]
     let stopping: Promise<void> | undefined
     function stop() {
-      stopping ??= Promise.all(runners.map(runner => runner.stop())).then(() => {}).finally(() => proxy.close())
+      stopping ??= Promise.all(runners.map(runner => runner.stop())).then(async () => {
+        const releases = await Promise.allSettled([...handles.keys()].map(handle => sandbox.release(handle)))
+        const active = new Set(handles.values())
+        const removals = await Promise.allSettled([...workspaces].filter(lease => !active.has(lease)).map(removeAttempt))
+        const errors = [...releases, ...removals].flatMap(r => r.status === 'rejected' ? [r.reason] : [])
+        if (errors.length) throw new AggregateError(errors, 'Worker sandbox cleanup failed')
+      }).finally(() => proxy.close())
       return stopping
     }
     runners.forEach(runner => runner.start())
@@ -114,11 +147,17 @@ export async function runCloudWorkerCli(env = process.env) {
   const sandboxMode = env.DEVFLOW_SANDBOX_MODE ?? 'docker'
   if (sandboxMode !== 'docker' && sandboxMode !== 'local_readonly') throw new Error('Invalid sandbox mode')
   const provider = env.DEVFLOW_MODEL_PROVIDER ?? 'openai'
-  if (provider !== 'openai' && provider !== 'deepseek' && provider !== 'anthropic') throw new Error('Invalid provider')
+  if (provider !== 'openai' && provider !== 'deepseek') throw new Error('Cloud native execution supports only openai and deepseek')
   const upstream = env['DEVFLOW_' + provider.toUpperCase() + '_ORIGIN']
   const key = env[provider.toUpperCase() + '_API_KEY']
+  const tokenFile = env.DEVFLOW_WORKER_TOKEN_FILE
+  const workerToken = tokenFile ? async () => {
+    const value = (await readFile(tokenFile, 'utf8')).trim()
+    if (!value || value.length > 8192) throw new Error('Invalid worker token file')
+    return value
+  } : required('DEVFLOW_WORKER_TOKEN')
   const daemon = await startCloudWorkerDaemon({
-    apiBaseUrl: required('DEVFLOW_API_BASE_URL'), workerToken: required('DEVFLOW_WORKER_TOKEN'), workerId: required('DEVFLOW_WORKER_ID'),
+    apiBaseUrl: required('DEVFLOW_API_BASE_URL'), workerToken, workerId: required('DEVFLOW_WORKER_ID'),
     signingSecret: required('DEVFLOW_EGRESS_SIGNING_SECRET'), workspaceRoot: required('DEVFLOW_WORKSPACE_ROOT'),
     sandboxMode, provider, model: required('DEVFLOW_MODEL'), maxTurns: integer('DEVFLOW_MAX_TURNS', 12),
     credentialStore: { getCredential: (_org, requested) => requested === provider ? key ?? null : null },
@@ -131,11 +170,15 @@ export async function runCloudWorkerCli(env = process.env) {
     onEvent: event => { if (event.outcome !== 'idle') console.info(JSON.stringify(event)) },
   })
   const stop = () => daemon.stop().finally(() => {
-      process.off('SIGTERM', shutdown)
-      process.off('SIGINT', shutdown)
+    process.off('SIGTERM', shutdown)
+    process.off('SIGINT', shutdown)
   })
   const shutdown = () => { void stop().catch(() => { process.exitCode = 1 }) }
   process.on('SIGTERM', shutdown)
   process.on('SIGINT', shutdown)
   return { proxyUrl: daemon.proxyUrl, stop }
 }
+
+// The release build bundles this module into index.js, which has its own CLI.
+if (process.argv[1] && path.basename(process.argv[1]) === 'daemon.ts' && import.meta.url === pathToFileURL(process.argv[1]).href)
+  await runCloudWorkerCli()

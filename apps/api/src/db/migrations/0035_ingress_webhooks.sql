@@ -3,7 +3,7 @@ ALTER TABLE work_requests ADD COLUMN source text CHECK (source IS NULL OR source
 CREATE TABLE github_webhook_deliveries (
   delivery_id text PRIMARY KEY,
   organization_id text NOT NULL REFERENCES organizations(id),
-  project_id text,
+  project_id text NOT NULL,
   event_type text NOT NULL,
   installation_id text,
   repository text NOT NULL,
