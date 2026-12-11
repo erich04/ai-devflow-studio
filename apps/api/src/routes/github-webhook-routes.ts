@@ -200,14 +200,21 @@ export function createCloudIngressHandler(options: CloudIngressOptions) {
         principal: await requestPrincipal(req), resolvePrincipal: () => requestPrincipal(req), repository: options.team.security, bus: options.bus,
         ...(options.shutdown && {signal: options.shutdown}),
       })) return
-      const mutation = ['POST','PUT','PATCH','DELETE'].includes(method)
-      if (mutation && req.headers.authorization === undefined && Object.hasOwn(parseCookieHeader(req.headers.cookie), SESSION_COOKIE_NAME)) {
+      let needsJsonBody = ['POST','PUT','PATCH','DELETE'].includes(method)
+      if (needsJsonBody && req.headers.authorization === undefined && Object.hasOwn(parseCookieHeader(req.headers.cookie), SESSION_COOKIE_NAME)) {
         const mediaType = req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase()
         const origin = req.headers.origin, site = req.headers['sec-fetch-site']
-        if (mediaType !== 'application/json' || site === 'cross-site' || (origin === undefined ? site !== undefined : origin !== options.webOrigin)) {
+        if (site === 'cross-site' || (origin === undefined ? site !== undefined : origin !== options.webOrigin)) {
           send(403, { error: 'forbidden' }); return
         }
-        req.headers['content-type'] = mediaType
+        if (mediaType === 'application/json') req.headers['content-type'] = mediaType
+        else {
+          const allowsEmptyBody = method === 'DELETE' || (method === 'POST' && url.pathname === '/api/auth/logout')
+          if (mediaType !== undefined || !allowsEmptyBody || (await rawRequestBody(req)).length !== 0) {
+            send(403, { error: 'forbidden' }); return
+          }
+          needsJsonBody = false
+        }
       }
       if (url.pathname === '/api/worker/jobs' || url.pathname.startsWith('/api/worker/jobs/')) {
         const principal = resolveWorker(req.headers) ?? await requestPrincipal(req)
@@ -226,9 +233,13 @@ export function createCloudIngressHandler(options: CloudIngressOptions) {
               for (const [ids, status] of [[report.requeuedJobIds, 'queued'], [report.timedOutJobIds, 'failed_timeout']] as const) {
                 if (!Array.isArray(ids)) continue
                 for (const id of ids) {
-                  const updated = await options.jobs.getExecutionJob(id)
-                  if (updated && principal.orgIds.includes(updated.orgId)) options.bus.publish({ orgId: updated.orgId, projectId: updated.projectId,
-                    type: 'execution_job.updated', payload: { id, status } })
+                  try {
+                    const updated = await options.jobs.getExecutionJob(id)
+                    if (updated?.status === status && principal.orgIds.includes(updated.orgId)) options.bus.publish({
+                      orgId: updated.orgId, projectId: updated.projectId, type: 'execution_job.updated',
+                      payload: { id, status, leaseEpoch: updated.leaseEpoch },
+                    })
+                  } catch { /* Reconciliation has committed. Continue notifying the other jobs. */ }
                 }
               }
             }
@@ -245,7 +256,7 @@ export function createCloudIngressHandler(options: CloudIngressOptions) {
       res.once('close', () => controller.abort())
       const result = await resolveApiRouteRequest({ method, pathname: url.pathname, searchParams: url.searchParams,
         headers: req.headers, signal: controller.signal,
-        body: mutation ? await jsonBody(req) : undefined }, {
+        body: needsJsonBody ? await jsonBody(req) : undefined }, {
         repository: options.team, sessionSecret: options.sessionSecret, secureCookies: true,
         ...(options.webOrigin && { postAuthRedirectUrl: options.webOrigin }), ...(options.githubOAuth && { githubOAuth: options.githubOAuth }),
       })

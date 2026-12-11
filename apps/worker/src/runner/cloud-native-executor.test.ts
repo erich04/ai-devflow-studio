@@ -27,7 +27,7 @@ function reply(calls: unknown[], usage = {}) {
     finish_reason:calls.length ? 'tool_calls' : 'stop' }], usage }
 }
 async function context(proxyUrl: string, sandbox: SandboxProvider, signal = new AbortController().signal): Promise<TaskExecutionContext> {
-  const input = await parseExecutionJobInput({orgId:'o',projectId:'p',executorKind:'native',sandboxMode:'docker',idempotencyKey:'k',payload:{prompt:'Edit hello.txt'}})
+  const input = await parseExecutionJobInput({orgId:'o',projectId:'p',executorKind:'native',sandboxMode:sandbox.kind,idempotencyKey:'k',payload:{prompt:'Edit hello.txt'}})
   return { proxyUrl, sandbox, runToken:'scoped-run-token',handle:{id:'sandbox'},signal,timeoutMs:5000,
     job:{...input,id:'job',status:'leased',attemptCount:1,leaseEpoch:1,leaseOwner:'w',leaseExpiresAt:new Date().toISOString(),
       resultSummary:null,resultDigest:null,failureCode:null,failureMessage:null,createdAt:'',updatedAt:''} }
@@ -49,6 +49,25 @@ describe('cloud native coding executor', () => {
     // @ts-expect-error Verify the runtime boundary for untyped configuration.
     expect(() => createCloudNativeExecutor({provider:'anthropic',model:'mock'})).toThrow('only openai and deepseek')
   })
+
+  it.each([tool('write','write_file',{path:'hello.txt',content:'edit'}), tool('exec','run_command',{argv:['ls']})])(
+    'advertises the two read-only tools and rejects an unadvertised $function.name before dispatch', async forbidden => {
+      const sandbox = {...fixtureSandbox(), kind:'local_readonly' as const}
+      let advertised: string[] = []
+      const url = await proxy(async (req, res) => {
+        const parts = []
+        for await (const part of req) parts.push(part)
+        const body = JSON.parse(Buffer.concat(parts).toString())
+        advertised = body.tools.map((t: {function:{name:string}}) => t.function.name)
+        res.end(JSON.stringify(reply([tool('read','read_file',{path:'hello.txt'}), forbidden])))
+      })
+      const execute = createCloudNativeExecutor({provider:'openai',model:'mock',maxTurns:1})
+      await expect(execute(await context(url,sandbox))).rejects.toThrow('Tool unavailable')
+      expect(advertised.sort()).toEqual(['list_files','read_file'])
+      expect(sandbox.readFile).not.toHaveBeenCalled()
+      expect(sandbox.writeFile).not.toHaveBeenCalled()
+      expect(sandbox.exec).not.toHaveBeenCalled()
+    })
 
   it.each(['duplicate id','unknown tool','missing name','invalid JSON','invalid arguments','invalid finish'])(
     'validates the complete tool batch before side effects (%s)', async problem => {

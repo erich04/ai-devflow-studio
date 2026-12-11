@@ -1,5 +1,7 @@
-import { chmod, chown, mkdir, readFile, realpath, rm, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { chmod, chown, mkdir, open, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { buffer } from 'node:stream/consumers'
 import { pathToFileURL } from 'node:url'
 import { executionIdentifier, type ExecutionJob } from '@ai-devflow/shared'
 import { EgressCredentialProxy, validateProviderOrigin, type CredentialStore, type EgressProxyOptions } from './proxy/egress-credential-proxy'
@@ -152,9 +154,19 @@ export async function runCloudWorkerCli(env = process.env) {
   const key = env[provider.toUpperCase() + '_API_KEY']
   const tokenFile = env.DEVFLOW_WORKER_TOKEN_FILE
   const workerToken = tokenFile ? async () => {
-    const value = (await readFile(tokenFile, 'utf8')).trim()
-    if (!value || value.length > 8192) throw new Error('Invalid worker token file')
-    return value
+    const maxFileBytes = 16384
+    const file = await open(tokenFile, constants.O_RDONLY | constants.O_NONBLOCK)
+    try {
+      const info = await file.stat()
+      if (!info.isFile()) throw new Error('Worker token file must be a regular file')
+      if (info.size > maxFileBytes) throw new Error('Worker token file exceeds 16384 bytes')
+      // The inclusive end detects growth after stat while keeping the read bounded.
+      const bytes = await buffer(file.createReadStream({ start: 0, end: maxFileBytes }))
+      if (bytes.length > maxFileBytes) throw new Error('Worker token file exceeds 16384 bytes')
+      const value = bytes.toString('utf8').trim()
+      if (!value || Buffer.byteLength(value) > 8192) throw new Error('Worker token must contain 1 to 8192 bytes')
+      return value
+    } finally { await file.close() }
   } : required('DEVFLOW_WORKER_TOKEN')
   const daemon = await startCloudWorkerDaemon({
     apiBaseUrl: required('DEVFLOW_API_BASE_URL'), workerToken, workerId: required('DEVFLOW_WORKER_ID'),

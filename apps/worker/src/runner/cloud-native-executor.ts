@@ -16,9 +16,12 @@ function tool(name: string, description: string, properties: Record<string, unkn
     type: 'object', properties, required: Object.keys(properties), additionalProperties: false,
   } } }
 }
-const tools = [
+const readOnlyTools = [
   tool('list_files', 'List entries in the workspace root.', {}),
   tool('read_file', 'Read a workspace-relative UTF-8 file.', { path: text }),
+]
+const dockerTools = [
+  ...readOnlyTools,
   tool('write_file', 'Write UTF-8 text to a workspace-relative file.', { path: text, content: text }),
   tool('run_command', 'Run an executable with an argument vector in the workspace.', {
     argv: { type: 'array', items: text, minItems: 1 },
@@ -155,8 +158,10 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
     signal.throwIfAborted()
     const prompt = job.payload.prompt
     if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 65536) throw new Error('Invalid native job prompt')
+    const tools = ctx.sandbox.kind === 'docker' ? dockerTools : readOnlyTools
     const messages: Record<string, unknown>[] = [
-      { role: 'system', content: 'Perform the requested task in the assigned sandbox. Use the tools to inspect files, apply edits and verify the result.' },
+      { role: 'system', content: ctx.sandbox.kind === 'local_readonly' ? 'Inspect the assigned read-only workspace using the available tools.' :
+        'Perform the requested task in the assigned sandbox. Use the tools to inspect files, apply edits and verify the result.' },
       { role: 'user', content: prompt },
     ]
     const usage = { promptTokens: 0, completionTokens: 0, cacheHitTokens: 0 }
@@ -202,6 +207,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         const fn = executionRecord(call.function)
         if (call.type !== 'function' || typeof call.id !== 'string' || !call.id.trim() || ids.has(call.id) ||
             typeof fn.arguments !== 'string') throw new Error('Invalid model tool request')
+        if (!tools.some(t => t.function.name === fn.name)) throw new Error('Tool unavailable in this sandbox')
         ids.add(call.id)
         return { id: call.id, action: parseAction(fn.name, executionRecord(JSON.parse(fn.arguments))) }
       })

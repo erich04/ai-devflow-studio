@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { digestExecutionJson, type EnqueueExecutionJobInput, type ExecutionJob } from '@ai-devflow/shared'
-import { startCloudWorkerDaemon } from './daemon'
+import { runCloudWorkerCli, startCloudWorkerDaemon } from './daemon'
 import { LocalReadOnlySandboxProvider } from './sandbox/local-readonly-sandbox-provider'
 
 const seedModule = '../../api/src/repositories/seed-execution-job-repository'
@@ -83,6 +83,23 @@ describe('standalone worker daemon', () => {
     const stdout = execFileSync(process.execPath, ['--import','tsx',fileURLToPath(new URL('./index.ts',import.meta.url))], {
       env:{PATH:process.env.PATH},encoding:'utf8'})
     expect(JSON.parse(stdout)).toEqual({projectCost:[],memberCost:[],generatedAt:expect.any(String)})
+  })
+  it.each(['oversized file','oversized UTF-8 token','directory'])('rejects invalid token input before contacting the API (%s)', async scenario => {
+    const root = await mkdtemp(path.join(tmpdir(),'devflow-token-'))
+    closes.push(() => rm(root,{recursive:true,force:true}))
+    const tokenFile = path.join(root,'worker.token')
+    if (scenario === 'directory') await mkdir(tokenFile)
+    else await writeFile(tokenFile, scenario === 'oversized file' ? ' '.repeat(16384) + 'x' : 'é'.repeat(4097))
+    let requests = 0
+    const api = await server((_req,res) => { requests++; res.end('{}') })
+    const log = vi.spyOn(console,'info').mockImplementation(() => {})
+    const daemon = await runCloudWorkerCli({DEVFLOW_API_BASE_URL:api, DEVFLOW_WORKER_TOKEN_FILE:tokenFile, DEVFLOW_WORKER_ID:'w',
+      DEVFLOW_EGRESS_SIGNING_SECRET:'command-line-fixture-32-bytes-long', DEVFLOW_WORKSPACE_ROOT:root,
+      DEVFLOW_SANDBOX_MODE:'local_readonly', DEVFLOW_MODEL:'mock'})
+    try {
+      await vi.waitFor(() => expect(log).toHaveBeenCalledWith(JSON.stringify({outcome:'worker_error'})))
+    } finally { await daemon.stop() }
+    expect(requests).toBe(0)
   })
   it.each(['SIGINT','SIGTERM'] as const)('exits the Node/tsx entry cleanly on %s', async signal => {
     const root = await mkdtemp(path.join(tmpdir(),'devflow-cli-'))

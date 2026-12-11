@@ -231,6 +231,40 @@ describe('cloud HTTP ingress', () => {
     expect(delegated).not.toHaveBeenCalled()
   })
 
+  it('allows cookie logout and pairing-code deletion without a media type only for an empty, same-origin request', async () => {
+    const f = await ingress()
+    const headers = { cookie: f.cookie, origin: f.origin }
+    const pairing = f.url + '/api/team/projects/' + f.projectId + '/pairing-codes'
+    const created = await fetch(pairing, { method:'POST', headers:{...headers, 'content-type':'application/json'}, body:'{}' })
+    expect(created.status).toBe(201)
+    const { id } = await created.json()
+    const logout = f.url + '/api/auth/logout', revoke = pairing + '/' + id
+    const dispatch = vi.spyOn(apiRoutes, 'resolveApiRouteRequest')
+    for (const [url, method] of [[logout, 'POST'], [revoke, 'DELETE']] as const) {
+      for (const denied of [{...headers, origin:'https://foreign.example'}, {...headers, 'sec-fetch-site':'cross-site'},
+        {...headers, 'content-type':'text/plain'}, {...headers, 'content-type':''}]) {
+        const res = await fetch(url, {method, headers:denied})
+        expect(res.status).toBe(403)
+      }
+      // No Content-Length or Content-Type. Even a single whitespace byte is a body.
+      const req = http.request(url, {method, headers:{...headers, 'transfer-encoding':'chunked'}})
+      const received = once(req, 'response')
+      req.write(' ')
+      req.end()
+      const [res] = await received as [http.IncomingMessage]
+      expect(res.statusCode).toBe(403)
+      res.resume()
+    }
+    expect((await fetch(pairing, {method:'POST', headers})).status).toBe(403)
+    expect(dispatch).not.toHaveBeenCalled()
+    const deleted = await fetch(revoke, {method:'DELETE', headers})
+    expect(deleted.status).toBe(200)
+    expect(await deleted.json()).toEqual({revoked:true})
+    const loggedOut = await fetch(logout, {method:'POST', headers})
+    expect(loggedOut.status).toBe(204)
+    expect(loggedOut.headers.get('set-cookie')).toContain('Max-Age=0')
+  })
+
   it.each(['/api/webhooks/github','/api/team/projects/p/work-requests'])('rejects oversized declarations on %s before receiving body bytes', async path => {
     const f = await ingress()
     const req = http.request(f.url+path,{method:'POST',headers:{'content-length':MAX_JSON_BODY_BYTES+1}})
@@ -246,7 +280,8 @@ describe('cloud HTTP ingress', () => {
     } finally { req.destroy() }
   })
 
-  it('publishes requeues and final timeouts to their projects even when another subscriber throws', async () => {
+  it.each(['normal', 'concurrent claim', 'lookup failure', 'publish failure'])(
+    'returns the committed reconcile report and publishes current lease epochs (%s)', async scenario => {
     const f = await ingress()
     const enqueue = async (orgId: string, projectId: string, maxAttempts: number) => {
       const {job} = await f.jobs.enqueueExecutionJob({orgId,projectId,maxAttempts,idempotencyKey:projectId,
@@ -260,14 +295,25 @@ describe('cloud HTTP ingress', () => {
     f.bus.subscribe(f.orgId,() => { throw new Error('socket closed') })
     f.bus.subscribe(f.orgId,events)
     f.bus.subscribe('other',foreign)
+    if (scenario === 'concurrent claim') {
+      const getJob = f.jobs.getExecutionJob.bind(f.jobs)
+      vi.spyOn(f.jobs, 'getExecutionJob').mockImplementationOnce(async id => {
+        await f.jobs.claimNextExecutionJob('other-worker',1000,{orgId:f.orgId,projectId:'retry'})
+        return getJob(id)
+      })
+    }
+    if (scenario === 'lookup failure') vi.spyOn(f.jobs, 'getExecutionJob').mockRejectedValueOnce(new Error('transient lookup failure'))
+    if (scenario === 'publish failure') vi.spyOn(f.bus, 'publish').mockImplementationOnce(() => { throw new Error('fanout unavailable') })
     const token = mintWorkerToken({workerId:'worker',orgIds:[f.orgId],permissions:['reconcile'],exp:Math.floor(Date.now()/1000)+60},f.workerSigningSecret)
     const res = await fetch(f.url+'/api/worker/jobs/reconcile',{method:'POST',headers:{authorization:'Bearer '+token},body:'{}'})
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({processedCount:2,requeuedJobIds:[retry],timedOutJobIds:[timeout]})
-    expect(events.mock.calls.map(([event]) => event)).toMatchObject([
-      {type:'execution_job.updated',orgId:f.orgId,projectId:'retry',payload:{id:retry,status:'queued'}},
-      {type:'execution_job.updated',orgId:f.orgId,projectId:'timeout',payload:{id:timeout,status:'failed_timeout'}},
-    ])
+    const expected = [
+      {type:'execution_job.updated',orgId:f.orgId,projectId:'retry',payload:{id:retry,status:'queued',leaseEpoch:1}},
+      {type:'execution_job.updated',orgId:f.orgId,projectId:'timeout',payload:{id:timeout,status:'failed_timeout',leaseEpoch:1}},
+    ]
+    expect(events.mock.calls.map(([event]) => event)).toMatchObject(scenario === 'normal' ? expected : expected.slice(1))
+    if (scenario === 'concurrent claim') expect(await f.jobs.getExecutionJob(retry)).toMatchObject({status:'leased', leaseEpoch:2})
     expect(foreign).not.toHaveBeenCalled()
   })
 
