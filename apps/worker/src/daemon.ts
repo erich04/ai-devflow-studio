@@ -1,0 +1,141 @@
+import { chmod, chown, mkdir, realpath, stat } from 'node:fs/promises'
+import path from 'node:path'
+import { executionIdentifier, type ExecutionJob } from '@ai-devflow/shared'
+import { EgressCredentialProxy, validateProviderOrigin, type CredentialStore, type EgressProxyOptions } from './proxy/egress-credential-proxy'
+import { createCloudNativeExecutor, type CloudNativeOptions } from './runner/cloud-native-executor'
+import { HttpExecutionJobQueue } from './runner/http-execution-job-queue'
+import { JobRunner, type JobRunnerOptions } from './runner/job-runner'
+import { DockerSandboxProvider } from './sandbox/docker-sandbox-provider'
+import { LocalReadOnlySandboxProvider } from './sandbox/local-readonly-sandbox-provider'
+
+export interface CloudWorkerConfig extends CloudNativeOptions {
+  apiBaseUrl: string
+  workerToken: string
+  workerId: string
+  signingSecret: string | Buffer
+  workspaceRoot: string
+  sandboxMode: 'docker' | 'local_readonly'
+  proxyHost?: string
+  proxyPort?: number
+  proxyUrl?: string
+  internalProxyNetwork?: string
+  credentialStore: CredentialStore
+  providerOrigins?: EgressProxyOptions['providerOrigins']
+  allowTunFakeIp?: boolean
+  /** Only available through explicit programmatic configuration. */
+  testUpstreamOverrides?: EgressProxyOptions['testUpstreamOverrides']
+  pollIntervalMs?: number
+  leaseDurationMs?: number
+  taskTimeoutMs?: number
+  onEvent?: JobRunnerOptions['onEvent']
+}
+
+export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
+  const { sandboxMode, signingSecret, provider, model, workerId } = config
+  executionIdentifier(workerId, 'workerId')
+  if (Buffer.byteLength(signingSecret) < 32 || !config.workerToken.trim() ||
+      !['docker', 'local_readonly'].includes(sandboxMode) || !path.isAbsolute(config.workspaceRoot)) throw new Error('Invalid worker configuration')
+  const native = createCloudNativeExecutor({ provider, model, ...(config.maxTurns !== undefined && { maxTurns: config.maxTurns }),
+    ...(config.maxToolOutputBytes !== undefined && { maxToolOutputBytes: config.maxToolOutputBytes }) })
+  const queue = new HttpExecutionJobQueue(config.apiBaseUrl, () => config.workerToken)
+  const sandbox = sandboxMode === 'docker' ? new DockerSandboxProvider({
+    ...(config.internalProxyNetwork && { internalProxyNetwork: config.internalProxyNetwork }),
+  }) : new LocalReadOnlySandboxProvider()
+  const override = config.testUpstreamOverrides?.[provider]
+  const origin = override ?? config.providerOrigins?.[provider] ?? 'https://api.' + provider + '.com'
+  const { host } = validateProviderOrigin(origin, Boolean(override), config.allowTunFakeIp)
+  const modelScope = `llm:${provider}` as const
+  const root = await realpath(config.workspaceRoot)
+  // The operator owns the parent. Jobs may only access their dedicated lease directory.
+  async function workspaceFor(job: ExecutionJob) {
+    const lease = path.join(root, executionIdentifier(job.id, 'jobId') + '-' + job.leaseEpoch)
+    await mkdir(lease, { recursive: true, mode: 0o700 })
+    if (await realpath(lease) !== lease) throw new Error('Invalid lease directory')
+    const dir = path.join(lease, 'workspace')
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    if (await realpath(dir) !== dir) throw new Error('Invalid lease workspace')
+    if (sandboxMode === 'docker') {
+      if (process.getuid?.() === 0) await chown(dir, 65534, 65534)
+      else {
+        // Rootless hosts cannot chown to the container UID. Only the mount itself
+        // is shared with that UID. Other host users cannot traverse its parent.
+        if (((await stat(lease)).mode & 0o077) !== 0) throw new Error('Private lease directory required')
+        await chmod(dir, 0o707)
+      }
+    }
+    return dir
+  }
+  const proxy = new EgressCredentialProxy({ signingSecret, credentialStore: config.credentialStore,
+    ...(config.providerOrigins && { providerOrigins: config.providerOrigins }),
+    ...(config.testUpstreamOverrides && { testUpstreamOverrides: config.testUpstreamOverrides, allowLoopbackTestUpstreams: true }),
+    allowTunFakeIp: config.allowTunFakeIp === true })
+  const address = await proxy.listen(config.proxyPort, config.proxyHost)
+  try {
+    const url = new URL(config.proxyUrl ?? address)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/')
+      throw new Error('Invalid worker proxy URL')
+    if (url.hostname === '0.0.0.0' || url.hostname === '[::]') url.hostname = url.hostname === '[::]' ? '[::1]' : '127.0.0.1'
+    const common = { queue, workerId, sandbox, proxyUrl: url.origin, signingSecret, workspaceFor,
+      ...(config.leaseDurationMs !== undefined && { leaseDurationMs: config.leaseDurationMs }),
+      ...(config.pollIntervalMs !== undefined && { pollIntervalMs: config.pollIntervalMs }),
+      ...(config.taskTimeoutMs !== undefined && { taskTimeoutMs: config.taskTimeoutMs }),
+      ...(config.onEvent && { onEvent: config.onEvent }) } satisfies Omit<JobRunnerOptions, 'egressFor'>
+    const runners = [
+      new JobRunner({ ...common, filter: { executorKind: 'command' }, egressFor: () => ({ allowedHosts: [], allowedScopes: [] }) }),
+      new JobRunner({ ...common, filter: { executorKind: 'native' },
+        egressFor: () => ({ allowedHosts: [host], allowedScopes: [modelScope] }),
+        taskExecutor: async context => (await native(context)).resultSummary }),
+    ]
+    let stopping: Promise<void> | undefined
+    function stop() {
+      stopping ??= Promise.all(runners.map(runner => runner.stop())).then(() => {}).finally(() => proxy.close())
+      return stopping
+    }
+    runners.forEach(runner => runner.start())
+    return { proxyUrl: url.origin, stop }
+  } catch (error) {
+    await proxy.close()
+    throw error
+  }
+}
+
+export async function runCloudWorkerCli(env = process.env) {
+  function required(key: string) {
+    const value = env[key]
+    if (!value?.trim()) throw new Error(key + ' is required')
+    return value
+  }
+  function integer(key: string, fallback: number, min = 1) {
+    const raw = env[key]
+    if (raw === undefined) return fallback
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) < min) throw new Error('Invalid ' + key)
+    return Number(raw)
+  }
+  const sandboxMode = env.DEVFLOW_SANDBOX_MODE ?? 'docker'
+  if (sandboxMode !== 'docker' && sandboxMode !== 'local_readonly') throw new Error('Invalid sandbox mode')
+  const provider = env.DEVFLOW_MODEL_PROVIDER ?? 'openai'
+  if (provider !== 'openai' && provider !== 'deepseek' && provider !== 'anthropic') throw new Error('Invalid provider')
+  const upstream = env['DEVFLOW_' + provider.toUpperCase() + '_ORIGIN']
+  const key = env[provider.toUpperCase() + '_API_KEY']
+  const daemon = await startCloudWorkerDaemon({
+    apiBaseUrl: required('DEVFLOW_API_BASE_URL'), workerToken: required('DEVFLOW_WORKER_TOKEN'), workerId: required('DEVFLOW_WORKER_ID'),
+    signingSecret: required('DEVFLOW_EGRESS_SIGNING_SECRET'), workspaceRoot: required('DEVFLOW_WORKSPACE_ROOT'),
+    sandboxMode, provider, model: required('DEVFLOW_MODEL'), maxTurns: integer('DEVFLOW_MAX_TURNS', 12),
+    credentialStore: { getCredential: (_org, requested) => requested === provider ? key ?? null : null },
+    ...(upstream && { providerOrigins: { [provider]: upstream } }),
+    ...(env.DEVFLOW_SANDBOX_NETWORK && { internalProxyNetwork: env.DEVFLOW_SANDBOX_NETWORK }),
+    proxyHost: env.DEVFLOW_PROXY_HOST ?? '127.0.0.1', proxyPort: integer('DEVFLOW_PROXY_PORT', 0, 0),
+    ...(env.DEVFLOW_PROXY_URL && { proxyUrl: env.DEVFLOW_PROXY_URL }),
+    allowTunFakeIp: env.DEVFLOW_ALLOW_TUN_FAKE_IP === 'true', pollIntervalMs: integer('DEVFLOW_POLL_INTERVAL_MS', 1000),
+    leaseDurationMs: integer('DEVFLOW_LEASE_DURATION_MS', 30_000), taskTimeoutMs: integer('DEVFLOW_TASK_TIMEOUT_MS', 300_000),
+    onEvent: event => { if (event.outcome !== 'idle') console.info(JSON.stringify(event)) },
+  })
+  const stop = () => daemon.stop().finally(() => {
+      process.off('SIGTERM', shutdown)
+      process.off('SIGINT', shutdown)
+  })
+  const shutdown = () => { void stop().catch(() => { process.exitCode = 1 }) }
+  process.on('SIGTERM', shutdown)
+  process.on('SIGINT', shutdown)
+  return { proxyUrl: daemon.proxyUrl, stop }
+}

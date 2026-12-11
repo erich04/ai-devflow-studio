@@ -1,0 +1,158 @@
+# Start with docker compose -f docker-compose.cloud.yml up --build --wait.
+# Supply a worker bearer minted with mintWorkerToken and the matching API signing secret.
+# Use a dedicated absolute host workspace root. The Docker daemon resolves sibling
+# container bind sources on the host, so this path must match inside the worker.
+# Use URL-safe DB passwords (or supply DEVFLOW_DATABASE_URL with an encoded password).
+name: devflow-cloud
+
+x-cloud-image: &cloud-image
+  image: devflow-cloud-runtime:local
+  build:
+    context: .
+    dockerfile_inline: |
+      FROM docker:cli AS docker_cli
+      FROM node:24-bookworm-slim
+      WORKDIR /app
+      ENV CI=1
+      RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+      COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
+      COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+      COPY packages/shared/package.json ./packages/shared/package.json
+      COPY apps/api/package.json ./apps/api/package.json
+      COPY apps/worker/package.json ./apps/worker/package.json
+      RUN corepack pnpm install --frozen-lockfile
+      COPY packages/shared ./packages/shared
+      COPY apps/api ./apps/api
+      COPY apps/worker ./apps/worker
+      ENV PATH="/app/node_modules/.bin:$$PATH"
+
+x-db-env: &db-env
+  DEVFLOW_DATABASE_URL: ${DEVFLOW_DATABASE_URL:-postgresql://devflow_cloud:${DEVFLOW_DB_PASSWORD:?Set DEVFLOW_DB_PASSWORD}@postgres/devflow}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a bootstrap password}
+      DEVFLOW_DB_PASSWORD: ${DEVFLOW_DB_PASSWORD:?Set an application password}
+    configs:
+      - source: initialize-db
+        target: /docker-entrypoint-initdb.d/10-devflow.sh
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks: [database]
+
+  migrate:
+    <<: *cloud-image
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment: *db-env
+    # The worker trusts only the public certificate. A TLS-terminating ingress
+    # can expose the API publicly using the operator's normal public certificate.
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        if ! openssl x509 -in /tls/public/api.crt -checkend 86400 -noout >/dev/null 2>&1 || [ ! -s /tls/private/api.key ]; then
+          openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj /CN=api -addext subjectAltName=DNS:api,DNS:localhost,IP:127.0.0.1 -keyout /tls/private/api.key -out /tls/public/api.crt
+          chmod 644 /tls/public/api.crt
+        fi
+        exec tsx apps/api/src/routes/github-webhook-routes.ts migrate
+    volumes: [tls-private:/tls/private, tls-public:/tls/public]
+    networks: [database]
+    restart: "no"
+
+  api:
+    <<: *cloud-image
+    command: ["tsx", "apps/api/src/routes/github-webhook-routes.ts", "serve"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+    environment:
+      <<: *db-env
+      PORT: 4310
+      NODE_EXTRA_CA_CERTS: /tls/public/api.crt
+      DEVFLOW_WORKER_SIGNING_SECRET: ${DEVFLOW_WORKER_SIGNING_SECRET:?Set the worker bearer signing secret}
+      DEVFLOW_SESSION_SECRET: ${DEVFLOW_SESSION_SECRET:?Set the browser session signing secret}
+      DEVFLOW_WEB_APP_URL: ${DEVFLOW_WEB_APP_URL:-https://localhost:4311}
+      # Set all three to enable the existing browser OAuth login routes.
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_OAUTH_REDIRECT_URI: ${GITHUB_OAUTH_REDIRECT_URI:-}
+      DEVFLOW_GITHUB_WEBHOOK_SECRET: ${DEVFLOW_GITHUB_WEBHOOK_SECRET:?Set the GitHub webhook secret}
+      # Each entry maps repository + installationId to orgId, projectId and the tenant service user's actorId.
+      DEVFLOW_GITHUB_WEBHOOK_ASSIGNMENTS: ${DEVFLOW_GITHUB_WEBHOOK_ASSIGNMENTS:-[]}
+    volumes: [tls-private:/tls/private:ro, tls-public:/tls/public:ro]
+    networks: [database, api-egress]
+    ports: ["127.0.0.1:${DEVFLOW_API_PORT:-4310}:4310"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('https://localhost:4310/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 4s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    <<: *cloud-image
+    init: true
+    command: ["tsx", "apps/worker/src/index.ts"]
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      NODE_EXTRA_CA_CERTS: /tls/public/api.crt
+      DEVFLOW_API_BASE_URL: https://api:4310
+      DEVFLOW_WORKER_TOKEN: ${DEVFLOW_WORKER_TOKEN:?Set the signed worker bearer}
+      DEVFLOW_WORKER_ID: ${DEVFLOW_WORKER_ID:?Set the ID from the bearer}
+      DEVFLOW_EGRESS_SIGNING_SECRET: ${DEVFLOW_EGRESS_SIGNING_SECRET:?Set the run token signing secret}
+      DEVFLOW_WORKSPACE_ROOT: ${DEVFLOW_WORKSPACE_ROOT:?Set an absolute dedicated host workspace}
+      DEVFLOW_SANDBOX_MODE: ${DEVFLOW_SANDBOX_MODE:-docker}
+      DEVFLOW_SANDBOX_NETWORK: devflow-sandbox-internal
+      DEVFLOW_PROXY_HOST: 0.0.0.0
+      DEVFLOW_PROXY_PORT: 4312
+      DEVFLOW_PROXY_URL: http://worker:4312
+      DEVFLOW_ALLOW_TUN_FAKE_IP: ${DEVFLOW_ALLOW_TUN_FAKE_IP:-false}
+      DEVFLOW_MODEL_PROVIDER: ${DEVFLOW_MODEL_PROVIDER:-openai}
+      DEVFLOW_MODEL: ${DEVFLOW_MODEL:?Set an OpenAI-compatible chat model}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DEVFLOW_OPENAI_ORIGIN: ${DEVFLOW_OPENAI_ORIGIN:-}
+      DEVFLOW_DEEPSEEK_ORIGIN: ${DEVFLOW_DEEPSEEK_ORIGIN:-}
+      DEVFLOW_ANTHROPIC_ORIGIN: ${DEVFLOW_ANTHROPIC_ORIGIN:-}
+    volumes:
+      - tls-public:/tls/public:ro
+      # Only the trusted worker controls Docker. Job containers mount their own lease directory.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${DEVFLOW_WORKSPACE_ROOT}:${DEVFLOW_WORKSPACE_ROOT}
+    networks: [api-egress, devflow-sandbox-internal]
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+configs:
+  initialize-db:
+    content: |
+      #!/bin/sh
+      set -eu
+      psql --username postgres --dbname postgres --set ON_ERROR_STOP=1 <<'SQL'
+      \getenv app_password DEVFLOW_DB_PASSWORD
+      CREATE ROLE devflow_cloud LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD :'app_password';
+      CREATE DATABASE devflow OWNER devflow_cloud;
+      SQL
+
+volumes:
+  postgres-data:
+  tls-public:
+  tls-private:
+
+networks:
+  database: { internal: true }
+  api-egress: {}
+  devflow-sandbox-internal:
+    name: devflow-sandbox-internal
+    driver: bridge
+    internal: true

@@ -193,3 +193,26 @@ describe('egress credential boundary',()=>{
     expect((await post(url+endpoint,token)).status).toBe(403)
   })
 })
+
+it('opens only the benchmarking subnet when an operator explicitly enables TUN addressing', async () => {
+  for (const ip of ['198.18.0.0','198.19.255.255','::ffff:198.18.1.2','::ffff:c613:ffff']) {
+    expect(isBlockedEgressIp(ip)).toBe(true)
+    expect(isBlockedEgressIp(ip, false)).toBe(true)
+    expect(isBlockedEgressIp(ip, true)).toBe(false)
+  }
+  for (const ip of ['169.254.169.254','0.0.0.1','127.0.0.1','10.0.0.1','172.16.0.1','192.168.1.1','100.64.0.1','224.0.0.1','255.255.255.255']) {
+    expect(isBlockedEgressIp(ip, true)).toBe(true)
+    expect(isBlockedEgressIp('::ffff:' + ip, true)).toBe(true)
+  }
+  for (const ip of ['::','::1','fd00::1','fe80::1','ff02::1','2001:2::1','2001:db8::1','3fff:abc::1','2002::1'])
+    expect(isBlockedEgressIp(ip, true)).toBe(true)
+  const token = mintRunToken(claims('llm:openai','api.openai.com'),secret)
+  for (const enable of [false,true]) {
+    const credentialStore = { getCredential: vi.fn(() => null) }
+    const {url} = await serve({allowTunFakeIp:enable, credentialStore,
+      resolveDns:async()=>[{address:'::ffff:198.18.0.2',family:6}]})
+    const res = await post(url + endpoint,token)
+    expect(await res.json()).toEqual({error:enable ? 'credential_unavailable' : 'ssrf_dns_blocked'})
+    expect(credentialStore.getCredential).toHaveBeenCalledTimes(enable ? 1 : 0)
+  }
+})

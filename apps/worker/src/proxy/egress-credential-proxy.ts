@@ -32,6 +32,7 @@ export interface EgressProxyOptions {
   signingSecret: string | Buffer
   credentialStore: CredentialStore
   providerOrigins?: Partial<Record<EgressProvider,string>>
+  allowTunFakeIp?: boolean
   allowLoopbackTestUpstreams?: boolean
   testUpstreamOverrides?: Partial<Record<EgressProvider,string>>
   resolveDns?: ResolveDns
@@ -124,12 +125,12 @@ export class EgressCredentialProxy {
       scope = config.scope
       if (!claims.allowedScopes.includes(scope)) throw new EgressDenied(403, 'scope_denied')
       const override = this.options.allowLoopbackTestUpstreams === true && this.options.testUpstreamOverrides?.[provider]
-      const target = validateProviderOrigin(override || this.options.providerOrigins?.[provider] || config.origin, Boolean(override))
+      const target = validateProviderOrigin(override || this.options.providerOrigins?.[provider] || config.origin, Boolean(override), this.options.allowTunFakeIp)
       host = target.host
       if (!claims.allowedHosts.includes(host)) throw new EgressDenied(403, 'host_denied')
       const method = req.method ?? ''
       if (!['GET','POST','PATCH','PUT','DELETE','HEAD'].includes(method)) throw new EgressDenied(405, 'method_denied')
-      const lookup = await pinEgressAddress(host, this.options.resolveDns ?? resolveEgressDns, target.loopback)
+      const lookup = await pinEgressAddress(host, this.options.resolveDns ?? resolveEgressDns, target.loopback, this.options.allowTunFakeIp)
       const body = await readBounded(req, this.maxBody, 413)
       controller.signal.throwIfAborted()
       credential = await this.options.credentialStore.getCredential(claims.orgId, provider) ?? ''
@@ -139,7 +140,8 @@ export class EgressCredentialProxy {
       if (!credential || /[\r\n]/.test(credential)) throw new EgressDenied(502, 'credential_unavailable')
       const transport = target.url.protocol === 'https:' ? https : http
       const options: http.RequestOptions & Pick<TcpSocketConnectOpts, 'autoSelectFamily'> = {
-        method, path, lookup, agent: false, autoSelectFamily: false,
+        method, path: path === '/chat/completions' && target.url.origin === config.origin && provider !== 'github' ? '/v1' + path : path,
+        lookup, agent: false, autoSelectFamily: false,
         signal: controller.signal, headers: requestHeaders(req, provider, credential),
       }
       const outbound = transport.request(target.url, options)

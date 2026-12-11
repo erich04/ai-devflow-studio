@@ -1,13 +1,36 @@
 import {
-  ExecutionJobError, executionDigest, executionIdentifier, executionInteger, executionObject,
+  ExecutionJobError, executionChoice, executionDigest, executionIdentifier, executionInteger, executionObject,
+  executionJobStatuses, isTenantIdentifier, type ExecutionJobStatus,
   type ExecutionJobQueue, type ExecutionJob, type EnqueueExecutionJobInput, type ExecutionJobEvent,
   type FailExecutionJobInput, type CompleteExecutionJobInput, type ExecutionLeaseFence, parseExecutionJobInput,
 } from '@ai-devflow/shared'
 
 export interface ExecutionJobRepository extends ExecutionJobQueue {
+  // The API's legacy unavailable-queue sentinel has no listing capability.
+  listExecutionJobs?(filter: ExecutionJobListFilter): Promise<ExecutionJob[]>
   enqueueExecutionJob(input: EnqueueExecutionJobInput): Promise<{ job: ExecutionJob; created: boolean }>
   getExecutionJob(jobId: string, orgId?: string): Promise<ExecutionJob | null>
   listExecutionJobEvents(jobId: string, orgId?: string): Promise<ExecutionJobEvent[]>
+}
+
+export interface ExecutionJobListFilter {
+  orgId: string
+  projectId?: string
+  status?: ExecutionJobStatus
+  limit?: number
+  offset?: number
+  /** Supplied by the authenticated route, before pagination. */
+  allowedProjectIds?: readonly string[]
+}
+
+export function parseJobListFilter(filter: ExecutionJobListFilter) {
+  if (!isTenantIdentifier(filter.orgId)) throw new ExecutionJobError('INVALID_INPUT')
+  if (filter.projectId !== undefined) executionIdentifier(filter.projectId, 'projectId')
+  if (filter.status !== undefined) executionChoice(filter.status, executionJobStatuses, 'status')
+  const limit = executionInteger(filter.limit === undefined ? 50 : filter.limit, 'limit', 200)
+  const offset = filter.offset === undefined ? 0 : filter.offset
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) throw new ExecutionJobError('INVALID_INPUT')
+  return { ...filter, limit, offset }
 }
 
 export type ParsedJobInput = Awaited<ReturnType<typeof parseExecutionJobInput>>

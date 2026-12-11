@@ -1,13 +1,14 @@
 import {
   ExecutionJobError, executionChoice, executionDigest, executionExecutorKinds, executionIdentifier, executionInteger,
-  executionObject, executionRecord, parseExecutionJobSubmission, sandboxProviderKinds, type ExecutionJobFilter,
+  executionObject, executionRecord, parseExecutionJobSubmission, sandboxProviderKinds, executionJobStatuses, type ExecutionJobFilter,
   type ExecutionRejectionCode,
 } from '@ai-devflow/shared'
 import type { RequestPrincipal } from '../auth/request-auth'
 import { canAccessProject } from '../auth/session'
 import type { ExecutionJobRepository } from '../repositories/execution-job-repository'
 
-type WorkerAction = 'claim' | 'heartbeat' | 'complete' | 'fail' | 'reconcile' | 'read'
+export const workerActions = ['claim', 'heartbeat', 'complete', 'fail', 'reconcile', 'read'] as const
+type WorkerAction = typeof workerActions[number]
 // Supplied only by the integrating server's verified worker authentication middleware.
 export interface WorkerPrincipal {
   kind: 'worker'
@@ -17,6 +18,7 @@ export interface WorkerPrincipal {
 }
 export interface WorkerJobRouteOptions {
   body?: unknown
+  searchParams?: URLSearchParams
   principal?: RequestPrincipal | WorkerPrincipal | null
 }
 const statuses: Record<ExecutionRejectionCode, number> = {
@@ -49,13 +51,15 @@ function filterFromBody(body: Record<string, unknown>, worker: WorkerPrincipal):
  */
 export async function resolveWorkerJobRoute(method: string, pathname: string, repo: ExecutionJobRepository,
   options: WorkerJobRouteOptions = {}): Promise<{ status: number; body: unknown } | null> {
-  const match = /^\/api\/worker\/jobs(?:\/([^/]+)(?:\/(heartbeat|complete|fail|events))?)?$/.exec(pathname)
+  const [path, query] = pathname.split(/\?(.*)/s, 2)
+  const match = /^\/api\/worker\/jobs(?:\/([^/]+)(?:\/(heartbeat|complete|fail|events))?)?$/.exec(path!)
   if (!match) return null
   const [, segment, verb] = match
   const collection = !segment
   const globalAction = !verb && (segment === 'claim' || segment === 'reconcile') ? segment : null
   const reading = !collection && !globalAction && (!verb || verb === 'events')
-  if (method !== (reading ? 'GET' : 'POST')) return null
+  const listing = collection && method === 'GET'
+  if (method !== (reading || listing ? 'GET' : 'POST')) return null
   const principal = options.principal
   if (!principal) return { status: 401, body: { error: 'unauthorized' } }
   try {
@@ -63,6 +67,33 @@ export async function resolveWorkerJobRoute(method: string, pathname: string, re
     const user = 'session' in principal ? principal : null
     if (user && user.session.source !== 'authenticated') forbidden()
     const body = executionRecord(options.body ?? {})
+    if (listing) {
+      const params = options.searchParams ?? new URLSearchParams(query)
+      for (const key of params.keys()) {
+        if (!['orgId','projectId','status','limit','offset'].includes(key) || params.getAll(key).length !== 1)
+          throw new ExecutionJobError('INVALID_INPUT')
+      }
+      const orgId = params.get('orgId') ?? user?.session.organizationId ?? (worker?.orgIds.length === 1 ? worker.orgIds[0] : undefined)
+      if (!orgId || (worker && (!worker.orgIds.includes(orgId) || !worker.permissions.includes('read'))) ||
+          (user && user.session.organizationId !== orgId)) forbidden()
+      const projectId = params.get('projectId')
+      if (projectId !== null) executionIdentifier(projectId, 'projectId')
+      const memberships = user?.session.projectMemberships.filter(m => m.userId === user.session.userId).map(m => m.projectId)
+      const restricted = user && (user.session.role !== 'owner' || user.authentication.kind === 'desktop_bearer')
+      if (user && projectId && (!canAccessProject(user.session, projectId) || (restricted && !memberships?.includes(projectId)))) forbidden()
+      function page(key: string, fallback: number) {
+        const raw = params.get(key)
+        if (raw === null) return fallback
+        if (!/^(0|[1-9]\d*)$/.test(raw)) throw new ExecutionJobError('INVALID_INPUT')
+        return Number(raw)
+      }
+      const status = params.get('status')
+      if (!repo.listExecutionJobs) return { status: 503, body: { error: 'service_unavailable' } }
+      const jobs = await repo.listExecutionJobs({ orgId, ...(projectId && { projectId }),
+        ...(status !== null && { status: executionChoice(status, executionJobStatuses, 'status') }),
+        limit: page('limit', 50), offset: page('offset', 0), ...(restricted && { allowedProjectIds: memberships! }) })
+      return { status: 200, body: { jobs } }
+    }
     if (collection) {
       if (!user || user.authentication.kind === 'desktop_bearer') forbidden()
       if (body.orgId !== user.session.organizationId) forbidden()

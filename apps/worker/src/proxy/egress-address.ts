@@ -7,29 +7,36 @@ export const resolveEgressDns: ResolveDns = host => lookup(host, { all: true, ve
 export class EgressDenied extends Error {
   constructor(readonly status: number, readonly reason: string) { super(reason) }
 }
-function ipv4Blocked(ip: string) {
+function ipv4Blocked(ip: string, allowTunFakeIp: boolean) {
   const [a, b, c] = ip.split('.').map(Number) as [number,number,number,number]
   return a === 0 || a === 10 || a === 127 || a >= 224 ||
     (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) ||
-    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) || (a === 203 && b === 0 && c === 113)
+    (a === 198 && (((b === 18 || b === 19) && allowTunFakeIp !== true) || (b === 51 && c === 100))) || (a === 203 && b === 0 && c === 113)
 }
-export function isBlockedEgressIp(ip: string): boolean {
+export function isBlockedEgressIp(ip: string, allowTunFakeIp = false): boolean {
   const family = isIP(ip)
-  if (family === 4) return ipv4Blocked(ip)
+  if (family === 4) return ipv4Blocked(ip, allowTunFakeIp)
   if (family !== 6 || ip.includes('%')) return true
   const canonical = new URL(`http://[${ip}]`).hostname.slice(1,-1)
   const mapped = /^::ffff:([0-9a-f]+):([0-9a-f]+)$/.exec(canonical)
   if (mapped) {
     const hi = parseInt(mapped[1]!, 16), lo = parseInt(mapped[2]!, 16)
-    return ipv4Blocked([hi >>> 8, hi & 255, lo >>> 8, lo & 255].join('.'))
+    return ipv4Blocked([hi >>> 8, hi & 255, lo >>> 8, lo & 255].join('.'), allowTunFakeIp)
   }
   // Public global unicast only. Also exclude transition and documentation prefixes.
-  return !/^[23]/.test(canonical) || /^(2002:|2001:(:|0:|db8:|1[0-9a-f]:|2[0-9a-f]:))/.test(canonical)
+  const [prefix, subnet] = canonical.split(':')
+  const second = parseInt(subnet || '0', 16)
+  // Globally reachable exceptions to 2001::/23 that were already accepted.
+  // https://www.iana.org/assignments/iana-ipv6-special-registry/
+  const globalProtocolAssignment = /^2001:(?:1::[123]$|3:|4:112:|3[0-9a-f]:)/.test(canonical)
+  return !/^[23]/.test(canonical) || prefix === '2002' ||
+    (prefix === '2001' && ((second < 0x200 && !globalProtocolAssignment) || second === 0xdb8)) ||
+    (prefix === '3fff' && second < 0x1000)
 }
-export function isBlockedEgressHostname(host: string): boolean {
+export function isBlockedEgressHostname(host: string, allowTunFakeIp = false): boolean {
   const h = host.toLowerCase()
-  if (isIP(h)) return isBlockedEgressIp(h)
+  if (isIP(h)) return isBlockedEgressIp(h, allowTunFakeIp)
   if (!h.includes('.') || h === 'metadata.google.internal' || h === 'metadata.goog' || h.endsWith('.localhost') ||
       !h.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return true
   try {
@@ -37,24 +44,25 @@ export function isBlockedEgressHostname(host: string): boolean {
     return new URL('http://' + h).hostname !== h
   } catch { return true }
 }
-export function validateProviderOrigin(origin: string, loopbackOverride: boolean) {
+export function validateProviderOrigin(origin: string, loopbackOverride: boolean, allowTunFakeIp = false) {
   let url: URL
   try { url = new URL(origin) } catch { throw new EgressDenied(403, 'ssrf_host_blocked') }
   const host = url.hostname.replace(/^\[|\]$/g, '')
   const literal = /^https?:\/\/(\[[^\]]+\]|[^/:?#]+)(?::[0-9]+)?\/?$/i.exec(origin)
-  if (!literal || literal[1]!.toLowerCase() !== url.hostname || url.username || url.password) throw new EgressDenied(403, 'ssrf_host_blocked')
+  const mappedTun = allowTunFakeIp === true && host.startsWith('::ffff:') && isBlockedEgressIp(host) && !isBlockedEgressIp(host, true)
+  if (!literal || (literal[1]!.toLowerCase() !== url.hostname && !mappedTun) || url.username || url.password) throw new EgressDenied(403, 'ssrf_host_blocked')
   if (loopbackOverride) {
     if (url.port && (host === '127.0.0.1' || host === '::1')) return { url, host, loopback: true }
     throw new EgressDenied(403, 'ssrf_host_blocked')
   }
-  if (url.protocol !== 'https:' || isBlockedEgressHostname(host)) throw new EgressDenied(403, 'ssrf_host_blocked')
+  if (url.protocol !== 'https:' || isBlockedEgressHostname(host, allowTunFakeIp)) throw new EgressDenied(403, 'ssrf_host_blocked')
   return { url, host, loopback: false }
 }
-export async function pinEgressAddress(host: string, resolve: ResolveDns, loopback = false) {
+export async function pinEgressAddress(host: string, resolve: ResolveDns, loopback = false, allowTunFakeIp = false) {
   const family = isIP(host)
   const records = family ? [{ address: host, family }] : await resolve(host)
   if (!records.length || records.some(r => !isIP(r.address) || isIP(r.address) !== r.family ||
-      (isBlockedEgressIp(r.address) && !(loopback && r.address === host && ['127.0.0.1','::1'].includes(host))))) {
+      (isBlockedEgressIp(r.address, allowTunFakeIp) && !(loopback && r.address === host && ['127.0.0.1','::1'].includes(host))))) {
     throw new EgressDenied(403, 'ssrf_dns_blocked')
   }
   const { address, family: pinnedFamily } = records[0]!
