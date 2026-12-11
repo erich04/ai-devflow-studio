@@ -1276,7 +1276,7 @@ describe('API HTTP worker job dispatch boundary', () => {
       idempotencyKey: 'list-and-events-job-1',
       executorKind: 'native',
       sandboxMode: 'docker',
-      payload: { task: 'list-test' },
+      payload: { prompt: 'list-test' },
       maxAttempts: 2,
     }
 

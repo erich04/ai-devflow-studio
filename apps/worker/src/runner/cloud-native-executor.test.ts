@@ -201,4 +201,42 @@ describe('cloud native coding executor', () => {
     finish('late')
     expect(turns).toBe(1)
   })
+
+  it.each([
+    ['prompt', { prompt: 'Inspect hello.txt' }],
+    ['legacy task', { task: 'Inspect hello.txt' }],
+  ] as const)('accepts %s native job payload and rejects missing prompt/task', async (_label, payload) => {
+    const sandbox = fixtureSandbox()
+    let seenUserMessage = ''
+    const url = await proxy(async (req, res) => {
+      const chunks = []
+      for await (const part of req) chunks.push(part)
+      const body = JSON.parse(Buffer.concat(chunks).toString()) as { messages: Array<{ role: string; content: string }> }
+      seenUserMessage = body.messages.find((message) => message.role === 'user')?.content ?? ''
+      res.end(JSON.stringify(reply([])))
+    })
+    const base = await context(url, sandbox)
+    const input = await parseExecutionJobInput({
+      orgId: 'o',
+      projectId: 'p',
+      executorKind: 'native',
+      sandboxMode: sandbox.kind,
+      idempotencyKey: 'k-payload',
+      payload,
+    })
+    const execute = createCloudNativeExecutor({ provider: 'openai', model: 'mock' })
+    const result = await execute({ ...base, job: { ...base.job, ...input } })
+    expect(seenUserMessage).toBe('Inspect hello.txt')
+    expect(result.resultSummary.finalMessage).toBe('Verified the edit.')
+
+    const invalidInput = await parseExecutionJobInput({
+      orgId: 'o',
+      projectId: 'p',
+      executorKind: 'native',
+      sandboxMode: sandbox.kind,
+      idempotencyKey: 'k-empty',
+      payload: {},
+    })
+    await expect(execute({ ...base, job: { ...base.job, ...invalidInput } })).rejects.toThrow('Invalid native job prompt')
+  })
 })

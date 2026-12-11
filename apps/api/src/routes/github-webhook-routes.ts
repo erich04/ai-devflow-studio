@@ -2,6 +2,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createServer } from 'node:https'
+import { basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isTenantIdentifier, parseWorkRequestCreate, redactSensitiveText, WORK_REQUEST_BODY_MAX_LENGTH, WORK_REQUEST_TITLE_MAX_LENGTH,
   type CreateWorkRequestInput } from '@ai-devflow/shared'
@@ -370,5 +371,6 @@ async function cloudIngressCli() {
   } catch (error) { await db.close(); throw error }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await cloudIngressCli()
+// The release build bundles this module into server.js, which has its own CLI.
+if (process.argv[1] && basename(process.argv[1]) === 'github-webhook-routes.ts' && import.meta.url === pathToFileURL(process.argv[1]).href) await cloudIngressCli()
 

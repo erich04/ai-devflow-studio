@@ -82,14 +82,25 @@ const noopDiagnosticLog = {
   },
 }
 
+function validateWorkerSigningSecret(secret: string | Buffer): string | Buffer {
+  if ((typeof secret === 'string' && !secret.trim()) || Buffer.byteLength(secret) < 32) {
+    throw new Error('DEVFLOW_WORKER_SIGNING_SECRET must be at least 32 bytes.')
+  }
+  return secret
+}
+
 export function createTeamApiServer(options: TeamApiServerOptions): Server {
   const eventBus = options.eventBus ?? new TenantEventBus()
   const diagnosticLog = options.diagnosticLog ?? noopDiagnosticLog
   const checkReadiness = options.checkReadiness ?? (async () => undefined)
+  const workerSigningSecret =
+    options.workerSigningSecret !== undefined
+      ? validateWorkerSigningSecret(options.workerSigningSecret)
+      : undefined
   const resolveWorkerPrincipal =
     options.resolveWorkerPrincipal ??
-    (options.workerSigningSecret
-      ? createWorkerPrincipalResolver({ signingSecret: options.workerSigningSecret })
+    (workerSigningSecret
+      ? createWorkerPrincipalResolver({ signingSecret: workerSigningSecret })
       : undefined)
   const activeRequests = new Set<AbortController>()
   const streams = new AbortController()
@@ -106,14 +117,23 @@ export function createTeamApiServer(options: TeamApiServerOptions): Server {
     }
   }
 
-  const server = createServer(async (request, response) => {
+  const server = createServer({ joinDuplicateHeaders: true }, async (request, response) => {
     const controller = new AbortController()
     activeRequests.add(controller)
     response.once('close', () => {
       if (!response.writableEnded) controller.abort()
       activeRequests.delete(controller)
     })
-    const url = new URL(request.url ?? '/', `http://${request.headers.host ?? '127.0.0.1'}`)
+    let url: URL
+    try {
+      url = new URL(request.url ?? '/', 'http://localhost')
+    } catch {
+      sendJson(response, 400, {
+        error: 'bad_request',
+        message: 'Invalid request URL',
+      })
+      return
+    }
 
     if (request.method === 'OPTIONS') {
       response.writeHead(204, createCorsPreflightHeaders())
@@ -331,6 +351,11 @@ async function startTeamApiServer(): Promise<void> {
     sessionSecret,
     webAppUrl,
   } = resolveServerRuntimeConfig()
+  const rawWorkerSigningSecret = process.env['DEVFLOW_WORKER_SIGNING_SECRET']
+  const workerSigningSecret =
+    rawWorkerSigningSecret !== undefined && rawWorkerSigningSecret.length > 0
+      ? validateWorkerSigningSecret(rawWorkerSigningSecret)
+      : undefined
   const repositoryRuntime = await createTeamRepositoryRuntime()
   const repository = repositoryRuntime.repository
   const diagnosticLog = createDiagnosticLog(
@@ -349,7 +374,6 @@ async function startTeamApiServer(): Promise<void> {
         clock: () => new Date(),
       })
     : undefined
-  const workerSigningSecret = process.env['DEVFLOW_WORKER_SIGNING_SECRET']?.trim() || undefined
   const githubWebhookSecret = process.env['DEVFLOW_GITHUB_WEBHOOK_SECRET']?.trim() || undefined
   const githubWebhook = githubWebhookSecret
     ? (() => {

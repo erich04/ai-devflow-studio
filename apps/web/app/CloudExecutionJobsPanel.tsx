@@ -110,7 +110,7 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
       } catch { setError('命令须为非空的 JSON 字符串数组，第一项是可执行程序。'); return }
     } else {
       if (!task.trim()) { setError('请输入任务说明。'); return }
-      payload = { task: task.trim() }
+      payload = { prompt: task.trim() }
     }
     if (attempts && (!/^\d+$/.test(attempts) || Number(attempts) < 1 || Number(attempts) > 2147483647)) {
       setError('最大尝试次数须为 1–2147483647 的整数。'); return

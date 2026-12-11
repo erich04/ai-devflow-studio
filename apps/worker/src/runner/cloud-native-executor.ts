@@ -156,7 +156,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
   return async (ctx: TaskExecutionContext) => {
     const { job, proxyUrl, runToken, signal } = ctx
     signal.throwIfAborted()
-    const prompt = job.payload.prompt
+    const prompt = job.payload.prompt ?? job.payload.task
     if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 65536) throw new Error('Invalid native job prompt')
     const tools = ctx.sandbox.kind === 'docker' ? dockerTools : readOnlyTools
     const messages: Record<string, unknown>[] = [

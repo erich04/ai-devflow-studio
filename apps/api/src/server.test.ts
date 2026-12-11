@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { createHmac, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
+import http from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { digestExecutionJson, type ExecutionJob } from '@ai-devflow/shared'
 import { createSessionCookie } from './auth/session-cookie'
@@ -184,7 +185,7 @@ describe('createTeamApiServer Phase-4 ingress, SSE, and worker wiring', () => {
         idempotencyKey: 'server-live-job-1',
         executorKind: 'native',
         sandboxMode: 'docker',
-        payload: { task: 'live-server-e2e' },
+        payload: { prompt: 'live-server-e2e' },
       }),
     })
     expect(enqueueRes.status).toBe(201)
@@ -254,5 +255,44 @@ describe('createTeamApiServer Phase-4 ingress, SSE, and worker wiring', () => {
       // Drain until stream closes cleanly.
     }
     await closed
+  })
+
+  it('rejects weak workerSigningSecret at startup and handles malformed URLs with 400', async () => {
+    const repository = createSeedTeamRepository()
+    expect(() =>
+      createTeamApiServer({
+        repository,
+        sessionSecret: randomBytes(32).toString('hex'),
+        workerSigningSecret: 'too-short',
+      }),
+    ).toThrow(/at least 32 bytes/)
+    expect(() =>
+      createTeamApiServer({
+        repository,
+        sessionSecret: randomBytes(32).toString('hex'),
+        workerSigningSecret: ' '.repeat(40),
+      }),
+    ).toThrow(/at least 32 bytes/)
+
+    const f = await startFixtureServer()
+    const port = Number(new URL(f.baseUrl).port)
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          method: 'GET',
+          path: '//[::1',
+          headers: { host: 'malformed host header' },
+        },
+        (res) => {
+          res.resume()
+          resolve(res.statusCode ?? 0)
+        },
+      )
+      req.on('error', reject)
+      req.end()
+    })
+    expect(status).toBe(400)
   })
 })

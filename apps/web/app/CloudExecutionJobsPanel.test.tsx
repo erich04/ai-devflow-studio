@@ -99,7 +99,7 @@ describe('cloud execution queue', () => {
     fireEvent.click(submit)
     await waitFor(() => expect(bodies).toHaveLength(3))
     expect(bodies[2]).toEqual({ orgId: 'org', projectId: 'p', executorKind: 'native', sandboxMode: 'local_readonly',
-      idempotencyKey: newKey, payload: { task: '读取运行摘要' } })
+      idempotencyKey: newKey, payload: { prompt: '读取运行摘要' } })
   })
 
   it('offers commands supported by the selected sandbox and keeps the draft across switches', async () => {
