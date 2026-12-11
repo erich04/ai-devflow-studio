@@ -74,3 +74,26 @@ describe('worker job routes',()=>{
     expect((await call(path,worker,failure)).body).toMatchObject({job:{status:'failed',failureCode:'EXIT'}})
   })
 })
+
+describe('GET worker job collection', () => {
+  it('isolates users, worker permissions, multi-org selection and project-scoped pages', async () => {
+    const repo = new SeedExecutionJobRepository({projectExists:(org,project)=>project !== 'foreign' || org === 'other'})
+    for (const [orgId, projectId, key] of [['org','p','1'],['org','hidden','2'],['org','p','3'],['other','p','4']] as const)
+      await repo.enqueueExecutionJob({ orgId, projectId, idempotencyKey:key, payload:{}, sandboxMode:'docker', executorKind:'native' })
+    const list = (principal: RequestPrincipal | WorkerPrincipal | null, query = '') =>
+      resolveWorkerJobRoute('GET', '/api/worker/jobs', repo, {principal, searchParams: new URLSearchParams(query)})
+    expect(await list(null)).toMatchObject({status:401})
+    expect(await list(user,'orgId=other')).toMatchObject({status:403})
+    expect(await list(user,'projectId=hidden')).toMatchObject({status:403})
+    expect(await list({...worker, permissions:['claim']})).toMatchObject({status:403})
+    expect(await list(worker,'orgId=other')).toMatchObject({status:403})
+    expect(await list(worker,'projectId=foreign')).toMatchObject({status:403})
+    expect(await list({...user,session:{...user.session,role:'owner'}},'projectId=foreign')).toMatchObject({status:403})
+    expect(await list({...worker, orgIds:['org','other']})).toMatchObject({status:403})
+    expect(await list({...worker,orgIds:['org','other']},'orgId=other')).toMatchObject({body:{jobs:[{orgId:'other'}]}})
+    expect(await list(user,'status=queued')).toMatchObject({body:{jobs:[{projectId:'p'},{projectId:'p'}]}})
+    expect(await list(worker,'projectId=p&limit=1&offset=1')).toMatchObject({body:{jobs:[{orgId:'org',projectId:'p'}]}})
+    for (const query of ['status=bad','limit=-1','limit=0','offset=-1','limit=201','offset=1.5','limit=1&limit=2','status='])
+      expect(await list(user,query)).toMatchObject({status:400})
+  })
+})

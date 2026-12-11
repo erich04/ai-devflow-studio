@@ -207,3 +207,32 @@ describe('Postgres execution SQL',()=>{
       'ON execution_job_events (job_id, created_at, id)']) expect(sql).toContain(text)
   })
 })
+
+describe('execution job listing', () => {
+  it('applies tenant, status and authorized projects before ordered pagination', async () => {
+    const { repo, advance } = fixture()
+    for (const [orgId, projectId, idempotencyKey] of [['allowed','p','first'], ['allowed','private','second'],
+      ['org','p','other'], ['allowed','p','last']] as const) {
+      await repo.enqueueExecutionJob({ ...input, orgId, projectId, idempotencyKey })
+      advance(1)
+    }
+    const leased = await repo.claimNextExecutionJob('w', 1000, {orgId: 'allowed', projectId: 'p'})
+    const jobs = await repo.listExecutionJobs({ orgId: 'allowed', allowedProjectIds: ['p'], offset: 1, limit: 1 })
+    expect(jobs.map(j => j.id)).toEqual([leased!.id])
+    expect(await repo.listExecutionJobs({ orgId: 'allowed', projectId: 'p', status: 'queued' })).toMatchObject([{ idempotencyKey: 'last' }])
+    expect(await repo.listExecutionJobs({ orgId: 'allowed', allowedProjectIds: [] })).toEqual([])
+  })
+  it('sets the tenant and parameterizes every filter and page bound on the same transaction', async () => {
+    const { repo, calls } = database([[{}],[row]])
+    expect(await repo.listExecutionJobs({orgId:'org',projectId:'p',status:'leased',limit:7,offset:4})).toMatchObject([{id:'id'}])
+    expect(calls.map(c => c.sql)).toEqual(['BEGIN', "SELECT set_config('app.tenant_id', $1, true)",
+      'SELECT 1 FROM projects WHERE organization_id=$1 AND id=$2',
+      expect.stringContaining('ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $6'), 'COMMIT'])
+    expect(calls[1]?.params).toEqual(['org'])
+    expect(calls[3]?.params).toEqual(['org','p','leased',null,7,4])
+    for (const filter of [{offset:-1}, {limit:0}, {offset:1.5}, {limit:201}, {offset:1000001}, {orgId:'route:other'}])
+      await expect(repo.listExecutionJobs({orgId:'org', ...filter})).rejects.toMatchObject({code:'INVALID_INPUT'})
+    expect(calls).toHaveLength(5)
+    await expect(database([[]]).repo.listExecutionJobs({orgId:'org',projectId:'foreign'})).rejects.toMatchObject({code:'FORBIDDEN'})
+  })
+})

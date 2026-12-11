@@ -9,7 +9,7 @@ import { withTenantTransaction } from '../db/tenant-context'
 import { withTeamDbTransaction, type TeamDbTransactionClient } from '../db/transaction'
 import {
   completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
-  validateLeaseDuration, type ExecutionJobRepository,
+  validateLeaseDuration, parseJobListFilter, type ExecutionJobListFilter, type ExecutionJobRepository,
 } from './execution-job-repository'
 
 const columns = `id, org_id AS "orgId", project_id AS "projectId", work_request_id AS "workRequestId",
@@ -32,6 +32,22 @@ async function record(db: TeamDbTransactionClient, job: JobRow, event: Execution
 }
 export class PostgresExecutionJobRepository implements ExecutionJobRepository {
   constructor(private readonly db: TeamDbRepositoryClient) {}
+
+  async listExecutionJobs(input: ExecutionJobListFilter) {
+    const f = parseJobListFilter(input)
+    return withTenantTransaction(this.db, f.orgId, async tx => {
+      if (f.projectId) {
+        const [project] = await tx.query('SELECT 1 FROM projects WHERE organization_id=$1 AND id=$2', [f.orgId, f.projectId])
+        if (!project) throw new ExecutionJobError('FORBIDDEN')
+      }
+      const rows = await tx.query<JobRow>(`SELECT ${columns} FROM execution_jobs WHERE org_id=$1
+        AND ($2::text IS NULL OR project_id=$2) AND ($3::text IS NULL OR status=$3)
+        AND ($4::text[] IS NULL OR project_id=ANY($4))
+        ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $6`,
+        [f.orgId, f.projectId ?? null, f.status ?? null, f.allowedProjectIds ?? null, f.limit, f.offset])
+      return rows.map(fromRow)
+    })
+  }
 
   async enqueueExecutionJob(input: EnqueueExecutionJobInput) {
     const { parsed: p, digestMismatch } = await prepareEnqueue(input)

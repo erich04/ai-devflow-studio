@@ -6,7 +6,7 @@ import {
 } from '@ai-devflow/shared'
 import {
   completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
-  validateLeaseDuration, type ExecutionJobRepository,
+  validateLeaseDuration, parseJobListFilter, type ExecutionJobListFilter, type ExecutionJobRepository,
 } from './execution-job-repository'
 
 interface SeedOptions {
@@ -21,6 +21,16 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
   private readonly events: ExecutionJobEvent[] = []
   private readonly now: () => Date
   constructor(private readonly options: SeedOptions) { this.now = options.now ?? (() => new Date()) }
+
+  async listExecutionJobs(input: ExecutionJobListFilter) {
+    const filter = parseJobListFilter(input)
+    if (filter.projectId && !await this.options.projectExists(filter.orgId, filter.projectId)) throw new ExecutionJobError('FORBIDDEN')
+    const jobs = [...this.jobs.values()].filter(job => job.orgId === filter.orgId &&
+      (!filter.projectId || job.projectId === filter.projectId) && (!filter.status || job.status === filter.status) &&
+      (!filter.allowedProjectIds || filter.allowedProjectIds.includes(job.projectId)))
+    jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+    return structuredClone(jobs.slice(filter.offset, filter.offset + filter.limit))
+  }
 
   private record(job: ExecutionJob, eventType: ExecutionEventType, workerId: string | null, now: Date, detail: ExecutionObject = {}) {
     this.events.push({ id: String(this.events.length + 1), jobId: job.id, orgId: job.orgId, eventType,
