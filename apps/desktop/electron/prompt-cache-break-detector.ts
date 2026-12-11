@@ -7,6 +7,8 @@ type PrefixInput = {
   model: unknown; system: unknown; tools: readonly { name: string; schema: unknown }[]
   prefixMessages: readonly unknown[]; cacheControl?: unknown
   timestampMs?: number; expectedCompaction?: boolean; cacheTtlExpired?: boolean
+  /** Append-only projection index used by the dispatched request, scoped to its source. */
+  compactionBoundary?: number | undefined
 }
 export function firstPrefixMutation(previous: PromptPrefixSnapshot, current: PromptPrefixSnapshot): PromptCacheBreakCause | undefined {
   if (previous.model !== current.model) return 'model'
@@ -16,9 +18,10 @@ export function firstPrefixMutation(previous: PromptPrefixSnapshot, current: Pro
       const old = previous.perToolSchemas[i], next = current.perToolSchemas[i]
       if (old?.sha256 !== next?.sha256 || old?.name !== next?.name) {
         const removed = old && !current.perToolSchemas.some(tool => tool.name === old.name)
-        return `tool:${removed ? old.name : next!.name}`
+        return `tool:${!next || removed ? old!.name : next.name}`
       }
     }
+    return 'tool:unknown'
   }
   const changed = previous.prefixMessages.findIndex((hash, i) => current.prefixMessages[i] !== hash)
   if (changed >= 0) return `prefix_message:${changed}`
@@ -26,29 +29,32 @@ export function firstPrefixMutation(previous: PromptPrefixSnapshot, current: Pro
   return undefined
 }
 export class PromptCacheBreakDetector {
-  private readonly sources = new Map<string, { snapshot: PromptPrefixSnapshot; tokens?: number }>()
+  private readonly sources = new Map<string, { snapshot: PromptPrefixSnapshot; tokens?: number; compactionBoundary: number | undefined }>()
   constructor(private readonly config: PromptCacheBreakDetectorConfig = {}) {}
   get trackedSources() { return this.sources.size }
   recordPreCall(source: string, input: PrefixInput): PromptPrefixSnapshot {
     const key = sha(source)
-    if (!this.sources.has(key) && this.sources.size === MAX_TRACKED_SOURCES) this.sources.delete(this.sources.keys().next().value!)
+    const existing = this.sources.get(key)
+    if (!existing && this.sources.size === MAX_TRACKED_SOURCES) this.sources.delete(this.sources.keys().next().value!)
+    const advanced = existing !== undefined && input.compactionBoundary !== undefined && existing.compactionBoundary !== input.compactionBoundary
     const snapshot: PromptPrefixSnapshot = Object.freeze({
       model: sha(input.model), system: sha(input.system), toolsAggregate: sha(input.tools),
       perToolSchemas: Object.freeze(input.tools.map(tool => Object.freeze({ name: tool.name, sha256: sha(tool.schema) }))),
       prefixMessages: Object.freeze(input.prefixMessages.map(sha)), cacheControl: sha(input.cacheControl),
-      ...(input.expectedCompaction ? { expectedCompaction: true } : {}), ...(input.cacheTtlExpired ? { cacheTtlExpired: true } : {}),
+      ...(advanced || input.expectedCompaction ? { expectedCompaction: true } : {}), ...(input.cacheTtlExpired ? { cacheTtlExpired: true } : {}),
       timestampMs: input.timestampMs ?? Date.now(),
     })
-    const existing = this.sources.get(key)
     this.sources.delete(key)
-    this.sources.set(key, existing ?? { snapshot })
+    // If this dispatch fails, the next reply still needs a baseline from the new projection.
+    const baseline = advanced ? undefined : existing
+    this.sources.set(key, { ...(baseline ?? { snapshot }), compactionBoundary: input.compactionBoundary })
     return snapshot
   }
   evaluatePostCall(source: string, snapshot: PromptPrefixSnapshot, cacheReadTokens: number | undefined): PromptCacheBreakEvent | undefined {
     const key = sha(source), previous = this.sources.get(key)
     if (!previous || snapshot.timestampMs < previous.snapshot.timestampMs) return
     const valid = Number.isSafeInteger(cacheReadTokens) && cacheReadTokens! >= 0
-    this.sources.set(key, { snapshot, ...(valid ? { tokens: cacheReadTokens! } : {}) })
+    this.sources.set(key, { snapshot, compactionBoundary: previous.compactionBoundary, ...(valid ? { tokens: cacheReadTokens! } : {}) })
     if (!valid || !previous.tokens || snapshot.expectedCompaction || snapshot.cacheTtlExpired ||
         snapshot.timestampMs - previous.snapshot.timestampMs >= (this.config.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS)) return
     const drop = previous.tokens - cacheReadTokens!

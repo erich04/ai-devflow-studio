@@ -74,13 +74,27 @@ export class ContextCollapseEngine {
     return message?.role === 'tool' ? message.tool_call_id : message?.role
   }
   reset() { this.cursor = 0; this.lastCallId = undefined; this.generation++; this.ready.clear() }
+  /** An optimistic store edit can validate the same ready spans again on a newer history. */
+  stageBoundary() {
+    const generation = this.generation
+    return {
+      enabled: this.enabled,
+      commitAtBoundary: this.projectBoundary.bind(this),
+      accept: () => { if (generation === this.generation) this.reset() },
+    }
+  }
   commitAtBoundary(messages: NativeToolMessage[], boundary: CollapseCommitBoundary, before = messages.length): CollapseCommitResult {
+    const result = this.projectBoundary(messages, boundary, before)
+    if (this.enabled && boundaries.has(boundary)) this.reset()
+    return result
+  }
+  private projectBoundary(messages: NativeToolMessage[], boundary: CollapseCommitBoundary, before = messages.length): CollapseCommitResult {
     const started = performance.now()
     let committedSpans = 0, skippedStaleSpans = 0, tokensSaved = 0, offset = 0
     const result: NativeToolMessage[] = []
     if (this.config.enabled && boundaries.has(boundary)) {
       validateNativeHistory(messages)
-      for (const span of this.ready.values()) {
+      for (const span of [...this.ready.values()].sort((a, b) => a.start - b.start)) {
         if (span.end > messages.length) { skippedStaleSpans++; continue }
         if (span.end > before) continue
         const range = messages.slice(span.start, span.end)
@@ -94,7 +108,6 @@ export class ContextCollapseEngine {
         for (let i = offset; i < messages.length; i++) result.push(messages[i]!)
         validateNativeHistory(result)
       }
-      this.reset()
     }
     return { messages: committedSpans ? result : messages, committedSpans, skippedStaleSpans, tokensSaved, latencyMs: performance.now() - started }
   }

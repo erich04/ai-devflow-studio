@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { MAX_TRACKED_SOURCES, PromptCacheBreakDetector } from './prompt-cache-break-detector'
+import { firstPrefixMutation, MAX_TRACKED_SOURCES, PromptCacheBreakDetector } from './prompt-cache-break-detector'
 
 const tool = (name: string, value = 'secret schema') => ({ name, schema: { description: value } })
 const base = { model: 'secret model', system: 'secret system', tools: [tool('find'), tool('read')], prefixMessages: ['secret msg', 'second'], cacheControl: 'secret cache key', timestampMs: 0 }
@@ -23,11 +23,30 @@ it('retains only content hashes, declared tool names, metrics and metadata', () 
   for (const hash of [snapshot.model, snapshot.system, snapshot.toolsAggregate, ...snapshot.perToolSchemas.map(t => t.sha256), ...snapshot.prefixMessages, snapshot.cacheControl, event?.sourceDigest]) expect(hash).toMatch(/^[0-9a-f]{64}$/)
   expect(JSON.stringify([snapshot, event])).not.toContain('secret')
 })
+it('attributes a removed trailing duplicate and prioritizes an aggregate-only tool change', () => {
+  const detector = new PromptCacheBreakDetector()
+  const previous = detector.recordPreCall('source', { ...base, tools: [...base.tools, tool('find')] })
+  detector.evaluatePostCall('source', previous, 10000)
+  const current = detector.recordPreCall('source', base)
+  expect(detector.evaluatePostCall('source', current, 6000)?.cause).toBe('tool:find')
+  expect(firstPrefixMutation(previous, { ...current, perToolSchemas: previous.perToolSchemas, prefixMessages: [] })).toBe('tool:unknown')
+})
 it('applies both exact drop gates and excludes explicit and timed cache invalidation', () => {
   expect(evaluate({}, 40000, 38000).event).toBeUndefined()
   expect(evaluate({}, 3000, 1001).event).toBeUndefined()
   expect(evaluate({}, 39999, 37999).event?.drop).toBe(2000)
   for (const opts of [{ timestampMs: 500 }, { expectedCompaction: true }, { cacheTtlExpired: true }]) expect(evaluate(opts).event).toBeUndefined()
+})
+it('re-establishes the baseline if the first dispatch on a new projection returns no usage', () => {
+  const detector = new PromptCacheBreakDetector()
+  const send = (compactionBoundary: number) => detector.recordPreCall('s', { ...base, compactionBoundary })
+  detector.evaluatePostCall('s', send(0), 12000)
+  expect(send(1).expectedCompaction).toBe(true)
+  // The provider rejected this dispatch, so there is no post-call observation.
+  const next = send(1)
+  expect(next.expectedCompaction).toBeUndefined()
+  expect(detector.evaluatePostCall('s', next, 8000)).toBeUndefined()
+  expect(detector.evaluatePostCall('s', send(1), 5000)?.drop).toBe(3000)
 })
 it('evicts the least recently used source without comparing the next call against another tenant', () => {
   const detector = new PromptCacheBreakDetector()

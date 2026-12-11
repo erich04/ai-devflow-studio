@@ -11,7 +11,8 @@ function receipt(before: NativeToolMessage[], after: NativeToolMessage[], mode: 
   return { messages: after, receipt: { mode, boundary, reason, tokensBefore, tokensAfter: before === after ? tokensBefore : contextTokens(after),
     compactedToolResults, collapsedSpansCommitted: collapse?.committedSpans ?? 0, ...(telemetry ? { collapse: telemetry } : {}), sourceDigest: sourceDigest(before), createdAt: new Date().toISOString() } }
 }
-export function compactAtBoundary(messages: NativeToolMessage[], boundary: CollapseCommitBoundary, config: TtlMicrocompactConfig = {}, engine?: ContextCollapseEngine): CompactedContext {
+type BoundaryEngine = Pick<ContextCollapseEngine, 'enabled' | 'commitAtBoundary'>
+export function compactAtBoundary(messages: NativeToolMessage[], boundary: CollapseCommitBoundary, config: TtlMicrocompactConfig = {}, engine?: BoundaryEngine): CompactedContext {
   const mode = boundary === 'manual_compact' ? 'manual' : boundary === 'cold_ttl' ? 'ttl_microcompact' : 'collapse'
   if (!messages.length) return receipt(messages, messages, mode, boundary, 'empty_history')
   validateNativeHistory(messages)
@@ -49,7 +50,7 @@ export function applyTtlMicrocompact(messages: NativeToolMessage[], elapsedMs: n
   if (!(elapsedMs >= (config.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS))) return receipt(messages, messages, 'ttl_microcompact', 'warm_cache', 'skipped_warm_cache')
   return compactAtBoundary(messages, 'cold_ttl', config, engine)
 }
-export function runManualCompact(messages: NativeToolMessage[], engine?: ContextCollapseEngine, config: TtlMicrocompactConfig = {}) {
+export function runManualCompact(messages: NativeToolMessage[], engine?: BoundaryEngine, config: TtlMicrocompactConfig = {}) {
   return compactAtBoundary(messages, 'manual_compact', { keepRecentToolResults: 0, ...config }, engine)
 }
 

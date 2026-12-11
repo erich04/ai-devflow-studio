@@ -2106,6 +2106,19 @@ describe('opt-in provider cache wire formats', () => {
       { role: 'tool', content: 'result', tool_call_id: 'r1' }, { role: 'user', content: 'dynamic tail' }],
     tools: ['read', 'search'].map(name => ({ type: 'function', function: { name, description: name, parameters: { type: 'object' } } })),
   }
+  it.each(['{incomplete', 'null', '[1,2]', '"text"', '7', 'true', '{"page":2}'])('replays historical Anthropic tool arguments %s with their paired result', raw => {
+    const serialize = createOpenAiCompatibleAgentProvider({ model: 'm', apiKey: 'unused', wireProtocol: 'anthropic_messages' }).serializeNativeRequest!
+    const result = 'Tool arguments rejected by host'
+    const request = { ...input, messages: [
+      { role: 'assistant' as const, content: null, tool_calls: [{ type: 'function' as const, id: 'bad', function: { name: 'read', arguments: raw } }] },
+      { role: 'tool' as const, tool_call_id: 'bad', content: result },
+    ] }
+    const expected = raw === '{"page":2}' ? { page: 2 } : { _rawArguments: raw }
+    expect(JSON.parse(serialize(request)).messages).toEqual([
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'bad', name: 'read', input: expected }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'bad', content: result }] },
+    ])
+  })
   it('marks the system, last tool and exact tool-result block, leaving the following user text unmarked', () => {
     const serial = createOpenAiCompatibleAgentProvider({ model: 'm', apiKey: 'unused', wireProtocol: 'anthropic_messages' }).serializeNativeRequest!
     const without = serial(input)

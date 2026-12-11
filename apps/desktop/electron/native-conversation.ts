@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { AgentProviderRequestError, describeAgentProviderFailure, expandedOutputAllowance, measurePromptSections, modelExecutionRollout, nativeCallEnvelope, redactSensitiveText, validateNativeHistory, validateNativeToolBatch, waitForProviderRetry, type NativeConversationRequest, type NativeConversationResponse, type NativeToolCall, type NativeToolMessage } from '@ai-devflow/shared'
 import type { ConversationExecutor } from './conversation-executor'
 import type { ConversationCheckpoint, ConversationDraft, ConversationFailure, ConversationMemoryReceipt, WorkbenchConversation } from './workbench-conversation-contract'
-import { buildRollingSummary, conversationHistory, conversationProjection, currentConversationProjection, previousReactiveBoundary } from './conversation-context'
+import { buildRollingSummary, conversationHistory, conversationProjection, previousReactiveBoundary } from './conversation-context'
 import { ConversationPersistenceError } from './conversation-diagnostics'
 import { receiptIsCurrent, type CriticalContext } from './conversation-critical-context'
 import { businessArgs, NATIVE_MEMORY_STALENESS, nativeConversationSystem, nativeConversationTools, nativeReviewTools } from './native-conversation-tools'
@@ -131,7 +131,6 @@ export async function runNativeConversation(host: Host): Promise<void> {
   }
   try {
     let session = await host.read()
-    let boundarySinceLastCall = false
     const source = JSON.stringify([session.localProjectId, session.id])
     const { collapse, overflow } = enginesFor(source, host.collapse?.enabled ?? process.env.DEVFLOW_CONTEXT_COLLAPSE_ENABLED === '1')
     const command = session.messages.find(m => m.id === checkpoint.turnId && m.role === 'user')
@@ -286,14 +285,11 @@ export async function runNativeConversation(host: Host): Promise<void> {
       const previous = session.messages.filter(m => m.attempt).at(-1)?.attempt
       const elapsedMs = previous ? Date.now() - Date.parse(previous.startedAt) - (previous.durationMs ?? 0) : 0
       const cold = elapsedMs >= (host.ttl?.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS)
-      const priorBoundary = currentConversationProjection(session)
-      let expectedCompaction = boundarySinceLastCall || Boolean(priorBoundary && previous && priorBoundary.receipt.createdAt >= previous.startedAt)
-      boundarySinceLastCall = false
       if (!draft && cold) {
         const result = applyTtlMicrocompact(active, elapsedMs, host.ttl, collapse)
         if (result.messages !== active) {
           session = await update(current => conversationProjection(current, checkpoint.turnId, result))
-          active = result.messages; expectedCompaction = true
+          active = result.messages
         }
       }
       let request: NativeConversationRequest = {
@@ -316,7 +312,7 @@ export async function runNativeConversation(host: Host): Promise<void> {
         const result = compactAtBoundary(active, 'window_threshold', host.ttl, collapse)
         if (result.messages !== active) {
           session = await update(current => conversationProjection(current, checkpoint.turnId, result))
-          active = result.messages; expectedCompaction = true
+          active = result.messages
           request.messages = memoryIncluded && memoryMessage ? [...active, memoryMessage] : active
           budget = nativeRequestBudget(provider, request)
         }
@@ -331,7 +327,7 @@ export async function runNativeConversation(host: Host): Promise<void> {
         request = { ...request, messages: [boundary] }
         budget = nativeRequestBudget(provider, request)
         if (!budget.overflow) {
-          expectedCompaction = true; active = [boundary]; collapse.reset()
+          active = [boundary]; collapse.reset()
           session = await update(current => ({ ...current, nativeContextStart: current.nativeTranscript?.length ?? 0, nativeTranscript: [...(current.nativeTranscript ?? []), { turnId: checkpoint.turnId, message: boundary }],
             ...(compaction && !current.compactions?.some(c => c.id === compaction.id) ? { compactions: [...(current.compactions ?? []), compaction] } : {}),
           }))
@@ -363,7 +359,8 @@ export async function runNativeConversation(host: Host): Promise<void> {
         await save()
         signal.throwIfAborted()
         const detector = host.cacheDetector ?? nativeCacheDetector, cacheSource = JSON.stringify([source, provider.id, phase])
-        const snapshot = detector.recordPreCall(cacheSource, { ...nativeWirePrefix(provider.model, request, provider.serializeNativeRequest?.(request), memoryIncluded), expectedCompaction, cacheTtlExpired: cold })
+        const snapshot = detector.recordPreCall(cacheSource, { ...nativeWirePrefix(provider.model, request, provider.serializeNativeRequest?.(request), memoryIncluded),
+          compactionBoundary: draft ? undefined : session.nativeContextStart ?? -1, cacheTtlExpired: cold })
         dispatched = true
         result = await provider.completeNativeConversation({ ...request, contentSink: { append: async (channel, text) => { await host.append(callId, channel, text); if (channel === 'content') partial += text } }, reasoning: { onDelta: async text => { reasoning += text; if (Date.now() - lastFlush >= 300) await flush('streaming') } } })
         detector.evaluatePostCall(cacheSource, snapshot, result.usage?.cacheReadTokens)
@@ -409,7 +406,7 @@ export async function runNativeConversation(host: Host): Promise<void> {
           if (!decision.retry) throw error
           const boundary = canStartInvestigationRequest(investigation, { recovery: true })
           if (boundary) { await pause(boundary.reason); return }
-          checkpoint.recoveries++; boundarySinceLastCall = true
+          checkpoint.recoveries++
           await update(current => ({ ...conversationProjection(current, checkpoint.turnId, decision), checkpoint: structuredClone(checkpoint) }))
           continue
         }

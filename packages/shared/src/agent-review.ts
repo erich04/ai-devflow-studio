@@ -2217,6 +2217,14 @@ function unsentStructuredRequestError(cause: string) {
 
 type ProviderWireProtocol = 'chat_completions' | 'anthropic_messages' | 'openai_responses'
 
+function anthropicToolInput(raw: string): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(raw)
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>
+  } catch { /* A rejected historical call still needs a paired tool_use block. */ }
+  return { _rawArguments: raw }
+}
+
 function serializeAlternateRequest(protocol: Exclude<ProviderWireProtocol, 'chat_completions'>, model: string, maxTokens: number,
   system: string, tools: ReadOnlyFunctionDefinition[], messages: NativeToolMessage[], cache: PromptCacheWireOptions) {
   if (protocol === 'openai_responses') {
@@ -2244,7 +2252,7 @@ function serializeAlternateRequest(protocol: Exclude<ProviderWireProtocol, 'chat
     else {
       if (message.content) blocks.push({ type: 'text', text: message.content })
       if (message.role === 'assistant') for (const call of message.tool_calls ?? []) blocks.push({
-        type: 'tool_use', id: call.id, name: call.function.name, input: JSON.parse(call.function.arguments),
+        type: 'tool_use', id: call.id, name: call.function.name, input: anthropicToolInput(call.function.arguments),
       })
     }
     if (i === boundary && blocks.length) Object.assign(blocks.at(-1)!, breakpoint)

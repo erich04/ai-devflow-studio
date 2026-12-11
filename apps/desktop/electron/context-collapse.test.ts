@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { validateNativeHistory, type NativeToolMessage } from '@ai-devflow/shared'
 import { ContextCollapseEngine, sourceDigest } from './context-collapse'
 const tag = `<persisted-output path=".devflow-output/${'a'.repeat(64)}/${'b'.repeat(64)}.txt" bytes="65537" sha256="${'c'.repeat(64)}" />`
@@ -46,4 +46,24 @@ it('discards diverged spans and refuses to publish a partially orphaned sequence
   expect(result.messages).toBe(input)
   expect(result.skippedStaleSpans).toBe(1)
   expect(engine.readySpans).toHaveLength(0)
+})
+it('commits both verified spans in transcript order when later background work finishes first', async () => {
+  const engine = new ContextCollapseEngine({ enabled: true })
+  const pair = (id: string): NativeToolMessage[] => [
+    { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: id, content: (id + '\n').repeat(500) },
+  ]
+  const first = pair('first'), history = [...first, ...pair('second')]
+  const jobs: Array<() => void> = []
+  vi.stubGlobal('setImmediate', (job: () => void) => jobs.push(job))
+  try {
+    const pending = [engine.schedule(first), engine.schedule(history)]
+    expect(jobs).toHaveLength(2)
+    jobs[1]!()
+    jobs[0]!()
+    await Promise.all(pending)
+    const result = engine.commitAtBoundary(history, 'manual_compact')
+    expect(result).toMatchObject({ committedSpans: 2, skippedStaleSpans: 0 })
+    expect(result.messages.map(m => JSON.parse(m.content!.split('\n')[1]!)[0].id)).toEqual(['first', 'second'])
+  } finally { vi.unstubAllGlobals() }
 })
