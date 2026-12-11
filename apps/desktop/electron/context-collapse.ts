@@ -1,0 +1,101 @@
+import { createHash } from 'node:crypto'
+import { validateNativeHistory, type CollapsedSpan, type CollapseCommitBoundary, type CollapseCommitResult, type ContextCollapseConfig, type NativeToolMessage } from '@ai-devflow/shared'
+import { persistedOutputTag } from './tool-result-offload'
+
+export const sourceDigest = (messages: readonly NativeToolMessage[]) => createHash('sha256').update(JSON.stringify(messages)).digest('hex')
+export const contextTokens = (messages: readonly NativeToolMessage[]) => Math.ceil(Buffer.byteLength(JSON.stringify(messages)) / 4)
+const boundaries = new Set<CollapseCommitBoundary>(['cold_ttl', 'window_threshold', 'manual_compact', 'reactive_overflow'])
+
+function foldSpan(messages: NativeToolMessage[], start: number): CollapsedSpan | undefined {
+  const assistant = messages[0]
+  if (assistant?.role !== 'assistant' || !assistant.tool_calls?.length) return
+  try { validateNativeHistory(messages) } catch { return }
+  const calls = assistant.tool_calls
+  // Human clarification is an authoritative constraint and must survive verbatim.
+  if (calls.some(call => call.function.name === 'request_user_input')) return
+  const findings = calls.map(call => {
+    const result = messages.find(m => m.role === 'tool' && m.tool_call_id === call.id)!.content!
+    let args: Record<string, unknown> = {}
+    try { args = JSON.parse(call.function.arguments) ?? {} } catch { /* invalid arguments can have a closed error result */ }
+    const reference = persistedOutputTag(result)
+    let files: string[] = []
+    try {
+      const changed: unknown = JSON.parse(result)?.changedPaths
+      if (Array.isArray(changed)) files = changed.filter((file): file is string => typeof file === 'string')
+    } catch { /* Non-JSON tools retain their textual excerpt and reference. */ }
+    const failure = result.match(/(?:error|fail(?:ed|ure)?|exception|finding)[^\n]{0,220}/iu)?.[0]
+    const argv = Array.isArray(args.args) ? args.args.filter((arg): arg is string => typeof arg === 'string') : []
+    const command = typeof args.executable === 'string' ? [args.executable, ...argv].join(' ').slice(0, 320)
+      : typeof args.planIndex === 'number' ? 'planIndex=' + args.planIndex : undefined
+    return { tool: call.function.name, id: call.id, ...(typeof args.path === 'string' ? { path: args.path } : {}),
+      ...(typeof args.destination === 'string' ? { destination: args.destination } : {}), ...(command ? { command } : {}),
+      ...(files.length ? { files: files.slice(0, 20) } : {}), finding: result.slice(0, 200), ...(failure ? { error: failure } : {}), ...(reference ? { reference } : {}) }
+  })
+  const foldedText = 'Historical tool evidence (re-query by call ID)\n' + JSON.stringify(findings)
+  const digest = sourceDigest(messages), tokensBefore = contextTokens(messages), tokensAfter = contextTokens([{ role: 'user', content: foldedText }])
+  if (tokensAfter >= tokensBefore) return
+  return Object.freeze({ spanId: 'span-' + digest, startTurnId: calls[0]!.id, endTurnId: calls.at(-1)!.id, sourceDigest: digest,
+    start, end: start + messages.length, foldedText, tokensBefore, tokensAfter })
+}
+
+export class ContextCollapseEngine {
+  private readonly ready = new Map<number, CollapsedSpan>()
+  private cursor = 0
+  private generation = 0
+  private lastCallId: string | undefined
+  constructor(private readonly config: ContextCollapseConfig = { enabled: false }) {}
+  get enabled() { return this.config.enabled }
+  get readySpans(): readonly CollapsedSpan[] { return [...this.ready.values()] }
+
+  /** Capture closed ranges now; fold outside the request path. Pending batches are revisited. */
+  schedule(messages: NativeToolMessage[]): Promise<void> {
+    if (!this.config.enabled) return Promise.resolve()
+    if (this.cursor > messages.length || (this.cursor && this.lastCallId !== this.identity(messages[this.cursor - 1]))) this.reset()
+    const generation = this.generation, jobs: Array<{ start: number; messages: NativeToolMessage[] }> = []
+    while (this.cursor < messages.length) {
+      const start = this.cursor, message = messages[start]!
+      const calls = message.role === 'assistant' && message.tool_calls
+      const end = start + 1 + (calls ? calls.length : 0)
+      if (end > messages.length) break
+      if (calls) jobs.push({ start, messages: structuredClone(messages.slice(start, end)) })
+      this.cursor = end
+      this.lastCallId = this.identity(messages[end - 1])
+    }
+    if (!jobs.length) return Promise.resolve()
+    return new Promise(resolve => setImmediate(() => {
+      if (generation === this.generation) for (const job of jobs) {
+        const span = foldSpan(job.messages, job.start)
+        if (span) this.ready.set(job.start, span)
+      }
+      resolve()
+    }))
+  }
+  private identity(message?: NativeToolMessage) {
+    return message?.role === 'tool' ? message.tool_call_id : message?.role
+  }
+  reset() { this.cursor = 0; this.lastCallId = undefined; this.generation++; this.ready.clear() }
+  commitAtBoundary(messages: NativeToolMessage[], boundary: CollapseCommitBoundary, before = messages.length): CollapseCommitResult {
+    const started = performance.now()
+    let committedSpans = 0, skippedStaleSpans = 0, tokensSaved = 0, offset = 0
+    const result: NativeToolMessage[] = []
+    if (this.config.enabled && boundaries.has(boundary)) {
+      validateNativeHistory(messages)
+      for (const span of this.ready.values()) {
+        if (span.end > messages.length) { skippedStaleSpans++; continue }
+        if (span.end > before) continue
+        const range = messages.slice(span.start, span.end)
+        if (span.start < offset || sourceDigest(range) !== span.sourceDigest) { skippedStaleSpans++; continue }
+        // Exact digest equality identifies the pair-complete sequence validated before folding.
+        for (let i = offset; i < span.start; i++) result.push(messages[i]!)
+        result.push({ role: 'user', content: span.foldedText })
+        offset = span.end; committedSpans++; tokensSaved += span.tokensBefore - span.tokensAfter
+      }
+      if (committedSpans) {
+        for (let i = offset; i < messages.length; i++) result.push(messages[i]!)
+        validateNativeHistory(result)
+      }
+      this.reset()
+    }
+    return { messages: committedSpans ? result : messages, committedSpans, skippedStaleSpans, tokensSaved, latencyMs: performance.now() - started }
+  }
+}

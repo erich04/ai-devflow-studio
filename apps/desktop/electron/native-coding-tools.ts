@@ -1,3 +1,4 @@
+import { isPersistedOutputPath, persistedOutputFile, persistedOutputTag } from './tool-result-offload'
 import { unfinishedPlanWork } from './native-coding-plan'
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
@@ -43,7 +44,7 @@ function definition(name: string, description: string, properties: Record<string
 const builtinDefinitions = [
   definition('list_directory', '分页发现目录及文件；根目录省略 path。默认 100 项，nextOffset 为下一页；不受初始文件清单限制。', { path: string(1000), offset: integer(200000), limit: integer(200) }, []),
   definition('glob_files', '按仓库相对路径 glob 查找文件。*.ts 仅匹配根目录，**/*.ts 包括子目录。返回总数及下一页；空文件范围不等于文字没有命中。', { pattern: string(1000), offset: integer(200000), limit: integer(200) }, ['pattern']),
-  definition('read_file', '按行读取文本，默认 100 行，最多 400 行；用 nextLine 续读。返回文件摘要供编辑校验；二进制不冒充文本。', { path: string(1000), startLine: integer(10000000), limit: integer(400) }, ['path']),
+  definition('read_file', '按行读取文本，默认 100 行，最多 400 行；用 nextLine 续读。返回文件摘要供编辑校验；二进制不冒充文本。persisted-output 的 path 可直接读取，用 nextOffset 续读超长行。', { path: string(1000), startLine: integer(10000000), limit: integer(400), offset: integer(100000000) }, ['path']),
   definition('read_ranges', '一次读取同一文件的多组行范围，返回当前内容身份。', { path: string(1000), ranges: { type: 'array', maxItems: 16, items: { type: 'object', properties: { startLine: integer(10000000), limit: integer(400) }, required: ['startLine', 'limit'], additionalProperties: false } } }, ['path', 'ranges']),
   definition('search_text', '检索文字（默认）或 regex=true 的正则。glob 按仓库相对路径匹配，**/*.ts 包含子目录；单页最多 30 个命中，每行展示最多 500 字，返回总数、扫描范围及 nextOffset。完整内容用 read_file 读取。', { query: string(2000), regex: { type: 'boolean' }, contextLines: integer(5), glob: string(1000), offset: integer(200000), limit: integer(200) }, ['query']),
   definition('find_symbol', '查询带版本的 TypeScript/JavaScript 语义索引；其他语言会说明不可用。', { query: string(500), offset: integer(200000), limit: integer(100) }, ['query']),
@@ -84,6 +85,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   beforeTestPreparation?(context: Parameters<CodingLoopTools['execute']>[2], dependencyPlanDigest: string): Promise<void>;
   delegation?: { execute(name: string, input: Record<string, unknown>, context: Parameters<CodingLoopTools['execute']>[2]): Promise<unknown>; reconcile(receipt: CodingToolReceipt): Promise<{ state: 'completed'; result: unknown } | { state: 'not_executed' } | { state: 'unknown' }> } }): CodingLoopTools {
   const { workspace } = host
+  const storageDir = path.join(workspace.root, 'tool-outputs')
   const completedResult = (result: unknown) => ({ state: 'completed' as const, result: redactSensitiveValue(result).value })
   const safeResolution = (resolution: Awaited<ReturnType<NonNullable<CodingLoopTools['reconcile']>>>) => resolution.state === 'completed' ? completedResult(resolution.result) : resolution
   const delegationNames = ['delegate_task', 'await_task', 'cancel_task', 'merge_task']
@@ -157,7 +159,9 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     }
     if (name === 'read_history') {
       const current = await host.store.getNativeCodingSession(host.sessionId)
-      const history = JSON.stringify(current!.transcript.map((message, index) => ({ index, message })))
+      const originals = new Map(current!.toolReceipts.map(receipt => [receipt.id, receipt.result]))
+      const history = JSON.stringify(current!.transcript.map((message, index) => ({ index, message:
+        message.role === 'tool' && persistedOutputTag(message.content) && originals.get(message.tool_call_id) !== undefined ? { ...message, content: JSON.stringify(originals.get(message.tool_call_id)) } : message })))
       return { sourceDigest: codingDigest(history), content: history.slice(offset, offset + limit), nextOffset: offset + limit < history.length ? offset + limit : null }
     }
     if (name === 'read_source') {
@@ -167,7 +171,15 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       return { id: source.id, version: source.version, content: source.content.slice(offset, offset + count), nextOffset: offset + count < source.content.length ? offset + count : null }
     }
     if (name === 'read_file' || name === 'read_ranges') {
-      const relative = String(input.path); readable(relative)
+      const relative = String(input.path)
+      if (name === 'read_file' && isPersistedOutputPath(relative)) {
+        const bytes = await readFile(persistedOutputFile(storageDir, host.sessionId, relative))
+        const lines = bytes.toString('utf8').split('\n'), start = Math.max(1, Number(input.startLine ?? 1)), count = Math.min(limit, 400)
+        const page = lines.slice(start - 1, start - 1 + count).join('\n'), offset = Number(input.offset ?? 0)
+        return { path: relative, content: page.slice(offset, offset + 16000), nextOffset: page.length > offset + 16000 ? offset + 16000 : null,
+          nextLine: start - 1 + count < lines.length ? start + count : null, hash: codingDigest(bytes) }
+      }
+      readable(relative)
       const file = await workspace.read(relative)
       if (file.bytes.includes(0)) return { path: relative, hash: file.hash, binary: true, bytes: file.bytes.length }
       const text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes), lines = text.split('\n'), start = Math.max(1, Number(input.startLine ?? 1))
@@ -400,6 +412,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     queue = prepared.catch(() => undefined); return prepared
   }
   const tools: CodingLoopTools = {
+    offload: { storageDir },
     definitions: definitions.map(item => ({ type: 'function', function: { name: item.id, description: item.description, parameters: item.inputSchema } })),
     effects: Object.fromEntries(definitions.map(item => [item.id, item.permissionClass === 'read' ? 'read' : item.permissionClass === 'edit' ? 'write' : 'command'])),
     // Declared reads may share a group, except those that can pause for a network permission.
