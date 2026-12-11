@@ -260,7 +260,7 @@ describe('shared provider transport', () => {
     await expect(second(wire, 1000)).rejects.toThrow(/remaining budget/)
     expect(guard.callCount).toBe(1)
   })
-  it('settles a returned Flash model at catalog prices and preserves an unrecognized billed model as unknown', async () => {
+  it.each(['deepseek-chat', 'deepseek-reasoner'])('settles %s billed as Flash at catalog prices', async model => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       vi.setSystemTime(new Date('2026-12-07T01:00:00.000Z'))
@@ -268,12 +268,25 @@ describe('shared provider transport', () => {
         choices: [{ message: { role: 'assistant', content: '{}' } }] }))
       const guard = new LiveEvalBudgetGuard(1)
       const client = createDeepSeekClient({ env: { DEEPSEEK_API_KEY: 'test' }, fetch: fetcher, guard })
-      expect((await client(wire, 1000)).costUsd).toBeCloseTo((400 * .006 + 600 * .30 + 100 * 1.20) / 1e6, 12)
-      fetcher.mockResolvedValueOnce(Response.json({ model: 'unlisted', usage, choices: [{ message: { role: 'assistant', content: '{}' } }] }))
-      expect((await client(wire, 1000)).costUsd).toBeNull()
-      await expect(client(wire, 1000)).rejects.toThrow(/unknown/)
-      expect(guard.callCount).toBe(2)
+      const result = await client({ ...wire, model }, 1000)
+      expect(result.costUsd).toBeCloseTo((400 * .006 + 600 * .30 + 100 * 1.20) / 1e6, 12)
+      expect(guard.spentUsd).toBe(result.costUsd)
     } finally { vi.useRealTimers() }
+  })
+  it.each([
+    { billedModel: 'deepseek-v4-pro', rates: undefined },
+    { billedModel: 'deepseek-v4-pro', rates: { inputHit: 1, inputMiss: 2, output: 4 } },
+    { billedModel: 'unlisted', rates: undefined },
+  ])('blocks further calls when Flash is billed as $billedModel (rates $rates)', async ({ billedModel, rates }) => {
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ model: billedModel, usage,
+      choices: [{ message: { role: 'assistant', content: '{}' } }] }))
+    const guard = new LiveEvalBudgetGuard(1)
+    const client = createDeepSeekClient({ env: { DEEPSEEK_API_KEY: 'test' }, fetch: fetcher, guard, rates })
+    const request = { ...wire, model: 'deepseek-flash' }
+    expect(await client(request, 1000)).toMatchObject({ billedModel, costUsd: null })
+    expect(guard.spentUsd).toBeNull()
+    await expect(client(request, 1000)).rejects.toThrow(/unknown/)
+    expect(fetcher).toHaveBeenCalledTimes(1)
   })
   it('rejects unsafe endpoints before fetch and permits HTTPS and loopback HTTP', async () => {
     const fetcher = vi.fn<typeof fetch>()
@@ -456,14 +469,14 @@ it('blocks each single-line contradictory document solely on document precedence
 
 interface WireMessage { role: string; content: string | null; tool_call_id?: string }
 interface CacheRequest { messages: WireMessage[]; tools: { function: { name: string } }[]; model: string; max_tokens: number; tool_choice: string }
-function cacheServer(hitCounts: number[]) {
+function cacheServer(hitCounts: number[], probeCallsTool = false) {
   const requests: CacheRequest[] = []
   const fetcher = vi.fn<typeof fetch>(async (_, init) => {
     const request: CacheRequest = JSON.parse(String(init!.body))
     requests.push(request)
     const turn = requests.length
     const question = request.messages.at(-1)!.content!
-    const path = question.match(/^Read (\S+) with read_file/u)?.[1]
+    const path = turn === 6 && probeCallsTool ? 'probe-only.ts' : question.match(/^Read (\S+) with read_file/u)?.[1]
     const message = path ? { role: 'assistant', content: null, tool_calls: [{ type: 'function', id: 'mock-' + turn,
       function: { name: 'read_file', arguments: JSON.stringify({ path }) } }] } : { role: 'assistant', content: 'Reviewed the code.' }
     // Mock provider counts depend on the actual wire messages, including the compacted history.
@@ -490,11 +503,11 @@ describe('live KV cache benchmark', () => {
   })
 
   it.each([0, 4999])('compares the unchanged warm prefix, the measured tool mutation, and the paired cold projection (probe hit %d)', async probeHit => {
-    const { fetcher, requests } = cacheServer([0, 4100, 4200, 4600, 5000, probeHit, 150, 2000])
+    const { fetcher, requests } = cacheServer([0, 4100, 4200, 4600, 5000, probeHit, 150, 2000], probeHit === 0)
     const result = await runBenchmark({ fetch: fetcher, env: { DEEPSEEK_API_KEY: 'test' } })
     expect(fetcher).toHaveBeenCalledTimes(8)
     expect(result.providerCalls).toBe(8)
-    expect(requests.map(r => r.tool_choice)).toEqual(['auto', 'auto', 'auto', 'auto', 'auto', 'none', 'none', 'none'])
+    expect(requests.map(r => r.tool_choice)).toEqual(['auto', 'auto', 'auto', 'auto', 'auto', 'auto', 'none', 'none'])
     expect(requests[0]!.messages[0]!.content!.length).toBeGreaterThan(8000)
     for (let i = 1; i < 5; i++) {
       const previous = requests[i - 1]!, current = requests[i]!
@@ -514,6 +527,9 @@ describe('live KV cache benchmark', () => {
     expect(cold.tools).toEqual(probe.tools)
     expect(cold.messages[0]).toEqual(probe.messages[0])
     expect(cold.messages.at(-1)).toEqual(probe.messages.at(-1))
+    expect(cold.messages.filter(m => m.content === probe.messages.at(-1)!.content)).toHaveLength(1)
+    expect(result.rows[5].offloaded).toBe(0)
+    expect(JSON.stringify(cold.messages)).not.toContain('probe-only.ts')
     expect(JSON.stringify(cold.messages)).toContain('Historical tool evidence')
     expect(JSON.stringify(cold.messages)).toContain('historyTool')
     expect(result.rows[6].cacheBreakAlerts).toEqual([])
@@ -541,7 +557,7 @@ describe('live KV cache benchmark', () => {
     expect(JSON.parse(await readFile(output, 'utf8'))).toMatchObject({ providerCalls: 0, spentUsd: 0, model: 'deepseek-reasoner' })
   })
   it.each(['warm-path', 'summary-call', 'missing-message', 'transport'])('persists partial billed telemetry on %s failure', async failure => {
-    const stopAt = failure === 'summary-call' ? 6 : 2
+    const stopAt = failure === 'summary-call' ? 7 : 2
     const output = join(await scratch(), 'partial.json'), server = cacheServer([0])
     let calls = 0
     const fetcher: typeof fetch = async (...args) => {

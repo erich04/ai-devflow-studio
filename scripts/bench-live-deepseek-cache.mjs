@@ -88,15 +88,14 @@ export async function runBenchmark({ dryRun = false, env = process.env, model = 
         : 'Which information survives the cold-boundary projection? Explain using the earlier evidence. Answer without calling tools.'
       if (commit) {
         await pendingFold
-        // Turn 6 was a measurement on a copy. Reissue exactly that request after the
-        // simulated TTL boundary. Leave the latest closed batch for TTL pointer replacement.
+        // Repeat the probe question on compacted history with tool calls disabled.
         const compacted = applyTtlMicrocompact(history, cacheTtlMs, { cacheTtlMs, keepRecentToolResults: 0 }, engine)
         history = compacted.messages
         receipt = compacted.receipt
       }
       const messages = [...history, { role: 'user', content: question }]
       validateNativeHistory(messages)
-      const body = { model, messages: [{ role: 'system', content: system }, ...messages], tools, tool_choice: warm ? 'auto' : 'none',
+      const body = { model, messages: [{ role: 'system', content: system }, ...messages], tools, tool_choice: warm || probe ? 'auto' : 'none',
         thinking: { type: 'disabled' }, max_tokens: 512 }
       const snapshot = detector.recordPreCall(session, { model, system, tools: tools.map(t => ({ name: t.function.name, schema: t })),
         prefixMessages: history, expectedCompaction: commit, cacheTtlExpired: commit })
@@ -107,9 +106,9 @@ export async function runBenchmark({ dryRun = false, env = process.env, model = 
       if (dryRun) message = dryReply(turn)
       else ({ message, usage, costUsd } = await complete(body, 180_000, { onUsage: m => { measurement = m } }))
       const event = detector.evaluatePostCall(session, snapshot, usage.hit ?? undefined)
-      if (!warm && message.tool_calls?.length) throw new Error('Unexpected tool call on summary turn ' + turn)
       let offloaded = 0
       if (!probe) {
+        if (!warm && message.tool_calls?.length) throw new Error('Unexpected tool call on summary turn ' + turn)
         const assistant = { role: 'assistant', content: message.content ?? null,
           ...(message.tool_calls?.length ? { tool_calls: message.tool_calls } : {}) }
         const pending = [...messages, assistant]

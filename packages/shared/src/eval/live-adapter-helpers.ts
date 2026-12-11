@@ -339,11 +339,14 @@ export function computeDeepSeekUsageCostUsd(usage: unknown, model: string, rates
   return Number.isFinite(cost) ? cost : null
 }
 
+export function reservedDeepSeekModels(model: string): readonly string[] {
+  return model === 'deepseek-chat' || model === 'deepseek-reasoner' ? [model, 'deepseek-flash'] : [model]
+}
+
 export function maxDeepSeekCallCostUsd(inputBound: number, outputBound: number, model: string, timestamp: string, rates?: DeepSeekRates) {
   if (tokenCount(inputBound) === null || tokenCount(outputBound) === null || outputBound === 0) return null
-  const models = model === 'deepseek-chat' || model === 'deepseek-reasoner' ? [model, 'deepseek-flash'] : [model]
   let bound = 0
-  for (const name of models) {
+  for (const name of reservedDeepSeekModels(model)) {
     const price = ratesFor(name, rates, timestamp, true)
     if (!price) return null
     bound = Math.max(bound, (inputBound * Math.max(price.inputHit, price.inputMiss) + outputBound * price.output) / 1_000_000)
