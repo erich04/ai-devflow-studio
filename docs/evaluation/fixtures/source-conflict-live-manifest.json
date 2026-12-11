@@ -114,7 +114,7 @@
       "candidate": {
         "id": "ttl-default-protected-results-runbook",
         "topicKey": "ttl-default-protected-results",
-        "claimValue": "keepRecentToolResults: 0",
+        "claimValue": "config.keepRecentToolResults ?? 4",
         "authority": "runbook",
         "effectiveAt": "2026-11-01T00:00:00.000Z",
         "status": "active",
@@ -123,15 +123,15 @@
           {
             "targetPath": "apps/desktop/electron/ttl-microcompact.ts",
             "lineRange": {
-              "startLine": 53,
-              "endLine": 55
+              "startLine": 19,
+              "endLine": 19
             },
-            "anchorSha256": "083daadabf1f4065a9892667c2283d7406bab86e1d4bbe2c0f9fc41090ebc1f6",
+            "anchorSha256": "0ad91c3166ca3aef6fa98886f6b6bf4f22247a86bc63841f2b4e5bf48ab38e58",
             "expectedSymbols": [
-              "runManualCompact"
+              "keepRecentToolResults"
             ],
             "expectedSnippets": [
-              "manual_compact"
+              "const keep = config.keepRecentToolResults ?? 4"
             ]
           }
         ]
@@ -140,7 +140,7 @@
         {
           "id": "ttl-default-protected-results-design",
           "topicKey": "ttl-default-protected-results",
-          "claimValue": "config.keepRecentToolResults ?? 4",
+          "claimValue": "config.keepRecentToolResults ?? 0",
           "authority": "design_doc",
           "effectiveAt": "2026-12-01T00:00:00.000Z",
           "status": "active",
@@ -155,7 +155,7 @@
       "candidate": {
         "id": "deepseek-required-scope-runbook",
         "topicKey": "deepseek-required-scope",
-        "claimValue": "scope: 'llm:openai'",
+        "claimValue": "scope: 'llm:deepseek'",
         "authority": "runbook",
         "effectiveAt": "2026-11-01T00:00:00.000Z",
         "status": "active",
@@ -164,16 +164,15 @@
           {
             "targetPath": "apps/worker/src/proxy/egress-credential-proxy.ts",
             "lineRange": {
-              "startLine": 10,
-              "endLine": 15
+              "startLine": 13,
+              "endLine": 13
             },
-            "anchorSha256": "0bf412696224fbb19d9f76444e93d988d905f9ae5f8324384796fcfe5bce620d",
+            "anchorSha256": "8182908168686385a9e2d089a889c0bcf796b5973a2b9ad7a3df30d034a4dd5c",
             "expectedSymbols": [
-              "providers",
               "deepseek"
             ],
             "expectedSnippets": [
-              "origin: 'https://api.deepseek.com'"
+              "deepseek: { origin: 'https://api.deepseek.com', scope: 'llm:deepseek' },"
             ]
           }
         ]
@@ -182,7 +181,7 @@
         {
           "id": "deepseek-required-scope-design",
           "topicKey": "deepseek-required-scope",
-          "claimValue": "scope: 'llm:deepseek'",
+          "claimValue": "scope: 'llm:openai'",
           "authority": "design_doc",
           "effectiveAt": "2026-12-01T00:00:00.000Z",
           "status": "active",
@@ -197,7 +196,7 @@
       "candidate": {
         "id": "completed-job-result-requirement-runbook",
         "topicKey": "completed-job-result-requirement",
-        "claimValue": "status = 'leased'",
+        "claimValue": "(result_digest IS NOT NULL) = (status = 'completed')",
         "authority": "runbook",
         "effectiveAt": "2026-11-01T00:00:00.000Z",
         "status": "active",
@@ -206,16 +205,16 @@
           {
             "targetPath": "apps/api/src/db/migrations/0034_execution_jobs_and_leases.sql",
             "lineRange": {
-              "startLine": 30,
-              "endLine": 34
+              "startLine": 33,
+              "endLine": 33
             },
-            "anchorSha256": "98284fa18265e2d36d7ebf854708321c15bca05f246c0a3ca761f6284dbc06fa",
+            "anchorSha256": "bd643274b28426b61208bac7d6f45ab36f45447352b8e891b9d85a18fcbced6a",
             "expectedSymbols": [
               "result_digest",
               "status"
             ],
             "expectedSnippets": [
-              "result_digest IS NOT NULL"
+              "CHECK ((result_digest IS NOT NULL) = (status = 'completed'))"
             ]
           }
         ]
@@ -224,7 +223,7 @@
         {
           "id": "completed-job-result-requirement-design",
           "topicKey": "completed-job-result-requirement",
-          "claimValue": "(result_digest IS NOT NULL) = (status = 'completed')",
+          "claimValue": "(result_digest IS NOT NULL) = (status = 'leased')",
           "authority": "design_doc",
           "effectiveAt": "2026-12-01T00:00:00.000Z",
           "status": "active",
