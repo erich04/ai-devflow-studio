@@ -2,16 +2,82 @@ import { validModelBudgetContinuation } from './model-budget-continuation'
 import { modelExecutionRollout, modelTaskBudgetBlock, type ModelBudgetContinuation } from '@ai-devflow/shared'
 import { verifiedModelCallBound, evaluateRuntimeBudgetGuard, projectedModelCallCost, settledModelCallCost, parseModelCallSettlement, isFinalModelCallSettlement, type ModelCallAttempt, type ModelCallQuote, type ModelCallSettlement, type ModelCallAdmission } from '@ai-devflow/shared'
 import type { TeamRepository, TeamRepositorySyncContext } from './team-repository'
+import { parseOrgQuotaUpdate, type OrgQuota, type OrgQuotaDecision, type OrgQuotaUsageSnapshot } from '@ai-devflow/shared'
+import type { SecurityAuditSink } from '../db/tenant-context'
+import type { TeamDbTransactionClient } from '../db/transaction'
+import { readOrgQuota } from './organization-repository'
 
-export async function admitModelCall(repo: Pick<TeamRepository,'getTeamOverview'|'getRuntimeBudgetPolicy'|'listRuntimeBudgetApprovals'>, requestedQuote: ModelCallQuote, context: TeamRepositorySyncContext, read: () => Promise<ModelCallAttempt | null>, write: (value: ModelCallAttempt) => Promise<void>, attempts: ModelCallAttempt[] = [], continuations: ModelBudgetContinuation[] = []): Promise<ModelCallAdmission> {
+export class OrgQuotaUnavailable extends Error {
+  constructor(cause: unknown) { super('Organization quota unavailable', { cause }) }
+}
+
+export async function lockReservationBudget(tx: TeamDbTransactionClient, orgId: string, quote: ModelCallQuote) {
+  const quota = await readOrgQuota(tx, orgId, true).catch(error => { throw new OrgQuotaUnavailable(error) })
+  // Existing policy and continuation writers serialize on this project advisory lock.
+  await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`model-budget:${orgId}:${quote.projectId}`])
+  await tx.query('SELECT project_id FROM runtime_budget_policies WHERE organization_id=$1 AND project_id=$2 FOR UPDATE', [orgId, quote.projectId])
+  for (const [scope, key] of [['project', quote.projectId], ['task', quote.task?.rootId ?? '$project']] as const) {
+    const params = [orgId, quote.projectId, scope, key]
+    await tx.query(`INSERT INTO model_budget_locks (organization_id,project_id,scope,lock_key)
+      VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, params)
+    await tx.query(`SELECT lock_key FROM model_budget_locks WHERE organization_id=$1 AND project_id=$2
+      AND scope=$3 AND lock_key=$4 FOR UPDATE`, params)
+  }
+  return quota
+}
+
+export function orgQuotaDecision(quota: OrgQuota, usage: OrgQuotaUsageSnapshot, projectedUsd: number | null): OrgQuotaDecision {
+  parseOrgQuotaUpdate(quota)
+  if (!Number.isSafeInteger(usage.activeReservations) || usage.activeReservations < 0) {
+    return { reason: 'quota_unavailable', warning: false }
+  }
+  if (usage.activeReservations >= quota.maxConcurrentRuns) return { reason: 'concurrency', warning: false }
+  const projected = projectedUsd === null ? NaN : Math.ceil(projectedUsd * 1_000_000)
+  const total = usage.monthlySpendMicroUsd + projected
+  if (!Number.isSafeInteger(usage.monthlySpendMicroUsd) || usage.monthlySpendMicroUsd < 0 || !Number.isSafeInteger(projected) || projected < 0) {
+    return { reason: 'quota_unavailable', warning: false }
+  }
+  if (total > quota.monthlyBudgetMicroUsd) return { reason: 'monthly_budget', warning: false }
+  return { reason: 'allowed', warning: BigInt(total) * 100n >= BigInt(quota.monthlyBudgetMicroUsd) * BigInt(quota.warnThresholdPct) }
+}
+
+export async function blockOrgQuota(sink: SecurityAuditSink, context: TeamRepositorySyncContext, projectId: string,
+  orgQuota: OrgQuotaDecision, currentSpendUsd = 0, projectedCostUsd = 0): Promise<ModelCallAdmission> {
+  await sink.recordSecurityEvent({ eventType: 'quota_blocked', orgId: context.organizationId, projectId, actorId: context.userId,
+    actorKind: 'user', action: 'budget_write', result: 'blocked', reason: orgQuota.reason })
+  return { accepted: false, orgQuota, decision: { status: 'unavailable', blocksRun: true, currentSpendUsd, projectedCostUsd, reason: orgQuota.reason } }
+}
+
+export async function admitModelCall(repo: Pick<TeamRepository,'security'|'getTeamOverview'|'getRuntimeBudgetPolicy'|'listRuntimeBudgetApprovals'>, requestedQuote: ModelCallQuote, context: TeamRepositorySyncContext, read: () => Promise<ModelCallAttempt | null>, write: (value: ModelCallAttempt) => Promise<void>, attempts: ModelCallAttempt[] = [], continuations: ModelBudgetContinuation[] = [], lockedQuota?: OrgQuota): Promise<ModelCallAdmission> {
   // Admission belongs to the server's current billing period, never a client clock.
   const quote = { ...requestedQuote, createdAt: new Date().toISOString() }
+  let quota: OrgQuota
+  try {
+    quota = lockedQuota ?? await repo.security.getQuota(context.organizationId)
+    if (quota.orgId !== context.organizationId) throw new Error('Invalid quota scope')
+    parseOrgQuotaUpdate(quota)
+  } catch {
+    return blockOrgQuota(repo.security, context, quote.projectId, { reason: 'quota_unavailable', warning: false })
+  }
   const duplicate=await read()
   if (duplicate) throw new Error('这次模型调用已登记，不能重复发送；请核对调用记录。')
   const [overview,policy,approvals]=await Promise.all([repo.getTeamOverview(context),repo.getRuntimeBudgetPolicy(quote.projectId,context),repo.listRuntimeBudgetApprovals({projectId:quote.projectId},context)])
   if (!overview.projects.some((project)=>project.id===quote.projectId)) throw new Error('Team project scope mismatch')
   const verifiedBound = verifiedModelCallBound(quote)
   const cost=verifiedBound?.costUsd ?? projectedModelCallCost(quote)
+  // Legacy calls may lack a recorded input bound. Hold the model's entire context
+  // window at peak rates until reconciliation. This never changes billed usage.
+  const orgRecords = overview.modelCostRecovery?.flatMap(project => project.records).filter(row => row.affectsCurrentBudget)
+  const attemptsById = new Map(attempts.map(row => [row.id, row]))
+  const monthlySpend = orgRecords?.reduce((total, record) => {
+    if (record.status === 'conflict' || record.unresolvedConflictIds.length) return NaN
+    const prior = record.sourceKind === 'model_call' ? attemptsById.get(record.sourceId) : undefined
+    const bound = record.budgetCostUsd ?? (prior ? verifiedModelCallBound({ ...prior, boundBasis: 'deepseek-context-v1' })?.costUsd : null)
+    return bound != null && bound >= 0 ? total + Math.ceil(bound * 1_000_000) : NaN
+  }, 0) ?? NaN
+  const orgQuota = orgQuotaDecision(quota, { monthlySpendMicroUsd: monthlySpend,
+    activeReservations: overview.modelCostRecovery?.reduce((count, project) => count + project.records.filter(row => row.isReservation).length, 0) ?? NaN }, cost)
+  if (orgQuota.reason !== 'allowed') return blockOrgQuota(repo.security, context, quote.projectId, orgQuota, Number.isFinite(monthlySpend) ? monthlySpend / 1_000_000 : 0, cost ?? 0)
   const spend=(overview.budgetProjectCost ?? overview.projectCost).find((row)=>row.key===quote.projectId)
   const approval=approvals.find((row)=>row.id===quote.approvalId)
   const effectiveCosts = new Map(overview.modelCostRecovery?.find(row => row.projectId === quote.projectId)?.records
@@ -33,7 +99,7 @@ export async function admitModelCall(repo: Pick<TeamRepository,'getTeamOverview'
   if (!authorized && decision.blocksRun) return {accepted:false,decision:{...decision,...(pendingEnabled && decision.status === 'requires_lead_approval' ? { continuationEligible:true } : {})}}
   await write({...quote,userId:context.userId,state:'reserved',projectedCostUsd:cost,costUsd:null,...(verifiedBound ? { verifiedBound } : {})})
   const { approvalRequiredRole: _requiredRole, ...continuedDecision } = decision
-  return {accepted:true,decision: authorized ? { ...continuedDecision, status: 'approved_over_budget', approvalId: continuation!.id, blocksRun: false, reason: '按本次操作的已确认额度继续；历史费用仍待核对。' } : decision}
+  return {accepted:true,orgQuota,decision: authorized ? { ...continuedDecision, status: 'approved_over_budget', approvalId: continuation!.id, blocksRun: false, reason: '按本次操作的已确认额度继续；历史费用仍待核对。' } : decision}
 }
 export async function finishModelCall(requestedSettlement: ModelCallSettlement, context: TeamRepositorySyncContext, read:()=>Promise<ModelCallAttempt|null>, write:(value:ModelCallAttempt)=>Promise<void>):Promise<void> {
   const settlement = parseModelCallSettlement(requestedSettlement)

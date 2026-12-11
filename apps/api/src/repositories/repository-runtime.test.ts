@@ -26,7 +26,7 @@ describe('team repository runtime', () => {
         DEVFLOW_GITHUB_REPOSITORY_ASSIGNMENTS: JSON.stringify([{ organizationId: 'org-a', installationId: '123', repositoryId: '456' }]),
       },
       logger: { info: vi.fn() },
-      createPostgresClient: () => ({ ...createFakeDb(), async query<T>() { return [{ id: 'project-a' }] as T[] } }),
+      createPostgresClient: () => ({ ...createFakeDb(), async checkout() { return { async query<T>() { return [{ id: 'project-a' }] as T[] }, release() {} } } }),
     })
     const principal: GitHubDeliverySessionPrincipal = {
       session: { source: 'authenticated', authAccountId: 'account-a', organizationId: 'org-a', userId: 'user-a', role: 'owner', projectMemberships: [] },

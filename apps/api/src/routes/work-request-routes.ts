@@ -1,3 +1,4 @@
+import { authorizeProjectAction, restrictPrincipal, TenantAccessError, auditForPrincipal, type TenantSecurityRepository } from '../auth/authorize-project-action'
 import {
   WORK_REQUEST_ID_MAX_LENGTH,
   parseWorkRequestClaim,
@@ -103,13 +104,6 @@ function badRequest(message: string): WorkRequestRouteResult {
   return { status: 400, body: { error: 'bad_request', message } }
 }
 
-function unauthorized(): WorkRequestRouteResult {
-  return {
-    status: 401,
-    body: { error: 'unauthorized', message: 'Authentication required' },
-  }
-}
-
 function forbidden(message: string): WorkRequestRouteResult {
   return { status: 403, body: { error: 'forbidden', message } }
 }
@@ -212,7 +206,7 @@ function parserError(error: unknown, fallback: string): WorkRequestRouteResult {
 export async function resolveWorkRequestRoute(
   method: string,
   pathname: string,
-  repository: WorkRequestRepository,
+  repository: WorkRequestRepository & { security: TenantSecurityRepository },
   options: ResolveWorkRequestRouteOptions = {},
 ): Promise<WorkRequestRouteResult | null> {
   const route = matchWorkRequestRoute(method, pathname)
@@ -220,16 +214,35 @@ export async function resolveWorkRequestRoute(
     return null
   }
 
-  const principal = options.principal
-  if (!principal) {
-    return unauthorized()
-  }
-
   const routeIdentifier = decodeRouteIdentifier(route.identifier)
-  if (routeIdentifier === null) {
-    return badRequest('Invalid Work Request route identifier.')
+  if (routeIdentifier === null) return badRequest('Invalid Work Request route identifier.')
+  let principal: RequestPrincipal
+  let projectId: string | null = route.kind === 'project_collection' ? routeIdentifier : null
+  try {
+    const action = method === 'GET' ? 'read' : 'write'
+    const verified = await authorizeProjectAction(repository.security, options.principal, projectId, action)
+    principal = restrictPrincipal(options.principal!, verified)
+    if (route.kind !== 'project_collection') {
+      const scope = await repository.security.resourceScope(verified.orgId, 'work', routeIdentifier)
+      if (!scope) return { status: 404, body: { error: 'not_found', message: 'Work Request unavailable' } }
+      const scoped = await authorizeProjectAction(repository.security, principal, scope.projectId, action, { targetOrgId: scope.orgId })
+      principal = restrictPrincipal(principal, scoped)
+      projectId = scope.projectId
+    }
+  } catch (error) {
+    if (error instanceof TenantAccessError) return error.response()
+    throw error
   }
 
+  const response = await dispatchWorkRequest(method, route, routeIdentifier, repository, options, principal)
+  if (response.status === 401 || response.status === 403) {
+    await repository.security.recordSecurityEvent(auditForPrincipal(principal, route.kind, 'auth_denied', 'denied', 'Work Request authorization denied', projectId))
+  }
+  return response
+}
+
+async function dispatchWorkRequest(method: string, route: WorkRequestRoute, routeIdentifier: string,
+  repository: WorkRequestRepository, options: ResolveWorkRequestRouteOptions, principal: RequestPrincipal) {
   if (route.kind === 'project_collection' && method === 'GET') {
     if (!canAccessProject(principal.session, routeIdentifier)) {
       return forbidden('Project access required.')

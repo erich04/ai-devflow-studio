@@ -1,3 +1,5 @@
+import { authorizeProjectAction, restrictPrincipal, TenantAccessError, auditForPrincipal, type TenantAction } from '../auth/authorize-project-action'
+import { resolveTenantMemoryBank } from '@ai-devflow/shared'
 import { parseModelCallQuote, parseModelCallSettlement, governAgentProvider } from '@ai-devflow/shared'
 import { parseModelCostReconciliation } from '@ai-devflow/shared'
 import { ModelCostVersionConflict } from '../repositories/model-cost-recovery'
@@ -616,6 +618,103 @@ export async function resolveTeamRoute(
   repository: TeamRepository,
   options: ResolveTeamRouteOptions = {},
 ): Promise<ApiRouteResult | null> {
+  if (pathname.startsWith('/api/auth/') || pathname === '/api/desktop/pairing/exchange') {
+    const result = await dispatchTeamRoute(method, pathname, repository, options)
+    if (result && result.status >= 400) {
+      await repository.security.recordSecurityEvent({ eventType: 'auth_denied', orgId: 'system:anonymous', actorId: null,
+        actorKind: 'anonymous', action: pathname, result: 'denied', reason: `HTTP ${result.status}` })
+    }
+    return result
+  }
+  const workRequest = await resolveWorkRequestRoute(method, pathname, repository, {
+    body: options.body, principal: options.principal ?? null,
+  })
+  if (workRequest) return workRequest
+  const projectRoute = pathname.match(/^\/api\/(?:team\/|desktop\/)?projects\/([^/]+)\/(.+)$/)
+  const gate = pathname === '/api/gates/override' || pathname.endsWith('/gate-commands') && method === 'POST'
+  const memory = projectRoute?.[2] === 'memory-bank' && ['POST', 'GET'].includes(method)
+  const body = isRecord(options.body) ? options.body : {}
+  const historicalQuote = pathname === '/api/runtime/model-calls/history' && isRecord(body.quote) ? body.quote : null
+  let projectId: string | null
+  try {
+    projectId = projectRoute ? decodeURIComponent(projectRoute[1]!) :
+      method === 'GET' ? options.searchParams?.get('projectId') ?? null :
+      typeof historicalQuote?.projectId === 'string' ? historicalQuote.projectId :
+      typeof body.projectId === 'string' ? body.projectId : options.searchParams?.get('projectId') ?? null
+  } catch { return badRequest('Invalid project path') }
+
+  // HTTP always supplies an explicit principal (including null). In-process callers
+  // historically supply an already authenticated session as the only argument.
+  const principal = options.principal === undefined && options.session
+    ? { session: options.session, authentication: { kind: 'development_header' as const, tokenRecordId: null } } : options.principal
+  const known = projectRoute || /^\/api\/(runs(?:\/|$)|team\/(overview|projects)$|skills$|mcp$|runtime\/|sync\/|agent\/|enforcement\/|gates\/|desktop\/gate-command)/.test(pathname)
+  if (!known) return null
+  const orgAdmin = method !== 'GET' && ['/api/team/projects', '/api/enforcement/policy', '/api/agent/providers'].includes(pathname)
+  const action: TenantAction = memory ? 'memory_bank_resolve' : orgAdmin ? 'org_admin' : gate ? 'gate_decide' :
+    method === 'GET' ? 'read' : pathname.startsWith('/api/runtime/') ? 'budget_write' : 'write'
+  try {
+    const policy = pathname === '/api/enforcement/policy' && method === 'PUT' && isRecord(body.organizationPolicy)
+      ? body.organizationPolicy : null
+    const verified = await authorizeProjectAction(repository.security, principal, projectId, action,
+      typeof policy?.organizationId === 'string' ? { targetOrgId: policy.organizationId } : {})
+    const current = restrictPrincipal(principal!, verified)
+    const gateResource = pathname.match(/^\/api\/desktop\/(gate-commands|gate-command-receipts)\/([^/]+)\/(receipts|acknowledgements)$/)
+    const runTarget = method === 'DELETE' && pathname.startsWith('/api/runs/') ? pathname.slice('/api/runs/'.length) :
+      method === 'GET' && pathname === '/api/agent/reviews' ? options.searchParams?.get('runId') : null
+    if (runTarget) {
+      let runId
+      try { runId = decodeURIComponent(runTarget).trim() } catch { return badRequest('Invalid runId') }
+      const scope = await repository.security.resourceScope(verified.orgId, 'run', runId)
+      if (scope) await authorizeProjectAction(repository.security, current, scope.projectId, action, { targetOrgId: scope.orgId })
+    }
+    if (gateResource && method === 'POST') {
+      let resourceId
+      try { resourceId = decodeURIComponent(gateResource[2]!) } catch { return badRequest('Invalid Gate Command identifier') }
+      const scope = await repository.security.resourceScope(verified.orgId, gateResource[1] === 'gate-commands' ? 'gate' : 'receipt', resourceId)
+      if (!scope) return notFound('Gate Command unavailable')
+      await authorizeProjectAction(repository.security, current, scope.projectId, 'write', { targetOrgId: scope.orgId })
+      projectId = scope.projectId
+    }
+    if (memory && projectId !== null) {
+      const queryScopes = options.searchParams?.getAll('scope') ?? []
+      const scope = Object.hasOwn(body, 'scope') ? body.scope : queryScopes[0] ?? 'project'
+      let bankId: string
+      try {
+        const keys = [...Object.keys(body), ...(options.searchParams?.keys() ?? [])]
+        if ((options.body !== undefined && (!isRecord(options.body) || Array.isArray(options.body))) ||
+            keys.some(key => key !== 'scope') || queryScopes.length > 1 ||
+            (queryScopes.length === 1 && scope !== queryScopes[0]) || (scope !== 'project' && scope !== 'user')) {
+          throw new Error('Only a project or user scope may be requested')
+        }
+        bankId = resolveTenantMemoryBank({ orgId: verified.orgId, projectId, userId: verified.actorId, scope })
+      } catch (error) {
+        await repository.security.recordSecurityEvent(auditForPrincipal(current, action, 'memory_bank_rejected', 'denied', 'Invalid memory bank scope', projectId))
+        return badRequest(error instanceof Error ? error.message : 'Invalid scope')
+      }
+      await repository.security.recordSecurityEvent(auditForPrincipal(current, action, 'memory_bank_resolved', 'allowed', 'Scoped bank resolved', projectId))
+      return { status: 200, body: { bankId, scope, orgId: verified.orgId, projectId } }
+    }
+    const response = await dispatchTeamRoute(method, pathname, repository, { ...options, session: current.session,
+      ...(options.principal ? { principal: current } : {}) })
+    if (gate && response && response.status >= 400) {
+      await repository.security.recordSecurityEvent(auditForPrincipal(current, action, 'gate_decision', 'denied', `HTTP ${response.status}`, projectId))
+    }
+    if (response?.status === 401 || response?.status === 403) {
+      await repository.security.recordSecurityEvent(auditForPrincipal(current, action, 'auth_denied', 'denied', `HTTP ${response.status}`, projectId))
+    }
+    return response
+  } catch (error) {
+    if (error instanceof TenantAccessError) return error.response()
+    throw error
+  }
+}
+
+async function dispatchTeamRoute(
+  method: string,
+  pathname: string,
+  repository: TeamRepository,
+  options: ResolveTeamRouteOptions = {},
+): Promise<ApiRouteResult | null> {
   if (
     method === 'POST' &&
     pathname === '/api/auth/local/start' &&
@@ -659,6 +758,8 @@ export async function resolveTeamRoute(
       }
     }
 
+    await repository.security.recordSecurityEvent({ eventType: 'login', orgId: result.identity.user.organizationId,
+      actorId: result.identity.user.id, actorKind: 'session_cookie', action: 'login', result: 'allowed', reason: 'Local login' })
     const redirectTo = new URL('/', webOrigin).toString()
     return {
       status: 303,
@@ -711,6 +812,8 @@ export async function resolveTeamRoute(
       return forbidden('GitHub account is not linked to this organization')
     }
 
+    await repository.security.recordSecurityEvent({ eventType: 'login', orgId: result.identity.user.organizationId,
+      actorId: result.identity.user.id, actorKind: 'session_cookie', action: 'login', result: 'allowed', reason: 'GitHub login' })
     const sessionCookie = createSessionCookie(
       { authAccountId: result.identity.authAccount.id, organizationId: result.identity.user.organizationId },
       options.auth.sessionSecret,
@@ -778,14 +881,6 @@ export async function resolveTeamRoute(
         projectMemberships: identity.projectMemberships,
       },
     }
-  }
-
-  const workRequestResult = await resolveWorkRequestRoute(method, pathname, repository, {
-    body: options.body,
-    ...(options.principal !== undefined ? { principal: options.principal } : {}),
-  })
-  if (workRequestResult) {
-    return workRequestResult
   }
 
   const gateCommandResult = await resolveGateCommandRoute(method, pathname, repository, {
@@ -991,10 +1086,10 @@ export async function resolveTeamRoute(
     }
 
     try {
-      return {
-        status: 201,
-        body: await repository.exchangeDesktopPairingCode(input),
-      }
+      const issued = await repository.exchangeDesktopPairingCode(input)
+      await repository.security.recordSecurityEvent({ eventType: 'login', orgId: issued.organizationId, actorId: issued.userId,
+        actorKind: 'desktop_bearer', projectId: issued.projectId, action: 'desktop_pairing', result: 'allowed', reason: 'Desktop paired' })
+      return { status: 201, body: issued }
     } catch (error) {
       if (!(error instanceof DesktopPairingExchangeError)) throw error
       return { status: 401, body: { error: 'unauthorized', reasonCode: error.code,
