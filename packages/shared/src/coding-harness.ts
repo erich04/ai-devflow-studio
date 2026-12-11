@@ -91,3 +91,4 @@ export function parseCodingHarnessCommand(value: unknown): CodingHarnessCommand 
   }
   return value as CodingHarnessCommand
 }
+export * from './context-engineering'

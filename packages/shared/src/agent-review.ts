@@ -1,3 +1,5 @@
+import type { AnthropicCacheControl, PromptCacheWireOptions } from './context-engineering'
+import type { PromptCacheProviderUsage } from './provider-usage'
 import { providerDiagnosticDigest, safeJsonParseDiagnostics, safeProviderDiagnosticIdentifier, sanitizeAgentProviderRequestMetadata, sanitizeAgentProviderResponseMetadata, type AgentProviderRequestMetadata } from './provider-diagnostics'
 export { sanitizeAgentProviderRequestMetadata, sanitizeAgentProviderResponseMetadata, type AgentProviderRequestMetadata } from './provider-diagnostics'
 import { nativeCallEnvelope, validateNativeHistory } from './native-conversation-protocol'
@@ -315,7 +317,7 @@ export type NativeConversationRequest = Omit<Parameters<NonNullable<AgentProvide
 }
 export type NativeConversationResponse = {
   assistantMessage: Extract<NativeToolMessage, { role: 'assistant' }>
-  usage?: AgentProviderUsage
+  usage?: PromptCacheProviderUsage
   requestMetadata?: AgentProviderRequestMetadata
   responseMetadata?: AgentProviderResponseMetadata
   reasoningContent?: string
@@ -347,6 +349,8 @@ export type AgentProvider = {
   validateStructuredRequest?: (input: Parameters<NonNullable<AgentProvider['completeStructuredJson']>>[0]) => void
   completeStructuredJson?: (input: {
     /** Host-persisted attempt identity. Replaying unknown delivery requires a new approved attempt. */
+    cacheWire?: PromptCacheWireOptions
+    promptCacheKey?: string
     budgetAttemptId?: string
     operationKey?: string
     nativeTools?: { definitions: ReadOnlyFunctionDefinition[]; messages: NativeToolMessage[] }
@@ -355,7 +359,7 @@ export type AgentProvider = {
     maxOutputTokens?: number
     purpose?: ModelRequestPurpose
     signal?: AbortSignal
-    onUsage?: (usage: AgentProviderUsage) => void | Promise<void>
+    onUsage?: (usage: PromptCacheProviderUsage) => void | Promise<void>
     contentSink?: ProviderContentSink
     /** Display subscription only. Provider configuration controls the model's mode. */
     reasoning?: { onDelta?: (text: string) => void | Promise<void> }
@@ -363,7 +367,7 @@ export type AgentProvider = {
     value: Record<string, unknown>
     toolCalls?: NativeToolCall[]
     assistantMessage?: Extract<NativeToolMessage, { role: 'assistant' }>
-    usage?: AgentProviderUsage
+    usage?: PromptCacheProviderUsage
     requestMetadata?: AgentProviderRequestMetadata
     responseMetadata?: AgentProviderResponseMetadata
     reasoningContent?: string
@@ -2211,15 +2215,85 @@ function unsentStructuredRequestError(cause: string) {
   return new AgentProviderRequestError({ code: 'invalid_model_output', sanitizedCause: cause, deliveryState: 'not_sent', billingState: 'not_incurred', retryable: false })
 }
 
+type ProviderWireProtocol = 'chat_completions' | 'anthropic_messages' | 'openai_responses'
+
+function anthropicToolInput(raw: string): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(raw)
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>
+  } catch { /* A rejected historical call still needs a paired tool_use block. */ }
+  return { _rawArguments: raw }
+}
+
+function serializeAlternateRequest(protocol: Exclude<ProviderWireProtocol, 'chat_completions'>, model: string, maxTokens: number,
+  system: string, tools: ReadOnlyFunctionDefinition[], messages: NativeToolMessage[], cache: PromptCacheWireOptions) {
+  if (protocol === 'openai_responses') {
+    const input: Record<string, unknown>[] = []
+    for (const message of messages) {
+      if (message.role === 'tool') input.push({ type: 'function_call_output', call_id: message.tool_call_id, output: message.content })
+      else {
+        if (message.content !== null) input.push({ role: message.role, content: message.content })
+        if (message.role === 'assistant') for (const call of message.tool_calls ?? []) input.push({
+          type: 'function_call', call_id: call.id, name: call.function.name, arguments: call.function.arguments,
+        })
+      }
+    }
+    return JSON.stringify({ model, instructions: system, max_output_tokens: maxTokens, input,
+      ...(tools.length ? { tools: tools.map(tool => ({ type: 'function', ...tool.function })) } : {}),
+      ...(cache.promptCacheKey !== undefined ? { prompt_cache_key: cache.promptCacheKey } : {}) })
+  }
+  const control: AnthropicCacheControl = { type: 'ephemeral' }
+  const breakpoint = cache.anthropicBreakpoints ? { cache_control: control } : {}
+  const boundary = cache.prefixBoundaryIndex ?? messages.length - 2
+  const turns: Array<{ role: 'assistant' | 'user'; content: Record<string, unknown>[] }> = []
+  for (const [i, message] of messages.entries()) {
+    const blocks: Record<string, unknown>[] = []
+    if (message.role === 'tool') blocks.push({ type: 'tool_result', tool_use_id: message.tool_call_id, content: message.content })
+    else {
+      if (message.content) blocks.push({ type: 'text', text: message.content })
+      if (message.role === 'assistant') for (const call of message.tool_calls ?? []) blocks.push({
+        type: 'tool_use', id: call.id, name: call.function.name, input: anthropicToolInput(call.function.arguments),
+      })
+    }
+    if (i === boundary && blocks.length) Object.assign(blocks.at(-1)!, breakpoint)
+    const role = message.role === 'assistant' ? 'assistant' : 'user'
+    const prior = turns.at(-1)
+    if (role === prior?.role) prior.content.push(...blocks)
+    else turns.push({ role, content: blocks })
+  }
+  return JSON.stringify({ model, max_tokens: maxTokens, system: cache.anthropicBreakpoints ? [{ type: 'text', text: system, ...breakpoint }] : system,
+    ...(tools.length ? { tools: tools.map(({ function: fn }, i) => ({ name: fn.name, description: fn.description, input_schema: fn.parameters, ...(i === tools.length - 1 ? breakpoint : {}) })) } : {}),
+    messages: turns })
+}
+
+function normalizeAlternateResponse(protocol: ProviderWireProtocol, body: Record<string, unknown>): Record<string, unknown> {
+  if (protocol === 'chat_completions') return body
+  const anthropic = protocol === 'anthropic_messages'
+  const items = anthropic ? body.content : body.output
+  if (!Array.isArray(items)) return body
+  const calls: NativeToolCall[] = [], text: string[] = []
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue
+    if (anthropic && item.type === 'tool_use') calls.push({ id: item.id, type: 'function', function: { name: item.name, arguments: JSON.stringify(item.input) } })
+    if (!anthropic && item.type === 'function_call') calls.push({ id: item.call_id, type: 'function', function: { name: item.name, arguments: item.arguments } })
+    if (item.type === 'text' && typeof item.text === 'string') text.push(item.text)
+    if (item.type === 'message' && Array.isArray(item.content)) for (const part of item.content) if (part?.type === 'output_text' && typeof part.text === 'string') text.push(part.text)
+  }
+  const complete = anthropic ? ['end_turn', 'stop_sequence', 'tool_use'].includes(String(body.stop_reason)) : body.status === 'completed'
+  return { ...body, choices: [{ finish_reason: complete ? (calls.length ? 'tool_calls' : 'stop') : 'length', message: { content: text.join(''), ...(calls.length ? { tool_calls: calls } : {}) } }] }
+}
+
 export function createOpenAiCompatibleAgentProvider({
   id = 'openai-compatible',
   name = 'OpenAI Compatible',
   model,
   apiKey,
-  baseUrl = 'https://api.openai.com/v1',
+  baseUrl: configuredBaseUrl,
   structuredRequestTimeoutMs = 120_000,
   reviewOutputLimit,
   thinking: thinkingConfiguration,
+  wireProtocol: selectedProtocol,
+  cacheWire,
   fetcher = fetch,
 }: {
   id?: string
@@ -2230,6 +2304,8 @@ export function createOpenAiCompatibleAgentProvider({
   structuredRequestTimeoutMs?: number
   reviewOutputLimit?: number
   thinking?: ProviderThinkingConfiguration
+  wireProtocol?: ProviderWireProtocol
+  cacheWire?: PromptCacheWireOptions
   fetcher?: typeof fetch
 }): AgentProvider {
   if (
@@ -2240,14 +2316,20 @@ export function createOpenAiCompatibleAgentProvider({
     throw new Error('Agent provider structured request timeout is invalid')
   }
   if (reviewOutputLimit !== undefined && (!Number.isSafeInteger(reviewOutputLimit) || reviewOutputLimit < 1 || reviewOutputLimit > 1_000_000)) throw new Error('Invalid explicit review output limit')
+  const wireProtocol = selectedProtocol ?? 'chat_completions'
+  const baseUrl = configuredBaseUrl ?? (wireProtocol === 'anthropic_messages' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1')
   const targetHost = providerTargetHost(baseUrl)
   const deepSeek = isDeepSeekUsageContext({ providerId: id, baseUrl })
   const effectiveThinking = resolveProviderThinking({ baseUrl, model, thinking: thinkingConfiguration })
   const thinkingFields = providerThinkingRequestFields(effectiveThinking)
   function serializeChatRequest(input: Parameters<NonNullable<AgentProvider['completeStructuredJson']>>[0], native: boolean): string {
     const policy = provider.resolveRequestPolicy!(input)
+    const cache = { ...cacheWire, ...input.cacheWire, ...(input.promptCacheKey !== undefined ? { promptCacheKey: input.promptCacheKey } : {}) }
+    if (wireProtocol !== 'chat_completions') return serializeAlternateRequest(wireProtocol, model, policy.maxOutputTokens, input.systemPrompt,
+      input.nativeTools?.definitions ?? [], [...(input.nativeTools?.messages ?? []), ...(!native ? [{ role: 'user' as const, content: input.userPrompt }] : [])], cache)
     return JSON.stringify({
       model,
+      ...(cache.promptCacheKey !== undefined ? { prompt_cache_key: cache.promptCacheKey } : {}),
       temperature: input.purpose ? 0.2 : 0,
       max_tokens: policy.maxOutputTokens,
       ...(deepSeek ? {
@@ -2268,7 +2350,7 @@ export function createOpenAiCompatibleAgentProvider({
       const requestMetadata: AgentProviderRequestMetadata = { version: 1, policyVersion: policy.version, model, mode: native ? 'native' : 'structured',
         purpose: input.purpose ?? 'conversation', temperature: input.purpose ? 0.2 : 0, maxOutputTokens: policy.maxOutputTokens,
         jsonMode: deepSeek && !input.nativeTools ? 'json_object' : 'none', stream: wireConfiguration.stream === true, thinking: effectiveThinking,
-        requestBytes: new TextEncoder().encode(requestBody).byteLength, messageCount: Array.isArray(wireConfiguration.messages) ? wireConfiguration.messages.length : 0,
+        requestBytes: new TextEncoder().encode(requestBody).byteLength, messageCount: Array.isArray(wireConfiguration.messages) ? wireConfiguration.messages.length : Array.isArray(wireConfiguration.input) ? wireConfiguration.input.length : 0,
         toolCount: input.nativeTools?.definitions.length ?? 0, startedAt: new Date(startedAt).toISOString() }
       const requestConfigDigest = await providerDiagnosticDigest(JSON.stringify({ ...requestMetadata, startedAt: undefined, requestBytes: undefined }))
       if (requestConfigDigest) requestMetadata.requestConfigDigest = requestConfigDigest
@@ -2296,10 +2378,11 @@ export function createOpenAiCompatibleAgentProvider({
       try {
         if (controller.signal.aborted) throw new Error('cancelled')
         requestStarted = true
-        const response = await fetcher(`${baseUrl.replace(/\/$/u, '')}/chat/completions`, {
+        const endpoint = wireProtocol === 'anthropic_messages' ? 'messages' : wireProtocol === 'openai_responses' ? 'responses' : 'chat/completions'
+        const response = await fetcher(`${baseUrl.replace(/\/$/u, '')}/${endpoint}`, {
           method: 'POST',
           headers: {
-            authorization: `Bearer ${apiKey}`,
+            ...(wireProtocol === 'anthropic_messages' ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' } : { authorization: `Bearer ${apiKey}` }),
             'content-type': 'application/json',
           },
           body: requestBody,
@@ -2313,6 +2396,15 @@ export function createOpenAiCompatibleAgentProvider({
           transportMetadata.parserCategory = 'http'
           const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'))
           if (retryAfterMs !== undefined) transportMetadata.retryAfterMs = retryAfterMs
+          if (response.status === 400 || response.status === 413) {
+            let detail: { code?: unknown; type?: unknown; message?: unknown } | undefined
+            try { detail = JSON.parse(await readBoundedProviderResponseText(response)).error } catch { /* generic rejection */ }
+            if (detail?.code === 'context_length_exceeded' || detail?.type === 'context_length_exceeded' ||
+                (detail?.type === 'invalid_request_error' && typeof detail.message === 'string' && /^prompt is too long:/iu.test(detail.message))) {
+              throw new AgentProviderRequestError({ code: 'http_4xx', httpStatus: response.status, deliveryState: 'response_received',
+                billingState: 'not_incurred', retryable: false, sanitizedCause: 'context_length_exceeded' })
+            }
+          }
           throw providerHttpError(response.status, deepSeek)
         }
         let body: Record<string, unknown>
@@ -2339,7 +2431,7 @@ export function createOpenAiCompatibleAgentProvider({
               maxOutputTokens: policy.maxOutputTokens, outputLimitMode: 'explicit', effectiveThinking }, error)
           throw error
         }
-        const record = body as Record<string, unknown>
+        const record = normalizeAlternateResponse(wireProtocol, body)
         const responseId = safeProviderResponseIdentifier(record.id)
         const systemFingerprint = safeProviderResponseIdentifier(record.system_fingerprint)
         const responseMetadata: AgentProviderResponseMetadata = {
@@ -2462,7 +2554,7 @@ export function createOpenAiCompatibleAgentProvider({
     name,
     model,
     targetHost,
-    supportsNativeTools: model === 'deepseek-flash' && supportsProviderThinking({ baseUrl, model }),
+    supportsNativeTools: selectedProtocol !== undefined || model === 'deepseek-flash' && supportsProviderThinking({ baseUrl, model }),
     requestTimeoutMs: structuredRequestTimeoutMs,
     ...(reviewOutputLimit === undefined ? {} : { reviewOutputLimit }),
     resolveRequestPolicy: (input) => resolveRequestPolicy({ model, baseUrl, effectiveThinking, ...input }),
@@ -2499,7 +2591,8 @@ export function createOpenAiCompatibleAgentProvider({
         ...(input.nativeTools?.messages ?? []),
         { role: 'user', content: input.userPrompt },
       ]
-      if (new TextEncoder().encode(JSON.stringify({ messages, tools: input.nativeTools?.definitions })).byteLength > policy.maxInputBytes) {
+      const measured = wireProtocol === 'chat_completions' ? JSON.stringify({ messages, tools: input.nativeTools?.definitions }) : serializeChatRequest(input, false)
+      if (new TextEncoder().encode(measured).byteLength > policy.maxInputBytes) {
         throw unsentStructuredRequestError('input_capacity_exceeded')
       }
       if (

@@ -1,5 +1,7 @@
 import type { AgentProviderUsage } from './domain'
 
+export type PromptCacheProviderUsage = AgentProviderUsage & { cacheCreationTokens?: number }
+
 export type OpenAiCompatibleUsageContext = {
   providerId?: string
   model?: string
@@ -40,14 +42,27 @@ export function isDeepSeekUsageContext(context: OpenAiCompatibleUsageContext): b
 export function parseOpenAiCompatibleProviderUsage(
   value: unknown,
   context: OpenAiCompatibleUsageContext = {},
-): AgentProviderUsage | undefined {
+): PromptCacheProviderUsage | undefined {
   if (value === undefined || value === null) return undefined
   if (!isRecord(value)) {
     throw new Error('invalid_usage: usage must be an object')
   }
 
-  const inputTokens = optionalNonNegativeInteger(value['prompt_tokens'], 'prompt_tokens')
-  const outputTokens = optionalNonNegativeInteger(value['completion_tokens'], 'completion_tokens')
+  // Messages reports uncached input separately; Responses includes cached input in input_tokens.
+  const cacheCreationTokens = optionalNonNegativeInteger(value.cache_creation_input_tokens, 'cache_creation_input_tokens')
+  const cacheReadTokens = optionalNonNegativeInteger(value.cache_read_input_tokens, 'cache_read_input_tokens')
+  if (cacheCreationTokens !== undefined || cacheReadTokens !== undefined) {
+    const fresh = optionalNonNegativeInteger(value.input_tokens, 'input_tokens')
+    const outputTokens = optionalNonNegativeInteger(value.output_tokens, 'output_tokens')
+    const cacheMissTokens = fresh === undefined ? undefined : fresh + (cacheCreationTokens ?? 0)
+    const inputTokens = cacheMissTokens === undefined ? undefined : cacheMissTokens + (cacheReadTokens ?? 0)
+    return { ...(inputTokens === undefined ? {} : { inputTokens }), ...(outputTokens === undefined ? {} : { outputTokens }),
+      ...(inputTokens === undefined || outputTokens === undefined ? {} : { totalTokens: inputTokens + outputTokens }),
+      ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }), ...(cacheCreationTokens === undefined ? {} : { cacheCreationTokens }),
+      ...(cacheMissTokens === undefined ? {} : { cacheMissTokens }), cacheStatus: cacheReadTokens !== undefined && fresh !== undefined ? 'complete' : 'unknown' }
+  }
+  const inputTokens = optionalNonNegativeInteger(value['prompt_tokens'] ?? value.input_tokens, 'prompt_tokens')
+  const outputTokens = optionalNonNegativeInteger(value['completion_tokens'] ?? value.output_tokens, 'completion_tokens')
   const totalTokens = optionalNonNegativeInteger(value['total_tokens'], 'total_tokens')
   const deepSeekHit = optionalNonNegativeInteger(
     value['prompt_cache_hit_tokens'],
@@ -59,7 +74,9 @@ export function parseOpenAiCompatibleProviderUsage(
   )
   const promptDetails = isRecord(value['prompt_tokens_details'])
     ? value['prompt_tokens_details']
-    : undefined
+    : isRecord(value.input_tokens_details) ? value.input_tokens_details : undefined
+  const written = optionalNonNegativeInteger(promptDetails?.cache_write_tokens, 'cache_write_tokens')
+  const writes = written === undefined ? {} : { cacheCreationTokens: written }
   const genericCached = optionalNonNegativeInteger(
     value['cached_tokens'] ?? promptDetails?.['cached_tokens'],
     'cached_tokens',
@@ -112,7 +129,7 @@ export function parseOpenAiCompatibleProviderUsage(
       throw new Error('invalid_usage: cached_tokens must be a subset of prompt_tokens')
     }
     return {
-      inputTokens,
+      ...writes, inputTokens,
       ...(outputTokens !== undefined ? { outputTokens } : {}),
       cacheReadTokens: genericCached,
       cacheMissTokens: inputTokens - genericCached,
@@ -123,6 +140,7 @@ export function parseOpenAiCompatibleProviderUsage(
   }
 
   return {
+    ...writes,
     ...(inputTokens !== undefined ? { inputTokens } : {}),
     ...(outputTokens !== undefined ? { outputTokens } : {}),
     ...(totalTokens !== undefined ? { totalTokens } : {}),

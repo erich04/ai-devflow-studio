@@ -1,3 +1,4 @@
+import { packProjection, projectHistory, type CompactedContext, type ContextProjection } from './ttl-microcompact'
 import { createHash } from 'node:crypto'
 import { redactSensitiveText } from '@ai-devflow/shared'
 import type { ConversationMessage, WorkbenchConversation } from './workbench-conversation-contract.js'
@@ -143,4 +144,25 @@ export function validateConversationContext(next: WorkbenchConversation, previou
     if (!derived || JSON.stringify(derived) !== JSON.stringify(boundary)) throw new Error('Invalid derived conversation summary')
     boundaryIds.add(boundary.id)
   }
+}
+
+/** The host attaches projection metadata to its own boundary entry. Model/user text is never parsed as a boundary. */
+type ProtocolEntry = NonNullable<WorkbenchConversation['nativeTranscript']>[number] & { projection?: ContextProjection }
+export function currentConversationProjection(session: WorkbenchConversation) {
+  return (session.nativeTranscript?.[session.nativeContextStart ?? 0] as ProtocolEntry | undefined)?.projection
+}
+export function conversationHistory(session: WorkbenchConversation) {
+  const entries = session.nativeTranscript ?? [], projection = currentConversationProjection(session)
+  if (projection) return projectHistory(entries.map(entry => entry.message), projection)
+  return entries.slice(session.nativeContextStart ?? 0).map(entry => entry.message)
+}
+export function previousReactiveBoundary(session: WorkbenchConversation, turnId: string) {
+  return session.nativeTranscript?.some((entry: ProtocolEntry) => entry.turnId === turnId && entry.projection?.receipt.boundary === 'reactive_overflow') ?? false
+}
+export function conversationProjection(session: WorkbenchConversation, turnId: string, result: CompactedContext) {
+  const entries = session.nativeTranscript ?? []
+  const projection = packProjection(entries.map(entry => entry.message), result)
+  projection.through++ // skip this host-only boundary marker on replay
+  const marker = { turnId, message: { role: 'user' as const, content: 'Historical context boundary' }, projection }
+  return { ...session, nativeContextStart: entries.length, nativeTranscript: [...entries, marker] }
 }
