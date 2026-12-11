@@ -172,6 +172,8 @@ describe('team database migration runner', () => {
       { version: 30, name: '0030_model_call_budget', fileName: '0030_model_call_budget.sql' },
       { version: 31, name: '0031_model_cost_recovery', fileName: '0031_model_cost_recovery.sql' },
       { version: 32, name: '0032_model_budget_continuations', fileName: '0032_model_budget_continuations.sql' },
+      { version: 33, name: '0033_multi_tenant_rls_quotas_audit', fileName: '0033_multi_tenant_rls_quotas_audit.sql' },
+      { version: 34, name: '0034_execution_jobs_and_leases', fileName: '0034_execution_jobs_and_leases.sql' },
     ])
 
     const [
@@ -304,6 +306,22 @@ describe('team database migration runner', () => {
     expect(runtimeCostSettlement?.sql).toContain('ADD COLUMN IF NOT EXISTS cost_details jsonb')
     expect(localDevelopmentAuth?.sql).toContain("'local-development'")
     expect(localDevelopmentAuth?.sql).toContain('auth_accounts_provider_check')
+
+    const catalog = await readTeamMigrationCatalog()
+    const v33 = catalog.find((migration) => migration.version === 33)
+    const v34 = catalog.find((migration) => migration.version === 34)
+    expect(v33).toMatchObject({ version: 33, name: '0033_multi_tenant_rls_quotas_audit' })
+    expect(v34).toMatchObject({ version: 34, name: '0034_execution_jobs_and_leases' })
+    expect(
+      splitSqlStatements(v33?.sql ?? '').filter((statement) =>
+        statement.includes('CREATE FUNCTION maintain_tenant_auth_route'),
+      ),
+    ).toHaveLength(1)
+    expect(
+      splitSqlStatements(v34?.sql ?? '').filter((statement) =>
+        statement.includes('CREATE FUNCTION reject_execution_event_change'),
+      ),
+    ).toHaveLength(1)
   })
 
   it('orders the v10 Gate backfill before validation and keeps its SQL function atomic', async () => {

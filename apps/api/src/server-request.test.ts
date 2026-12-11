@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { AuthenticatedSession, WorkRequest } from '@ai-devflow/shared'
+import { digestExecutionJson, type AuthenticatedSession, type ExecutionJob, type WorkRequest } from '@ai-devflow/shared'
 import { createSessionCookie } from './auth/session-cookie'
+import { SeedExecutionJobRepository } from './repositories/seed-execution-job-repository'
 import { createSeedTeamRepository } from './repositories/team-repository'
 import type {
   WorkRequestMutationResult,
@@ -1080,5 +1081,160 @@ describe('API HTTP internal error boundary', () => {
       },
     })
     expect(JSON.stringify(result)).not.toContain(secret)
+  })
+})
+
+describe('API HTTP worker job dispatch boundary', () => {
+  it('rejects unauthenticated /api/worker/jobs calls with 401 and dispatches authenticated enqueue, read, and worker claim/complete', async () => {
+    const repository = createHttpFixture()
+    const executionJobRepository = new SeedExecutionJobRepository({
+      projectExists: (orgId, projectId) => orgId === 'org-demo' && projectId === 'p-payments',
+    })
+    const sessionSecret = 'server-request-test-secret'
+    const cookie = createSessionCookie(
+      { authAccountId: projectMemberSession.authAccountId },
+      sessionSecret,
+    ).split(';')[0]
+    vi.spyOn(repository, 'resolveBrowserSession').mockResolvedValue(projectMemberSession)
+    const resolveWorkerPrincipal = (token: string) =>
+      token === 'worker-secret-token'
+        ? {
+            kind: 'worker' as const,
+            workerId: 'worker-eu-1',
+            orgIds: ['org-demo'],
+            permissions: ['claim', 'heartbeat', 'complete', 'fail', 'reconcile', 'read'] as const,
+          }
+        : null
+
+    const submission = {
+      orgId: 'org-demo',
+      projectId: 'p-payments',
+      idempotencyKey: 'dispatch-job-1',
+      executorKind: 'native',
+      sandboxMode: 'docker',
+      payload: { task: 'verify' },
+    }
+
+    // 1. Unauthenticated requests always receive 401 (even without an executionJobRepository configured).
+    expect(
+      await resolveApiRouteRequest(
+        { method: 'POST', pathname: '/api/worker/jobs', headers: {}, body: submission },
+        { repository, sessionSecret },
+      ),
+    ).toEqual({ status: 401, body: { error: 'unauthorized' } })
+    expect(
+      await resolveApiRouteRequest(
+        { method: 'POST', pathname: '/api/worker/jobs/claim', headers: {}, body: { leaseDurationMs: 10_000 } },
+        { repository, executionJobRepository, resolveWorkerPrincipal, sessionSecret },
+      ),
+    ).toEqual({ status: 401, body: { error: 'unauthorized' } })
+
+    // 1b. Authenticated enqueue without executionJobRepository fails closed with 503; desktop bearer gets 403.
+    expect(
+      await resolveApiRouteRequest(
+        { method: 'POST', pathname: '/api/worker/jobs', headers: { cookie }, body: submission },
+        { repository, sessionSecret },
+      ),
+    ).toMatchObject({ status: 503, body: { error: 'service_unavailable' } })
+    vi.spyOn(repository, 'resolveDesktopTokenSession').mockResolvedValueOnce({
+      tokenRecordId: 'desktop-token-valid',
+      session: projectMemberSession,
+    })
+    expect(
+      await resolveApiRouteRequest(
+        {
+          method: 'POST',
+          pathname: '/api/worker/jobs',
+          headers: { authorization: 'Bearer paired-desktop-token' },
+          body: submission,
+        },
+        { repository, executionJobRepository, resolveWorkerPrincipal, sessionSecret },
+      ),
+    ).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } })
+
+    // 2. Cross-origin browser cookie enqueue is rejected with 403.
+    expect(
+      await resolveApiRouteRequest(
+        {
+          method: 'POST',
+          pathname: '/api/worker/jobs',
+          headers: { cookie, origin: 'https://evil.example' },
+          body: submission,
+        },
+        {
+          repository,
+          executionJobRepository,
+          postAuthRedirectUrl: 'http://127.0.0.1:4311/',
+          sessionSecret,
+        },
+      ),
+    ).toMatchObject({ status: 403, body: { error: 'forbidden' } })
+
+    // 3. Authenticated browser session enqueues and inspects the job.
+    const enqueued = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: '/api/worker/jobs',
+        headers: { cookie, origin: 'http://127.0.0.1:4311' },
+        body: submission,
+      },
+      {
+        repository,
+        executionJobRepository,
+        postAuthRedirectUrl: 'http://127.0.0.1:4311/',
+        sessionSecret,
+      },
+    )
+    expect(enqueued?.status).toBe(201)
+    const job = (enqueued?.body as { job: ExecutionJob }).job
+    expect(job.status).toBe('queued')
+
+    const readBack = await resolveApiRouteRequest(
+      { method: 'GET', pathname: `/api/worker/jobs/${job.id}`, headers: { cookie } },
+      { repository, executionJobRepository, sessionSecret },
+    )
+    expect(readBack).toMatchObject({ status: 200, body: { job: { id: job.id, status: 'queued' } } })
+
+    // 4. Verified worker principal claims and completes the job, and cannot access non-worker routes.
+    const claimed = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: '/api/worker/jobs/claim',
+        headers: { authorization: 'Bearer worker-secret-token' },
+        body: { leaseDurationMs: 30_000 },
+      },
+      { repository, executionJobRepository, resolveWorkerPrincipal, sessionSecret },
+    )
+    expect(claimed?.status).toBe(200)
+    const leasedJob = (claimed?.body as { job: ExecutionJob }).job
+    expect(leasedJob).toMatchObject({ id: job.id, status: 'leased', leaseEpoch: 1, leaseOwner: 'worker-eu-1' })
+
+    const completed = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: `/api/worker/jobs/${job.id}/complete`,
+        headers: { authorization: 'Bearer worker-secret-token' },
+        body: {
+          leaseEpoch: leasedJob.leaseEpoch,
+          inputDigest: leasedJob.inputDigest,
+          resultDigest: await digestExecutionJson({ ok: true }),
+          resultSummary: { ok: true },
+        },
+      },
+      { repository, executionJobRepository, resolveWorkerPrincipal, sessionSecret },
+    )
+    expect(completed).toMatchObject({ status: 200, body: { job: { id: job.id, status: 'completed' } } })
+
+    // Worker bearer token must never authenticate non-worker routes.
+    expect(
+      await resolveApiRouteRequest(
+        {
+          method: 'GET',
+          pathname: '/api/team/overview',
+          headers: { authorization: 'Bearer worker-secret-token' },
+        },
+        { repository, executionJobRepository, resolveWorkerPrincipal, sessionSecret },
+      ),
+    ).toMatchObject({ status: 401 })
   })
 })

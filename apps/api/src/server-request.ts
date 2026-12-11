@@ -11,10 +11,12 @@ import {
   GitHubDeliveryServiceError,
   type GitHubDeliveryService,
 } from './github-delivery-service'
+import type { ExecutionJobRepository } from './repositories/execution-job-repository'
 import type { TeamRepository } from './repositories/team-repository'
 import { resolveGitHubDeliveryRoute } from './routes/github-delivery-routes'
 import { resolveTeamRoute, type ApiRouteResult } from './routes/team-routes'
 import { resolveOrganizationRoute } from './routes/organization-routes'
+import { resolveWorkerJobRoute, type WorkerPrincipal } from './routes/worker-job-routes'
 
 export type ApiRouteRequest = {
   signal?: AbortSignal
@@ -28,6 +30,10 @@ export type ApiRouteRequest = {
 
 export type ApiRouteRequestOptions = {
   repository: TeamRepository
+  executionJobRepository?: ExecutionJobRepository
+  resolveWorkerPrincipal?: (
+    bearerToken: string,
+  ) => Promise<WorkerPrincipal | null> | WorkerPrincipal | null
   sessionSecret: string
   devAuthEnabled?: boolean
   githubOAuth?: GitHubOAuthClient
@@ -98,6 +104,47 @@ const unavailableGitHubDeliveryService: GitHubDeliveryService = {
   },
 }
 
+class WorkerQueueUnavailableError extends Error {
+  constructor() {
+    super('Worker execution job queue is not configured')
+  }
+}
+
+function isWorkerJobPath(pathname: string): boolean {
+  return pathname === '/api/worker/jobs' || pathname.startsWith('/api/worker/jobs/')
+}
+
+function unavailableWorkerQueue(): never {
+  throw new WorkerQueueUnavailableError()
+}
+
+const unavailableExecutionJobRepository: ExecutionJobRepository = {
+  async enqueueExecutionJob() {
+    return unavailableWorkerQueue()
+  },
+  async claimNextExecutionJob() {
+    return unavailableWorkerQueue()
+  },
+  async heartbeatExecutionJob() {
+    return unavailableWorkerQueue()
+  },
+  async completeExecutionJob() {
+    return unavailableWorkerQueue()
+  },
+  async failExecutionJob() {
+    return unavailableWorkerQueue()
+  },
+  async reconcileExpiredLeases() {
+    return unavailableWorkerQueue()
+  },
+  async getExecutionJob() {
+    return unavailableWorkerQueue()
+  },
+  async listExecutionJobEvents() {
+    return unavailableWorkerQueue()
+  },
+}
+
 export async function resolveApiRouteRequest(
   request: ApiRouteRequest,
   options: ApiRouteRequestOptions,
@@ -105,23 +152,33 @@ export async function resolveApiRouteRequest(
   const cookies = parseCookieHeader(request.headers.cookie)
   const bearerToken = readBearerToken(request.headers)
   let principal: RequestPrincipal | null = null
+  let workerPrincipal: WorkerPrincipal | null = null
   if (hasHeader(request.headers, 'authorization')) {
     if (!bearerToken) {
       principal = null
     } else {
-      try {
-        const resolved = await options.repository.resolveDesktopTokenSession(bearerToken)
-        principal = resolved
-          ? {
-              session: resolved.session,
-              authentication: {
-                kind: 'desktop_bearer',
-                tokenRecordId: resolved.tokenRecordId,
-              },
-            }
-          : null
-      } catch {
-        return authenticationUnavailable()
+      if (isWorkerJobPath(request.pathname) && options.resolveWorkerPrincipal) {
+        try {
+          workerPrincipal = await options.resolveWorkerPrincipal(bearerToken)
+        } catch {
+          return authenticationUnavailable()
+        }
+      }
+      if (!workerPrincipal) {
+        try {
+          const resolved = await options.repository.resolveDesktopTokenSession(bearerToken)
+          principal = resolved
+            ? {
+                session: resolved.session,
+                authentication: {
+                  kind: 'desktop_bearer',
+                  tokenRecordId: resolved.tokenRecordId,
+                },
+              }
+            : null
+        } catch {
+          return authenticationUnavailable()
+        }
       }
     }
   } else if (Object.prototype.hasOwnProperty.call(cookies, SESSION_COOKIE_NAME)) {
@@ -172,6 +229,48 @@ export async function resolveApiRouteRequest(
 
   if (principal?.session.source === 'authenticated' && principal.session.organizationStatus === 'archived' && !request.pathname.startsWith('/api/auth/')) {
     return { status: 403, body: { error: 'organization_archived', message: 'This organization is archived. Restore it in organization settings.' } }
+  }
+
+  if (
+    isWorkerJobPath(request.pathname) &&
+    request.method !== 'GET' &&
+    !workerPrincipal &&
+    principal?.authentication.kind === 'session_cookie'
+  ) {
+    const origin = request.headers.origin
+    const expectedOrigin = options.postAuthRedirectUrl ? new URL(options.postAuthRedirectUrl).origin : null
+    if (
+      (origin !== undefined && origin !== expectedOrigin) ||
+      (origin === undefined && request.headers['sec-fetch-site'] !== undefined)
+    ) {
+      return { status: 403, body: { error: 'forbidden', message: 'Worker job mutation origin was rejected' } }
+    }
+  }
+
+  if (isWorkerJobPath(request.pathname)) {
+    try {
+      const workerJobResult = await resolveWorkerJobRoute(
+        request.method,
+        request.pathname,
+        options.executionJobRepository ?? unavailableExecutionJobRepository,
+        {
+          body: request.body,
+          principal: workerPrincipal ?? principal,
+        },
+      )
+      if (workerJobResult) return workerJobResult
+    } catch (error) {
+      if (error instanceof WorkerQueueUnavailableError) {
+        return {
+          status: 503,
+          body: {
+            error: 'service_unavailable',
+            message: 'Worker execution job queue is not configured',
+          },
+        }
+      }
+      throw error
+    }
   }
 
   const githubDeliveryResult = await resolveGitHubDeliveryRoute(
