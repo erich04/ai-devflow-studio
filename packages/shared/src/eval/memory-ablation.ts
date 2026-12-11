@@ -258,7 +258,7 @@ function twoSidedBinomial(n: number, k: number) {
 function mcnemar(b: number, c: number) {
   const n = b + c
   return { exactTwoSidedP: twoSidedBinomial(n, Math.min(b, c)),
-    continuityCorrectedChiSquare: n === 0 ? null : (Math.abs(b - c) - 1) ** 2 / n }
+    continuityCorrectedChiSquare: n === 0 ? null : Math.max(0, Math.abs(b - c) - 1) ** 2 / n }
 }
 
 function roi(deltaCostUsd: number | null, gain: number) {

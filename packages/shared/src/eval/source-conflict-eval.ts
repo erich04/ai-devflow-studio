@@ -185,9 +185,12 @@ function inspectPrecedence(candidate: DocumentStance, peers: DocumentStance[], f
   for (const peer of peers) {
     if (peer.topicKey !== candidate.topicKey || peer.status !== 'active') continue
     const add = (code: Code) => findings.push({ code, subject: peer.id, detail: peer.claimValue })
-    if (peer.supersedes.includes(candidate.id)) { add('superseded_by_authoritative_doc'); continue }
-    if (peer.claimValue === candidate.claimValue) continue
     const rankDiff = authorityRank[peer.authority] - authorityRank[candidate.authority]
+    if (peer.supersedes.includes(candidate.id) && rankDiff >= 0 && peer.effectiveAt >= candidate.effectiveAt) {
+      add('superseded_by_authoritative_doc')
+      continue
+    }
+    if (peer.claimValue === candidate.claimValue) continue
     if (candidate.supersedes.includes(peer.id) && rankDiff <= 0 && candidate.effectiveAt >= peer.effectiveAt) continue
     if (rankDiff > 0) {
       add(peer.effectiveAt > candidate.effectiveAt ? 'contradicted_by_newer_doc' : 'superseded_by_authoritative_doc')

@@ -136,6 +136,12 @@ describe('paired memory ablation', () => {
     expect(r.failureAttribution.reduce((n, a) => n + a.share.numerator, 0)).toBe(r.memoryOnFailureCount)
   })
 
+  it('returns zero corrected chi-square for two wins and two regressions', () => {
+    const r = evaluate(suiteFor([[false, true], [false, true], [true, false], [true, false]]))
+    expect(r.paired).toMatchObject({ offFailOnPass: 2, offPassOnFail: 2,
+      continuityCorrectedChiSquare: 0, exactTwoSidedP: 1 })
+  })
+
   it('preserves unknown costs through totals, deltas, ROI, JSON and Markdown', () => {
     const s = suiteFor([[false, true], [true, true]])
     s.observations[1]!.costUsd = null
@@ -159,6 +165,9 @@ describe('paired memory ablation', () => {
     Object.assign(s.observations[1]!, { costUsd: 0.25, retrieved: [], citations: [] })
     const r = evaluate(freeze(s))
     expect(r.costPerAdditionalPass).toEqual({ valueUsd: -0.25, status: 'cost_saving' })
+    const md = memory.formatMemoryAblationMarkdown(r)
+    expect(md).toContain('| Total cost (USD) | $0.5 | $0.25 | -$0.25 |')
+    expect(md).toContain('Cost per additional pass: -$0.25 (cost_saving)')
     for (const rate of [r.retrieval.citationAccuracy, r.retrieval.illegalSourceRate, r.retrieval.macroRecallAt5, r.retrieval.microRecallAt5]) {
       expect(rate).toEqual({ numerator: 0, denominator: 0, value: null })
     }
@@ -336,6 +345,20 @@ describe('source-of-truth checks', () => {
     c.candidate.authority = 'note'
     c.candidate.effectiveAt = '2026-09-01T00:00:00.000Z'
     expect(reasons(c)).toEqual(['contradicted_by_newer_doc'])
+  })
+
+  it.each([
+    ['note', '2026-10-01', 'allow'],
+    ['note', '2026-12-01', 'allow'],
+    ['adr_accepted', '2026-10-01', 'allow'],
+    ['adr_accepted', '2026-12-01', 'block'],
+  ] as const)('checks explicit supersession by a %s dated %s (%s)', (authority, date, decision) => {
+    const c = control()
+    c.peerDocs = [{ id: 'peer', topicKey: c.candidate.topicKey, claimValue: c.candidate.claimValue,
+      authority, effectiveAt: date + 'T00:00:00.000Z', status: 'active', supersedes: [c.candidate.id] }]
+    const result = source.verifySourceDocumentCase(c)
+    expect(result.decision).toBe(decision)
+    expect(result.findings.map(f => f.code)).toEqual(decision === 'block' ? ['superseded_by_authoritative_doc'] : [])
   })
 
   it('rejects malformed anchors, labels and duplicate cases before reporting metrics', () => {

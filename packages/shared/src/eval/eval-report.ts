@@ -12,7 +12,10 @@ export function serializeEvalReportJson(report: Report) {
 }
 
 const number = (n: number) => String(Number(n.toFixed(6)))
-const usd = (n: number | null) => n === null ? 'unknown' : `$${Number(n.toPrecision(12))}`
+function usd(n: number | null) {
+  if (n === null) return 'unknown'
+  return `${n < 0 ? '-' : ''}$${Number(Math.abs(n).toPrecision(12))}`
+}
 function rate(r: Ratio, numerator = String(r.numerator)) {
   return `${numerator}/${r.denominator} (${r.value === null ? 'undefined' : (r.value * 100).toFixed(1) + '%'})`
 }
