@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { OrganizationManager } from './OrganizationManager'
@@ -20,7 +20,7 @@ it('reloads live authority after editing the signed-in member instead of queryin
   ] }} projects={[]} requestAction={request} onSelected={selected} />)
   fireEvent.click(screen.getByRole('button', { name: '加载或刷新成员' }))
   fireEvent.click(await screen.findByRole('button', { name: '保存 Alice 的权限' }))
-  await vi.waitFor(() => expect(selected).toHaveBeenCalledOnce())
+  await waitFor(() => expect(selected).toHaveBeenCalledOnce())
   expect(request).toHaveBeenCalledTimes(2)
 })
 
