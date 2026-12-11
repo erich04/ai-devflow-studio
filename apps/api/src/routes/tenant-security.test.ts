@@ -71,6 +71,69 @@ describe('tenant authorization at HTTP dispatch', () => {
     await expect(authorizeProjectAction(repo.security, null, projectId, 'read')).rejects.toMatchObject({ status: 401 })
   })
 
+  it('keeps unverified tenant claims in the anonymous audit partition', async () => {
+    const { repo, owner, member, principal, audit } = await fixture()
+    const demoSession = { ...owner, source: 'demo' as const }
+    const header = { kind: 'development_header' as const, tokenRecordId: null }
+    await expect(authorizeProjectAction(repo, { ...principal, session: demoSession }, projectId, 'read',
+      { traceId: 'invalid-source' })).rejects.toMatchObject({ status: 401 })
+    await expect(authorizeProjectAction(repo, { ...principal, session: { ...owner, authAccountId: '' } }, projectId, 'read',
+      { traceId: 'missing-account' })).rejects.toMatchObject({ status: 401 })
+    await expect(authorizeProjectAction(repo, { authentication: header, session: { ...demoSession, userId: 'unknown-user' } },
+      projectId, 'read', { traceId: 'unknown-header' })).rejects.toMatchObject({ status: 403 })
+    await expect(authorizeProjectAction(repo, { session: owner, authentication: { kind: 'desktop_bearer', tokenRecordId: 'unknown' } },
+      projectId, 'read', { traceId: 'unknown-token', targetOrgId: 'org-b' })).rejects.toMatchObject({ status: 401 })
+
+    const anonymous = await repo.security.listSecurityEvents('system:anonymous', { eventType: 'auth_denied', limit: 10, offset: 0 })
+    expect(anonymous.map(event => event.traceId).sort()).toEqual(['invalid-source', 'missing-account', 'unknown-header', 'unknown-token'])
+    expect(anonymous.every(event => event.actorId === null && event.actorKind === 'anonymous')).toBe(true)
+    expect(await audit('auth_denied')).toEqual([])
+    expect(await audit('cross_tenant_attempt')).toEqual([])
+
+    await expect(authorizeProjectAction(repo, { authentication: header, session: { ...member, source: 'demo' } },
+      null, 'org_admin')).rejects.toMatchObject({ status: 403 })
+    expect(await audit('auth_denied')).toEqual([expect.objectContaining({ actorId: member.userId, actorKind: 'development_header' })])
+  })
+
+  it('lets archived organizations inspect records and revoke invitations while blocking active-only mutations', async () => {
+    const { repo, owner, member, call } = await fixture()
+    const resolveSession = repo.resolveBrowserSession.bind(repo)
+    vi.spyOn(repo, 'resolveBrowserSession').mockImplementation(async (...args) => {
+      const session = await resolveSession(...args)
+      return session && { ...session, organizationStatus: 'archived' }
+    })
+    const store = repo.organizations = {
+      list: vi.fn(), create: vi.fn(), update: vi.fn(), members: vi.fn(), updateMember: vi.fn(), invite: vi.fn(), audit: vi.fn(),
+      invitations: vi.fn(async () => [{ id: 'invite-1' }]), revokeInvitation: vi.fn(),
+      accept: vi.fn(async () => ({ organizationId: 'org-b' })),
+    }
+    const base = `/api/organizations/${orgId}`
+    expect(await call('GET', base + '/invitations')).toMatchObject({ status: 200, body: { invitations: [{ id: 'invite-1' }] } })
+    expect(store.invitations).toHaveBeenCalledWith(owner.authAccountId, orgId)
+    expect(await call('POST', base + '/invitations/invite-1/revoke', {})).toMatchObject({ status: 200, body: { revoked: true } })
+    expect(store.revokeInvitation).toHaveBeenCalledWith(owner.authAccountId, orgId, 'invite-1')
+    expect(await call('GET', base + '/security-audit')).toMatchObject({ status: 200, body: { events: [] } })
+    expect(await call('GET', base + '/quotas')).toMatchObject({ status: 200, body: { orgId } })
+    expect(await call('POST', '/api/organizations/invitations/accept', { token: 'invited-to-b' }, member))
+      .toMatchObject({ status: 200, body: { organizationId: 'org-b' } })
+    expect(store.accept).toHaveBeenCalledWith(member.authAccountId, 'invited-to-b')
+
+    const membership = { role: 'member', status: 'active', projects: [] }
+    const updateQuota = vi.spyOn(repo.security, 'updateQuota')
+    for (const [method, suffix, payload] of [
+      ['POST', '/invitations', { ...membership, providerAccountId: '1234' }],
+      ['PUT', '/members/' + member.userId, membership],
+      ['PUT', '/quotas', { monthlyBudgetMicroUsd: 100, maxConcurrentRuns: 1, warnThresholdPct: 80 }],
+    ] as const) {
+      expect(await call(method, base + suffix, payload)).toMatchObject({ status: 403 })
+    }
+    expect(store.invite).not.toHaveBeenCalled()
+    expect(store.updateMember).not.toHaveBeenCalled()
+    expect(updateQuota).not.toHaveBeenCalled()
+    expect(await call('GET', base + '/security-audit', undefined, member)).toMatchObject({ status: 403 })
+    expect(await call('GET', '/api/organizations/org-b/quotas')).toMatchObject({ status: 403 })
+  })
+
   it('caps read-only principals and confines quota and audit administration to owners', async () => {
     const { call, principal, repo, member } = await fixture()
     const viewer = structuredClone(principal)

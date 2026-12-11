@@ -1105,6 +1105,25 @@ class OrganizationScopedReadDbClient implements TeamDbRepositoryClient {
 }
 
 describe('Postgres team repository', () => {
+  it('rolls back a rejected quota query and commits the block audit in a separate tenant transaction', async () => {
+    const db = new FakeTeamDbClient(true, true, 'lead', 'FROM org_quotas')
+    const repo = createPostgresTeamRepository(db)
+    const actor = postgresGatePrincipal.session
+    const decision = await repo.reserveModelCall({
+      id: 'denied-call', projectId: 'p-payments', providerId: 'deepseek', billingProvider: 'deepseek',
+      model: 'deepseek-flash', inputTokens: 1, maxOutputTokens: 1, createdAt: new Date().toISOString(),
+    }, actor)
+    expect(decision).toMatchObject({ accepted: false, orgQuota: { reason: 'quota_unavailable', warning: false },
+      decision: { status: 'unavailable', blocksRun: true } })
+    const setTenant = { sql: "SELECT set_config('app.tenant_id', $1, true)", params: [actor.organizationId] }
+    expect(db.queries).toMatchObject([
+      { sql: 'BEGIN' }, setTenant, { sql: expect.stringMatching(/FROM org_quotas.*FOR UPDATE/) }, { sql: 'ROLLBACK' },
+      { sql: 'BEGIN' }, setTenant, { sql: expect.stringContaining('INSERT INTO security_audit_events'),
+        params: [expect.any(String), actor.organizationId, 'quota_blocked', actor.userId, 'user', 'p-payments',
+          expect.any(String), 'budget_write', 'blocked', 'quota_unavailable', '{}'] }, { sql: 'COMMIT' },
+    ])
+    expect(db.releaseCount).toBe(2)
+  })
   it('writes a monotonic metadata-only Agent Runtime projection and versioned audit', async () => {
     const db = new FakeTeamDbClient()
     const repository = createPostgresTeamRepository(db)

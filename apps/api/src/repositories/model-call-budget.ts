@@ -28,7 +28,9 @@ export async function lockReservationBudget(tx: TeamDbTransactionClient, orgId: 
 
 export function orgQuotaDecision(quota: OrgQuota, usage: OrgQuotaUsageSnapshot, projectedUsd: number | null): OrgQuotaDecision {
   parseOrgQuotaUpdate(quota)
-  if (!Number.isSafeInteger(usage.activeReservations) || usage.activeReservations < 0) throw new Error('Invalid reservation count')
+  if (!Number.isSafeInteger(usage.activeReservations) || usage.activeReservations < 0) {
+    return { reason: 'quota_unavailable', warning: false }
+  }
   if (usage.activeReservations >= quota.maxConcurrentRuns) return { reason: 'concurrency', warning: false }
   const projected = projectedUsd === null ? NaN : Math.ceil(projectedUsd * 1_000_000)
   const total = usage.monthlySpendMicroUsd + projected

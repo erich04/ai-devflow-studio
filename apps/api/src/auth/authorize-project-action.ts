@@ -33,32 +33,35 @@ export async function authorizeProjectAction(repository: TenantSecurityRepositor
   const orgId = session?.organizationId
   const actorId = session?.userId
   const kind = principal?.authentication?.kind
+  let auditActor: Pick<SecurityAuditInput, 'orgId' | 'actorId' | 'actorKind'> = {
+    orgId: 'system:anonymous', actorId: null, actorKind: 'anonymous',
+  }
   async function deny(status: number, reason: string, code = status === 401 ? 'unauthorized' : 'forbidden'): Promise<never> {
     // Unattributed requests belong to the system audit partition, never an organization named by the caller.
-    await repo.recordSecurityEvent({ eventType: 'auth_denied', orgId: isTenantIdentifier(orgId) ? orgId : 'system:anonymous',
-      actorId: actorId ?? null, actorKind: kind ?? 'anonymous', projectId, action, traceId, result: 'denied', reason })
+    await repo.recordSecurityEvent({ eventType: 'auth_denied', ...auditActor, projectId, action, traceId, result: 'denied', reason })
     throw new TenantAccessError(status, code, reason)
   }
   if (!principal || !session || !isTenantIdentifier(actorId) || !isTenantIdentifier(orgId) ||
       (session.source !== 'authenticated' && !(kind === 'development_header' && session.source === 'demo'))) return deny(401, 'Authentication required')
   if (session.source === 'authenticated' && (typeof session.authAccountId !== 'string' || !session.authAccountId.trim())) return deny(401, 'Authenticated account required')
-  if (!Object.hasOwn(minimum, action)) return deny(403, 'Unknown tenant action')
   if (!kind || !['session_cookie','desktop_bearer','development_header'].includes(kind)) return deny(401, 'Invalid credential')
   const live = await repo.activeMember(principal)
   if (!live || live.userId !== actorId || live.organizationId !== orgId ||
-      (session.source === 'authenticated' && (live.source !== 'authenticated' || live.authAccountId !== session.authAccountId)) ||
-      (live.source === 'authenticated' && live.organizationStatus === 'archived' && !options.allowArchived)) return deny(403, 'Active organization membership required')
+      (session.source === 'authenticated' && (live.source !== 'authenticated' || live.authAccountId !== session.authAccountId))) return deny(403, 'Active organization membership required')
   async function cross(targetOrgId: string | null): Promise<never> {
     await logCrossTenantAttempt(repo, { actorId: actorId!, actorKind: kind!, actorOrgId: orgId!, targetOrgId, projectId, action, traceId,
       reason: 'Target is outside the authorized organization' })
     return deny(403, 'Project or organization access denied', 'CROSS_TENANT_ACCESS_DENIED')
   }
-  if (options.targetOrgId !== undefined && options.targetOrgId !== orgId) return cross(options.targetOrgId)
   let credential: { projectId: string; role: Role } | null = null
   if (principal.authentication.kind === 'desktop_bearer') {
     credential = await repo.desktopCredential(orgId, actorId, principal.authentication.tokenRecordId)
     if (!credential || !['lead','member'].includes(credential.role)) return deny(401, 'Desktop credential is unavailable')
   }
+  auditActor = { orgId: live.organizationId, actorId: live.userId, actorKind: kind }
+  if (live.source === 'authenticated' && live.organizationStatus === 'archived' && !options.allowArchived) return deny(403, 'Active organization membership required')
+  if (!Object.hasOwn(minimum, action)) return deny(403, 'Unknown tenant action')
+  if (options.targetOrgId !== undefined && options.targetOrgId !== orgId) return cross(options.targetOrgId)
   if (![live.role, session.role].every(role => Object.hasOwn(ranks, role))) return deny(403, 'Invalid membership role')
   if (action === 'org_admin' && (session.role !== 'owner' || live.role !== 'owner')) return deny(403, 'Organization owner role required')
   if (action === 'org_admin' && kind === 'desktop_bearer') return deny(403, 'A browser session is required')

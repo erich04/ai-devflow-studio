@@ -19,6 +19,46 @@ describe('transaction-local tenant setting', () => {
     expect(connection.query.mock.calls).toEqual([['BEGIN'], ["SELECT set_config('app.tenant_id', $1, true)", ['org-1']], ['ROLLBACK']])
     expect(connection.release).toHaveBeenCalledTimes(1)
   })
+  it('preserves the error raised by the callback after a query rejects', async () => {
+    const databaseError = new Error('query failed')
+    const wrapped = new Error('quota unavailable', { cause: databaseError })
+    const connection = {
+      query: vi.fn(async (sql: string) => {
+        if (sql === 'SELECT failing_read()') throw databaseError
+        return []
+      }),
+      release: vi.fn(),
+    }
+    const result = withTenantTransaction({ checkout: async () => connection }, 'org-1', tx =>
+      tx.query('SELECT failing_read()').catch(error => {
+        expect(error).toBe(databaseError)
+        throw wrapped
+      }))
+    await expect(result).rejects.toBe(wrapped)
+    expect(connection.query.mock.calls.at(-1)).toEqual(['ROLLBACK'])
+    expect(connection.release).toHaveBeenCalledOnce()
+  })
+
+  it('can roll back to a savepoint and continue after a handled statement failure', async () => {
+    const connection = {
+      query: vi.fn(async (sql: string) => {
+        if (sql === 'SELECT 1/0') throw new Error('division by zero')
+        return []
+      }),
+      release: vi.fn(),
+    }
+    await withTenantTransaction({ checkout: async () => connection }, 'org-1', async tx => {
+      await tx.query('SAVEPOINT probe')
+      await expect(tx.query('SELECT 1/0')).rejects.toThrow('division by zero')
+      await tx.query('ROLLBACK TO SAVEPOINT probe')
+      await tx.query('SELECT 1')
+    })
+    expect(connection.query.mock.calls.map(([sql]) => sql).slice(2)).toEqual([
+      'SAVEPOINT probe', 'SELECT 1/0', 'ROLLBACK TO SAVEPOINT probe', 'SELECT 1', 'COMMIT',
+    ])
+    expect(connection.release).toHaveBeenCalledOnce()
+  })
+
   it('locks the stored org, the project and the shared task root in order', async () => {
     const query = vi.fn(async (sql: string, _params?: unknown[]) => sql.includes('FROM org_quotas') ? [{
       orgId: 'org', monthlyBudgetMicroUsd: '100', maxConcurrentRuns: 2, warnThresholdPct: 80, updatedAt: new Date(), updatedBy: null,

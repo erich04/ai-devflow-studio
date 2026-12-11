@@ -28,10 +28,15 @@ export async function resolveOrganizationRoute(input: {
   try {
     const scoped = input.pathname.match(/^\/api\/organizations\/([^/]+)(?:\/(.*))?$/)
     const actionName = scoped?.[2]
-    const management = scoped && actionName !== 'select' && !(scoped[1] === 'invitations' && actionName === 'accept')
+    const acceptsInvitation = input.method === 'POST' && input.pathname === '/api/organizations/invitations/accept'
+    const invitations = input.pathname.match(/^\/api\/organizations\/([^/]+)\/invitations(?:\/([^/]+)\/revoke)?$/)
+    const management = scoped && actionName !== 'select' && !acceptsInvitation
     const targetOrgId = management ? decodeURIComponent(scoped[1]!) : undefined
+    const allowArchived = !actionName ||
+      (input.method === 'GET' && ['members', 'audit', 'invitations', 'security-audit', 'quotas'].includes(actionName)) ||
+      (input.method === 'POST' && (actionName === 'select' || acceptsInvitation || Boolean(invitations?.[2])))
     const verified = await authorizeProjectAction(input.repository.security, principal, null, management ? 'org_admin' : 'read', {
-      ...(targetOrgId !== undefined ? { targetOrgId } : {}), allowArchived: !actionName || ['select', 'members', 'audit'].includes(actionName),
+      ...(targetOrgId !== undefined ? { targetOrgId } : {}), allowArchived,
     })
     if (!principal || principal.session.source !== 'authenticated' || principal.authentication.kind !== 'session_cookie') {
       if (principal) await input.repository.security.recordSecurityEvent(auditForPrincipal(principal, 'org_admin', 'auth_denied', 'denied', 'Browser session required'))
@@ -73,12 +78,11 @@ export async function resolveOrganizationRoute(input: {
       }
       return { status: 201, body: await store.create(authAccountId, { name: value.name.trim(), slug: value.slug }) }
     }
-    if (input.method === 'POST' && input.pathname === '/api/organizations/invitations/accept') {
+    if (acceptsInvitation) {
       const token = (input.body as { token?: unknown } | null)?.token
       if (typeof token !== 'string' || token.length > 100) return failure(400, 'Provide an invitation token')
       return { status: 200, body: await store.accept(authAccountId, token) }
     }
-    const invitations = input.pathname.match(/^\/api\/organizations\/([^/]+)\/invitations(?:\/([^/]+)\/revoke)?$/)
     if (invitations) {
       const organizationId = decodeURIComponent(invitations[1]!)
       if (input.method === 'GET' && !invitations[2]) return { status: 200, body: { invitations: await store.invitations(authAccountId, organizationId) } }

@@ -14,7 +14,8 @@ export function withTenantTransaction<T>(client: TeamDbConnectionProvider, tenan
     const serial: TeamDbTransactionClient = {
       query<T>(sql: string, params?: unknown[]) {
         const next = tail.then(() => tx.query<T>(sql, params))
-        tail = next
+        // Each caller receives its own rejection. The drain tracks completion only.
+        tail = next.catch(() => undefined)
         return next
       },
     }

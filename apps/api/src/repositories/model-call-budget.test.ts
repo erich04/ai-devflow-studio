@@ -1,12 +1,33 @@
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import {governAgentProvider,projectedModelCallCost,requestInputTokenBound,resolveRequestPolicy,verifiedModelCallBound,type AgentProvider,type ModelCallAdmission,type ModelCallGovernance,type ModelCallQuote,type ModelTaskBudget,modelCallBudgetRollup,parseModelCallSettlement} from '@ai-devflow/shared'
 import {createSeedTeamRepository} from './team-repository'
+import { orgQuotaDecision } from './model-call-budget'
 const context={organizationId:'org-demo',userId:'u-ling'}
 const now='2026-09-23T18:00:00.000Z'
 const quote=(id:string):ModelCallQuote=>({id,projectId:'p-payments',providerId:'deepseek',model:'deepseek-flash',createdAt:now,inputTokens:1000,maxOutputTokens:1000,billingProvider:'deepseek'})
 async function setup(limit=50){vi.useFakeTimers();vi.setSystemTime(now);const repo=createSeedTeamRepository();await repo.saveRuntimeBudgetPolicy({projectId:'p-payments',enabled:true,monthlyLimitUsd:limit,warningThresholdUsd:limit*.8,currency:'USD',updatedAt:now},context);return repo}
 afterEach(()=>vi.useRealTimers())
 describe('atomic per-call model budget',()=>{
+  it.each([NaN, -1, 0.5, Infinity, Number.MAX_SAFE_INTEGER + 1])('blocks unreadable reservation count %s', async count => {
+    const repo = createSeedTeamRepository()
+    const quota = await repo.security.getQuota(context.organizationId)
+    expect(orgQuotaDecision(quota, { activeReservations: count, monthlySpendMicroUsd: 0 }, 0))
+      .toEqual({ reason: 'quota_unavailable', warning: false })
+  })
+
+  it('audits a missing recovery snapshot and leaves the call available for a later reservation', async () => {
+    const repo = await setup()
+    const { modelCostRecovery, ...withoutRecovery } = await repo.getTeamOverview(context)
+    expect(modelCostRecovery).toBeDefined()
+    vi.spyOn(repo, 'getTeamOverview').mockResolvedValueOnce(withoutRecovery)
+    const call = quote('missing-snapshot')
+    expect(await repo.reserveModelCall(call, context)).toMatchObject({
+      accepted: false, orgQuota: { reason: 'quota_unavailable', warning: false }, decision: { blocksRun: true },
+    })
+    expect(await repo.security.listSecurityEvents(context.organizationId, { eventType: 'quota_blocked', limit: 5, offset: 0 }))
+      .toEqual([expect.objectContaining({ reason: 'quota_unavailable', result: 'blocked', projectId: call.projectId })])
+    expect((await repo.reserveModelCall(call, context)).accepted).toBe(true)
+  })
  it('enforces root and child task caps atomically in addition to project allowance',async()=>{
   const repo=await setup(), bounded=(id:string)=>({...quote(id),boundBasis:'deepseek-context-v1' as const}), cost=verifiedModelCallBound(bounded('base'))!.costUsd
   const task={rootId:'root-task',taskId:'root-task',maxTokens:4000000,maxCostUsd:cost*2.5,rootMaxTokens:4000000,rootMaxCostUsd:cost*2.5}
