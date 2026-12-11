@@ -8,13 +8,17 @@ const paths: Record<string, RegExp> = {
   POST: /^\/api\/worker\/jobs$/,
 }
 
+function mediaType(headers: Headers) {
+  return headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+}
+
 async function forward(request: NextRequest) {
   const { pathname, search } = request.nextUrl
   if (!paths[request.method]?.test(pathname)) return new Response(null, { status: 404 })
   const session = request.cookies.get('devflow_session')?.value
-  if (!session) return new Response(null, { status: 401 })
+  if (!session || /[;\s\x00-\x1f\x7f]/u.test(session)) return new Response(null, { status: 401 })
   const writing = request.method !== 'GET'
-  if (writing && request.headers.get('content-type')?.split(';')[0] !== 'application/json') {
+  if (writing && mediaType(request.headers) !== 'application/json') {
     return new Response(null, { status: 415 })
   }
   const stream = pathname === '/api/events/stream'
@@ -34,7 +38,7 @@ async function forward(request: NextRequest) {
       ...(writing ? { body: request.body, duplex: 'half' } : {}),
     }
     const upstream = await fetch(resolveDevFlowApiBaseUrl() + pathname + search, init)
-    if (stream && upstream.ok && !upstream.headers.get('content-type')?.startsWith('text/event-stream')) {
+    if (stream && upstream.ok && mediaType(upstream.headers) !== 'text/event-stream') {
       await upstream.body?.cancel()
       return new Response(null, { status: 502 })
     }

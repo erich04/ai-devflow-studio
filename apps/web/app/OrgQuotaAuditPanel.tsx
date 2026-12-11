@@ -15,13 +15,12 @@ function QuotaDetails({ initial, editable, onSaved }: { initial: OrgQuota; edita
   const [quota, setQuota] = useState(initial)
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [denied, setDenied] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (saving || denied || !editable) return
+    if (saving || !editable) return
     const data = new FormData(event.currentTarget)
     setError(''); setMessage('')
     let changes
@@ -40,7 +39,7 @@ function QuotaDetails({ initial, editable, onSaved }: { initial: OrgQuota; edita
       const saved = await updateOrganizationQuota({ orgId: quota.orgId, quota: changes })
       setQuota(saved); setEditing(false); setMessage('配额已保存。'); onSaved()
     } catch (cause) {
-      if (forbidden(cause)) { setDenied(true); setEditing(false); setError('当前账号已无保存权限，配额已切换为只读。') }
+      if (forbidden(cause)) setError('保存请求被拒绝（403）。请核对组织状态、管理员权限和访问地址，再重试或重新加载页面。')
       else setError('未能确认保存结果，请重新加载后核对配额。')
     } finally { setSaving(false) }
   }
@@ -54,7 +53,7 @@ function QuotaDetails({ initial, editable, onSaved }: { initial: OrgQuota; edita
     <p>最近更新 · <time dateTime={quota.updatedAt}>{new Date(quota.updatedAt).toLocaleString()}</time> · {quota.updatedBy ?? '系统默认'}</p>
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
-    {editing && editable && !denied ? <form method="post" onSubmit={save}>
+    {editing && editable ? <form method="post" onSubmit={save}>
       <fieldset className="control-fields" disabled={saving}>
         <legend>编辑组织配额</legend>
         <label>月度预算（USD）<input name="usd" inputMode="decimal" required defaultValue={microUsdToUsd(quota.monthlyBudgetMicroUsd)} /></label>
@@ -63,7 +62,7 @@ function QuotaDetails({ initial, editable, onSaved }: { initial: OrgQuota; edita
         <div className="control-actions"><button className="control-primary">{saving ? '保存中…' : '保存配额'}</button>
           <button type="button" onClick={() => { setEditing(false); setError('') }}>取消</button></div>
       </fieldset>
-    </form> : editable && !denied && <button onClick={() => { setEditing(true); setMessage(''); setError('') }}>编辑配额</button>}
+    </form> : editable && <button onClick={() => { setEditing(true); setMessage(''); setError('') }}>编辑配额</button>}
   </>
 }
 
@@ -89,6 +88,10 @@ function AuditStream({ orgId, projects, revision, onRefresh }: { orgId: string; 
       else return { ...next, [key]: value }
       return next
     })
+  }
+  // Reconcile before effects run so even the first read after archiving uses page one of the valid scope.
+  if (filter.projectId && !projects.some(project => project.id === filter.projectId)) {
+    change('projectId', '')
   }
   return <>
     <div className="control-filters">

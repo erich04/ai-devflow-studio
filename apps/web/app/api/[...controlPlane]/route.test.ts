@@ -7,13 +7,13 @@ const cookie = 'other=private; devflow_session=abc'
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 describe('control plane browser session forwarding', () => {
-  it('forwards the JSON write and origin check, with only the session cookie', async () => {
+  it('normalizes the JSON media type and forwards the origin check with only the session cookie', async () => {
     vi.stubEnv('DEVFLOW_INTERNAL_API_BASE_URL', 'https://api.internal')
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ created: false }, { status: 200 }))
     vi.stubGlobal('fetch', fetcher)
     const body = JSON.stringify({ projectId: 'p', payload: { argv: ['pwd'] } })
     const response = await POST(new NextRequest(base + '/api/worker/jobs', { method: 'POST', headers: { cookie,
-      'content-type': 'application/json', origin: base, 'sec-fetch-site': 'same-origin', authorization: 'Bearer other' }, body }))
+      'content-type': 'APPLICATION/JSON  ; charset=utf-8', origin: base, 'sec-fetch-site': 'same-origin', authorization: 'Bearer other' }, body }))
     expect(await response.json()).toEqual({ created: false })
     const [url, init] = fetcher.mock.calls[0]!
     expect(url).toBe('https://api.internal/api/worker/jobs')
@@ -21,6 +21,17 @@ describe('control plane browser session forwarding', () => {
     expect(await new Response(init?.body).text()).toBe(body)
     expect(Object.fromEntries(new Headers(init?.headers))).toEqual({ accept: 'application/json', 'content-type': 'application/json',
       cookie: 'devflow_session=abc', origin: base, 'sec-fetch-site': 'same-origin' })
+  })
+
+  it.each(['%3B', '%20', '%C2%A0', '%00', '%09', '%0A', '%1F', '%7F'])('rejects invalid decoded session octets (%s) before forwarding', async encoded => {
+    const fetcher = vi.fn()
+    vi.stubGlobal('fetch', fetcher)
+    const request = new NextRequest(base + '/api/organizations/org/quotas', {
+      headers: { cookie: `devflow_session=a${encoded}b` },
+    })
+    expect(request.cookies.get('devflow_session')?.value).toBe('a' + decodeURIComponent(encoded) + 'b')
+    expect((await GET(request)).status).toBe(401)
+    expect(fetcher).not.toHaveBeenCalled()
   })
 
   it('blocks unrelated endpoints, anonymous reads, and non-JSON writes before fetching', async () => {
@@ -38,7 +49,7 @@ describe('control plane browser session forwarding', () => {
     const req = new NextRequest(base + path, { headers: { cookie } })
     let controller!: ReadableStreamDefaultController<Uint8Array>
     const body = new ReadableStream<Uint8Array>({ start(c) { controller = c } })
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(body, { headers: { 'content-type': 'text/event-stream' } }))
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(body, { headers: { 'content-type': 'TEXT/Event-Stream  ; charset=UTF-8' } }))
     vi.stubGlobal('fetch', fetcher)
     const response = await GET(req)
     expect(response.headers.get('content-type')).toBe('text/event-stream')
@@ -54,5 +65,14 @@ describe('control plane browser session forwarding', () => {
     expect((await GET(req)).status).toBe(502)
     fetcher.mockRejectedValueOnce(new Error('upstream offline'))
     expect((await GET(req)).status).toBe(503)
+  })
+
+  it('cancels a successful upstream response with an SSE media type suffix', async () => {
+    const cancel = vi.fn()
+    const response = new Response(new ReadableStream({ cancel }), { headers: { 'content-type': 'text/event-stream-extra' } })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
+    const req = new NextRequest(base + '/api/events/stream?projectId=p', { headers: { cookie } })
+    expect((await GET(req)).status).toBe(502)
+    expect(cancel).toHaveBeenCalledOnce()
   })
 })

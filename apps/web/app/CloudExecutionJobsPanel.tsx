@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { executionJobStatuses, type ExecutionJobStatus, type ExecutionObject } from '@ai-devflow/shared'
 import { DevFlowApiError, enqueueExecutionJob, fetchExecutionJobEvents, fetchExecutionJobs } from './lib/devflow-api'
 import { usePanelQuery } from './lib/use-panel-query'
@@ -13,6 +13,7 @@ const pageSize = 20
 
 function useQueueStream(projectId: string, receive: (type: LiveEvent) => void) {
   const [status, setStatus] = useState('手动刷新')
+  const [attempt, setAttempt] = useState(0)
   const latest = useRef(receive)
   useEffect(() => { latest.current = receive }, [receive])
   useEffect(() => {
@@ -27,13 +28,20 @@ function useQueueStream(projectId: string, receive: (type: LiveEvent) => void) {
     }
     setStatus('连接中')
     source.onopen = () => { if (!closed) setStatus('实时连接') }
-    source.onerror = () => { close(); setStatus('手动刷新') }
+    source.onerror = () => {
+      if (closed) return
+      close()
+      setStatus('手动刷新')
+    }
     for (const type of liveEvents) {
       source.addEventListener(type, () => { if (!closed) latest.current(type) })
     }
     return close
-  }, [projectId])
-  return status
+  }, [projectId, attempt])
+  function reconnect() {
+    if (status === '手动刷新' && typeof EventSource !== 'undefined') setAttempt(n => n + 1)
+  }
+  return { status, reconnect }
 }
 
 function Timeline({ orgId, jobId, revision }: { orgId: string; jobId: string; revision: number }) {
@@ -53,9 +61,26 @@ function newKey() {
   return 'web-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
+function enqueueErrorMessage(cause: unknown) {
+  if (cause instanceof DevFlowApiError) {
+    switch (cause.status) {
+      case 400: return '任务参数无效，请检查输入和最大尝试次数。'
+      case 401: return '请重新登录后再派发任务。'
+      case 403: return '当前账号无权向此项目派发任务。'
+      case 409: return '幂等键与已有任务冲突，请核对输入或重新生成键。'
+      case 413: return '任务内容过大，请缩短命令参数或任务说明。'
+      case 404:
+      case 503: return '云端执行队列暂不可用，请检查 Worker 配置。'
+    }
+    if (cause.status >= 400 && cause.status < 500) return `派发请求被拒绝（${cause.status}）。请核对请求参数。`
+  }
+  return '未能确认派发结果。可保留相同输入和幂等键重试。'
+}
+
 function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () => void }) {
   const [kind, setKind] = useState<'command' | 'native'>('command')
   const [sandbox, setSandbox] = useState<'docker' | 'local_readonly'>('docker')
+  const commandHintId = useId()
   const [command, setCommand] = useState('')
   const [task, setTask] = useState('')
   const [attempts, setAttempts] = useState('')
@@ -98,9 +123,7 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
       setNotice(`${result.created ? '已创建任务' : '已复用现有任务（幂等去重）'} · ${result.job.id}`)
       onEnqueued()
     } catch (cause) {
-      const status = cause instanceof DevFlowApiError ? cause.status : 0
-      setError(status === 403 ? '当前账号无权向此项目派发任务。' : status === 409 ? '幂等键与已有任务冲突，请核对输入或重新生成键。' :
-        status === 503 || status === 404 ? '云端执行队列暂不可用，请检查 Worker 配置。' : '未能确认派发结果。可保留相同输入和幂等键重试。')
+      setError(enqueueErrorMessage(cause))
     } finally { setBusy(false) }
   }
 
@@ -113,8 +136,12 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
           <option value="docker">docker</option><option value="local_readonly">local_readonly</option></select></label>
         <label>最大尝试次数<input type="number" min="1" max="2147483647" step="1" value={attempts}
           placeholder="默认 3" onChange={e => setAttempts(e.target.value)} /></label>
-        {kind === 'command' ? <label className="control-wide">命令参数（JSON argv）<textarea required value={command}
-          placeholder={'["node", "--version"]'} onChange={e => setCommand(e.target.value)} /></label> :
+        {kind === 'command' ? <div className="control-wide">
+          <label>命令参数（JSON argv）<textarea required value={command}
+            aria-describedby={sandbox === 'local_readonly' ? commandHintId : undefined}
+            placeholder={sandbox === 'local_readonly' ? '["pwd"]' : '["node", "--version"]'} onChange={e => setCommand(e.target.value)} /></label>
+          {sandbox === 'local_readonly' && <small id={commandHintId}>local_readonly 仅支持不带参数的 pwd 或 ls。</small>}
+        </div> :
           <label className="control-wide">任务说明<textarea required value={task} placeholder="描述交给 native 执行器的任务"
             onChange={e => setTask(e.target.value)} /><small>需由支持 native 任务的 Worker 领取。</small></label>}
         <div className="control-wide control-key"><span>幂等键</span><code>{key || '生成中…'}</code>
@@ -133,7 +160,10 @@ function Queue({ orgId, projectId, projectName, onLiveEvent }: Props) {
   const [expanded, setExpanded] = useState('')
   const [revision, setRevision] = useState(0)
   const refresh = () => setRevision(n => n + 1)
-  const connection = useQueueStream(projectId, type => { refresh(); onLiveEvent?.(type) })
+  const connection = useQueueStream(projectId, type => {
+    if (type === 'execution_job.updated') refresh()
+    onLiveEvent?.(type)
+  })
   const load = useCallback((signal: AbortSignal) => fetchExecutionJobs({
     orgId, projectId, ...(status ? { status } : {}), offset, limit: pageSize + 1, signal,
   }), [orgId, projectId, status, offset])
@@ -142,11 +172,11 @@ function Queue({ orgId, projectId, projectName, onLiveEvent }: Props) {
 
   return <div className="control-stack">
     <section className="studio-management-panel"><div className="control-heading"><h2>云端执行队列 · {projectName ?? projectId}</h2>
-      <span className="control-badge" data-status={connection === '实时连接' ? 'allowed' : 'idle'}>{connection}</span></div>
+      <span className="control-badge" data-status={connection.status === '实时连接' ? 'allowed' : 'idle'}>{connection.status}</span></div>
       <div className="control-filters"><label>任务状态<select value={status} onChange={e => {
         setStatus(e.target.value as typeof status); setOffset(0); setExpanded('')
       }}><option value="">全部状态</option>{executionJobStatuses.map(value => <option key={value}>{value}</option>)}</select></label>
-        <button onClick={refresh}>刷新队列</button></div>
+        <button onClick={() => { refresh(); connection.reconnect() }}>刷新队列</button></div>
       {jobs.state === 'loading' ? <p>正在查询任务…</p> : jobs.state === 'error' ?
         <p className="control-notice" role="alert">{unavailable ? '队列列表暂不可用。请检查部署是否已启用云端 Worker 和任务列表接口。' :
           jobs.error instanceof DevFlowApiError && jobs.error.status === 403 ? '当前账号没有读取项目队列的权限。' : '读取队列失败，请刷新重试。'}</p> :

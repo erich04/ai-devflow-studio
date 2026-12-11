@@ -22,6 +22,18 @@ function mockApi(handle?: (url: URL, init: RequestInit) => Response | Promise<Re
   return fetcher
 }
 
+function mockStreams() {
+  const streams: FakeSource[] = []
+  class FakeSource extends EventTarget {
+    onopen?: () => void
+    onerror?: () => void
+    close = vi.fn()
+    constructor(readonly url: string, readonly options: EventSourceInit) { super(); streams.push(this) }
+  }
+  vi.stubGlobal('EventSource', FakeSource)
+  return streams
+}
+
 afterEach(() => vi.unstubAllGlobals())
 
 describe('cloud execution queue', () => {
@@ -65,18 +77,18 @@ describe('cloud execution queue', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('JSON 字符串数组')
     expect(bodies).toHaveLength(0)
     fireEvent.change(command, { target: { value: '["echo","hello world",""]' } })
-    fireEvent.change(screen.getByLabelText('沙箱模式'), { target: { value: 'local_readonly' } })
     fireEvent.change(screen.getByLabelText('最大尝试次数'), { target: { value: '2' } })
     const key = screen.getByText(/^web-[0-9a-f]+$/).textContent
     fireEvent.click(submit)
     expect(await screen.findByText('已创建任务 · job-81')).toBeVisible()
     fireEvent.click(submit)
     expect(await screen.findByText(/已复用现有任务/)).toBeVisible()
-    const expected = { orgId: 'org', projectId: 'p', executorKind: 'command', sandboxMode: 'local_readonly', idempotencyKey: key,
+    const expected = { orgId: 'org', projectId: 'p', executorKind: 'command', sandboxMode: 'docker', idempotencyKey: key,
       payload: { argv: ['echo', 'hello world', ''] }, maxAttempts: 2 }
     expect(bodies).toEqual([expected, expected])
-    expect(fetcher.mock.calls.filter(([, init]) => init.method === 'GET')).toHaveLength(3)
+    await waitFor(() => expect(fetcher.mock.calls.filter(([, init]) => init.method === 'GET')).toHaveLength(3))
     fireEvent.change(screen.getByLabelText('执行器'), { target: { value: 'native' } })
+    fireEvent.change(screen.getByLabelText('沙箱模式'), { target: { value: 'local_readonly' } })
     fireEvent.change(screen.getByLabelText(/任务说明/), { target: { value: '  读取运行摘要  ' } })
     fireEvent.change(screen.getByLabelText('最大尝试次数'), { target: { value: '' } })
     const editedKey = screen.getByText(/^web-[0-9a-f]+$/).textContent
@@ -90,6 +102,44 @@ describe('cloud execution queue', () => {
       idempotencyKey: newKey, payload: { task: '读取运行摘要' } })
   })
 
+  it('offers commands supported by the selected sandbox and keeps the draft across switches', async () => {
+    mockApi()
+    render(<CloudExecutionJobsPanel {...props} />)
+    await screen.findByRole('button', { name: job.id })
+    const command = screen.getByLabelText('命令参数（JSON argv）')
+    expect(command).toHaveAttribute('placeholder', '["node", "--version"]')
+    fireEvent.change(command, { target: { value: '["ls"]' } })
+    const sandbox = screen.getByLabelText('沙箱模式')
+    fireEvent.change(sandbox, { target: { value: 'local_readonly' } })
+    expect(command).toHaveAttribute('placeholder', '["pwd"]')
+    expect(command).toHaveAccessibleDescription('local_readonly 仅支持不带参数的 pwd 或 ls。')
+    fireEvent.change(sandbox, { target: { value: 'docker' } })
+    expect(command).toHaveValue('["ls"]')
+    expect(command).toHaveAttribute('placeholder', '["node", "--version"]')
+    expect(command).not.toHaveAccessibleDescription()
+  })
+
+  it.each([
+    [400, '请检查输入'], [401, '请重新登录'], [403, '无权'], [404, '检查 Worker 配置'],
+    [409, '幂等键与已有任务冲突'], [413, '请缩短'], [422, '请求被拒绝'], [503, '检查 Worker 配置'],
+    [500, '保留相同输入和幂等键重试'], ['network', '保留相同输入和幂等键重试'],
+  ] as const)('gives actionable enqueue feedback for %s', async (status, message) => {
+    mockApi((_url, init) => {
+      if (init.method !== 'POST') return
+      if (status === 'network') throw new TypeError('Network unavailable')
+      return new Response(null, { status })
+    })
+    render(<CloudExecutionJobsPanel {...props} />)
+    await screen.findByRole('button', { name: job.id })
+    fireEvent.change(screen.getByLabelText('命令参数（JSON argv）'), { target: { value: '["pwd"]' } })
+    const key = screen.getByText(/^web-[0-9a-f]+$/).textContent
+    fireEvent.click(screen.getByRole('button', { name: '派发任务' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(message)
+    if (typeof status === 'number' && status < 500) expect(alert).not.toHaveTextContent('幂等键重试')
+    expect(screen.getByText(/^web-[0-9a-f]+$/).textContent).toBe(key)
+  })
+
   it.each([404, 503])('offers manual recovery after a %s without losing the enqueue form', async status => {
     let available = false
     mockApi(() => available ? Response.json({ jobs: [] }) : new Response(null, { status }))
@@ -101,15 +151,8 @@ describe('cloud execution queue', () => {
     expect(await screen.findByText('当前筛选条件下暂无任务。')).toBeVisible()
   })
 
-  it('refreshes on named SSE events, closes old streams on project changes and falls back on error', async () => {
-    const streams: FakeSource[] = []
-    class FakeSource extends EventTarget {
-      onopen?: () => void
-      onerror?: () => void
-      close = vi.fn()
-      constructor(readonly url: string, readonly options: EventSourceInit) { super(); streams.push(this) }
-    }
-    vi.stubGlobal('EventSource', FakeSource)
+  it('notifies all named events, refreshes only for job updates, and reconnects manually after error', async () => {
+    const streams = mockStreams()
     const fetcher = mockApi(url => url.searchParams.get('projectId') === 'project b' ? Response.json({ jobs: [] }) : undefined)
     const callback = vi.fn()
     const view = render(<CloudExecutionJobsPanel {...props} onLiveEvent={callback} />)
@@ -119,12 +162,12 @@ describe('cloud execution queue', () => {
     expect(first.options.withCredentials).toBe(true)
     act(() => first.onopen?.())
     expect(screen.getByText('实时连接')).toBeVisible()
-    const types = ['execution_job.updated', 'security_audit.recorded', 'work_request.created']
+    const types = ['security_audit.recorded', 'work_request.created', 'execution_job.updated']
     for (const type of types) {
       await act(async () => { first.dispatchEvent(new Event(type)) })
       expect(callback).toHaveBeenLastCalledWith(type)
+      expect(fetcher).toHaveBeenCalledTimes(type === 'execution_job.updated' ? 2 : 1)
     }
-    expect(fetcher).toHaveBeenCalledTimes(4)
     view.rerender(<CloudExecutionJobsPanel {...props} projectId="project b" onLiveEvent={callback} />)
     expect(await screen.findByText('当前筛选条件下暂无任务。')).toBeVisible()
     expect(first.close).toHaveBeenCalledOnce()
@@ -134,10 +177,68 @@ describe('cloud execution queue', () => {
     act(() => streams[1]?.onerror?.())
     expect(screen.getByText('手动刷新')).toBeVisible()
     expect(streams[1]?.close).toHaveBeenCalledOnce()
-    view.rerender(<CloudExecutionJobsPanel {...props} onLiveEvent={callback} />)
-    await screen.findByRole('button', { name: job.id })
+    fetcher.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: '刷新队列' }))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
+    expect(streams).toHaveLength(3)
+    expect(streams[2]?.url).toBe(streams[1]?.url)
+    act(() => streams[2]?.onopen?.())
+    expect(screen.getByText('实时连接')).toBeVisible()
+    await act(async () => { streams[2]?.dispatchEvent(new Event('execution_job.updated')) })
+    expect(callback).toHaveBeenCalledTimes(4)
+    expect(fetcher).toHaveBeenCalledTimes(2)
     view.unmount()
+    expect(streams[1]?.close).toHaveBeenCalledOnce()
     expect(streams[2]?.close).toHaveBeenCalledOnce()
+  })
+
+  it('finishes slow queue and timeline reads, coalesces bursts, and drops pending refreshes on scope changes', async () => {
+    type Read = { signal: AbortSignal; finish: (response: Response) => void }
+    const lists: Read[] = []
+    const timelines: Read[] = []
+    const streams = mockStreams()
+    mockApi((url, init) => new Promise<Response>(finish => {
+      const reads = url.pathname.endsWith('/events') ? timelines : lists
+      reads.push({ signal: init.signal!, finish })
+    }))
+    const view = render(<CloudExecutionJobsPanel {...props} />)
+    const burst = () => {
+      for (let i = 0; i < 4; i++) {
+        act(() => { streams[0]!.dispatchEvent(new Event('execution_job.updated')) })
+      }
+    }
+    burst()
+    expect(lists).toHaveLength(1)
+    expect(lists[0]!.signal.aborted).toBe(false)
+    await act(async () => lists[0]!.finish(Response.json({ jobs: [job] })))
+    expect(lists).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: job.id }))
+    burst()
+    expect(lists).toHaveLength(2)
+    expect(timelines).toHaveLength(1)
+    expect(lists[1]!.signal.aborted).toBe(false)
+    expect(timelines[0]!.signal.aborted).toBe(false)
+    await act(async () => {
+      lists[1]!.finish(Response.json({ jobs: [job] }))
+      timelines[0]!.finish(Response.json({ events: [event] }))
+    })
+    expect(screen.getByText('fenced_rejection')).toBeVisible()
+    expect(lists).toHaveLength(3)
+    expect(timelines).toHaveLength(2)
+
+    burst()
+    fireEvent.change(screen.getByLabelText('任务状态'), { target: { value: 'queued' } })
+    expect(lists[2]!.signal.aborted).toBe(true)
+    expect(timelines[1]!.signal.aborted).toBe(true)
+    await act(async () => {
+      lists[2]!.finish(Response.json({ jobs: [job] }))
+      timelines[1]!.finish(Response.json({ events: [event] }))
+    })
+    expect(lists).toHaveLength(4)
+    expect(timelines).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: job.id })).toBeNull()
+    view.unmount()
+    expect(lists[3]!.signal.aborted).toBe(true)
   })
 
   it('renders on the server without EventSource and supports manual use when the constructor fails', async () => {
