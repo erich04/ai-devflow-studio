@@ -2,6 +2,14 @@ import { DIAGNOSTIC_HEADER, safeDiagnosticId } from '@ai-devflow/shared'
 import type { EnforcementPolicyRevision } from '@ai-devflow/shared'
 import type {
   DevFlowSessionHeaders,
+  EnqueueExecutionJobInput,
+  ExecutionJob,
+  ExecutionJobEvent,
+  ExecutionJobStatus,
+  OrgQuota,
+  OrgQuotaUpdateInput,
+  SecurityAuditEvent,
+  SecurityAuditFilter,
   DesktopPairingCode,
   AgentProviderConfig,
   AgentReviewExecutionResult,
@@ -33,6 +41,7 @@ import type {
   WorkflowRun,
 } from '@ai-devflow/shared'
 import {
+  parseOrgQuotaUpdate,
   assertFullGitCommitSha,
   assertSafeGitHubBranch,
   normalizeGitHubRepository,
@@ -1549,4 +1558,103 @@ export async function evaluateGateCommandSnapshot(
     throw new Error('Gate enforcement response was invalid.')
   })
   return parseGateCommandEvaluationSnapshot(payload)
+}
+
+type ControlPlaneOptions = FetchTeamOverviewOptions & { signal?: AbortSignal }
+type OrgOptions = ControlPlaneOptions & { orgId: string }
+type ProjectOptions = ControlPlaneOptions & { projectId: string }
+export type MemoryBank = { bankId: string; scope: 'project' | 'user'; orgId: string; projectId: string }
+
+// In the browser the same-origin Web route forwards only the DevFlow session cookie.
+async function controlPlaneRequest<T>(path: string, options: ControlPlaneOptions, method = 'GET', body?: unknown) {
+  const base = options.apiBaseUrl ?? (typeof window === 'undefined' ? resolveDevFlowApiBaseUrl() : '')
+  const response = await (options.fetcher ?? fetch)(base + path, {
+    method, credentials: 'same-origin', cache: 'no-store',
+    headers: createApiHeaders({ accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, options),
+    ...(options.signal ? { signal: options.signal } : {}),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  if (!response.ok) throw new DevFlowApiError(path, response.status)
+  return await response.json() as T
+}
+
+async function quotaRequest(options: OrgOptions, changes?: OrgQuotaUpdateInput): Promise<OrgQuota> {
+  const path = `/api/organizations/${encodeURIComponent(options.orgId)}/quotas`
+  const quota = await controlPlaneRequest<OrgQuota>(path, options, changes ? 'PUT' : 'GET', changes)
+  parseOrgQuotaUpdate(quota)
+  if (quota.orgId !== options.orgId || typeof quota.updatedAt !== 'string' ||
+      !(quota.updatedBy === null || typeof quota.updatedBy === 'string')) throw new Error('Invalid organization quota response')
+  return quota
+}
+
+export function fetchOrganizationQuota(options: OrgOptions) {
+  return quotaRequest(options)
+}
+
+export function updateOrganizationQuota(options: OrgOptions & { quota: OrgQuotaUpdateInput }) {
+  return quotaRequest(options, parseOrgQuotaUpdate(options.quota))
+}
+
+export async function fetchSecurityAuditEvents(options: OrgOptions & Partial<SecurityAuditFilter>) {
+  const query = new URLSearchParams()
+  for (const key of ['eventType', 'projectId', 'result', 'limit', 'offset'] as const) {
+    if (options[key] !== undefined) query.set(key, String(options[key]))
+  }
+  const path = `/api/organizations/${encodeURIComponent(options.orgId)}/security-audit`
+  const { events } = await controlPlaneRequest<{ events: SecurityAuditEvent[]; limit: number; offset: number }>(
+    query.size ? `${path}?${query}` : path, options)
+  if (!Array.isArray(events) || events.some(event => event.orgId !== options.orgId)) throw new Error('Invalid organization audit response')
+  return events
+}
+
+export async function fetchProjectMemoryBank(options: ProjectOptions & { orgId: string; scope: MemoryBank['scope'] }) {
+  const path = `/api/projects/${encodeURIComponent(options.projectId)}/memory-bank?scope=${options.scope}`
+  const bank = await controlPlaneRequest<MemoryBank>(path, options)
+  if (bank.orgId !== options.orgId || bank.projectId !== options.projectId || bank.scope !== options.scope ||
+      typeof bank.bankId !== 'string') throw new Error('Invalid memory bank response')
+  return bank
+}
+
+export async function fetchExecutionJobs(options: ProjectOptions & { orgId: string; status?: ExecutionJobStatus; limit?: number; offset?: number }) {
+  const query = new URLSearchParams({ projectId: options.projectId })
+  if (options.status) query.set('status', options.status)
+  if (options.limit !== undefined) query.set('limit', String(options.limit))
+  if (options.offset !== undefined) query.set('offset', String(options.offset))
+  const { jobs } = await controlPlaneRequest<{ jobs: ExecutionJob[] }>(`/api/worker/jobs?${query}`, options)
+  if (!Array.isArray(jobs) || jobs.some(job => job.orgId !== options.orgId || job.projectId !== options.projectId ||
+      typeof job.inputDigest !== 'string')) throw new Error('Invalid project jobs response')
+  return jobs
+}
+
+export async function enqueueExecutionJob(options: ControlPlaneOptions & { input: EnqueueExecutionJobInput }) {
+  const result = await controlPlaneRequest<{ job: ExecutionJob; created: boolean }>('/api/worker/jobs', options, 'POST', options.input)
+  if (typeof result.created !== 'boolean' || result.job.orgId !== options.input.orgId ||
+      result.job.projectId !== options.input.projectId || result.job.idempotencyKey !== options.input.idempotencyKey ||
+      typeof result.job.id !== 'string') throw new Error('Invalid enqueue response')
+  return result
+}
+
+export async function fetchExecutionJobEvents(options: OrgOptions & { jobId: string }) {
+  const path = `/api/worker/jobs/${encodeURIComponent(options.jobId)}/events`
+  const { events } = await controlPlaneRequest<{ events: ExecutionJobEvent[] }>(path, options)
+  if (!Array.isArray(events) || events.some(event => event.orgId !== options.orgId || event.jobId !== options.jobId)) {
+    throw new Error('Invalid job events response')
+  }
+  return events
+}
+
+// Keep all six fractional digits through the conversion, including at MAX_SAFE_INTEGER.
+export function usdToMicroUsd(input: string): number {
+  const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(input.trim())
+  if (!match) throw new Error('预算须为非负美元金额，最多保留六位小数。')
+  const value = Number(match[1] + (match[2] ?? '').padEnd(6, '0'))
+  if (!Number.isSafeInteger(value)) throw new Error('月度预算超出可保存范围。')
+  return value
+}
+
+export function microUsdToUsd(value: number): string {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error('Invalid micro-USD amount')
+  const digits = String(value).padStart(7, '0')
+  const fraction = digits.slice(-6).replace(/0+$/, '')
+  return digits.slice(0, -6) + (fraction ? '.' + fraction : '')
 }

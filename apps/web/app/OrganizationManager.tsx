@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { OrganizationAccess, Role } from '@ai-devflow/shared'
+import { OrgQuotaAuditPanel } from './OrgQuotaAuditPanel'
 import type { OrganizationActionResult } from './organization-actions'
 
 export type OrganizationIndex = { selectedOrganizationId: string; multiOrganizationEnabled: boolean; organizations: OrganizationAccess[] }
@@ -96,6 +97,8 @@ export function OrganizationManager({ initial, projects, requestAction, onSelect
         }}>{organization.id === index.selectedOrganizationId ? '当前组织' : `切换到 ${organization.name}`}</button>
       </article>)}</div>
     </section>
+
+    {ready && selected && <OrgQuotaAuditPanel orgId={selected.id} isOwner={owner} archived={selected.status === 'archived'} projects={selected.status === 'active' ? projects : []} />}
 
     {index.multiOrganizationEnabled ? <section><h2>创建独立组织</h2><p>新组织从空白开始，拥有独立的项目、成员、策略和预算。</p>
       <form method="post" onSubmit={event => void submit(event, async data => {

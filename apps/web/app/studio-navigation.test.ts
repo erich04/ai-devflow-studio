@@ -33,8 +33,8 @@ describe('parseStudioLocation', () => {
     })
   })
 
-  it('lists the four settings sections in order', () => {
-    expect(studioSettingsSections.map((section) => section.id)).toEqual(['budget', 'policy', 'desktop', 'github'])
+  it('lists the settings sections in order', () => {
+    expect(studioSettingsSections.map((section) => section.id)).toEqual(['budget', 'policy', 'desktop', 'github', 'queue'])
   })
 
   it('falls back to the budget section for an invalid, missing or array section', () => {

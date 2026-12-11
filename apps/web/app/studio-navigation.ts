@@ -4,13 +4,14 @@
  * `view=team` and `view=settings` still parse, and the old `view=workbench` means the task list.
  */
 export type StudioView = 'todo' | 'tasks' | 'team' | 'settings'
-export type StudioSettingsSection = 'budget' | 'policy' | 'desktop' | 'github'
+export type StudioSettingsSection = 'budget' | 'policy' | 'desktop' | 'github' | 'queue'
 
 export const studioSettingsSections: ReadonlyArray<{ id: StudioSettingsSection; label: string }> = [
   { id: 'budget', label: '预算' },
   { id: 'policy', label: '策略' },
   { id: 'desktop', label: '桌面连接' },
   { id: 'github', label: 'GitHub 仓库' },
+  { id: 'queue', label: '云端执行队列' },
 ]
 
 export function studioHref(projectId?: string, view: StudioView = 'todo', section?: StudioSettingsSection): string {

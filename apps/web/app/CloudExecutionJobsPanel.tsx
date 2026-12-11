@@ -1,0 +1,203 @@
+'use client'
+
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { executionJobStatuses, type ExecutionJobStatus, type ExecutionObject } from '@ai-devflow/shared'
+import { DevFlowApiError, enqueueExecutionJob, fetchExecutionJobEvents, fetchExecutionJobs } from './lib/devflow-api'
+import { usePanelQuery } from './lib/use-panel-query'
+
+const liveEvents = ['execution_job.updated', 'security_audit.recorded', 'work_request.created'] as const
+type LiveEvent = typeof liveEvents[number]
+type Scope = { orgId: string; projectId: string }
+type Props = Scope & { projectName?: string; onLiveEvent?: (type: LiveEvent) => void }
+const pageSize = 20
+
+function useQueueStream(projectId: string, receive: (type: LiveEvent) => void) {
+  const [status, setStatus] = useState('手动刷新')
+  const [attempt, setAttempt] = useState(0)
+  const latest = useRef(receive)
+  useEffect(() => { latest.current = receive }, [receive])
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return
+    let source: EventSource
+    try {
+      source = new EventSource(`/api/events/stream?${new URLSearchParams({ projectId })}`, { withCredentials: true })
+    } catch { return }
+    let closed = false
+    function close() {
+      if (!closed) { closed = true; source.close() }
+    }
+    setStatus('连接中')
+    source.onopen = () => { if (!closed) setStatus('实时连接') }
+    source.onerror = () => {
+      if (closed) return
+      close()
+      setStatus('手动刷新')
+    }
+    for (const type of liveEvents) {
+      source.addEventListener(type, () => { if (!closed) latest.current(type) })
+    }
+    return close
+  }, [projectId, attempt])
+  function reconnect() {
+    if (status === '手动刷新' && typeof EventSource !== 'undefined') setAttempt(n => n + 1)
+  }
+  return { status, reconnect }
+}
+
+function Timeline({ orgId, jobId, revision }: { orgId: string; jobId: string; revision: number }) {
+  const load = useCallback((signal: AbortSignal) => fetchExecutionJobEvents({ orgId, jobId, signal }), [orgId, jobId])
+  const events = usePanelQuery(load, revision)
+  return <div className="control-history"><h3>执行事件 · 仅追加</h3>
+    {events.state === 'loading' ? <p>正在读取执行事件…</p> : events.state === 'error' ? <p role="alert">无法读取当前任务的事件。</p> :
+      events.data.length ? <ol>{events.data.map(event => <li key={event.id}>
+        <time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString()}</time>
+        <strong>{event.eventType}</strong><span>Epoch {event.leaseEpoch}</span>{event.workerId && <code>{event.workerId}</code>}
+      </li>)}</ol> : <p>暂无执行事件。</p>}
+  </div>
+}
+
+function newKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return 'web-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+function enqueueErrorMessage(cause: unknown) {
+  if (cause instanceof DevFlowApiError) {
+    switch (cause.status) {
+      case 400: return '任务参数无效，请检查输入和最大尝试次数。'
+      case 401: return '请重新登录后再派发任务。'
+      case 403: return '当前账号无权向此项目派发任务。'
+      case 409: return '幂等键与已有任务冲突，请核对输入或重新生成键。'
+      case 413: return '任务内容过大，请缩短命令参数或任务说明。'
+      case 404:
+      case 503: return '云端执行队列暂不可用，请检查 Worker 配置。'
+    }
+    if (cause.status >= 400 && cause.status < 500) return `派发请求被拒绝（${cause.status}）。请核对请求参数。`
+  }
+  return '未能确认派发结果。可保留相同输入和幂等键重试。'
+}
+
+function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () => void }) {
+  const [kind, setKind] = useState<'command' | 'native'>('command')
+  const [sandbox, setSandbox] = useState<'docker' | 'local_readonly'>('docker')
+  const commandHintId = useId()
+  const [command, setCommand] = useState('')
+  const [task, setTask] = useState('')
+  const [attempts, setAttempts] = useState('')
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const attempted = useRef(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => { setKey(newKey()) }, [])
+
+  function regenerate() { setKey(newKey()); attempted.current = false; setNotice(''); setError('') }
+  function edited() {
+    if (attempted.current) regenerate()
+    else { setError(''); setNotice('') }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || !key) return
+    setError(''); setNotice('')
+    let payload: ExecutionObject
+    if (kind === 'command') {
+      try {
+        const argv: unknown = JSON.parse(command)
+        if (!Array.isArray(argv) || typeof argv[0] !== 'string' || !argv[0].trim() || !argv.every(arg => typeof arg === 'string')) throw new Error()
+        payload = { argv }
+      } catch { setError('命令须为非空的 JSON 字符串数组，第一项是可执行程序。'); return }
+    } else {
+      if (!task.trim()) { setError('请输入任务说明。'); return }
+      payload = { task: task.trim() }
+    }
+    if (attempts && (!/^\d+$/.test(attempts) || Number(attempts) < 1 || Number(attempts) > 2147483647)) {
+      setError('最大尝试次数须为 1–2147483647 的整数。'); return
+    }
+    attempted.current = true
+    setBusy(true)
+    try {
+      const result = await enqueueExecutionJob({ input: { orgId, projectId, idempotencyKey: key,
+        executorKind: kind, sandboxMode: sandbox, payload, ...(attempts ? { maxAttempts: Number(attempts) } : {}) } })
+      setNotice(`${result.created ? '已创建任务' : '已复用现有任务（幂等去重）'} · ${result.job.id}`)
+      onEnqueued()
+    } catch (cause) {
+      setError(enqueueErrorMessage(cause))
+    } finally { setBusy(false) }
+  }
+
+  return <section className="studio-management-panel"><h2>派发云端沙箱任务</h2>
+    <form method="post" onSubmit={submit} onChange={edited}>
+      <fieldset className="control-fields" disabled={busy || !key}>
+        <label>执行器<select value={kind} onChange={e => setKind(e.target.value as typeof kind)}>
+          <option value="command">command</option><option value="native">native</option></select></label>
+        <label>沙箱模式<select value={sandbox} onChange={e => setSandbox(e.target.value as typeof sandbox)}>
+          <option value="docker">docker</option><option value="local_readonly">local_readonly</option></select></label>
+        <label>最大尝试次数<input type="number" min="1" max="2147483647" step="1" value={attempts}
+          placeholder="默认 3" onChange={e => setAttempts(e.target.value)} /></label>
+        {kind === 'command' ? <div className="control-wide">
+          <label>命令参数（JSON argv）<textarea required value={command}
+            aria-describedby={sandbox === 'local_readonly' ? commandHintId : undefined}
+            placeholder={sandbox === 'local_readonly' ? '["pwd"]' : '["node", "--version"]'} onChange={e => setCommand(e.target.value)} /></label>
+          {sandbox === 'local_readonly' && <small id={commandHintId}>local_readonly 仅支持不带参数的 pwd 或 ls。</small>}
+        </div> :
+          <label className="control-wide">任务说明<textarea required value={task} placeholder="描述交给 native 执行器的任务"
+            onChange={e => setTask(e.target.value)} /><small>需由支持 native 任务的 Worker 领取。</small></label>}
+        <div className="control-wide control-key"><span>幂等键</span><code>{key || '生成中…'}</code>
+          <button type="button" onClick={regenerate}>重新生成键</button></div>
+        <button className="control-primary" type="submit">{busy ? '派发中…' : '派发任务'}</button>
+      </fieldset>
+    </form>
+    {notice && <p role="status" className="control-notice">{notice}</p>}
+    {error && <p role="alert" className="control-notice">{error}</p>}
+  </section>
+}
+
+function Queue({ orgId, projectId, projectName, onLiveEvent }: Props) {
+  const [status, setStatus] = useState<ExecutionJobStatus | ''>('')
+  const [offset, setOffset] = useState(0)
+  const [expanded, setExpanded] = useState('')
+  const [revision, setRevision] = useState(0)
+  const refresh = () => setRevision(n => n + 1)
+  const connection = useQueueStream(projectId, type => {
+    if (type === 'execution_job.updated') refresh()
+    onLiveEvent?.(type)
+  })
+  const load = useCallback((signal: AbortSignal) => fetchExecutionJobs({
+    orgId, projectId, ...(status ? { status } : {}), offset, limit: pageSize + 1, signal,
+  }), [orgId, projectId, status, offset])
+  const jobs = usePanelQuery(load, revision)
+  const unavailable = jobs.state === 'error' && jobs.error instanceof DevFlowApiError && [404, 503].includes(jobs.error.status)
+
+  return <div className="control-stack">
+    <section className="studio-management-panel"><div className="control-heading"><h2>云端执行队列 · {projectName ?? projectId}</h2>
+      <span className="control-badge" data-status={connection.status === '实时连接' ? 'allowed' : 'idle'}>{connection.status}</span></div>
+      <div className="control-filters"><label>任务状态<select value={status} onChange={e => {
+        setStatus(e.target.value as typeof status); setOffset(0); setExpanded('')
+      }}><option value="">全部状态</option>{executionJobStatuses.map(value => <option key={value}>{value}</option>)}</select></label>
+        <button onClick={() => { refresh(); connection.reconnect() }}>刷新队列</button></div>
+      {jobs.state === 'loading' ? <p>正在查询任务…</p> : jobs.state === 'error' ?
+        <p className="control-notice" role="alert">{unavailable ? '队列列表暂不可用。请检查部署是否已启用云端 Worker 和任务列表接口。' :
+          jobs.error instanceof DevFlowApiError && jobs.error.status === 403 ? '当前账号没有读取项目队列的权限。' : '读取队列失败，请刷新重试。'}</p> :
+        jobs.data.length ? <div className="control-table-wrap" tabIndex={0} role="region" aria-label="云端任务记录"><table className="control-table" aria-label="云端任务记录">
+          <thead><tr>{['任务 ID', '执行器', '沙箱', '状态', 'Fencing Token', '尝试 / 上限', '租约持有者', '输入摘要', '更新时间'].map(label =>
+            <th scope="col" key={label}>{label}</th>)}</tr></thead>
+          <tbody>{jobs.data.slice(0, pageSize).map(job => <Fragment key={job.id}><tr>
+            <td><button className="control-job" aria-expanded={expanded === job.id} onClick={() => setExpanded(expanded === job.id ? '' : job.id)}>{job.id}</button></td>
+            <td>{job.executorKind}</td><td>{job.sandboxMode}</td><td><span className="control-badge" data-status={job.status}>{job.status}</span></td>
+            <td>{job.leaseEpoch}</td><td>{job.attemptCount} / {job.maxAttempts}</td><td>{job.leaseOwner ?? '—'}</td>
+            <td><code title={job.inputDigest}>{job.inputDigest.slice(0, 12)}</code></td><td><time dateTime={job.updatedAt}>{new Date(job.updatedAt).toLocaleString()}</time></td>
+          </tr>{expanded === job.id && <tr><td colSpan={9}><Timeline jobId={job.id} orgId={orgId} revision={revision} /></td></tr>}</Fragment>)}</tbody>
+        </table></div> : <p>当前筛选条件下暂无任务。</p>}
+      <div className="control-pages"><span>第 {offset / pageSize + 1} 页</span>
+        <button disabled={!offset} onClick={() => { setExpanded(''); setOffset(offset - pageSize) }}>上一页</button>
+        <button disabled={jobs.state !== 'ready' || jobs.data.length <= pageSize} onClick={() => { setExpanded(''); setOffset(offset + pageSize) }}>下一页</button></div>
+    </section>
+    <EnqueueForm orgId={orgId} projectId={projectId} onEnqueued={refresh} />
+  </div>
+}
+
+export function CloudExecutionJobsPanel(props: Props) {
+  return <Queue key={JSON.stringify([props.orgId, props.projectId])} {...props} />
+}

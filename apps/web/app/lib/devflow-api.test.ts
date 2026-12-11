@@ -5,6 +5,8 @@ import {
   resolveEffectivePolicy,
 } from '@ai-devflow/shared'
 import {
+  fetchOrganizationQuota, updateOrganizationQuota, fetchSecurityAuditEvents, fetchProjectMemoryBank,
+  fetchExecutionJobs, enqueueExecutionJob, fetchExecutionJobEvents, usdToMicroUsd, microUsdToUsd,
   fetchTeamOverview,
   fetchAuthSession,
   createDesktopPairingCode,
@@ -1511,5 +1513,94 @@ describe('DevFlow web API client', () => {
         }),
       }),
     )
+  })
+})
+
+describe('tenant governance and job queue client', () => {
+  const orgId = 'org &/a'
+  const projectId = 'p/1 & sales'
+  const quota = { orgId, monthlyBudgetMicroUsd: 19990000, maxConcurrentRuns: 0, warnThresholdPct: 100, updatedAt: '2026-12-01T00:00:00Z', updatedBy: null }
+  const input = { orgId, projectId, idempotencyKey: 'web-1', executorKind: 'command', sandboxMode: 'docker',
+    payload: { argv: ['node', '--version'] }, maxAttempts: 2 } as const
+  const job = { ...input, id: 'job:1', status: 'queued', leaseOwner: null, leaseEpoch: 0, inputDigest: 'a'.repeat(64) }
+  const options = { orgId, projectId, apiBaseUrl: 'https://team.example', cookieHeader: 'devflow_session=abc' }
+  function setup(...bodies: unknown[]) {
+    const fetcher = vi.fn<typeof fetch>()
+    for (const body of bodies) fetcher.mockResolvedValueOnce(Response.json(body))
+    return fetcher
+  }
+
+  it('reads and updates the unwrapped quota with exact route, cookie and JSON fields', async () => {
+    const fetcher = setup(quota, quota)
+    expect(await fetchOrganizationQuota({ ...options, fetcher })).toEqual(quota)
+    expect(await updateOrganizationQuota({ ...options, fetcher, quota })).toEqual(quota)
+    const url = 'https://team.example/api/organizations/org%20%26%2Fa/quotas'
+    expect(fetcher).toHaveBeenNthCalledWith(1, url, { method: 'GET', cache: 'no-store', credentials: 'same-origin',
+      headers: { accept: 'application/json', cookie: options.cookieHeader } })
+    expect(fetcher).toHaveBeenNthCalledWith(2, url, { method: 'PUT', cache: 'no-store', credentials: 'same-origin',
+      headers: { accept: 'application/json', 'content-type': 'application/json', cookie: options.cookieHeader },
+      body: JSON.stringify({ monthlyBudgetMicroUsd: 19990000, maxConcurrentRuns: 0, warnThresholdPct: 100 }) })
+  })
+
+  it('encodes audit filters, including zero offset, and omits unset filters', async () => {
+    const events = [{ orgId, eventType: 'login', result: 'allowed' }]
+    const fetcher = setup({ events, limit: 10, offset: 0 }, { events: [], limit: 50, offset: 0 })
+    expect(await fetchSecurityAuditEvents({ ...options, eventType: 'login', result: 'allowed', limit: 10, offset: 0, fetcher })).toEqual(events)
+    await fetchSecurityAuditEvents({ orgId, fetcher, apiBaseUrl: options.apiBaseUrl })
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      'https://team.example/api/organizations/org%20%26%2Fa/security-audit?eventType=login&projectId=p%2F1+%26+sales&result=allowed&limit=10&offset=0',
+      'https://team.example/api/organizations/org%20%26%2Fa/security-audit',
+    ])
+  })
+
+  it.each(['project', 'user'] as const)('requests only the %s bank scope and verifies the returned scope', async scope => {
+    const bank = { orgId, projectId, scope, bankId: 'server-id' }
+    const fetcher = setup(bank, { ...bank, projectId: 'different' })
+    expect(await fetchProjectMemoryBank({ ...options, scope, fetcher })).toEqual(bank)
+    expect(fetcher.mock.calls[0]?.[0]).toBe(`https://team.example/api/projects/p%2F1%20%26%20sales/memory-bank?scope=${scope}`)
+    await expect(fetchProjectMemoryBank({ ...options, scope, fetcher })).rejects.toThrow('Invalid memory bank')
+  })
+
+  it('encodes list pagination and unwraps scoped jobs and their events', async () => {
+    const events = [{ id: 'e', orgId, jobId: job.id, eventType: 'enqueued' }]
+    const fetcher = setup({ jobs: [job] }, { events })
+    expect(await fetchExecutionJobs({ ...options, status: 'queued', offset: 0, limit: 20, fetcher })).toEqual([job])
+    expect(await fetchExecutionJobEvents({ ...options, jobId: job.id, fetcher })).toEqual(events)
+    expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ['https://team.example/api/worker/jobs?projectId=p%2F1+%26+sales&status=queued&limit=20&offset=0', 'GET'],
+      ['https://team.example/api/worker/jobs/job%3A1/events', 'GET'],
+    ])
+  })
+
+  it.each([true, false])('posts the exact submission and preserves created=%s', async created => {
+    const result = { job, created }
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(result, { status: created ? 201 : 200 }))
+    expect(await enqueueExecutionJob({ ...options, input: { ...input, payload: { argv: [...input.payload.argv] } }, fetcher })).toEqual(result)
+    expect(fetcher).toHaveBeenCalledWith('https://team.example/api/worker/jobs', expect.objectContaining({ method: 'POST',
+      body: JSON.stringify(input), headers: { accept: 'application/json', 'content-type': 'application/json', cookie: options.cookieHeader } }))
+  })
+
+  it.each([403, 404, 503])('preserves HTTP %s before decoding the response', async status => {
+    const fail = () => vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status }))
+    await expect(updateOrganizationQuota({ ...options, fetcher: fail(), quota })).rejects.toMatchObject({ name: 'DevFlowApiError', status })
+    await expect(fetchExecutionJobs({ ...options, fetcher: fail() })).rejects.toMatchObject({ name: 'DevFlowApiError', status })
+  })
+
+  it('rejects foreign records and malformed collection envelopes', async () => {
+    await expect(fetchOrganizationQuota({ ...options, fetcher: setup({ ...quota, orgId: 'other' }) })).rejects.toThrow()
+    await expect(fetchSecurityAuditEvents({ ...options, fetcher: setup({ events: [{ orgId: 'other' }] }) })).rejects.toThrow()
+    await expect(fetchExecutionJobs({ ...options, fetcher: setup({ jobs: [{ ...job, projectId: 'other' }] }) })).rejects.toThrow()
+    await expect(fetchExecutionJobs({ ...options, fetcher: setup({ items: [] }) })).rejects.toThrow()
+    await expect(fetchExecutionJobEvents({ ...options, jobId: 'j', fetcher: setup({ events: [{ orgId, jobId: 'other' }] }) })).rejects.toThrow()
+  })
+
+  it.each([['0', 0], ['0.1', 100000], ['0.3', 300000], ['19.99', 19990000], ['0.000001', 1],
+    ['9007199254.740991', Number.MAX_SAFE_INTEGER]] as const)('round trips %s exactly', (usd, micro) => {
+    expect(usdToMicroUsd(usd)).toBe(micro)
+    expect(microUsdToUsd(micro)).toBe(usd)
+  })
+
+  it.each(['', '-1', '1e3', '0.0000001', '0.30000000000000004', '9007199254.740992', 'Infinity', '2.3 USD'])('rejects inexact or invalid currency %s', input => {
+    expect(() => usdToMicroUsd(input)).toThrow()
   })
 })
