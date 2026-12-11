@@ -1,3 +1,6 @@
+import { isTenantIdentifier, parseOrgQuotaUpdate, securityEventTypes, securityResults,
+  type SecurityAuditFilter } from '@ai-devflow/shared'
+import { authorizeProjectAction, TenantAccessError, auditForPrincipal } from '../auth/authorize-project-action'
 import type { RequestPrincipal } from '../auth/request-auth'
 import { createSessionCookie } from '../auth/session-cookie'
 import { OrganizationAccessError } from '../repositories/organization-repository'
@@ -15,23 +18,55 @@ function parseMember(value: unknown): OrganizationMemberUpdate {
 }
 
 export async function resolveOrganizationRoute(input: {
-  method: string; pathname: string; body?: unknown; principal: RequestPrincipal | null
+  method: string; pathname: string; searchParams?: URLSearchParams; body?: unknown; principal: RequestPrincipal | null
   repository: TeamRepository; enabled: boolean; sessionSecret: string; secureCookies?: boolean
 }): Promise<ApiRouteResult | null> {
   if (input.pathname !== '/api/organizations' && !input.pathname.startsWith('/api/organizations/')) return null
   const store = input.repository.organizations
   const failure = (status: number, message: string): ApiRouteResult => ({ status, body: { message } })
-  if (!store) return failure(404, 'Organization management requires Postgres')
   const principal = input.principal
-  if (!principal || principal.session.source !== 'authenticated') return failure(401, 'Sign in required')
-  if (principal.authentication.kind !== 'session_cookie') return failure(403, 'A browser session is required')
-  const authAccountId = principal.session.authAccountId
   try {
+    const scoped = input.pathname.match(/^\/api\/organizations\/([^/]+)(?:\/(.*))?$/)
+    const actionName = scoped?.[2]
+    const management = scoped && actionName !== 'select' && !(scoped[1] === 'invitations' && actionName === 'accept')
+    const targetOrgId = management ? decodeURIComponent(scoped[1]!) : undefined
+    const verified = await authorizeProjectAction(input.repository.security, principal, null, management ? 'org_admin' : 'read', {
+      ...(targetOrgId !== undefined ? { targetOrgId } : {}), allowArchived: !actionName || ['select', 'members', 'audit'].includes(actionName),
+    })
+    if (!principal || principal.session.source !== 'authenticated' || principal.authentication.kind !== 'session_cookie') {
+      if (principal) await input.repository.security.recordSecurityEvent(auditForPrincipal(principal, 'org_admin', 'auth_denied', 'denied', 'Browser session required'))
+      return failure(403, 'A browser session is required')
+    }
+    const authAccountId = principal.session.authAccountId
+    if (actionName === 'quotas') {
+      if (input.method === 'GET') return { status: 200, body: await input.repository.security.getQuota(verified.orgId) }
+      if (input.method === 'PUT') {
+        let changes
+        try { changes = parseOrgQuotaUpdate(input.body) } catch { return failure(400, 'Invalid organization quota') }
+        return { status: 200, body: await input.repository.security.updateQuota(verified.orgId, verified.actorId, changes) }
+      }
+    }
+    if (actionName === 'security-audit' && input.method === 'GET') {
+      const query = input.searchParams ?? new URLSearchParams()
+      const limit = Number(query.get('limit') ?? 50)
+      const offset = Number(query.get('offset') ?? 0)
+      const eventType = query.get('eventType') as SecurityAuditFilter['eventType']
+      const result = query.get('result') as SecurityAuditFilter['result']
+      const projectId = query.get('projectId')
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0 ||
+          (eventType != null && !securityEventTypes.includes(eventType)) || (result != null && !securityResults.includes(result)) ||
+          (projectId !== null && !isTenantIdentifier(projectId))) return failure(400, 'Invalid security audit filter')
+      const events = await input.repository.security.listSecurityEvents(verified.orgId, {
+        limit, offset, ...(eventType ? { eventType } : {}), ...(result ? { result } : {}), ...(projectId ? { projectId } : {}),
+      })
+      return { status: 200, body: { events, limit, offset } }
+    }
+    if (!store) return failure(404, 'Organization management requires Postgres')
     if (input.method === 'GET' && input.pathname === '/api/organizations') {
       return { status: 200, body: { multiOrganizationEnabled: input.enabled, selectedOrganizationId: principal.session.organizationId, organizations: await store.list(authAccountId) } }
     }
     if (input.method === 'POST' && input.pathname === '/api/organizations') {
-      if (!input.enabled) return failure(403, 'New organization onboarding is disabled by the deployment administrator')
+      if (!input.enabled) throw new OrganizationAccessError(403, 'New organization onboarding is disabled by the deployment administrator')
       const value = input.body as Record<string, unknown> | null
       if (!value || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 120 || typeof value.slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value.slug) || value.slug.length > 80) {
         return failure(400, 'Provide a name and a lowercase organization slug (up to 80 characters)')
@@ -53,6 +88,7 @@ export async function resolveOrganizationRoute(input: {
       }
       if (input.method === 'POST') {
         const member = parseMember(input.body)
+        for (const project of member.projects) await authorizeProjectAction(input.repository.security, principal, project.projectId, 'org_admin')
         const providerAccountId = (input.body as { providerAccountId?: unknown }).providerAccountId
         if (typeof providerAccountId !== 'string' || !/^[1-9]\d{0,19}$/.test(providerAccountId) || member.status !== 'active') return failure(400, 'Provide the immutable numeric GitHub account ID and active member access')
         return { status: 201, body: await store.invite(authAccountId, organizationId, { ...member, providerAccountId }) }
@@ -64,7 +100,10 @@ export async function resolveOrganizationRoute(input: {
     if (input.method === 'POST' && select) {
       const organizationId = decodeURIComponent(select[1]!)
       const session = await input.repository.resolveBrowserSession(authAccountId, organizationId)
-      if (!session || session.organizationId !== organizationId) return failure(404, 'Organization membership is unavailable')
+      if (!session || session.organizationId !== organizationId) {
+        await input.repository.security.recordSecurityEvent(auditForPrincipal(principal, 'select', 'auth_denied', 'denied', 'Organization membership is unavailable'))
+        return failure(404, 'Organization membership is unavailable')
+      }
       return { status: 200, headers: { 'set-cookie': createSessionCookie({ authAccountId, organizationId }, input.sessionSecret, { secure: input.secureCookies === true }) }, body: { organizationId } }
     }
     const organization = input.pathname.match(/^\/api\/organizations\/([^/]+)$/)
@@ -79,14 +118,22 @@ export async function resolveOrganizationRoute(input: {
       const organizationId = decodeURIComponent(members[1]!)
       if (input.method === 'GET' && !members[2]) return { status: 200, body: { members: await store.members(authAccountId, organizationId) } }
       if (input.method === 'PUT' && members[2]) {
-        await store.updateMember(authAccountId, organizationId, decodeURIComponent(members[2]), parseMember(input.body))
+        const member = parseMember(input.body)
+        for (const project of member.projects) await authorizeProjectAction(input.repository.security, principal, project.projectId, 'org_admin')
+        await store.updateMember(authAccountId, organizationId, decodeURIComponent(members[2]), member)
         return { status: 200, body: { updated: true } }
       }
     }
     return failure(404, 'Organization action not found')
   } catch (error) {
+    if (error instanceof TenantAccessError) return error.response()
     if (error instanceof URIError) return failure(400, 'Invalid organization path')
-    if (error instanceof OrganizationAccessError) return failure(error.status, error.message)
+    if (error instanceof OrganizationAccessError) {
+      if (error.status === 403 && principal) {
+        await input.repository.security.recordSecurityEvent(auditForPrincipal(principal, input.pathname, 'auth_denied', 'denied', error.message))
+      }
+      return failure(error.status, error.message)
+    }
     if (error && typeof error === 'object' && 'code' in error && error.code === '23505') return failure(409, 'Organization slug already exists')
     throw error
   }

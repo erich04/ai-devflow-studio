@@ -1,0 +1,121 @@
+// @vitest-environment node
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { Pool } from 'pg'
+import { describe, expect, it } from 'vitest'
+import { readTeamMigrationCatalog, runTeamMigrations } from './migrate'
+import { withTenantTransaction } from './tenant-context'
+import type { TeamDbRepositoryClient } from './client'
+import { createPostgresTeamRepository } from '../repositories/postgres-team-repository'
+import { authorizeProjectAction } from '../auth/authorize-project-action'
+
+const url = process.env.TEST_DATABASE_URL
+describe.skipIf(!url)('tenant RLS on PostgreSQL', () => {
+  it('isolates rows and transactions, preserves audit history and admits concurrent calls under one org lock', async () => {
+    const schema = 'tenant_test_' + randomUUID().replaceAll('-', '')
+    const admin = new Pool({ connectionString: url })
+    const [identity] = (await admin.query<{ elevated: boolean }>(
+      'SELECT rolsuper OR rolbypassrls AS elevated FROM pg_roles WHERE rolname=current_user')).rows
+    const role = identity?.elevated ? schema + '_app' : null
+    let pool: Pool | undefined
+    try {
+      if (role) {
+        await admin.query(`CREATE ROLE ${role} NOSUPERUSER NOBYPASSRLS`)
+        await admin.query(`GRANT ${role} TO CURRENT_USER`)
+      }
+      await admin.query(`CREATE SCHEMA ${schema} AUTHORIZATION ${role ?? 'CURRENT_USER'}`)
+      pool = new Pool({ connectionString: url, options: `-c search_path=${schema},pg_catalog${role ? ' -c role=' + role : ''}` })
+      const pg = pool
+      const db: TeamDbRepositoryClient = {
+        query: async (sql, params) => (await pg.query(sql, params)).rows,
+        checkout: async () => {
+          const connection = await pg.connect()
+          return { query: async (sql, params) => (await connection.query(sql, params)).rows, release: () => connection.release() }
+        },
+        close: async () => {},
+      }
+      const catalog = await readTeamMigrationCatalog()
+      const migration = '0033_multi_tenant_rls_quotas_audit'
+      const migrations = catalog.some(m => m.version === 33) ? catalog : [...catalog, {
+        version: 33, name: migration, sql: await readFile(join(dirname(fileURLToPath(import.meta.url)), 'migrations', migration + '.sql'), 'utf8'),
+      }]
+      await runTeamMigrations(db, migrations.filter(m => m.version < 33))
+      await db.query("INSERT INTO organizations(id,name,slug) VALUES ('legacy-org','Existing team','legacy-org')")
+      expect((await runTeamMigrations(db, migrations)).appliedVersions).toEqual([33])
+      expect((await runTeamMigrations(db, migrations)).appliedVersions).toEqual([])
+      const repo = createPostgresTeamRepository(db, { multiOrganizationEnabled: true })
+      expect(await repo.security.getQuota('legacy-org')).toMatchObject({ orgId: 'legacy-org', maxConcurrentRuns: 32 })
+      const alice = await repo.resolveOrBootstrapGitHubIdentity({ providerAccountId: '4101', name: 'Alice' })
+      const bob = await repo.resolveOrBootstrapGitHubIdentity({ providerAccountId: '4102', name: 'Bob' })
+      if (alice.status !== 'created' || bob.status !== 'created') throw new Error('Expected two fresh organizations')
+      const session = await repo.resolveBrowserSession(alice.identity.authAccount.id)
+      const other = await repo.resolveBrowserSession(bob.identity.authAccount.id, bob.identity.user.organizationId)
+      if (!session || !other) throw new Error('Missing browser sessions')
+      const input = { name: 'Test', description: '', repository: 'test/repo', slug: 'test' }
+      const a = await repo.createProject(input, session)
+      const b = await repo.createProject(input, other)
+      expect(await db.query('SELECT id FROM projects')).toEqual([])
+      await expect(db.query("INSERT INTO organizations (id,name,slug) VALUES ('unscoped','X','unscoped')")).rejects.toMatchObject({ code: '42501' })
+      await withTenantTransaction(db, session.organizationId, async tx => {
+        expect(await tx.query('SELECT id FROM projects')).toEqual([{ id: a.id }])
+        expect(await tx.query('UPDATE projects SET name=$1 WHERE id=$2 RETURNING id', ['changed', b.id])).toEqual([])
+      })
+      await expect(withTenantTransaction(db, session.organizationId, tx =>
+        tx.query('UPDATE projects SET organization_id=$1 WHERE id=$2', [other.organizationId, a.id]))).rejects.toMatchObject({ code: '42501' })
+      expect(await db.query('SELECT id FROM projects')).toEqual([])
+      const principal = { session, authentication: { kind: 'session_cookie' as const, tokenRecordId: null } }
+      await expect(authorizeProjectAction(repo.security, principal, b.id, 'write')).rejects.toMatchObject({ code: 'CROSS_TENANT_ACCESS_DENIED' })
+      const audit = await repo.security.listSecurityEvents(session.organizationId, { eventType: 'cross_tenant_attempt', offset: 0, limit: 5 })
+      expect(audit).toEqual([expect.objectContaining({ metadata: { actorOrgId: session.organizationId, targetOrgId: other.organizationId } })])
+      for (const statement of ["UPDATE security_audit_events SET reason='changed' WHERE id=$1", 'DELETE FROM security_audit_events WHERE id=$1']) {
+        await expect(withTenantTransaction(db, session.organizationId, tx => tx.query(statement, [audit[0]!.id]))).rejects.toMatchObject({ code: '55000' })
+      }
+      const owner = await repo.resolveBrowserSession(alice.identity.authAccount.id, session.organizationId)
+      if (!owner) throw new Error('Missing owner')
+      const code = await repo.createDesktopPairingCode({ projectId: a.id }, owner)
+      const paired = await repo.exchangeDesktopPairingCode({ code: code.code })
+      expect((await repo.resolveDesktopTokenSession(paired.token))?.tokenRecordId).toBe(paired.tokenId)
+      await repo.security.updateQuota(session.organizationId, session.userId, { monthlyBudgetMicroUsd: 1000000, maxConcurrentRuns: 1, warnThresholdPct: 80 })
+      await repo.saveRuntimeBudgetPolicy({ projectId: a.id, enabled: true, monthlyLimitUsd: 100,
+        currency: 'USD', warningThresholdUsd: 80, updatedAt: new Date().toISOString() }, session)
+      // A secondary organization identity must be selected by its current membership.
+      const organizations = repo.organizations!
+      const invitation = await organizations.invite(owner.authAccountId, owner.organizationId, { providerAccountId: '4102',
+        role: 'member', status: 'active', projects: [{ projectId: a.id, role: 'member' }] })
+      await organizations.accept(other.authAccountId, invitation.token)
+      const joined = await repo.resolveBrowserSession(other.authAccountId, owner.organizationId)
+      if (!joined) throw new Error('Missing invited membership')
+      expect((await organizations.list(other.authAccountId)).map(o => o.id).sort()).toEqual([owner.organizationId, other.organizationId].sort())
+      const oldMember = { session: joined, authentication: { kind: 'session_cookie' as const, tokenRecordId: null } }
+      await expect(authorizeProjectAction(repo, oldMember, a.id, 'write')).resolves.toMatchObject({ role: 'member' })
+      const memberPair = await repo.createDesktopPairingCode({ projectId: a.id }, joined)
+      const memberToken = await repo.exchangeDesktopPairingCode({ code: memberPair.code })
+      await organizations.updateMember(owner.authAccountId, owner.organizationId, joined.userId, { status: 'disabled', role: 'member', projects: [] })
+      await expect(authorizeProjectAction(repo, oldMember, a.id, 'write')).rejects.toMatchObject({ status: 403 })
+      expect(await repo.resolveDesktopTokenSession(memberToken.token)).toBeNull()
+      expect(await repo.security.listSecurityEvents(owner.organizationId, { eventType: 'org_membership_changed', limit: 5, offset: 0 })).toEqual(
+        expect.arrayContaining([expect.objectContaining({ action: 'member.updated' }), expect.objectContaining({ action: 'invitation.accepted' })]))
+      const quote = { projectId: a.id, billingProvider: 'deepseek' as const, providerId: 'deepseek', model: 'deepseek-flash',
+        inputTokens: 100, maxOutputTokens: 100, createdAt: new Date().toISOString() }
+      const results = await Promise.all(['first','second'].map(id => repo.reserveModelCall({ ...quote, id }, session)))
+      expect(results.map(r => r.accepted).sort(), JSON.stringify(results)).toEqual([false, true])
+      const acceptedId = results[0]!.accepted ? 'first' : 'second'
+      await repo.settleModelCall({ id: acceptedId, projectId: a.id, state: 'not_sent' }, session)
+      expect((await repo.reserveModelCall({ ...quote, id: 'third' }, session)).accepted).toBe(true)
+      await withTenantTransaction(db, session.organizationId, tx => tx.query('DELETE FROM org_quotas WHERE organization_id=$1', [session.organizationId]))
+      expect(await repo.reserveModelCall({ ...quote, id: 'missing-quota' }, session)).toMatchObject({
+        accepted: false, orgQuota: { reason: 'quota_unavailable' },
+      })
+      expect(await repo.security.listSecurityEvents(session.organizationId, { eventType: 'quota_blocked', limit: 4, offset: 0 }))
+        .toEqual(expect.arrayContaining([expect.objectContaining({ reason: 'quota_unavailable' }), expect.objectContaining({ reason: 'concurrency' })]))
+    } finally {
+      await pool?.end()
+      try {
+        await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`)
+        if (role) await admin.query(`DROP ROLE IF EXISTS ${role}`)
+      } finally { await admin.end() }
+    }
+  }, 90_000)
+})

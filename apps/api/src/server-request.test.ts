@@ -99,6 +99,20 @@ const claimedWorkRequest: WorkRequest = {
   updatedAt: '2026-08-01T12:01:00.000Z',
 }
 
+function createHttpFixture() {
+  const repository = createSeedTeamRepository()
+  const registered = [projectMemberSession, projectLeadSession, projectOwnerSession, authenticatedWithoutProject]
+  repository.security.activeMember = async ({ session }) => registered.find(m => m.organizationId === session.organizationId && m.userId === session.userId) ?? null
+  repository.security.desktopCredential = async (org, actor, id) =>
+    org === 'org-demo' && [projectMemberSession.userId, projectLeadSession.userId].includes(actor) &&
+    ['desktop-token-valid', 'desktop-token-record-api', 'desktop-token-record-gate', 'desktop-token-payments-only'].includes(id)
+      ? { projectId: 'p-payments', role: actor === projectLeadSession.userId ? 'lead' : 'member' } : null
+  const resourceScope = repository.security.resourceScope
+  repository.security.resourceScope = async (org, kind, id) => kind === 'work' && org === openWorkRequest.organizationId && id === openWorkRequest.id
+    ? { orgId: org, projectId: openWorkRequest.projectId } : resourceScope(org, kind, id)
+  return repository
+}
+
 function createWorkRequestAwareRepository() {
   const workRequests: WorkRequestRepository = {
     listWorkRequests: vi.fn(async () => [openWorkRequest]),
@@ -149,7 +163,7 @@ function createWorkRequestAwareRepository() {
     ),
   }
 
-  return Object.assign(createSeedTeamRepository(), workRequests)
+  return Object.assign(createHttpFixture(), workRequests)
 }
 
 describe('API HTTP authentication boundary', () => {
@@ -161,7 +175,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('forwards the browser Origin and Host into the local sign-in boundary', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const identity = await repository.getAuthenticatedIdentity({
       provider: 'github',
       providerAccountId: 'demo:u-erich',
@@ -197,7 +211,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('rejects a direct run-summary POST that forges unsigned identity headers from an Origin', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const uploadRunSummary = vi.spyOn(repository, 'uploadRunSummary')
 
     const result = await resolveApiRouteRequest(
@@ -226,7 +240,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('rejects unsigned identity headers for every HTTP casing of Origin', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const uploadRunSummary = vi.spyOn(repository, 'uploadRunSummary')
 
     const result = await resolveApiRouteRequest(
@@ -255,7 +269,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('rejects unsigned identity headers by default even without an Origin', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const uploadRunSummary = vi.spyOn(repository, 'uploadRunSummary')
 
     const result = await resolveApiRouteRequest(
@@ -282,7 +296,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('accepts unsigned identity headers only in explicit non-browser development mode', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const uploadRunSummary = vi.spyOn(repository, 'uploadRunSummary')
 
     const result = await resolveApiRouteRequest(
@@ -313,7 +327,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('accepts a direct run-summary POST authenticated with a paired bearer token', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     vi.spyOn(repository, 'resolveDesktopTokenSession').mockResolvedValue({
       tokenRecordId: 'desktop-token-valid',
       session: projectMemberSession,
@@ -347,7 +361,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('does not let a paired bearer token mint a replacement desktop credential', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const createDesktopPairingCode = vi.spyOn(repository, 'createDesktopPairingCode')
     vi.spyOn(repository, 'resolveDesktopTokenSession').mockResolvedValue({
       tokenRecordId: 'desktop-token-valid',
@@ -374,7 +388,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('returns 401 for an invalid bearer credential without exposing it', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const bearerSecret = 'desktop-token-id.invalid-private-secret'
     vi.spyOn(repository, 'resolveDesktopTokenSession').mockResolvedValue(null)
 
@@ -401,7 +415,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('fails closed without exposing a bearer secret when session lookup fails', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const bearerSecret = 'desktop-token-id.copy-once-private-secret'
     vi.spyOn(repository, 'resolveDesktopTokenSession').mockRejectedValue(
       new Error(`lookup failed for Authorization: Bearer ${bearerSecret}`),
@@ -435,7 +449,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('accepts a direct run-summary POST authenticated with a signed session cookie', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const uploadRunSummary = vi.spyOn(repository, 'uploadRunSummary')
     const sessionSecret = 'server-request-test-secret'
     const cookie = createSessionCookie(
@@ -465,7 +479,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('reloads live project authority for every request made with the same cookie', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const sessionSecret = 'server-request-test-secret'
     const cookie = createSessionCookie(
       { authAccountId: projectLeadSession.authAccountId },
@@ -486,13 +500,13 @@ describe('API HTTP authentication boundary', () => {
     expect(first?.status).toBe(201)
     expect(afterRevocation).toEqual({
       status: 403,
-      body: { error: 'forbidden', message: 'Active project membership required' },
+      body: { error: 'forbidden', message: 'Project access required' },
     })
     expect(repository.resolveBrowserSession).toHaveBeenCalledTimes(2)
   })
 
   it('returns a fixed 503 when live browser identity cannot be loaded', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const internalSecret = 'postgres://private-user:private-password@internal-db/devflow'
     vi.spyOn(repository, 'resolveBrowserSession').mockRejectedValue(
       new Error(`identity lookup failed for ${internalSecret}`),
@@ -518,7 +532,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('does not downgrade an invalid cookie to unsigned development headers', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const uploadRunSummary = vi.spyOn(repository, 'uploadRunSummary')
 
     const result = await resolveApiRouteRequest(
@@ -550,7 +564,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('does not downgrade an invalid Authorization header to a valid session cookie', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const resolveBrowserSession = vi.spyOn(repository, 'resolveBrowserSession')
     const sessionSecret = 'server-request-test-secret'
     const cookie = createSessionCookie(
@@ -576,7 +590,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('rejects a tampered session cookie without exposing the cookie secret', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const cookieSecret = 'opaque-cookie-private-secret'
     const uploadRunSummary = vi.spyOn(repository, 'uploadRunSummary')
 
@@ -605,9 +619,9 @@ describe('API HTTP authentication boundary', () => {
 
   it('keeps authentication, project access, and project role failures distinct', async () => {
     const sessionSecret = 'server-request-test-secret'
-    const unauthenticatedRepository = createSeedTeamRepository()
-    const inaccessibleRepository = createSeedTeamRepository()
-    const insufficientRoleRepository = createSeedTeamRepository()
+    const unauthenticatedRepository = createHttpFixture()
+    const inaccessibleRepository = createHttpFixture()
+    const insufficientRoleRepository = createHttpFixture()
     vi.spyOn(inaccessibleRepository, 'resolveBrowserSession').mockResolvedValue(
       authenticatedWithoutProject,
     )
@@ -778,7 +792,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('passes a live signed-cookie principal into Team Gate Command reads', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const listGateCommands = vi.spyOn(repository, 'listGateCommands')
     const sessionSecret = 'server-request-test-secret'
     const cookie = createSessionCookie(
@@ -806,7 +820,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('never treats development headers as browser authority for Gate Commands', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const listGateCommands = vi.spyOn(repository, 'listGateCommands')
 
     const result = await resolveApiRouteRequest(
@@ -841,7 +855,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('passes the exact paired token principal into the Desktop Gate inbox', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const listGateCommandInbox = vi.spyOn(repository, 'listGateCommandInbox')
     vi.spyOn(repository, 'resolveDesktopTokenSession').mockResolvedValue({
       tokenRecordId: 'desktop-token-record-gate',
@@ -868,7 +882,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('routes GitHub Delivery through the unified signed-cookie boundary', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const getGitHubRepositoryBinding = vi.spyOn(
       repository,
       'getGitHubRepositoryBinding',
@@ -901,7 +915,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('routes repository-binding sync only through the exact paired Desktop bearer scope', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const getGitHubRepositoryBinding = vi.spyOn(
       repository,
       'getGitHubRepositoryBinding',
@@ -971,7 +985,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('does not let a project-scoped bearer read or sync another project', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const getGitHubRepositoryBinding = vi.spyOn(repository, 'getGitHubRepositoryBinding')
     const uploadRunSummary = vi.spyOn(repository, 'uploadRunSummary')
     vi.spyOn(repository, 'resolveDesktopTokenSession').mockResolvedValue({
@@ -1005,7 +1019,7 @@ describe('API HTTP authentication boundary', () => {
       ),
     ).resolves.toEqual({
       status: 403,
-      body: { error: 'forbidden', message: 'Project role member required' },
+      body: { error: 'forbidden', message: 'Desktop credential project mismatch' },
     })
 
     expect(getGitHubRepositoryBinding).not.toHaveBeenCalled()
@@ -1013,7 +1027,7 @@ describe('API HTTP authentication boundary', () => {
   })
 
   it('keeps GitHub Delivery routes visible with a fixed unavailable result when the App is not configured', async () => {
-    const repository = createSeedTeamRepository()
+    const repository = createHttpFixture()
     const sessionSecret = 'server-request-test-secret'
     const cookie = createSessionCookie(
       { authAccountId: projectOwnerSession.authAccountId },

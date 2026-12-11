@@ -490,8 +490,20 @@ function createRepository(): TeamRepository & GateCommandRepository {
   const runtimeBudgetPolicies = overview.runtimeBudgetPolicies
   const runtimeBudgetApprovals = overview.runtimeBudgetApprovals
 
+  const seed = createSeedTeamRepository()
+  const liveMembers: TeamSession[] = [ownerSession, leadSession, memberSession,
+    { ...ownerSession, source: 'authenticated', organizationId: 'org-other', userId: 'u-other-owner', authAccountId: 'acct-other-owner' },
+    { ...leadSession, organizationId: 'org-real' },
+    ...['u-reviewer', 'u-review-lead'].map(userId => ({ ...leadSession, userId, authAccountId: userId.replace('u-', 'acct-'),
+      projectMemberships: [{ projectId: 'p-payments', userId, role: 'lead' as const }] })),
+  ]
   return {
-    ...createSeedTeamRepository(),
+    ...seed,
+    security: { ...seed.security,
+      activeMember: async ({ session }) => liveMembers.find(m => m.userId === session.userId && m.organizationId === session.organizationId) ?? null,
+      desktopCredential: async (orgId, actorId, id) => orgId === 'org-demo' && ['u-ling', 'u-yu'].includes(actorId) &&
+        ['desktop-token-1', 'desktop-token-authority'].includes(id) ? { projectId: 'p-payments', role: actorId === 'u-ling' ? 'lead' : 'member' } : null,
+    },
     getAuthenticatedIdentity: vi.fn(async () => null),
     getAuthenticatedIdentityByAuthAccountId: vi.fn(async () => null),
     resolveBrowserSession: vi.fn(async () => null),
@@ -1449,7 +1461,7 @@ describe('team API route resolver', () => {
       status: 403,
       body: {
         error: 'forbidden',
-        message: 'Active project membership required',
+        message: 'Project access required',
       },
     })
     expect(repository.createDesktopPairingCode).not.toHaveBeenCalled()
@@ -1479,8 +1491,8 @@ describe('team API route resolver', () => {
     )
 
     expect(result).toEqual({
-      status: 404,
-      body: { error: 'not_found', message: 'Project not found' },
+      status: 403,
+      body: { error: 'CROSS_TENANT_ACCESS_DENIED', message: 'Project or organization access denied' },
     })
     expect(repository.createDesktopPairingCode).not.toHaveBeenCalled()
   })
@@ -2385,8 +2397,8 @@ describe('team API route resolver', () => {
     expect(result).toEqual({
       status: 403,
       body: {
-        error: 'forbidden',
-        message: 'Organization policy must match the authenticated organization',
+        error: 'CROSS_TENANT_ACCESS_DENIED',
+        message: 'Project or organization access denied',
       },
     })
     expect(repository.saveEnforcementPolicy).not.toHaveBeenCalled()
@@ -2958,7 +2970,7 @@ describe('team API route resolver', () => {
       status: 403,
       body: {
         error: 'forbidden',
-        message: 'Project role member required',
+        message: 'Project access required',
       },
     })
     expect(repository.uploadRunSummary).not.toHaveBeenCalled()

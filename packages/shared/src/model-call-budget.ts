@@ -1,3 +1,4 @@
+import type { OrgQuotaDecision } from './tenant-security'
 import { estimateAgentTokenUsage } from './agent-review'
 import { resolveDeepSeekPricingSnapshot, rollupTokenUsage, runtimeCostSummaryToTokenUsage, type TokenUsageRollup } from './cost'
 import type { AgentProviderUsage, BudgetGuardDecision, TokenUsage, CodingRuntimeCostSummary } from './domain'
@@ -52,7 +53,7 @@ export function verifiedModelCallBound(quote: ModelCallQuote): VerifiedModelCall
     costUsd: (inputTokenBound * price.cacheMissInputUsdPerMillion + quote.maxOutputTokens * price.outputUsdPerMillion) / 1_000_000 }
 }
 
-export type ModelCallAdmission = { accepted: boolean; decision: BudgetGuardDecision }
+export type ModelCallAdmission = { accepted: boolean; decision: BudgetGuardDecision; orgQuota?: OrgQuotaDecision }
 
 /** Older failed/no-usage entries can be pre-dispatch markers, not final failures. */
 export function isFinalModelCallSettlement(settlement: ModelCallSettlement | undefined, final?: boolean): settlement is ModelCallSettlement {

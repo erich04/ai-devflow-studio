@@ -75,7 +75,7 @@ class FakeWorkRequestDb implements TeamDbRepositoryClient {
 
   async query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
     this.calls.push({ sql, params })
-    if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+    if (sql === "SELECT set_config('app.tenant_id', $1, true)" || sql === 'BEGIN'  || sql === 'COMMIT' || sql === 'ROLLBACK') {
       return []
     }
     return (await this.handler(sql, params)) as T[]
@@ -157,8 +157,8 @@ describe('Postgres Work Request repository', () => {
       ({ sql }) => marker(sql) === 'cookie-identity',
     )
     expect(authorityCall?.sql).not.toMatch(/FOR SHARE/i)
-    expect(db.checkoutCount).toBe(0)
-    expect(db.calls.map(({ sql }) => sql)).not.toContain('BEGIN')
+    expect(db.checkoutCount).toBe(1)
+    expect(db.calls[1]).toEqual({ sql: "SELECT set_config('app.tenant_id', $1, true)", params: ['org-demo'] })
   })
 
   it('limits the Desktop inbox to open requests and claims owned by its live token record', async () => {
@@ -192,8 +192,8 @@ describe('Postgres Work Request repository', () => {
       ({ sql }) => marker(sql) === 'bearer-identity',
     )
     expect(authorityCall?.sql).not.toMatch(/FOR SHARE/i)
-    expect(db.checkoutCount).toBe(0)
-    expect(db.calls.map(({ sql }) => sql)).not.toContain('BEGIN')
+    expect(db.checkoutCount).toBe(1)
+    expect(db.calls[1]).toEqual({ sql: "SELECT set_config('app.tenant_id', $1, true)", params: ['org-demo'] })
   })
 
   it('creates under one transaction after lock, idempotency lookup, and live Cookie recheck', async () => {

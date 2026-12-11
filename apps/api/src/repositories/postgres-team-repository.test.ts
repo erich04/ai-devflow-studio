@@ -65,6 +65,8 @@ class FakeTeamDbClient implements TeamDbRepositoryClient {
   async query<T>(sql: string, params?: unknown[]): Promise<T[]> {
     this.queries.push(params === undefined ? { sql } : { sql, params })
 
+    if (sql.includes('FROM tenant_auth_routes')) return [{ organization_id: 'org-demo' }] as T[]
+
     if (this.failOnSqlFragment && sql.includes(this.failOnSqlFragment)) {
       throw new Error(`forced repository write failure: ${this.failOnSqlFragment}`)
     }
@@ -896,7 +898,7 @@ class EmptyBootstrapDbClient implements TeamDbRepositoryClient {
       return [] as T[]
     }
 
-    if (sql.includes('FROM organizations')) {
+    if (sql.includes('FROM tenant_registry_count')) {
       return [] as T[]
     }
 
@@ -923,11 +925,12 @@ class StatefulLocalBootstrapDbClient extends EmptyBootstrapDbClient {
       this.localIdentityCreated = true
     }
 
+    if (sql.includes('FROM tenant_auth_routes') && this.localIdentityCreated) return [{ organization_id: 'org-local' }] as T[]
     if (sql.includes('FROM auth_accounts') && this.localIdentityCreated) {
       this.queries.push(params === undefined ? { sql } : { sql, params })
       return [
         {
-          auth_account_id: 'acct-local-owner',
+          id: 'acct-local-owner', auth_account_id: 'acct-local-owner',
           auth_account_user_id: 'u-local-owner',
           provider: 'local-development',
           provider_account_id: 'local-owner',
@@ -974,7 +977,7 @@ class ExistingOrganizationNoAccountDbClient implements TeamDbRepositoryClient {
       return [] as T[]
     }
 
-    if (sql.includes('FROM organizations')) {
+    if (sql.includes('FROM tenant_registry_count')) {
       return [
         {
           id: 'org-existing',
@@ -1494,7 +1497,7 @@ describe('Postgres team repository', () => {
     expect(scopedMcpServers).toEqual([])
     expect(overview.enforcementPolicies.organizationPolicy.organizationId).toBe('org-other')
     expect(db.queries.length).toBeGreaterThan(0)
-    expect(db.queries.every((query) => query.params?.[0] === 'org-other')).toBe(true)
+    expect(db.queries.filter(q => !['BEGIN', 'COMMIT'].includes(q.sql)).every((query) => query.params?.[0] === 'org-other')).toBe(true)
     const eventQuery = db.queries.find((query) => /FROM\s+agent_events\b/.test(query.sql))
     expect(eventQuery?.sql).toMatch(
       /JOIN\s+workflow_runs\s+ON\s+workflow_runs\.id\s*=\s*agent_events\.run_id/,
@@ -1757,10 +1760,9 @@ describe('Postgres team repository', () => {
       ],
     })
 
-    expect(db.queries[0]?.sql).toContain('FROM auth_accounts')
-    expect(db.queries[0]?.params).toEqual(['github', 'github:ling'])
-    expect(db.queries[1]?.sql).toContain('FROM project_members')
-    expect(db.queries[1]?.params).toEqual(['u-ling'])
+    expect(db.queries.find(q => q.sql.includes('FROM auth_accounts'))?.params).toEqual(['github', 'github:ling'])
+    expect(db.queries.find(q => q.sql.includes('FROM project_members'))?.params).toEqual(['u-ling'])
+
   })
 
   it('resolves a fresh browser session by stable auth account ID', async () => {
@@ -1780,11 +1782,13 @@ describe('Postgres team repository', () => {
       ],
     })
 
-    expect(db.queries[0]?.sql).toContain('auth_accounts.id = $1')
-    expect(db.queries[0]?.params).toEqual(['acct-github-ling', null])
-    expect(db.queries[1]?.sql).toContain('JOIN projects')
-    expect(db.queries[1]?.sql).toContain('projects.organization_id = $2')
-    expect(db.queries[1]?.params).toEqual(['u-ling', 'org-demo'])
+    const account = db.queries.find(q => q.sql.includes('auth_accounts.id = $1'))
+    expect(account?.params).toEqual(['acct-github-ling', null])
+    const memberships = db.queries.find(q => q.sql.includes('FROM project_members'))
+    expect(memberships?.sql).toContain('JOIN projects')
+    expect(memberships?.sql).toContain('projects.organization_id = $2')
+    expect(memberships?.params).toEqual(['u-ling', 'org-demo'])
+
   })
 
   it('bootstraps the first GitHub login as the default organization owner only when the deployment is empty', async () => {
@@ -1995,7 +1999,7 @@ describe('Postgres team repository', () => {
 
     expect(db.queries.some((query) => query.sql.includes('INSERT INTO projects'))).toBe(true)
     expect(db.queries.some((query) => query.sql.includes('INSERT INTO project_members'))).toBe(true)
-    expect(db.queries.at(-1)?.params).toEqual([
+    expect(db.queries.filter(q => /INSERT|UPDATE/.test(q.sql)).at(-1)?.params).toEqual([
       'p-agent-platform',
       'u-github-123456',
       'owner',
@@ -2481,7 +2485,7 @@ describe('Postgres team repository', () => {
       sql.includes('/* run_summary:authority-lock */'),
     )
     const firstBusinessQueryIndex = db.queries.findIndex(
-      ({ sql }) => sql.trim() !== 'BEGIN',
+      ({ sql }) => sql.trim() !== 'BEGIN' && !sql.includes('set_config'),
     )
     expect(authorityLockIndex).toBeGreaterThan(beginIndex)
     expect(authorityLockIndex).toBe(firstBusinessQueryIndex)
@@ -2757,7 +2761,7 @@ describe('Postgres team repository', () => {
       'u-ling',
     ])
 
-    const write = db.queries.at(-1)
+    const write = db.queries.filter(q => /INSERT|UPDATE/.test(q.sql)).at(-1)
     expect(write?.sql).toContain('INSERT INTO test_evidence_summaries')
     expect(write?.params).toEqual([
       'evidence-synced',
@@ -2797,7 +2801,7 @@ describe('Postgres team repository', () => {
       { organizationId: 'org-demo', userId: 'u-ling' },
     )
 
-    const write = db.queries.at(-1)
+    const write = db.queries.filter(q => /INSERT|UPDATE/.test(q.sql)).at(-1)
     expect(write?.sql).toContain('INSERT INTO test_evidence_summaries')
     expect(write?.params?.[9]).toBe(true)
     expect(JSON.stringify(write?.params)).not.toMatch(/C:[\\/]Users[\\/]Alice/)
@@ -2829,8 +2833,9 @@ describe('Postgres team repository', () => {
       ),
     ).rejects.toThrow('Canonical Run Summary is required before evidence sync')
 
-    expect(db.queries).toHaveLength(1)
-    expect(db.queries[0]?.sql).toContain('FROM workflow_runs')
+    const reads = db.queries.filter(q => q.sql.includes('FROM'))
+    expect(reads).toHaveLength(1)
+    expect(reads[0]?.sql).toContain('FROM workflow_runs')
   })
 
   it('writes agent review evidence without changing the canonical workflow position', async () => {
@@ -2913,7 +2918,7 @@ describe('Postgres team repository', () => {
 
     expect(db.queries.some((query) => query.sql.includes('INSERT INTO workflow_runs'))).toBe(false)
     expect(db.queries.some((query) => query.sql.includes('FROM workflow_runs'))).toBe(true)
-    const reviewWrite = db.queries.at(-1)
+    const reviewWrite = db.queries.filter(q => /INSERT|UPDATE/.test(q.sql)).at(-1)
     expect(reviewWrite?.sql).toContain('INSERT INTO agent_reviews')
     expect(reviewWrite?.sql).toContain('context_manifest')
     expect(JSON.stringify(reviewWrite?.params)).toContain('art-design')
@@ -2979,7 +2984,7 @@ describe('Postgres team repository', () => {
       { organizationId: 'org-demo', userId: 'u-ling' },
     )
 
-    const write = db.queries.at(-1)
+    const write = db.queries.filter(q => /INSERT|UPDATE/.test(q.sql)).at(-1)
     const serializedFindings = write?.params?.find(
       (value) => typeof value === 'string' && value.includes('finding-security-policy'),
     )
@@ -3341,7 +3346,7 @@ describe('Postgres team repository', () => {
     expect(db.queries.some((query) => query.sql.includes('INSERT INTO workflow_runs'))).toBe(false)
     expect(db.queries.some((query) => query.sql.includes('FROM workflow_runs'))).toBe(true)
 
-    const write = db.queries.at(-1)
+    const write = db.queries.filter(q => /INSERT|UPDATE/.test(q.sql)).at(-1)
     expect(write?.sql).toContain('INSERT INTO coding_agent_summaries')
     expect(write?.params).toEqual([
       'coding-run-synced',
@@ -3607,7 +3612,7 @@ describe('Postgres team repository', () => {
       { organizationId: 'org-demo', userId: 'u-ling' },
     )
 
-    const write = db.queries.at(-1)
+    const write = db.queries.filter(q => /INSERT|UPDATE/.test(q.sql)).at(-1)
     expect(write?.params?.[15]).toBe(
       'model from [REDACTED:local_absolute_path] [REDACTED:env_secret_assignment]',
     )
@@ -3645,7 +3650,7 @@ describe('Postgres team repository', () => {
       message:
         'Knowledge Review budget blocked. projectId=p-payments providerId=openai-default requestedBy=u-ling status=unavailable reason=Failed at [REDACTED:local_absolute_path] [REDACTED:env_secret_assignment]',
     })
-    const write = db.queries.at(-1)
+    const write = db.queries.filter(q => /INSERT|UPDATE/.test(q.sql)).at(-1)
     expect(write?.sql).toContain('INSERT INTO agent_events')
     expect(write?.params).toEqual([
       'knowledge-review-budget-audit-1',

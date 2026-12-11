@@ -1,3 +1,4 @@
+import { createSeedTeamRepository } from '../repositories/team-repository'
 import { describe, expect, it, vi } from 'vitest'
 import type { WorkRequest } from '@ai-devflow/shared'
 import type { RequestPrincipal } from '../auth/request-auth'
@@ -129,8 +130,13 @@ function rejection(
   }
 }
 
-function createRepository(): WorkRequestRepository {
+function createRepository(): WorkRequestRepository & Pick<ReturnType<typeof createSeedTeamRepository>, 'security'> {
   return {
+    security: { ...createSeedTeamRepository().security,
+      activeMember: async ({ session }) => [cookieMember, cookieLead, principal({kind:'session_cookie', tokenRecordId:null}, 'owner', 'owner')].find(p => p.session.userId === session.userId)?.session ?? null,
+      desktopCredential: async (_org, _actor, id) => id === 'token-1' ? { projectId: 'p-payments', role: 'member' } : null,
+      resourceScope: async () => ({ orgId: 'org-demo', projectId: 'p-payments' }),
+    },
     listWorkRequests: vi.fn(async () => [openWorkRequest]),
     createWorkRequest: vi.fn(async () => success('created', openWorkRequest)),
     claimWorkRequest: vi.fn(async () => success('claimed', claimedWorkRequest)),
@@ -224,7 +230,7 @@ describe('Work Request routes', () => {
         ),
       ).resolves.toEqual({
         status: 403,
-        body: { error: 'forbidden', message: 'Project access required.' },
+        body: { error: 'forbidden', message: 'Project access required' },
       })
     }
 

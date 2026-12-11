@@ -63,6 +63,7 @@ export type SeedWorkRequestAuditEvent = {
 
 export type SeedWorkRequestRepository = WorkRequestRepository &
   MaterializedWorkRequestClaimResolver & {
+  workRequestScope(id: string): { orgId: string; projectId: string } | null
   permitsRunSummaryUpload(input: {
     organizationId: string
     projectId: string
@@ -784,6 +785,10 @@ export function createSeedWorkRequestRepository(
   }
 
   return {
+    workRequestScope(id) {
+      const record = records.get(id)
+      return record ? { orgId: record.organizationId, projectId: record.projectId } : null
+    },
     listWorkRequests,
     createWorkRequest,
     claimWorkRequest,

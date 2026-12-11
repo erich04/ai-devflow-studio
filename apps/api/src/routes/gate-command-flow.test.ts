@@ -23,14 +23,6 @@ const browserPrincipal: RequestPrincipal = {
   authentication: { kind: 'session_cookie', tokenRecordId: null },
 }
 
-const desktopPrincipal: RequestPrincipal = {
-  session: browserPrincipal.session,
-  authentication: {
-    kind: 'desktop_bearer',
-    tokenRecordId: 'desktop-token-v14-flow',
-  },
-}
-
 function bodyRecord(result: Awaited<ReturnType<typeof resolveTeamRoute>>) {
   if (
     !result ||
@@ -46,6 +38,9 @@ function bodyRecord(result: Awaited<ReturnType<typeof resolveTeamRoute>>) {
 describe('Gate Command server vertical flow', () => {
   it('hands one version-bound command to the materializing Desktop without mutating Team Run state', async () => {
     const repository = createSeedTeamRepository()
+    const code = await repository.createDesktopPairingCode({ projectId: 'p-payments' }, browserPrincipal.session)
+    const exchanged = await repository.exchangeDesktopPairingCode({ code: code.code })
+    const desktopPrincipal: RequestPrincipal = { session: browserPrincipal.session, authentication: { kind: 'desktop_bearer', tokenRecordId: exchanged.tokenId } }
     const runId = 'run-v14-gate-flow'
     const nodeId = 'node-design-gate'
     const projectedAt = new Date().toISOString()
@@ -177,6 +172,9 @@ describe('Gate Command server vertical flow', () => {
       status: 'pending',
     })
 
+    expect(await repository.security.listSecurityEvents('org-demo', { eventType: 'gate_decision', result: 'allowed', offset: 0, limit: 10 })).toEqual([
+      expect.objectContaining({ actorId: browserPrincipal.session.userId, projectId: command.projectId, action: 'approve', metadata: { commandId: command.id } }),
+    ])
     const inboxResult = await resolveTeamRoute(
       'GET',
       '/api/desktop/projects/p-payments/gate-commands/inbox',
