@@ -1,46 +1,60 @@
-import { createServer, type ServerResponse } from 'node:http'
+import { createServer, type Server, type ServerResponse } from 'node:http'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createDiagnosticLog } from '@ai-devflow/shared/node/diagnostic-log'
-import { DIAGNOSTIC_HEADER } from '@ai-devflow/shared'
+import { DIAGNOSTIC_HEADER, type DiagnosticRecord } from '@ai-devflow/shared'
 import { withApiDiagnostics } from './api-diagnostics'
-import { createGitHubOAuthClient } from './auth/github-oauth'
+import { createGitHubOAuthClient, type GitHubOAuthClient } from './auth/github-oauth'
+import { createWorkerPrincipalResolver } from './auth/worker-auth'
 import { createGitHubAppClientFromEnv } from './github-app-auth'
-import { createGitHubDeliveryService } from './github-delivery-service'
+import {
+  createGitHubDeliveryService,
+  type GitHubDeliveryService,
+} from './github-delivery-service'
 import { resolveServerRuntimeConfig } from './server-config'
 import { createTeamRepositoryRuntime } from './repositories/repository-runtime'
+import type { ExecutionJobRepository } from './repositories/execution-job-repository'
+import type { TeamRepository } from './repositories/team-repository'
+import { handleEventStreamRequest, TenantEventBus } from './routes/event-stream-routes'
+import {
+  resolveGitHubWebhookRoute,
+  webhookAssignments,
+  type GitHubWebhookOptions,
+} from './routes/github-webhook-routes'
 import {
   createCorsPreflightHeaders,
   resolveApiRouteRequest,
+  resolveHttpRequestPrincipal,
+  type ApiRouteRequestOptions,
 } from './server-request'
-import { readBoundedJsonBody, RequestBodyTooLargeError } from './http-json-body'
+import {
+  readBoundedJsonBody,
+  readBoundedRawBody,
+  RequestBodyTooLargeError,
+} from './http-json-body'
 
-const {
-  devAuthEnabled,
-  host,
-  localAuthEnabled,
-  multiOrganizationEnabled,
-  port,
-  secureCookies,
-  sessionSecret,
-  webAppUrl,
-} =
-  resolveServerRuntimeConfig()
-const repositoryRuntime = await createTeamRepositoryRuntime()
-const repository = repositoryRuntime.repository
-const diagnosticLog = createDiagnosticLog(process.env['DEVFLOW_API_DIAGNOSTICS_PATH'] ?? path.resolve('data/api-diagnostics.json'))
-const githubOAuth = createGitHubOAuthClient.fromEnv()
-const githubAppClient = createGitHubAppClientFromEnv({
-  env: process.env,
-  fetcher: fetch,
-  clock: () => new Date(),
-})
-const githubDeliveryService = githubAppClient
-  ? createGitHubDeliveryService({
-      repository,
-      client: githubAppClient,
-      clock: () => new Date(),
-    })
-  : undefined
+export type TeamApiServerOptions = {
+  repository: TeamRepository
+  executionJobRepository?: ExecutionJobRepository
+  checkReadiness?: () => Promise<void>
+  diagnosticLog?: {
+    append(record: DiagnosticRecord): Promise<void>
+  }
+  sessionSecret: string
+  devAuthEnabled?: boolean
+  localAuthEnabled?: boolean
+  multiOrganizationEnabled?: boolean
+  webAppUrl?: string
+  secureCookies?: boolean
+  githubOAuth?: GitHubOAuthClient
+  githubDeliveryService?: GitHubDeliveryService
+  workerSigningSecret?: string | Buffer
+  resolveWorkerPrincipal?: ApiRouteRequestOptions['resolveWorkerPrincipal']
+  eventBus?: TenantEventBus
+  eventStreamKeepaliveMs?: number
+  githubWebhook?: Omit<GitHubWebhookOptions, 'bus'> & { bus?: TenantEventBus }
+  shutdownSignal?: AbortSignal
+}
 
 function sendJson(
   response: ServerResponse,
@@ -48,6 +62,7 @@ function sendJson(
   body: unknown,
   headers: Record<string, string | string[]> = {},
 ) {
+  if (response.destroyed || response.writableEnded) return
   response.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'access-control-allow-origin': '*',
@@ -61,83 +76,330 @@ function sendJson(
   response.end(JSON.stringify(body, null, 2))
 }
 
-const activeRequests = new Set<AbortController>()
-const server = createServer(async (request, response) => {
-  const controller = new AbortController()
-  activeRequests.add(controller)
-  response.once('close', () => { if (!response.writableEnded) controller.abort(); activeRequests.delete(controller) })
-  const url = new URL(request.url ?? '/', `http://${request.headers.host ?? '127.0.0.1'}`)
+const noopDiagnosticLog = {
+  async append(_record: DiagnosticRecord): Promise<void> {
+    return undefined
+  },
+}
 
-  if (request.method === 'OPTIONS') {
-    response.writeHead(204, createCorsPreflightHeaders())
-    response.end()
-    return
+export function createTeamApiServer(options: TeamApiServerOptions): Server {
+  const eventBus = options.eventBus ?? new TenantEventBus()
+  const diagnosticLog = options.diagnosticLog ?? noopDiagnosticLog
+  const checkReadiness = options.checkReadiness ?? (async () => undefined)
+  const resolveWorkerPrincipal =
+    options.resolveWorkerPrincipal ??
+    (options.workerSigningSecret
+      ? createWorkerPrincipalResolver({ signingSecret: options.workerSigningSecret })
+      : undefined)
+  const activeRequests = new Set<AbortController>()
+  const streams = new AbortController()
+
+  const abortAll = () => {
+    streams.abort()
+    for (const controller of activeRequests) controller.abort()
   }
-
-  if (url.pathname === '/health') {
-    sendJson(response, 200, {
-      status: 'ok',
-      service: '@ai-devflow/api',
-      timestamp: new Date().toISOString(),
-    })
-    return
-  }
-
-  if (url.pathname === '/ready') {
-    try {
-      await repositoryRuntime.checkReadiness()
-      sendJson(response, 200, {
-        status: 'ready',
-        service: '@ai-devflow/api',
-      })
-    } catch {
-      sendJson(response, 503, {
-        status: 'unavailable',
-        service: '@ai-devflow/api',
-      })
+  if (options.shutdownSignal) {
+    if (options.shutdownSignal.aborted) {
+      abortAll()
+    } else {
+      options.shutdownSignal.addEventListener('abort', abortAll, { once: true })
     }
-    return
   }
 
-  const route = await withApiDiagnostics({
-    id: request.headers[DIAGNOSTIC_HEADER], pathname: url.pathname,
-    method: request.method ?? 'GET', record: diagnosticLog.append,
-    run: async () => {
-      let requestBody: unknown
-      if (request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH') {
-        try { requestBody = await readBoundedJsonBody(request) }
-        catch (error) {
-          return error instanceof RequestBodyTooLargeError
-            ? { status: 413, body: { error: 'payload_too_large', message: 'JSON request body exceeds the maximum allowed size' } }
-            : { status: 400, body: { error: 'bad_request', message: 'Invalid JSON body' } }
+  const server = createServer(async (request, response) => {
+    const controller = new AbortController()
+    activeRequests.add(controller)
+    response.once('close', () => {
+      if (!response.writableEnded) controller.abort()
+      activeRequests.delete(controller)
+    })
+    const url = new URL(request.url ?? '/', `http://${request.headers.host ?? '127.0.0.1'}`)
+
+    if (request.method === 'OPTIONS') {
+      response.writeHead(204, createCorsPreflightHeaders())
+      response.end()
+      return
+    }
+
+    if (url.pathname === '/health') {
+      sendJson(response, 200, {
+        status: 'ok',
+        service: '@ai-devflow/api',
+        timestamp: new Date().toISOString(),
+      })
+      return
+    }
+
+    if (url.pathname === '/ready') {
+      try {
+        await checkReadiness()
+        sendJson(response, 200, {
+          status: 'ready',
+          service: '@ai-devflow/api',
+        })
+      } catch {
+        sendJson(response, 503, {
+          status: 'unavailable',
+          service: '@ai-devflow/api',
+        })
+      }
+      return
+    }
+
+    if (request.method === 'GET' && url.pathname === '/api/events/stream') {
+      const authOptions = {
+        repository: options.repository,
+        sessionSecret: options.sessionSecret,
+        ...(options.devAuthEnabled !== undefined
+          ? { devAuthEnabled: options.devAuthEnabled }
+          : {}),
+      }
+      try {
+        const resolved = await resolveHttpRequestPrincipal(request.headers, authOptions)
+        if (!resolved.ok) {
+          sendJson(
+            response,
+            resolved.response.status,
+            resolved.response.body,
+            resolved.response.headers,
+          )
+          return
+        }
+        await handleEventStreamRequest(request, response, {
+          principal: resolved.principal,
+          resolvePrincipal: async () => {
+            const next = await resolveHttpRequestPrincipal(request.headers, authOptions)
+            if (!next.ok) throw new Error('Authentication service unavailable')
+            return next.principal
+          },
+          repository: options.repository.security,
+          bus: eventBus,
+          signal: streams.signal,
+          ...(options.eventStreamKeepaliveMs !== undefined
+            ? { keepaliveMs: options.eventStreamKeepaliveMs }
+            : {}),
+        })
+      } catch {
+        if (!response.headersSent) {
+          sendJson(response, 500, {
+            error: 'internal_error',
+            message: 'Unexpected API error',
+          })
+        } else {
+          response.destroy()
         }
       }
-      return resolveApiRouteRequest({
-        method: request.method ?? 'GET', pathname: url.pathname,
-        headers: request.headers, body: requestBody, searchParams: url.searchParams, signal: controller.signal,
-      }, {
-        repository,
-        executionJobRepository: repositoryRuntime.executionJobRepository,
-        sessionSecret, devAuthEnabled, localAuthEnabled, multiOrganizationEnabled,
-        postAuthRedirectUrl: webAppUrl, secureCookies,
-        ...(githubOAuth ? { githubOAuth } : {}),
-        ...(githubDeliveryService ? { githubDeliveryService } : {}),
+      return
+    }
+
+    if (
+      request.method === 'POST' &&
+      url.pathname === '/api/webhooks/github' &&
+      options.githubWebhook
+    ) {
+      const githubWebhook = options.githubWebhook
+      const route = await withApiDiagnostics({
+        id: request.headers[DIAGNOSTIC_HEADER],
+        pathname: url.pathname,
+        method: request.method,
+        record: diagnosticLog.append,
+        run: async () => {
+          let rawBody: Buffer
+          try {
+            rawBody = await readBoundedRawBody(request)
+          } catch (error) {
+            return error instanceof RequestBodyTooLargeError
+              ? {
+                  status: 413,
+                  headers: { connection: 'close' },
+                  body: {
+                    error: 'payload_too_large',
+                    message: 'Request body exceeds the maximum allowed size',
+                  },
+                }
+              : {
+                  status: 400,
+                  body: { error: 'bad_request', message: 'Invalid request body' },
+                }
+          }
+          return resolveGitHubWebhookRoute(
+            {
+              method: 'POST',
+              pathname: url.pathname,
+              headers: request.headers,
+              rawBody,
+            },
+            {
+              ...githubWebhook,
+              bus: githubWebhook.bus ?? eventBus,
+            },
+          )
+        },
       })
-    },
+      sendJson(response, route.status, route.body, route.headers)
+      return
+    }
+
+    const route = await withApiDiagnostics({
+      id: request.headers[DIAGNOSTIC_HEADER],
+      pathname: url.pathname,
+      method: request.method ?? 'GET',
+      record: diagnosticLog.append,
+      run: async () => {
+        let requestBody: unknown
+        if (request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH') {
+          try {
+            requestBody = await readBoundedJsonBody(request)
+          } catch (error) {
+            return error instanceof RequestBodyTooLargeError
+              ? {
+                  status: 413,
+                  headers: { connection: 'close' },
+                  body: {
+                    error: 'payload_too_large',
+                    message: 'JSON request body exceeds the maximum allowed size',
+                  },
+                }
+              : { status: 400, body: { error: 'bad_request', message: 'Invalid JSON body' } }
+          }
+        }
+        return resolveApiRouteRequest(
+          {
+            method: request.method ?? 'GET',
+            pathname: url.pathname,
+            headers: request.headers,
+            body: requestBody,
+            searchParams: url.searchParams,
+            signal: controller.signal,
+          },
+          {
+            repository: options.repository,
+            ...(options.executionJobRepository
+              ? { executionJobRepository: options.executionJobRepository }
+              : {}),
+            ...(resolveWorkerPrincipal ? { resolveWorkerPrincipal } : {}),
+            eventBus,
+            sessionSecret: options.sessionSecret,
+            ...(options.devAuthEnabled !== undefined
+              ? { devAuthEnabled: options.devAuthEnabled }
+              : {}),
+            ...(options.localAuthEnabled !== undefined
+              ? { localAuthEnabled: options.localAuthEnabled }
+              : {}),
+            ...(options.multiOrganizationEnabled !== undefined
+              ? { multiOrganizationEnabled: options.multiOrganizationEnabled }
+              : {}),
+            ...(options.webAppUrl ? { postAuthRedirectUrl: options.webAppUrl } : {}),
+            ...(options.secureCookies !== undefined
+              ? { secureCookies: options.secureCookies }
+              : {}),
+            ...(options.githubOAuth ? { githubOAuth: options.githubOAuth } : {}),
+            ...(options.githubDeliveryService
+              ? { githubDeliveryService: options.githubDeliveryService }
+              : {}),
+          },
+        )
+      },
+    })
+    sendJson(response, route.status, route.body, route.headers)
   })
-  sendJson(response, route.status, route.body, route.headers)
 
-})
+  const originalClose = server.close.bind(server)
+  server.close = ((callback?: (err?: Error) => void) => {
+    const result = callback ? originalClose(callback) : originalClose()
+    streams.abort()
+    server.closeIdleConnections()
+    return result
+  }) as typeof server.close
 
-server.listen(port, host, () => {
-  console.log(`AI DevFlow API listening on http://${host}:${port}`)
-})
-
-process.once('SIGTERM', () => {
-  for (const controller of activeRequests) controller.abort()
-  server.close(async () => {
-    await diagnosticLog.flush()
-    await repositoryRuntime.close()
-    process.exit(0)
+  server.once('close', () => {
+    streams.abort()
+    options.shutdownSignal?.removeEventListener('abort', abortAll)
   })
-})
+
+  return server
+}
+
+async function startTeamApiServer(): Promise<void> {
+  const {
+    devAuthEnabled,
+    host,
+    localAuthEnabled,
+    multiOrganizationEnabled,
+    port,
+    secureCookies,
+    sessionSecret,
+    webAppUrl,
+  } = resolveServerRuntimeConfig()
+  const repositoryRuntime = await createTeamRepositoryRuntime()
+  const repository = repositoryRuntime.repository
+  const diagnosticLog = createDiagnosticLog(
+    process.env['DEVFLOW_API_DIAGNOSTICS_PATH'] ?? path.resolve('data/api-diagnostics.json'),
+  )
+  const githubOAuth = createGitHubOAuthClient.fromEnv()
+  const githubAppClient = createGitHubAppClientFromEnv({
+    env: process.env,
+    fetcher: fetch,
+    clock: () => new Date(),
+  })
+  const githubDeliveryService = githubAppClient
+    ? createGitHubDeliveryService({
+        repository,
+        client: githubAppClient,
+        clock: () => new Date(),
+      })
+    : undefined
+  const workerSigningSecret = process.env['DEVFLOW_WORKER_SIGNING_SECRET']?.trim() || undefined
+  const githubWebhookSecret = process.env['DEVFLOW_GITHUB_WEBHOOK_SECRET']?.trim() || undefined
+  const githubWebhook = githubWebhookSecret
+    ? (() => {
+        if (!repositoryRuntime.githubWebhookDeliveries) {
+          throw new Error(
+            'DEVFLOW_GITHUB_WEBHOOK_SECRET requires a Postgres repository runtime.',
+          )
+        }
+        return {
+          signingSecret: githubWebhookSecret,
+          resolveAssignment: webhookAssignments(
+            process.env['DEVFLOW_GITHUB_WEBHOOK_ASSIGNMENTS'] ?? '[]',
+          ),
+          deliveries: repositoryRuntime.githubWebhookDeliveries,
+        }
+      })()
+    : undefined
+  const shutdown = new AbortController()
+  const server = createTeamApiServer({
+    repository,
+    executionJobRepository: repositoryRuntime.executionJobRepository,
+    checkReadiness: () => repositoryRuntime.checkReadiness(),
+    diagnosticLog,
+    sessionSecret,
+    devAuthEnabled,
+    localAuthEnabled,
+    multiOrganizationEnabled,
+    webAppUrl,
+    secureCookies,
+    ...(githubOAuth ? { githubOAuth } : {}),
+    ...(githubDeliveryService ? { githubDeliveryService } : {}),
+    ...(workerSigningSecret ? { workerSigningSecret } : {}),
+    ...(githubWebhook ? { githubWebhook } : {}),
+    shutdownSignal: shutdown.signal,
+  })
+
+  server.listen(port, host, () => {
+    console.log(`AI DevFlow API listening on http://${host}:${port}`)
+  })
+
+  process.once('SIGTERM', () => {
+    shutdown.abort()
+    server.close(async () => {
+      await diagnosticLog.flush()
+      await repositoryRuntime.close()
+      process.exit(0)
+    })
+  })
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await startTeamApiServer()
+}

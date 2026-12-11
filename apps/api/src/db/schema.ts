@@ -1,4 +1,4 @@
-export const TEAM_SCHEMA_VERSION = 34
+export const TEAM_SCHEMA_VERSION = 35
 
 export const requiredTeamTableNames = [
   'team_schema_migrations',
@@ -61,6 +61,7 @@ export const requiredTeamTableNames = [
   'tenant_registry_count',
   'execution_jobs',
   'execution_job_events',
+  'github_webhook_deliveries',
 ] as const
 
 export type TeamTableName = (typeof requiredTeamTableNames)[number]
@@ -754,6 +755,7 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('claimed_at', 'timestamptz', { nullable: true }),
       column('materialized_at', 'timestamptz', { nullable: true }),
       column('expires_at', 'timestamptz', { nullable: true }),
+      column('source', 'text', { nullable: true }),
       column('created_at', 'timestamptz'),
       column('updated_at', 'timestamptz'),
     ],
@@ -1121,6 +1123,20 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('worker_id', 'text', { nullable: true }),
       column('detail_json', 'jsonb'),
       column('created_at', 'timestamptz'),
+    ],
+  },
+  {
+    name: 'github_webhook_deliveries',
+    columns: [
+      column('delivery_id', 'text', { primaryKey: true }),
+      column('organization_id', 'text', { references: 'organizations.id' }),
+      column('project_id', 'text', { references: 'projects.id' }),
+      column('event_type', 'text'),
+      column('installation_id', 'text', { nullable: true }),
+      column('repository', 'text'),
+      column('payload_sha256', 'text'),
+      column('work_request_id', 'text', { nullable: true, references: 'work_requests.id' }),
+      column('received_at', 'timestamptz'),
     ],
   },
 ]

@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { digestExecutionJson, type AuthenticatedSession, type ExecutionJob, type WorkRequest } from '@ai-devflow/shared'
 import { createSessionCookie } from './auth/session-cookie'
+import { createWorkerPrincipalResolver, mintWorkerToken } from './auth/worker-auth'
 import { SeedExecutionJobRepository } from './repositories/seed-execution-job-repository'
 import { createSeedTeamRepository } from './repositories/team-repository'
+import { TenantEventBus, type TenantEvent } from './routes/event-stream-routes'
 import type {
   WorkRequestMutationResult,
   WorkRequestRepository,
@@ -1236,5 +1238,143 @@ describe('API HTTP worker job dispatch boundary', () => {
         { repository, executionJobRepository, resolveWorkerPrincipal, sessionSecret },
       ),
     ).toMatchObject({ status: 401 })
+  })
+
+  it('forwards searchParams for GET /api/worker/jobs and publishes execution_job.updated events on mutations and reconciliation', async () => {
+    let nowMs = 1_000
+    const repository = createHttpFixture()
+    const executionJobRepository = new SeedExecutionJobRepository({
+      projectExists: (orgId, projectId) =>
+        orgId === 'org-demo' && ['p-payments', 'p-admin'].includes(projectId),
+      now: () => new Date(nowMs),
+    })
+    const sessionSecret = 'server-request-test-secret'
+    const workerSigningSecret = 'worker-signing-secret-with-at-least-32-bytes'
+    const resolveWorkerPrincipal = createWorkerPrincipalResolver({ signingSecret: workerSigningSecret })
+    const workerToken = mintWorkerToken(
+      {
+        workerId: 'worker-eu-1',
+        orgIds: ['org-demo'],
+        permissions: ['claim', 'heartbeat', 'complete', 'fail', 'reconcile', 'read'],
+        exp: Math.floor(Date.now() / 1000) + 300,
+      },
+      workerSigningSecret,
+    )
+    const cookie = createSessionCookie(
+      { authAccountId: projectMemberSession.authAccountId },
+      sessionSecret,
+    ).split(';')[0]
+    vi.spyOn(repository, 'resolveBrowserSession').mockResolvedValue(projectMemberSession)
+
+    const eventBus = new TenantEventBus()
+    const events: TenantEvent[] = []
+    eventBus.subscribe('org-demo', (event) => events.push(event), { projectId: 'p-payments' })
+
+    const submission = {
+      orgId: 'org-demo',
+      projectId: 'p-payments',
+      idempotencyKey: 'list-and-events-job-1',
+      executorKind: 'native',
+      sandboxMode: 'docker',
+      payload: { task: 'list-test' },
+      maxAttempts: 2,
+    }
+
+    const created = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: '/api/worker/jobs',
+        headers: { cookie },
+        body: submission,
+      },
+      { repository, executionJobRepository, eventBus, sessionSecret },
+    )
+    expect(created?.status).toBe(201)
+    const job = (created?.body as { job: ExecutionJob }).job
+
+    // Idempotent replay (200) must not emit a duplicate update event.
+    const replayed = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: '/api/worker/jobs',
+        headers: { cookie },
+        body: submission,
+      },
+      { repository, executionJobRepository, eventBus, sessionSecret },
+    )
+    expect(replayed?.status).toBe(200)
+
+    // GET /api/worker/jobs?projectId=p-payments&status=queued filters via searchParams.
+    const listedQueued = await resolveApiRouteRequest(
+      {
+        method: 'GET',
+        pathname: '/api/worker/jobs',
+        searchParams: new URLSearchParams('projectId=p-payments&status=queued'),
+        headers: { cookie },
+      },
+      { repository, executionJobRepository, eventBus, sessionSecret },
+    )
+    expect(listedQueued).toMatchObject({
+      status: 200,
+      body: { jobs: [expect.objectContaining({ id: job.id, projectId: 'p-payments', status: 'queued' })] },
+    })
+
+    const listedCompleted = await resolveApiRouteRequest(
+      {
+        method: 'GET',
+        pathname: '/api/worker/jobs',
+        searchParams: new URLSearchParams('projectId=p-payments&status=completed'),
+        headers: { cookie },
+      },
+      { repository, executionJobRepository, eventBus, sessionSecret },
+    )
+    expect(listedCompleted).toEqual({ status: 200, body: { jobs: [] } })
+
+    // Unauthorized project filter is rejected.
+    expect(
+      await resolveApiRouteRequest(
+        {
+          method: 'GET',
+          pathname: '/api/worker/jobs',
+          searchParams: new URLSearchParams('projectId=p-admin'),
+          headers: { cookie },
+        },
+        { repository, executionJobRepository, eventBus, sessionSecret },
+      ),
+    ).toMatchObject({ status: 403 })
+
+    // Claim via signed worker token publishes leased update.
+    const claimed = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: '/api/worker/jobs/claim',
+        headers: { 'x-devflow-worker-token': workerToken },
+        body: { leaseDurationMs: 5_000 },
+      },
+      { repository, executionJobRepository, resolveWorkerPrincipal, eventBus, sessionSecret },
+    )
+    expect(claimed).toMatchObject({ status: 200, body: { job: { id: job.id, status: 'leased' } } })
+
+    // Advance past lease expiry and reconcile via worker token.
+    nowMs += 10_000
+    const reconciled = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: '/api/worker/jobs/reconcile',
+        headers: { authorization: `Bearer ${workerToken}` },
+        body: {},
+      },
+      { repository, executionJobRepository, resolveWorkerPrincipal, eventBus, sessionSecret },
+    )
+    expect(reconciled).toMatchObject({
+      status: 200,
+      body: { processedCount: 1, requeuedJobIds: [job.id], timedOutJobIds: [] },
+    })
+
+    expect(events).toMatchObject([
+      { type: 'execution_job.updated', orgId: 'org-demo', projectId: 'p-payments', payload: { id: job.id, status: 'queued', leaseEpoch: 0 } },
+      { type: 'execution_job.updated', orgId: 'org-demo', projectId: 'p-payments', payload: { id: job.id, status: 'leased', leaseEpoch: 1 } },
+      { type: 'execution_job.updated', orgId: 'org-demo', projectId: 'p-payments', payload: { id: job.id, status: 'queued', leaseEpoch: 1 } },
+    ])
   })
 })

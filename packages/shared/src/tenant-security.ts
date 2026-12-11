@@ -44,7 +44,7 @@ export function parseOrgQuotaUpdate(value: unknown): OrgQuotaUpdateInput {
 }
 
 export const securityEventTypes = ['login', 'auth_denied', 'cross_tenant_attempt', 'gate_decision', 'quota_blocked',
-  'org_membership_changed', 'org_quota_updated', 'memory_bank_resolved', 'memory_bank_rejected'] as const
+  'org_membership_changed', 'org_quota_updated', 'memory_bank_resolved', 'memory_bank_rejected', 'github_webhook_received'] as const
 export type SecurityEventType = typeof securityEventTypes[number]
 export const securityResults = ['allowed', 'denied', 'blocked', 'error'] as const
 export type SecurityAuditInput = {

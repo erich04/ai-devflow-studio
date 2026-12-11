@@ -174,6 +174,7 @@ describe('team database migration runner', () => {
       { version: 32, name: '0032_model_budget_continuations', fileName: '0032_model_budget_continuations.sql' },
       { version: 33, name: '0033_multi_tenant_rls_quotas_audit', fileName: '0033_multi_tenant_rls_quotas_audit.sql' },
       { version: 34, name: '0034_execution_jobs_and_leases', fileName: '0034_execution_jobs_and_leases.sql' },
+      { version: 35, name: '0035_ingress_webhooks', fileName: '0035_ingress_webhooks.sql' },
     ])
 
     const [
@@ -310,8 +311,12 @@ describe('team database migration runner', () => {
     const catalog = await readTeamMigrationCatalog()
     const v33 = catalog.find((migration) => migration.version === 33)
     const v34 = catalog.find((migration) => migration.version === 34)
+    const v35 = catalog.find((migration) => migration.version === 35)
     expect(v33).toMatchObject({ version: 33, name: '0033_multi_tenant_rls_quotas_audit' })
     expect(v34).toMatchObject({ version: 34, name: '0034_execution_jobs_and_leases' })
+    expect(v35).toMatchObject({ version: 35, name: '0035_ingress_webhooks' })
+    expect(v35?.sql).toContain('CREATE TABLE github_webhook_deliveries')
+    expect(v35?.sql).toContain('ALTER TABLE github_webhook_deliveries FORCE ROW LEVEL SECURITY')
     expect(
       splitSqlStatements(v33?.sql ?? '').filter((statement) =>
         statement.includes('CREATE FUNCTION maintain_tenant_auth_route'),

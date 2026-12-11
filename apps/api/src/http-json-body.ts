@@ -22,7 +22,7 @@ function declaredContentLength(request: IncomingMessage): number | null {
   return parsed
 }
 
-export async function readBoundedJsonBody(request: IncomingMessage): Promise<unknown> {
+export async function readBoundedRawBody(request: IncomingMessage): Promise<Buffer> {
   const contentLength = declaredContentLength(request)
   if (contentLength !== null && contentLength > MAX_JSON_BODY_BYTES) {
     throw new RequestBodyTooLargeError()
@@ -39,7 +39,11 @@ export async function readBoundedJsonBody(request: IncomingMessage): Promise<unk
     chunks.push(buffer)
   }
 
-  const rawBody = Buffer.concat(chunks, totalBytes).toString('utf8').trim()
+  return Buffer.concat(chunks, totalBytes)
+}
+
+export async function readBoundedJsonBody(request: IncomingMessage): Promise<unknown> {
+  const rawBody = (await readBoundedRawBody(request)).toString('utf8').trim()
   if (!rawBody) return undefined
   return JSON.parse(rawBody) as unknown
 }

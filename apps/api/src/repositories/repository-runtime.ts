@@ -8,6 +8,7 @@ import { resolveDevFlowRuntimeFlags } from '@ai-devflow/shared'
 import { resolveGitHubRepositoryAssignments } from '../github-organization-access'
 import { createPostgresPoolClient } from '../db/postgres-client'
 import { teamMigrationCatalog } from '../db/migrate'
+import { PostgresGitHubDeliveryStore, type GitHubWebhookOptions } from '../routes/github-webhook-routes'
 import { createPostgresTeamRepository } from './postgres-team-repository'
 import { PostgresExecutionJobRepository } from './postgres-execution-job-repository'
 import { SeedExecutionJobRepository } from './seed-execution-job-repository'
@@ -20,6 +21,7 @@ export type TeamRepositoryRuntime = {
   source: TeamRepositorySource
   repository: TeamRepository
   executionJobRepository: ExecutionJobRepository
+  githubWebhookDeliveries?: GitHubWebhookOptions['deliveries']
   checkReadiness(): Promise<void>
   close(): Promise<void>
 }
@@ -86,6 +88,7 @@ export async function createTeamRepositoryRuntime(
       githubRepositoryAssignments,
     }),
     executionJobRepository: new PostgresExecutionJobRepository(db),
+    githubWebhookDeliveries: new PostgresGitHubDeliveryStore(db),
     async checkReadiness() {
       const [row] = await db.query<{ value: string }>(
         "SELECT value FROM schema_meta WHERE key = 'schema_version'",

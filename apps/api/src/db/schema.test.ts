@@ -18,7 +18,7 @@ const migrationPath = path.join(currentDir, 'migrations', '0001_initial.sql')
 
 describe('team database schema', () => {
   it('reserves Team schema v25 for immutable runtime cost settlements', async () => {
-    expect(TEAM_SCHEMA_VERSION).toBe(34)
+    expect(TEAM_SCHEMA_VERSION).toBe(35)
     expect(teamMigrationCatalog.find((migration) => migration.version === 25)).toEqual({
       version: 25,
       name: '0025_runtime_cost_settlement',
@@ -106,7 +106,7 @@ describe('team database schema', () => {
   })
 
   it('reserves Team schema v18 for an independently versioned Memory quality projection', async () => {
-    expect(TEAM_SCHEMA_VERSION).toBe(34)
+    expect(TEAM_SCHEMA_VERSION).toBe(35)
     expect(teamMigrationCatalog.find((migration) => migration.version === 18)).toEqual({
       version: 18,
       name: '0018_agent_memory_projection_quality_version',
@@ -169,7 +169,7 @@ describe('team database schema', () => {
   })
 
   it('retains Team schema v16 as a safe Agent Runtime projection authority', async () => {
-    expect(TEAM_SCHEMA_VERSION).toBe(34)
+    expect(TEAM_SCHEMA_VERSION).toBe(35)
     expect(teamMigrationCatalog.find((migration) => migration.version === 16)).toEqual({
       version: 16,
       name: '0016_agent_runtime_team_projection',
@@ -207,7 +207,7 @@ describe('team database schema', () => {
   })
 
   it('defines the team source-of-truth tables', () => {
-    expect(TEAM_SCHEMA_VERSION).toBe(34)
+    expect(TEAM_SCHEMA_VERSION).toBe(35)
     expect(requiredTeamTableNames).toEqual([
       'team_schema_migrations',
       'schema_meta',
@@ -269,6 +269,7 @@ describe('team database schema', () => {
       'tenant_registry_count',
       'execution_jobs',
       'execution_job_events',
+      'github_webhook_deliveries',
     ])
 
     expect(teamTableDefinitions.map((table) => table.name)).toEqual(requiredTeamTableNames)
@@ -412,6 +413,7 @@ describe('team database schema', () => {
       'tenant_registry_count',
       'execution_jobs',
       'execution_job_events',
+      'github_webhook_deliveries',
     ])
 
     for (const tableName of requiredTeamTableNames.filter((name) => !v14TableNames.has(name))) {
@@ -530,6 +532,7 @@ describe('team database schema', () => {
       { version: 32, name: '0032_model_budget_continuations', fileName: '0032_model_budget_continuations.sql' },
       { version: 33, name: '0033_multi_tenant_rls_quotas_audit', fileName: '0033_multi_tenant_rls_quotas_audit.sql' },
       { version: 34, name: '0034_execution_jobs_and_leases', fileName: '0034_execution_jobs_and_leases.sql' },
+      { version: 35, name: '0035_ingress_webhooks', fileName: '0035_ingress_webhooks.sql' },
     ])
 
     const migrations = await readTeamMigrationCatalog()
@@ -1017,10 +1020,11 @@ describe('team database schema', () => {
     expect(sql).toContain('gate_command_receipts_delivery_idx')
   })
 
-  it('registers v33 multi-tenant RLS/quotas/audit and v34 execution jobs migrations', async () => {
+  it('registers v33 multi-tenant RLS/quotas/audit, v34 execution jobs, and v35 ingress webhooks migrations', async () => {
     const migrations = await readTeamMigrationCatalog()
     const v33 = migrations.find((candidate) => candidate.version === 33)
     const v34 = migrations.find((candidate) => candidate.version === 34)
+    const v35 = migrations.find((candidate) => candidate.version === 35)
     expect(v33?.name).toBe('0033_multi_tenant_rls_quotas_audit')
     expect(v33?.sql).toContain('CREATE TABLE org_quotas')
     expect(v33?.sql).toContain('CREATE TABLE security_audit_events')
@@ -1029,5 +1033,8 @@ describe('team database schema', () => {
     expect(v34?.sql).toContain('CREATE TABLE execution_jobs')
     expect(v34?.sql).toContain('CREATE TABLE execution_job_events')
     expect(v34?.sql).toContain('execution_events_immutable')
+    expect(v35?.name).toBe('0035_ingress_webhooks')
+    expect(v35?.sql).toContain('CREATE TABLE github_webhook_deliveries')
+    expect(v35?.sql).toContain('ALTER TABLE github_webhook_deliveries FORCE ROW LEVEL SECURITY')
   })
 })

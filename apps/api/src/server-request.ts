@@ -1,4 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http'
+import { isTenantIdentifier } from '@ai-devflow/shared'
 import { readBearerToken, resolveRequestSession } from './auth/session'
 import type { RequestPrincipal } from './auth/request-auth'
 import {
@@ -14,6 +15,7 @@ import {
 import type { ExecutionJobRepository } from './repositories/execution-job-repository'
 import type { TeamRepository } from './repositories/team-repository'
 import { resolveGitHubDeliveryRoute } from './routes/github-delivery-routes'
+import type { TenantEventBus } from './routes/event-stream-routes'
 import { resolveTeamRoute, type ApiRouteResult } from './routes/team-routes'
 import { resolveOrganizationRoute } from './routes/organization-routes'
 import { resolveWorkerJobRoute, type WorkerPrincipal } from './routes/worker-job-routes'
@@ -31,6 +33,7 @@ export type ApiRouteRequest = {
 export type ApiRouteRequestOptions = {
   repository: TeamRepository
   executionJobRepository?: ExecutionJobRepository
+  eventBus?: TenantEventBus
   resolveWorkerPrincipal?: (
     bearerToken: string,
   ) => Promise<WorkerPrincipal | null> | WorkerPrincipal | null
@@ -76,6 +79,138 @@ function hasHeader(headers: IncomingHttpHeaders, name: string): boolean {
   return Object.keys(headers).some((headerName) => headerName.toLowerCase() === name)
 }
 
+function singleHeaderValue(headers: IncomingHttpHeaders, name: string): string | null {
+  const matches = Object.keys(headers).filter((headerName) => headerName.toLowerCase() === name)
+  if (matches.length !== 1) return null
+  const value = headers[matches[0]!]
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+export async function resolveHttpRequestPrincipal(
+  headers: IncomingHttpHeaders,
+  options: Pick<ApiRouteRequestOptions, 'repository' | 'sessionSecret' | 'devAuthEnabled'>,
+): Promise<
+  | { ok: true; principal: RequestPrincipal | null }
+  | { ok: false; response: ApiRouteResult }
+> {
+  if (hasHeader(headers, 'x-devflow-worker-token')) {
+    return { ok: true, principal: null }
+  }
+  const cookies = parseCookieHeader(headers.cookie)
+  if (hasHeader(headers, 'authorization')) {
+    const bearerToken = readBearerToken(headers)
+    if (!bearerToken) return { ok: true, principal: null }
+    try {
+      const resolved = await options.repository.resolveDesktopTokenSession(bearerToken)
+      return {
+        ok: true,
+        principal: resolved
+          ? {
+              session: resolved.session,
+              authentication: {
+                kind: 'desktop_bearer',
+                tokenRecordId: resolved.tokenRecordId,
+              },
+            }
+          : null,
+      }
+    } catch {
+      return { ok: false, response: authenticationUnavailable() }
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(cookies, SESSION_COOKIE_NAME)) {
+    const claims = resolveSessionCookie(cookies[SESSION_COOKIE_NAME], options.sessionSecret)
+    if (!claims) return { ok: true, principal: null }
+    try {
+      const session = claims.v === 2
+        ? await options.repository.resolveBrowserSession(claims.authAccountId, claims.organizationId)
+        : await options.repository.resolveBrowserSession(claims.authAccountId)
+      return {
+        ok: true,
+        principal: session && (claims.v === 1 || session.organizationId === claims.organizationId)
+          ? {
+              session,
+              authentication: { kind: 'session_cookie', tokenRecordId: null },
+            }
+          : null,
+      }
+    } catch {
+      return { ok: false, response: authenticationUnavailable() }
+    }
+  }
+  const session = resolveRequestSession(headers, {
+    devAuthEnabled: options.devAuthEnabled === true,
+  })
+  return {
+    ok: true,
+    principal: session
+      ? {
+          session,
+          authentication: { kind: 'development_header', tokenRecordId: null },
+        }
+      : null,
+  }
+}
+
+async function publishWorkerJobUpdates(input: {
+  pathname: string
+  result: { status: number; body: unknown }
+  workerPrincipal: WorkerPrincipal | null
+  executionJobRepository: ExecutionJobRepository
+  eventBus: TenantEventBus
+}): Promise<void> {
+  const { pathname, result, workerPrincipal, executionJobRepository, eventBus } = input
+  const body = asRecord(result.body)
+  const job = asRecord(body.job)
+  if (isTenantIdentifier(job.orgId) && isTenantIdentifier(job.projectId)) {
+    try {
+      eventBus.publish({
+        orgId: job.orgId,
+        projectId: job.projectId,
+        type: 'execution_job.updated',
+        payload: { id: job.id, status: job.status, leaseEpoch: job.leaseEpoch },
+      })
+    } catch {
+      // Job mutation has committed; ignore event bus fanout failures.
+    }
+  }
+  if (pathname === '/api/worker/jobs/reconcile' && workerPrincipal) {
+    for (const [ids, status] of [
+      [body.requeuedJobIds, 'queued'],
+      [body.timedOutJobIds, 'failed_timeout'],
+    ] as const) {
+      if (!Array.isArray(ids)) continue
+      for (const id of ids) {
+        if (typeof id !== 'string') continue
+        try {
+          const updated = await executionJobRepository.getExecutionJob(id)
+          if (
+            updated?.status === status &&
+            workerPrincipal.orgIds.includes(updated.orgId) &&
+            isTenantIdentifier(updated.orgId) &&
+            isTenantIdentifier(updated.projectId)
+          ) {
+            eventBus.publish({
+              orgId: updated.orgId,
+              projectId: updated.projectId,
+              type: 'execution_job.updated',
+              payload: { id, status, leaseEpoch: updated.leaseEpoch },
+            })
+          }
+        } catch {
+          // Reconciliation has committed; continue notifying remaining jobs.
+        }
+      }
+    }
+  }
+}
+
 function unavailableGitHubDelivery(
   phase: GitHubDeliveryServiceError['phase'],
 ): never {
@@ -119,6 +254,9 @@ function unavailableWorkerQueue(): never {
 }
 
 const unavailableExecutionJobRepository: ExecutionJobRepository = {
+  async listExecutionJobs() {
+    return unavailableWorkerQueue()
+  },
   async enqueueExecutionJob() {
     return unavailableWorkerQueue()
   },
@@ -151,9 +289,23 @@ export async function resolveApiRouteRequest(
 ): Promise<ApiRouteResult | null> {
   const cookies = parseCookieHeader(request.headers.cookie)
   const bearerToken = readBearerToken(request.headers)
+  const hasAuthHeader = hasHeader(request.headers, 'authorization')
+  const hasWorkerTokenHeader = hasHeader(request.headers, 'x-devflow-worker-token')
   let principal: RequestPrincipal | null = null
   let workerPrincipal: WorkerPrincipal | null = null
-  if (hasHeader(request.headers, 'authorization')) {
+  if (hasAuthHeader && hasWorkerTokenHeader) {
+    principal = null
+    workerPrincipal = null
+  } else if (hasWorkerTokenHeader) {
+    const workerToken = singleHeaderValue(request.headers, 'x-devflow-worker-token')
+    if (workerToken && isWorkerJobPath(request.pathname) && options.resolveWorkerPrincipal) {
+      try {
+        workerPrincipal = await options.resolveWorkerPrincipal(workerToken)
+      } catch {
+        return authenticationUnavailable()
+      }
+    }
+  } else if (hasAuthHeader) {
     if (!bearerToken) {
       principal = null
     } else {
@@ -165,49 +317,15 @@ export async function resolveApiRouteRequest(
         }
       }
       if (!workerPrincipal) {
-        try {
-          const resolved = await options.repository.resolveDesktopTokenSession(bearerToken)
-          principal = resolved
-            ? {
-                session: resolved.session,
-                authentication: {
-                  kind: 'desktop_bearer',
-                  tokenRecordId: resolved.tokenRecordId,
-                },
-              }
-            : null
-        } catch {
-          return authenticationUnavailable()
-        }
-      }
-    }
-  } else if (Object.prototype.hasOwnProperty.call(cookies, SESSION_COOKIE_NAME)) {
-    const claims = resolveSessionCookie(cookies[SESSION_COOKIE_NAME], options.sessionSecret)
-    if (claims) {
-      try {
-        const session = claims.v === 2
-          ? await options.repository.resolveBrowserSession(claims.authAccountId, claims.organizationId)
-          : await options.repository.resolveBrowserSession(claims.authAccountId)
-        principal = session && (claims.v === 1 || session.organizationId === claims.organizationId)
-          ? {
-              session,
-              authentication: { kind: 'session_cookie', tokenRecordId: null },
-            }
-          : null
-      } catch {
-        return authenticationUnavailable()
+        const resolved = await resolveHttpRequestPrincipal(request.headers, options)
+        if (!resolved.ok) return resolved.response
+        principal = resolved.principal
       }
     }
   } else {
-    const session = resolveRequestSession(request.headers, {
-      devAuthEnabled: options.devAuthEnabled === true,
-    })
-    principal = session
-      ? {
-          session,
-          authentication: { kind: 'development_header', tokenRecordId: null },
-        }
-      : null
+    const resolved = await resolveHttpRequestPrincipal(request.headers, options)
+    if (!resolved.ok) return resolved.response
+    principal = resolved.principal
   }
 
   if ((request.pathname === '/api/organizations' || request.pathname.startsWith('/api/organizations/')) && request.method !== 'GET') {
@@ -249,16 +367,35 @@ export async function resolveApiRouteRequest(
 
   if (isWorkerJobPath(request.pathname)) {
     try {
+      const workerJobRepository =
+        options.executionJobRepository ?? unavailableExecutionJobRepository
       const workerJobResult = await resolveWorkerJobRoute(
         request.method,
         request.pathname,
-        options.executionJobRepository ?? unavailableExecutionJobRepository,
+        workerJobRepository,
         {
           body: request.body,
+          ...(request.searchParams ? { searchParams: request.searchParams } : {}),
           principal: workerPrincipal ?? principal,
         },
       )
-      if (workerJobResult) return workerJobResult
+      if (workerJobResult) {
+        if (
+          options.eventBus &&
+          request.method === 'POST' &&
+          workerJobResult.status < 300 &&
+          (workerJobResult.status === 201 || request.pathname !== '/api/worker/jobs')
+        ) {
+          await publishWorkerJobUpdates({
+            pathname: request.pathname,
+            result: workerJobResult,
+            workerPrincipal,
+            executionJobRepository: workerJobRepository,
+            eventBus: options.eventBus,
+          })
+        }
+        return workerJobResult
+      }
     } catch (error) {
       if (error instanceof WorkerQueueUnavailableError) {
         return {

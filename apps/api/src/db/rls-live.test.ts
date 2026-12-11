@@ -11,6 +11,7 @@ import { withTenantTransaction } from './tenant-context'
 import type { TeamDbRepositoryClient } from './client'
 import { PostgresExecutionJobRepository } from '../repositories/postgres-execution-job-repository'
 import { createPostgresTeamRepository } from '../repositories/postgres-team-repository'
+import { PostgresGitHubDeliveryStore } from '../routes/github-webhook-routes'
 import { authorizeProjectAction } from '../auth/authorize-project-action'
 
 const url = process.env.TEST_DATABASE_URL
@@ -45,7 +46,7 @@ describe.skipIf(!url)('tenant RLS on PostgreSQL', () => {
       }]
       await runTeamMigrations(db, migrations.filter(m => m.version < 33))
       await db.query("INSERT INTO organizations(id,name,slug) VALUES ('legacy-org','Existing team','legacy-org')")
-      expect((await runTeamMigrations(db, migrations)).appliedVersions).toEqual([33, 34])
+      expect((await runTeamMigrations(db, migrations)).appliedVersions).toEqual([33, 34, 35])
       expect((await runTeamMigrations(db, migrations)).appliedVersions).toEqual([])
       const repo = createPostgresTeamRepository(db, { multiOrganizationEnabled: true })
       expect(await repo.security.getQuota('legacy-org')).toMatchObject({ orgId: 'legacy-org', maxConcurrentRuns: 32 })
@@ -131,6 +132,63 @@ describe.skipIf(!url)('tenant RLS on PostgreSQL', () => {
         inputDigest: claimed!.inputDigest, resultDigest: await digestExecutionJson({ ok: true }), resultSummary: { ok: true },
       })
       expect(completed).toMatchObject({ id: enqueued.job.id, status: 'completed' })
+      const [webhookRls] = await db.query<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>(
+        `SELECT c.relrowsecurity, c.relforcerowsecurity
+         FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = $1 AND c.relname = 'github_webhook_deliveries'`,
+        [schema],
+      )
+      expect(webhookRls).toEqual({ relrowsecurity: true, relforcerowsecurity: true })
+      const payloadSha256 = 'a'.repeat(64)
+      await expect(db.query(
+        `INSERT INTO github_webhook_deliveries (delivery_id, organization_id, project_id, event_type, installation_id, repository, payload_sha256)
+         VALUES ('unscoped-delivery', $1, $2, 'issues', '42', 'team/repo', $3)`,
+        [session.organizationId, a.id, payloadSha256],
+      )).rejects.toMatchObject({ code: '42501' })
+      const deliveryStore = new PostgresGitHubDeliveryStore(db)
+      const webhookDelivery = {
+        orgId: session.organizationId,
+        projectId: a.id,
+        actorId: session.userId,
+        repository: 'team/repo',
+        installationId: '42',
+        deliveryId: 'rls-webhook-delivery-1',
+        eventType: 'issues',
+        payloadSha256,
+        workRequest: {
+          projectId: a.id,
+          title: 'Webhook RLS issue',
+          request: 'Verify webhook delivery tenant isolation.',
+          expiresAt: null,
+          idempotencyKey: 'github-rls-webhook-delivery-1',
+          source: 'github_webhook' as const,
+        },
+      }
+      expect(await deliveryStore.accept(webhookDelivery)).toMatchObject({ outcome: 'created', workRequestId: expect.any(String) })
+      expect(await deliveryStore.accept(webhookDelivery)).toEqual({ outcome: 'duplicate' })
+      expect(await deliveryStore.accept({
+        ...webhookDelivery,
+        orgId: other.organizationId,
+        projectId: b.id,
+        actorId: other.userId,
+        workRequest: { ...webhookDelivery.workRequest, projectId: b.id },
+      })).toEqual({ outcome: 'denied' })
+      expect(await db.query('SELECT delivery_id FROM github_webhook_deliveries')).toEqual([])
+      await withTenantTransaction(db, session.organizationId, async tx => {
+        expect(await tx.query('SELECT delivery_id FROM github_webhook_deliveries')).toEqual([{ delivery_id: 'rls-webhook-delivery-1' }])
+      })
+      await withTenantTransaction(db, other.organizationId, async tx => {
+        expect(await tx.query('SELECT delivery_id FROM github_webhook_deliveries')).toEqual([])
+      })
+      await expect(withTenantTransaction(db, other.organizationId, tx => tx.query(
+        `INSERT INTO github_webhook_deliveries (delivery_id, organization_id, project_id, event_type, installation_id, repository, payload_sha256)
+         VALUES ('cross-org-delivery', $1, $2, 'issues', '42', 'team/repo', $3)`,
+        [session.organizationId, a.id, payloadSha256],
+      ))).rejects.toMatchObject({ code: '42501' })
+      expect(await repo.security.listSecurityEvents(session.organizationId, { eventType: 'github_webhook_received', offset: 0, limit: 5 })).toEqual([
+        expect.objectContaining({ eventType: 'github_webhook_received', projectId: a.id, traceId: 'rls-webhook-delivery-1' }),
+      ])
     } finally {
       await pool?.end()
       try {

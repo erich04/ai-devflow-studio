@@ -311,10 +311,10 @@
           {
             "targetPath": "apps/worker/src/proxy/egress-credential-proxy.ts",
             "lineRange": {
-              "startLine": 129,
-              "endLine": 139
+              "startLine": 130,
+              "endLine": 140
             },
-            "anchorSha256": "4183cd04604382a0b96a9c57955a3d51db6528ee185eb0fd83c6df76b5e5edf1",
+            "anchorSha256": "05c0f7f088612c1858f91020a1519991025176e09eba7dfc1fce73db8501e8d6",
             "expectedSymbols": [
               "credentialStore",
               "getCredential"
@@ -471,10 +471,10 @@
           {
             "targetPath": "apps/worker/src/proxy/egress-credential-proxy.ts",
             "lineRange": {
-              "startLine": 123,
-              "endLine": 132
+              "startLine": 124,
+              "endLine": 133
             },
-            "anchorSha256": "4badab18a8e9ee9db09cc0bf84d2ebd4bebda3fd4e8f74db45ff254c96d3fdc4",
+            "anchorSha256": "cbabf6d87c415505a94e35f4b12710ce9b4e88862c13648a21d25157760eeb97",
             "expectedSymbols": [
               "allowedHosts",
               "pinEgressAddress"
