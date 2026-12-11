@@ -99,8 +99,9 @@ describe('seed execution queue', () => {
 function database(responses: unknown[][]) {
   const calls: { sql:string; params:unknown[] }[] = []
   const query = async <T>(sql: string, params: unknown[] = []): Promise<T[]> => {
-    calls.push({sql: sql.replace(/\s+/g,' ').trim(),params})
-    if (['BEGIN','COMMIT','ROLLBACK'].includes(sql)) return []
+    const normalized = sql.replace(/\s+/g,' ').trim()
+    calls.push({sql: normalized,params})
+    if (['BEGIN','COMMIT','ROLLBACK',"SELECT set_config('app.tenant_id', $1, true)"].includes(normalized)) return []
     const rows = responses.shift()
     if (!rows) throw new Error('Unexpected query')
     return rows as T[]
@@ -146,13 +147,18 @@ describe('Postgres execution SQL',()=>{
   it('uses unique-index arbitration and compares the committed conflicting row',async()=>{
     const created=database([[{}],[row],[]])
     expect((await created.repo.enqueueExecutionJob(input)).created).toBe(true)
-    expect(created.calls[2]?.sql).toContain('ON CONFLICT (org_id, idempotency_key) DO NOTHING')
-    expect(created.calls[3]?.params[2]).toBe('enqueued')
+    expect(created.calls[1]).toEqual({ sql: "SELECT set_config('app.tenant_id', $1, true)", params: [input.orgId] })
+    expect(created.calls[2]?.sql).toContain('SELECT 1 FROM projects')
+    expect(created.calls[3]?.sql).toContain('ON CONFLICT (org_id, idempotency_key) DO NOTHING')
+    expect(created.calls[4]?.params[2]).toBe('enqueued')
     const replay=database([[{}],[],[row]])
     expect((await replay.repo.enqueueExecutionJob(input)).created).toBe(false)
     const conflict=database([[{}],[],[row]])
     await expect(conflict.repo.enqueueExecutionJob({...input,payload:{new:true}})).rejects.toMatchObject({code:'IDEMPOTENCY_CONFLICT'})
     expect(conflict.calls.at(-1)?.sql).toBe('ROLLBACK')
+    const badOrg=database([])
+    await expect(badOrg.repo.enqueueExecutionJob({...input,orgId:'route:bad'})).rejects.toMatchObject({code:'FORBIDDEN'})
+    expect(badOrg.calls).toEqual([])
   })
   it('locks only eligible queued rows on a checked-out connection and increments epoch and attempts',async()=>{
     const db=database([[{id:'id'}],[row],[]])

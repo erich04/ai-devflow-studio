@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import {
-  ExecutionJobError, type CompleteExecutionJobInput, type EnqueueExecutionJobInput,
+  ExecutionJobError, isTenantIdentifier, type CompleteExecutionJobInput, type EnqueueExecutionJobInput,
   type ExecutionEventType, type ExecutionJob, type ExecutionJobEvent, type ExecutionJobFilter, type ExecutionObject,
   type FailExecutionJobInput, type LeaseReconciliation,
 } from '@ai-devflow/shared'
 import type { TeamDbRepositoryClient } from '../db/client'
+import { withTenantTransaction } from '../db/tenant-context'
 import { withTeamDbTransaction, type TeamDbTransactionClient } from '../db/transaction'
 import {
   completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
@@ -34,8 +35,9 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
 
   async enqueueExecutionJob(input: EnqueueExecutionJobInput) {
     const { parsed: p, digestMismatch } = await prepareEnqueue(input)
+    if (!isTenantIdentifier(p.orgId)) throw new ExecutionJobError('FORBIDDEN')
     try {
-      return await withTeamDbTransaction(this.db, async db => {
+      return await withTenantTransaction(this.db, p.orgId, async db => {
         const [scope] = await db.query(`SELECT 1 FROM projects WHERE id=$2 AND organization_id=$1 AND
           ($3::text IS NULL OR EXISTS (SELECT 1 FROM work_requests WHERE id=$3 AND organization_id=$1 AND project_id=$2))`,
           [p.orgId, p.projectId, p.workRequestId])

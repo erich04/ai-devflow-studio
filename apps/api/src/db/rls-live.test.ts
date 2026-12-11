@@ -5,9 +5,11 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { describe, expect, it } from 'vitest'
+import { digestExecutionJson } from '@ai-devflow/shared'
 import { readTeamMigrationCatalog, runTeamMigrations } from './migrate'
 import { withTenantTransaction } from './tenant-context'
 import type { TeamDbRepositoryClient } from './client'
+import { PostgresExecutionJobRepository } from '../repositories/postgres-execution-job-repository'
 import { createPostgresTeamRepository } from '../repositories/postgres-team-repository'
 import { authorizeProjectAction } from '../auth/authorize-project-action'
 
@@ -110,6 +112,25 @@ describe.skipIf(!url)('tenant RLS on PostgreSQL', () => {
       })
       expect(await repo.security.listSecurityEvents(session.organizationId, { eventType: 'quota_blocked', limit: 4, offset: 0 }))
         .toEqual(expect.arrayContaining([expect.objectContaining({ reason: 'quota_unavailable' }), expect.objectContaining({ reason: 'concurrency' })]))
+      const jobRepo = new PostgresExecutionJobRepository(db)
+      const enqueued = await jobRepo.enqueueExecutionJob({
+        orgId: session.organizationId, projectId: a.id, idempotencyKey: 'rls-job-1',
+        executorKind: 'native', sandboxMode: 'docker', payload: { task: 'verify-rls' },
+      })
+      expect(enqueued).toMatchObject({ created: true, job: { orgId: session.organizationId, projectId: a.id, status: 'queued' } })
+      await expect(jobRepo.enqueueExecutionJob({
+        orgId: session.organizationId, projectId: b.id, idempotencyKey: 'rls-job-cross-org',
+        executorKind: 'native', sandboxMode: 'docker', payload: { task: 'cross-org' },
+      })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+      const claimed = await jobRepo.claimNextExecutionJob('worker-rls-1', 30_000, {
+        orgId: session.organizationId, allowedOrgIds: [session.organizationId],
+      })
+      expect(claimed).toMatchObject({ id: enqueued.job.id, status: 'leased', leaseEpoch: 1 })
+      const completed = await jobRepo.completeExecutionJob({
+        jobId: claimed!.id, workerId: 'worker-rls-1', leaseEpoch: claimed!.leaseEpoch,
+        inputDigest: claimed!.inputDigest, resultDigest: await digestExecutionJson({ ok: true }), resultSummary: { ok: true },
+      })
+      expect(completed).toMatchObject({ id: enqueued.job.id, status: 'completed' })
     } finally {
       await pool?.end()
       try {
