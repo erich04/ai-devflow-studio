@@ -1,6 +1,6 @@
 import { initialCodingCriteria, independentReceipt } from './native-coding-criteria'
 import { assertCodingMemoryReadsCurrent, bindCodingMemorySearch } from './native-coding-memory'
-import { initialMemoryKeyCheck } from './project-memory-recall'
+import { initialMemoryKeyCheck } from './native-coding-memory-check'
 import { registeredProjectMemory } from './coding-context'
 import { completeCodingPlan } from './native-coding-plan'
 import { codingHarnessSnapshot, markCodingDeliveryConflict, currentCodingDeliveryDigest } from './native-coding-projection'

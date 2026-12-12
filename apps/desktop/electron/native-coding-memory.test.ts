@@ -263,3 +263,24 @@ it('flags a source key whose only recalled match is a different setting, without
     expect(JSON.stringify(read?.result)).not.toContain('pm-q')
   } finally { await cleanup(f) }
 })
+
+it('presents a duration mismatch at the whole-file read before an edit can be proposed', async () => {
+  const statement = 'The approved value of worker.backoff is 6308 ms, replacing 17059 ms.'
+  const seen: string[] = []
+  const f = await codingHarnessFixture(async request => {
+    seen.push(request.messages.map(m => m.content).join('\n'))
+    return seen.length === 1 ? codingToolReply('inspect','read_file',{path:'pause.ts'}) : stop()
+  }, 'npm test', {}, undefined, {
+    userInstruction:'同步 pause.ts 中的毫秒值。', memoryContext:[{id:'pm-delay',revision:1,statement}],
+    baselineFiles:{'pause.ts':'export const delay = 17509\n'},
+  })
+  try {
+    await f.authorize()
+    await f.executor.settled('coding')
+    const session = (await f.store.getNativeCodingSession('native-coding'))!
+    const result = session.toolReceipts.find(r => r.name === 'read_file')?.result
+    expect(result).toMatchObject({initialMemoryCheck:{kind:'unmatched_duration',lines:[1]}})
+    expect(seen[1]).toContain('unmatched_duration')
+    expect(JSON.stringify(result)).not.toContain('17059')
+  } finally { await cleanup(f) }
+})

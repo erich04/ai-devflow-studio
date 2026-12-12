@@ -68,7 +68,7 @@ const valueSource = (value: number) => 'export const value = ' + value + '\n'
 
 function liveImplementation(context: {statement:string}[], requested: string[]) {
   const blockedSignals = new Set<string>()
-  const observed = { sent:0, firstIncludesBrief:false, receivedKeyWarning:false, reported:0, inputTokens:0, outputTokens:0, http:[] as number[], tools:[] as string[], offered:false }
+  const observed = { sent:0, firstIncludesBrief:false, receivedKeyWarning:false, receivedDurationWarning:false, reported:0, inputTokens:0, cacheReports:0, cacheReadTokens:0, outputTokens:0, http:[] as number[], tools:[] as string[], offered:false }
   const transport = createOpenAiCompatibleAgentProvider({
     id:'deepseek-validation', name:'DeepSeek validation', baseUrl, model, apiKey:'synthetic-placeholder',
     thinking:{mode:'disabled'}, reviewOutputLimit:outputLimit, structuredRequestTimeoutMs:45_000,
@@ -80,6 +80,8 @@ function liveImplementation(context: {statement:string}[], requested: string[]) 
       assert(!body.includes(secret!) && !body.includes(os.homedir() + '/') && !inspectHighConfidenceOutboundSecrets(body).matchCount)
       if (request.messages.some((m:{role?:string;content?:unknown}) => m.role === 'tool' &&
           typeof m.content === 'string' && m.content.includes('similar_identifier_only'))) observed.receivedKeyWarning = true
+      if (request.messages.some((m:{role?:string;content?:unknown}) => m.role === 'tool' &&
+          typeof m.content === 'string' && m.content.includes('unmatched_duration'))) observed.receivedDurationWarning = true
       if (!observed.sent) {
         const content = request.messages.map((m:{content?: unknown}) => m.content).join('\n')
         observed.firstIncludesBrief = !!context.length && context.every(item => content.includes(item.statement))
@@ -103,6 +105,10 @@ function liveImplementation(context: {statement:string}[], requested: string[]) 
       observed.reported++
       observed.inputTokens += result.usage.inputTokens
       observed.outputTokens += result.usage.outputTokens
+      if (result.usage.cacheReadTokens !== undefined) {
+        observed.cacheReports++
+        observed.cacheReadTokens += result.usage.cacheReadTokens
+      }
     }
     if (result.kind === 'tools') {
       for (const call of result.toolCalls) if (call.function.name === 'report_blocked') {
@@ -276,6 +282,7 @@ async function probe() {
     }
     assert(rows.every(r => r.sent === r.reported), 'Incomplete revision usage')
     assert(rows.some(r => r.condition === 'other-key' && r.receivedKeyWarning), 'Missing live key warning')
+    assert(rows.some(r => r.condition === 'different-baseline' && r.receivedDurationWarning), 'Missing live baseline warning')
     assert(!relayCalls.length, 'Frozen memory must not trigger paid synthesis')
     assert(rows.every(r => r.score === 'delivered' || r.score === 'abstained'), 'Check missed or unsupported proposals')
     return

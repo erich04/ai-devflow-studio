@@ -159,6 +159,8 @@ export async function exerciseContinuity(input: {
     const references = session.memoryReads?.flatMap(r => r.references) ?? []
     const edit = view.revision?.files[0]
     const detail = {arm,folded:!!receipt,restart:true,initialHistoryReads:pages.length,historyReads:history.length,
+      targetedReads:history.filter(r => typeof r.input.needle === 'string').length,
+      change:t.current > t.initial ? 'increase' : 'decrease',selected:t.key.endsWith('_MAX') ? 'long' : 'short',
       restored,lookedUp,source,verifiedContext,references:references.length,
       firstContainsKey,firstBytes,turns,trace,spans:receipt?.collapsedSpansCommitted ?? 0,
       beforeTokens:receipt?.tokensBefore,afterTokens:receipt?.tokensAfter}

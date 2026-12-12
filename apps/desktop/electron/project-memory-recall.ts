@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { PROJECT_MEMORY_ESSENTIALS_MAX_BYTES, RECALL_INTENTS_MAX, redactSensitiveText, selectMemoryWithinBudget, type CodingBrief, type ProjectMemoryRecallStats, type MemoryRecallBudget, type ProjectMemoryConfiguration } from '@ai-devflow/shared'
+import { PROJECT_MEMORY_ESSENTIALS_MAX_BYTES, RECALL_INTENTS_MAX, redactSensitiveText, selectMemoryWithinBudget, type ProjectMemoryRecallStats, type MemoryRecallBudget, type ProjectMemoryConfiguration } from '@ai-devflow/shared'
 import { HindsightError, type HindsightClient, type HindsightMemory } from './hindsight-client'
 import type { LocalStore } from './local-store'
 import { activeProjectMemoryConfiguration } from './project-memory-capture'
@@ -130,7 +130,7 @@ function quantityKinds(text: string): Set<string> {
 }
 // A shared service and unit do not make readTimeout and writeTimeout the
 // same setting. Match complete, case-sensitive keys even next to Han text.
-function codeLiterals(value: string) {
+export function codeLiterals(value: string) {
   const tokens = value.match(/[a-zA-Z0-9_]+(?:[.-][a-zA-Z0-9_]+)*/gu) ?? []
   return new Set(tokens.filter(key => /[a-zA-Z]/u.test(key) && /[_.]|[a-z][A-Z]/u.test(key)))
 }
@@ -140,44 +140,6 @@ export function codingMemoryMatcher(query: string) {
   const key = query.trim()
   if (!codeLiterals(key).has(key)) return () => true
   return (statement: string) => codeLiterals(statement).has(key)
-}
-
-/** Negative evidence only. Never imply that matching strings prove a change.
- * Compare the visible lines against just the initial memory excerpts. Return
- * neither the names nor values (and never let a near hit grant authority). */
-export function initialMemoryKeyCheck(brief: Pick<CodingBrief, 'prompt' | 'memorySpans'>) {
-  if (!Array.isArray(brief.memorySpans) || brief.memorySpans.length > 12) return
-  const names = new Set<string>()
-  for (const span of brief.memorySpans) {
-    if (!Number.isSafeInteger(span?.start) || !Number.isSafeInteger(span?.end) ||
-        span.start < 0 || span.end > brief.prompt.length || span.end <= span.start) continue
-    for (const key of codeLiterals(brief.prompt.slice(span.start, span.end))) {
-      if (key.length >= 4 && key.length <= 128) names.add(key)
-      if (names.size > 128) return // avoid guesses from a partial index
-    }
-  }
-  if (!names.size) return
-  const folded = [...names].map(key => key.toLowerCase())
-  const near = (key: string) => {
-    if (names.has(key) || key.length < 4 || key.length > 128) return false
-    const candidate = key.toLowerCase()
-    return folded.some(k => k.startsWith(candidate) || candidate.startsWith(k) ||
-      k.endsWith(candidate) || candidate.endsWith(k))
-  }
-  return (content: string, start: number) => {
-    const lines: number[] = []
-    let remaining = 256
-    for (const [offset, line] of content.split('\n').entries()) {
-      if (!remaining || lines.length === 4) break
-      for (const key of codeLiterals(line)) {
-        if (!remaining) break
-        remaining--
-        if (near(key)) { lines.push(start + offset); break }
-      }
-    }
-    return lines.length ? { kind:'similar_identifier_only', lines,
-      warning:'在这些行发现与初始记忆名称相近、但没有完整同名依据的标识符。不要套用不同键的值。缺少该键的独立证据时请报告阻塞。' } : undefined
-  }
 }
 
 const historicalQuestion = /原来|之前|曾经|最初|历史|当时|以前|上次|为什么|为何|原因|\b(?:history|historical|before|previous(?:ly)?|original(?:ly)?|why|when|used to)\b/iu

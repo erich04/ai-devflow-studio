@@ -89,7 +89,7 @@ const builtinDefinitions = [
 
 export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNativeCodingSession' | 'saveNativeCodingSession'>; sessionId: string; workspace: CodingCandidateWorkspace; commands: CodingCommandRunner;
   authority: CodingTaskAuthority; assertAuthority(): Promise<void>; sources: CodingSource[]; testPlanDigest: string;
-  checkInitialMemory?: (content: string, start: number) => { kind:string; lines:number[]; warning:string } | undefined;
+  checkInitialMemory?: (content: string, start: number, path: string, whole: boolean) => { kind:string; lines:number[]; warning:string } | undefined;
   child?: { mode: 'read_only' | 'isolated_coding'; paths: string[] };
   extensions?: ReturnType<typeof createCodingExtensions>;
   memorySearch?(input: Record<string, unknown>, context: Parameters<CodingLoopTools['execute']>[2]): Promise<unknown>;
@@ -223,7 +223,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       }
       const content = lines.slice(start - 1, start - 1 + count).join('\n')
       if (Buffer.byteLength(content) > 120000) throw new Error('Read page too large; request fewer lines')
-      const initialMemoryCheck = host.checkInitialMemory?.(content, start)
+      const initialMemoryCheck = host.checkInitialMemory?.(content, start, relative, start === 1 && count >= lines.length)
       return { path: relative, hash: file.hash, mode: file.mode, startLine: start, content,
         ...(initialMemoryCheck && { initialMemoryCheck }), nextLine: start - 1 + count < lines.length ? start + count : null, revision: (await workspace.inspectCached()).digest }
     }
