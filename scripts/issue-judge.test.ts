@@ -267,12 +267,16 @@ it('records empty searches from actual matched tool pairs without exposing queri
       tool_calls: [glob('a', '**/*secret.test.ts'), glob('b', '**/secret.json'), glob('c', '*.ts'), glob('d', '*.log')],
     },
     { role: 'tool', tool_call_id: 'b', content: '{"totalFiles":1}' },
-    { role: 'tool', tool_call_id: 'a', content: '{"totalFiles":0,"emptyReason":"no_matching_files"}' },
+    {
+      role: 'tool',
+      tool_call_id: 'a',
+      content: '{"totalFiles":0,"emptyReason":"no_matching_files","visibleScope":{"testOrFixturePaths":0}}',
+    },
     { role: 'tool', tool_call_id: 'c', content: '{"error":"private"}' },
     { role: 'user', content: '{"totalFiles":0,"emptyReason":"no_matching_files"}' },
     { role: 'tool', tool_call_id: 'other', content: '{"totalFiles":1}' },
   ])
-  expect(observations).toEqual({ patterns: 3, empty: 1, emptyTestNames: 1, matched: 1, unknown: 1 })
+  expect(observations).toEqual({ patterns: 3, empty: 1, emptyTestNames: 1, noExamples: 1, matched: 1, unknown: 1 })
 })
 
 it('keeps trial errors recognizable across the actual tsx command line module boundary', async () => {

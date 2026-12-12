@@ -88,7 +88,7 @@ export function checkTrialDispatch(reason: string) {
 // Count the original paired results once. A provider view can repeat the same
 // page after many later requests or lose it entirely during compaction.
 export function searchOutcomes(messages: NativeConversationRequest['messages']) {
-  const stats = { patterns: 0, empty: 0, emptyTestNames: 0, matched: 0, unknown: 0 }
+  const stats = { patterns: 0, empty: 0, emptyTestNames: 0, noExamples: 0, matched: 0, unknown: 0 }
   const pending = new Map<string, boolean>()
   for (const message of messages) {
     if (message.role !== 'tool') {
@@ -114,6 +114,7 @@ export function searchOutcomes(messages: NativeConversationRequest['messages']) 
       if (!value?.error && value?.totalFiles === 0 && value?.emptyReason === 'no_matching_files') {
         stats.empty++
         if (test) stats.emptyTestNames++
+        if (value.visibleScope?.testOrFixturePaths === 0) stats.noExamples++
       } else if (!value?.error && Number.isSafeInteger(value?.totalFiles) && value.totalFiles > 0) stats.matched++
       else stats.unknown++
     } catch {

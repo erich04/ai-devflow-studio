@@ -13,7 +13,7 @@ import { mutateNativeCodingSession, type CodingToolReceipt } from './native-codi
 import type { CodingLoopTools } from './native-coding-loop'
 import { codingCommandWithDependencyCache, codingDependencyCacheOptions, codingDependencyPlan } from './coding-dependency-preparation'
 import { restoreCodingDependencySeed } from './coding-dependency-seed'
-import { codingTestInputUpdate, codingTestInputPermissionDetails } from './coding-test-inputs'
+import { codingTestInputUpdate, codingTestInputPermissionDetails, visibleTestScope } from './coding-test-inputs'
 import { requireCodingPermission } from './native-coding-permissions'
 import { codingMatchingLines, queryCodingSymbols } from './coding-repository-query'
 import { codingSourceDiagnostics } from './coding-source-diagnostics'
@@ -303,6 +303,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       const selected = files.filter(file => path.matchesGlob(file.path, String(input.pattern)))
       const page = selected.slice(offset, offset + limit)
       return { files: page, pattern: input.pattern, totalFiles: selected.length, returned: page.length, offset, pageSize: limit,
+        ...(!selected.length ? visibleTestScope(input.pattern, files) : {}),
         emptyReason: selected.length === 0 ? 'no_matching_files' : page.length === 0 ? 'page_exhausted' : null,
         nextOffset: offset + limit < selected.length ? offset + limit : null, revision: manifest.digest }
     }
@@ -336,6 +337,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       return { matches, totalMatches: total, returned: matches.length, offset, pageSize, matchedFiles, scannedTextFiles, binaryFilesSkipped,
         glob: input.glob ?? '**', regex: Boolean(input.regex), displayedLinesTruncated,
         ...(!total && scannedTextFiles && !input.regex && /[|^$*+?()[\]{}]/u.test(String(input.query)) ? { hint: '本次按字面文本检索。若 query 中的 |、括号或量词用于正则，请显式传 regex=true 再检索。' } : {}),
+        ...(!matchedFiles ? visibleTestScope(input.glob, files) : {}),
         emptyReason: !matchedFiles ? 'no_matching_files' : !scannedTextFiles ? 'no_text_files' : !total ? 'no_text_matches' : !matches.length ? 'page_exhausted' : null,
         nextOffset: offset + matches.length < total ? offset + matches.length : null, revision: manifest.digest }
     }
