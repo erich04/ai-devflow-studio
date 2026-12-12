@@ -20,10 +20,10 @@ import { createNativeCodingExecutorV2, createAgentProviderNativeCodingV2Decision
 import { createOpencodeProcessManager } from '../apps/desktop/electron/opencode-process.ts'
 import { isolatedOpencodeProfileEnv } from '../apps/desktop/electron/opencode-profile-isolation.ts'
 import { opencodeProviderBindingEnv } from '../apps/desktop/electron/opencode-provider-binding.ts'
-import { createOpencodeSession, listOpencodeMessages, sendOpencodeMessage, type OpencodePermissionRule } from '../apps/desktop/electron/opencode-http-adapter.ts'
+import { OpencodeMessageResponseError, createOpencodeSession, listOpencodeMessages, sendOpencodeMessage, type OpencodePermissionRule } from '../apps/desktop/electron/opencode-http-adapter.ts'
 import { createGovernedOpencodeProxy } from '../apps/desktop/electron/governed-opencode-proxy.ts'
 import { deliveryFixtureResponse } from './harness-delivery-replay.ts'
-import { issueControls, issueReplay, readEdits, repairRequest } from './harness-issue.ts'
+import { issueControls, issueReplay, readEdits, repairRequest, runTracedSession } from './harness-issue.ts'
 import { applyEdits, issueWorkload, scenarios, type IssueFiles } from './issue-workloads.ts'
 import { judgeIssue } from './issue-judge.ts'
 import { seed, savedCheck, instruction, errorInstruction } from './harness-delivery-fixture.ts'
@@ -53,7 +53,7 @@ const maxOutputTokens = task ? 3072 : 1536
 const modelLimit = task ? 18 : 10
 const baseObjective = (task?.objective ?? (errors ? errorInstruction : instruction)) + ' Use the minimal edit. Do not run commands, create files or delegate. The host runs all checks.'
 let objective = baseObjective
-const empty = () => ({ kitReferenced:false, folds:0, blocked:'', maxWireBytes:0, awaitingTestApproval:false, manifestPaths:undefined as number|undefined, includesTarget:undefined as boolean|undefined, selectedTarget:undefined as boolean|undefined, toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
+const empty = () => ({ readOnlyBindings:0, kitReferenced:false, folds:0, blocked:'', maxWireBytes:0, awaitingTestApproval:false, manifestPaths:undefined as number|undefined, includesTarget:undefined as boolean|undefined, selectedTarget:undefined as boolean|undefined, toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
   planCoverage:[] as { required:number; submitted:number; unknown:number; extraFields:boolean }[], stage:'setup', status:0, steps:undefined as number | undefined, version:'', trace:[] as string[], pause:'' })
 let metrics = empty()
 let activeArm = ''
@@ -150,6 +150,7 @@ async function v2(root: string) {
             metrics.includesTarget=prompt.repositoryManifest.includes(task.allowed[0])
           } else if (input.phase==='initial') {
             metrics.selectedTarget=prompt.allowedPaths.includes(task.allowed[0])
+            metrics.readOnlyBindings += prompt.readOnlyCalls?.filter((row:{ argumentBinding?:unknown })=>row.argumentBinding).length ?? 0
           }
         }
         const result = await provider.complete({ ...input, maxOutputTokens })
@@ -313,19 +314,14 @@ async function opencode(root: string) {
       metadata:{ devflow:{owner:policy.owner,codingRunId:'lab-run',workspaceId:'lab-workspace'} } })
     metrics.stage = 'implementation'
     try {
-      await sendOpencodeMessage({ ...common,sessionId:session.id,model:{providerID,modelID:model},text:[objective,...codingTestGuidance(objective)].join('\n'),signal:AbortSignal.timeout(task?210000:90000) })
-      const messages = await listOpencodeMessages({ ...common, sessionId:session.id, signal:AbortSignal.timeout(5000) })
-      for (const message of messages) {
-        if (message.info.role !== 'assistant') continue
-        for (const part of message.parts) {
-          if (!part || typeof part !== 'object' || !('type' in part) || part.type !== 'tool') continue
-          const name = 'tool' in part && typeof part.tool === 'string' ? part.tool : ''
-          // Never emit free text, project details, arguments or results in a lab trace.
-          metrics.trace.push(['read','edit','write','apply_patch','grep','glob'].includes(name) ? name : 'other')
-        }
-      }
-      metrics.toolRequests = metrics.trace.filter(item=>item!=='blind-repair').length
+      await runTracedSession(
+        () => sendOpencodeMessage({ ...common, sessionId:session.id, model:{providerID,modelID:model},
+          text:[objective,...codingTestGuidance(objective)].join('\n'),signal:AbortSignal.timeout(task?210000:90000) }),
+        () => listOpencodeMessages({ ...common, sessionId:session.id, signal:AbortSignal.timeout(5000) }),
+        metrics.trace,
+      )
     } finally {
+      metrics.toolRequests = metrics.trace.filter(item=>item!=='blind-repair').length
       const usage = proxy.usageAfter(0)
       meter(usage)
       if ((!task||replay) && metrics.reported && !usage?.missingUsageCount) metrics.reported += settled.size - 1
@@ -415,6 +411,7 @@ for (const arm of only ? [only] : arms) {
   } catch (error) {
     // Never print the provider payload, prompt, code, headers or subprocess environment.
     const kind = error instanceof Error ? error.name : 'error'
+    if (error instanceof OpencodeMessageResponseError && !metrics.blocked) metrics.blocked='opencode_'+error.code
     const cause=error && typeof error==='object' && 'sanitizedCause' in error ? error.sanitizedCause : null
     if (typeof cause==='string' && /^native_v2_[a-z_]{3,60}$/u.test(cause)) metrics.blocked=cause
     console.error(JSON.stringify({arm, kind: /^[A-Za-z]+$/u.test(kind) ? kind : 'error'}))

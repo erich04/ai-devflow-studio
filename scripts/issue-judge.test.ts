@@ -94,3 +94,18 @@ it('routes strong, weak and broken candidate checks without revealing raw failur
     /private|root/,
   )
 })
+
+it('keeps a bounded tool-only trace on an OpenCode failure and preserves the original failure', async () => {
+  const { runTracedSession } = await import('./harness-issue')
+  const failure = new Error('sensitive upstream details')
+  const send = async () => { throw failure }
+  const parts = [{type:'text',text:'excluded'}, {type:'tool',tool:'read',args:'private'}, {type:'tool',tool:'private'}]
+  const list = async () => [{info:{role:'user'},parts},{info:{role:'assistant'},parts}]
+  const trace: string[] = []
+  await expect(runTracedSession(send,list,trace)).rejects.toBe(failure)
+  expect(trace).toEqual(['read','other'])
+  const broken = async () => { throw new Error('transcript unavailable') }
+  await expect(runTracedSession(send,broken,trace)).rejects.toBe(failure)
+  await expect(runTracedSession(async () => {},broken,trace)).rejects.toThrow('transcript unavailable')
+  expect(trace).toEqual(['read','other'])
+})
