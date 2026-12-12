@@ -56,6 +56,7 @@
     "worker:browser": "tsx scripts/worker-browser.mts",
     "bench:queue": "tsx scripts/queue-scale.mts",
     "bench:sandbox": "tsx scripts/sandbox-startup.mts",
+    "test:task-lifecycle": "tsx scripts/labels-lifecycle.mts",
     "test:delivery-docker": "tsx scripts/delivery-docker-smoke.mts",
     "test:docker-smoke": "tsx scripts/docker-smoke.mjs",
     "test:docker-lifecycle-smoke": "node scripts/docker-lifecycle-smoke.mjs",
