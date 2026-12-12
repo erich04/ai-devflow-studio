@@ -75,4 +75,26 @@ describe('control plane browser session forwarding', () => {
     expect((await GET(req)).status).toBe(502)
     expect(cancel).toHaveBeenCalledOnce()
   })
+
+  it('forwards valid x-devflow-trace-id both ways and drops invalid or credential-shaped trace headers', async () => {
+    vi.stubEnv('DEVFLOW_INTERNAL_API_BASE_URL', 'https://api.internal')
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ jobs: [] }, { headers: { 'x-devflow-trace-id': 'trace-web-relay-1' } }))
+      .mockResolvedValueOnce(Response.json({ jobs: [] }, { headers: { 'x-devflow-trace-id': 'sk-leaked-upstream' } }))
+    vi.stubGlobal('fetch', fetcher)
+
+    const validRes = await GET(new NextRequest(base + '/api/worker/jobs', {
+      headers: { cookie, 'x-devflow-trace-id': 'trace-web-relay-1' },
+    }))
+    expect(validRes.status).toBe(200)
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('x-devflow-trace-id')).toBe('trace-web-relay-1')
+    expect(validRes.headers.get('x-devflow-trace-id')).toBe('trace-web-relay-1')
+
+    const unsafeRes = await GET(new NextRequest(base + '/api/worker/jobs', {
+      headers: { cookie, 'x-devflow-trace-id': 'sk-leaked-client' },
+    }))
+    expect(unsafeRes.status).toBe(200)
+    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get('x-devflow-trace-id')).toBeNull()
+    expect(unsafeRes.headers.get('x-devflow-trace-id')).toBeNull()
+  })
 })

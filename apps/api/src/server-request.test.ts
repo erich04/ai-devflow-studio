@@ -173,7 +173,12 @@ describe('API HTTP authentication boundary', () => {
   it('does not authorize unsigned identity headers in CORS preflight responses', () => {
     const headers = createCorsPreflightHeaders()
 
-    expect(headers['access-control-allow-headers']).toBe('authorization,content-type,x-devflow-diagnostic-id')
+    expect(headers['access-control-allow-headers']).toBe(
+      'authorization,content-type,x-devflow-diagnostic-id,x-devflow-trace-id',
+    )
+    expect(headers['access-control-expose-headers']).toBe(
+      'x-devflow-diagnostic-id,x-devflow-trace-id',
+    )
     expect(JSON.stringify(headers)).not.toMatch(/x-devflow-(user|role|organization|project)/)
   })
 

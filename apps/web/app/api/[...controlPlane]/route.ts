@@ -1,5 +1,6 @@
 // Keep the API origin private and support credentialed SSE across split Web/API deployments.
 import type { NextRequest } from 'next/server'
+import { DEVFLOW_TRACE_HEADER, isValidTraceId } from '@ai-devflow/shared'
 import { resolveDevFlowApiBaseUrl } from '../../lib/devflow-api'
 
 const paths: Record<string, RegExp> = {
@@ -24,6 +25,8 @@ async function forward(request: NextRequest) {
   const stream = pathname === '/api/events/stream'
   try {
     const headers = new Headers({ accept: stream ? 'text/event-stream' : 'application/json', cookie: `devflow_session=${session}` })
+    const incomingTrace = request.headers.get(DEVFLOW_TRACE_HEADER)
+    if (isValidTraceId(incomingTrace)) headers.set(DEVFLOW_TRACE_HEADER, incomingTrace)
     if (writing) {
       headers.set('content-type', 'application/json')
       // Preserve the backend's browser-origin checks on cookie-authenticated writes.
@@ -42,10 +45,15 @@ async function forward(request: NextRequest) {
       await upstream.body?.cancel()
       return new Response(null, { status: 502 })
     }
+    const upstreamTrace = upstream.headers.get(DEVFLOW_TRACE_HEADER)
     return new Response(upstream.body, {
       status: upstream.status,
-      headers: { 'content-type': stream && upstream.ok ? 'text/event-stream' : 'application/json',
-        'cache-control': 'private, no-store', ...(stream ? { 'x-accel-buffering': 'no' } : {}) },
+      headers: {
+        'content-type': stream && upstream.ok ? 'text/event-stream' : 'application/json',
+        'cache-control': 'private, no-store',
+        ...(stream ? { 'x-accel-buffering': 'no' } : {}),
+        ...(isValidTraceId(upstreamTrace) ? { [DEVFLOW_TRACE_HEADER]: upstreamTrace } : {}),
+      },
     })
   } catch {
     return new Response(null, { status: 503 })

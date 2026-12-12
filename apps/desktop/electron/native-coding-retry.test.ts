@@ -421,4 +421,67 @@ it('applies evaluateToolTimeoutDecision on tool timeouts: retries read_only once
     expect(secondCalls).toEqual({ read_file: 2, write_file: 1 })
     expect(result).toMatchObject({ status: 'paused', pauseReason: 'timeout policy verified' })
   } finally { await second.store.close() }
+
+  // Verify writer-owner guard stops sequential retry and parallel read group marks executed: true on post-timeout steering.
+  const third = await sessionStore()
+  let globCalls = 0
+  const thirdTools: CodingLoopTools = {
+    definitions: [
+      { type: 'function', function: { name: 'glob_files', description: '', parameters: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'], additionalProperties: false } } },
+    ],
+    effects: { glob_files: 'read' },
+    execute: async () => {
+      globCalls++
+      const current = (await third.store.getNativeCodingSession('session'))!
+      await third.store.saveNativeCodingSession({ ...current, version: current.version + 1, writer: { ...current.writer!, owner: 'other-worker' } }, current.version)
+      throw makeTimeout('glob timed out after owner change')
+    },
+  }
+  const thirdModel = scriptedModel([() => call('glob-1', 'glob_files', { pattern: '*.ts' })])
+  try {
+    const loop = new NativeCodingLoop({ store: third.store, provider: thirdModel.provider, tools: thirdTools })
+    const result = await loop.runBatch('session')
+    expect(globCalls).toBe(1)
+    expect(result.writer?.owner).toBe('other-worker')
+  } finally { await third.store.close() }
+
+  const fourth = await sessionStore()
+  let parallelAuthorize = 0, parallelRuns = 0
+  const fourthTools: CodingLoopTools = {
+    definitions: [
+      { type: 'function', function: { name: 'glob_files', description: '', parameters: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'], additionalProperties: false } } },
+      { type: 'function', function: { name: 'list_directory', description: '', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: [], additionalProperties: false } } },
+    ],
+    effects: { glob_files: 'read', list_directory: 'read' },
+    parallel: ['glob_files', 'list_directory'],
+    execute: async () => { throw new Error('Expected parallel group') },
+    authorize: async (name) => {
+      parallelAuthorize++
+      return async () => {
+        parallelRuns++
+        if (name === 'glob_files') {
+          await fourthLoop.steer('session', { id: 'steer-1', text: 'change direction' })
+          throw makeTimeout('parallel read timed out')
+        }
+        return { entries: [] }
+      }
+    },
+  }
+  const fourthModel = scriptedModel([
+    () => {
+      const a = call('p-1', 'glob_files', { pattern: '*.ts' }), b = call('p-2', 'list_directory', {})
+      const toolCalls = [...a.toolCalls, ...b.toolCalls]
+      return { ...a, toolCalls, assistantMessage: { ...a.assistantMessage, tool_calls: toolCalls } }
+    },
+    () => call('stop', 'report_blocked', { reason: 'steered after timeout' }),
+  ])
+  const fourthLoop = new NativeCodingLoop({ store: fourth.store, provider: fourthModel.provider, tools: fourthTools })
+  try {
+    const result = await fourthLoop.runBatch('session')
+    expect(parallelAuthorize).toBe(2)
+    expect(parallelRuns).toBe(2)
+    expect(result).toMatchObject({ status: 'paused', pauseReason: 'steered after timeout' })
+    const globReceipt = result.toolReceipts.find(item => item.id === 'p-1')
+    expect(globReceipt?.result).toEqual({ supersededByHumanSteering: true, executed: true })
+  } finally { await fourth.store.close() }
 })

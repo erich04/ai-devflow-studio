@@ -308,7 +308,7 @@ export class NativeCodingLoop {
         if (session.writer?.owner !== this.owner || session.status !== 'running' || controller.signal.aborted) return session
         await this.host.assertAuthority?.()
         session = await this.executePending(session, controller.signal)
-        if (session.status !== 'running') return session
+        if (session.status !== 'running' || session.writer?.owner !== this.owner || controller.signal.aborted) return session
         if (session.pendingInput.length || session.progressNudge?.delivered === false) session = await this.change(id, draft => {
           if (draft.pendingInput.length) {
             for (const item of draft.pendingInput) {
@@ -334,7 +334,7 @@ export class NativeCodingLoop {
         if (this.host.prepareIndependentChecksInBackground && needsIndependentChecks(session)) {
           await this.host.prepareIndependentChecksInBackground(session, controller.signal)
           session = await this.read(id)
-          if (session.status !== 'running' || controller.signal.aborted) return session
+          if (session.status !== 'running' || session.writer?.owner !== this.owner || controller.signal.aborted) return session
         }
         // A re-send repeats a step that already holds its step reservation, so it is not another step.
         const retryOf = pendingModelRetry(session)
@@ -613,7 +613,7 @@ export class NativeCodingLoop {
         }
       }
       session = await this.executePending(await this.read(id), controller.signal)
-      return session.status === 'running' ? await this.change(id, draft => { draft.status = 'ready' }) : session
+      return session.status === 'running' && session.writer?.owner === this.owner ? await this.change(id, draft => { draft.status = 'ready' }) : session
     } finally {
       if (preparation) {
         if (!['ready', 'completed'].includes((await this.read(id)).status)) controller.abort()
@@ -782,7 +782,7 @@ export class NativeCodingLoop {
         } catch (error) {
           if (signal.aborted) return this.read(session.id)
           const interrupted = await this.read(session.id)
-          if (interrupted.status !== 'running') return interrupted
+          if (interrupted.status !== 'running' || interrupted.writer?.owner !== this.owner) return interrupted
           const deliveryState = toolTimeoutDeliveryState(error)
           const timeoutDecision = deliveryState ? evaluateToolTimeoutDecision({ toolName: name, attempt, deliveryState }) : undefined
           if (timeoutDecision?.retry && (receipt.effect === 'read' || deliveryState === 'not_sent' || deliveryState === 'pre_execution')) {
@@ -843,7 +843,7 @@ export class NativeCodingLoop {
           const current = await this.read(session.id)
           if (current.status !== 'running' || current.writer?.owner !== this.owner || signal.aborted) return
           if (current.pendingInput.length) {
-            outcomes[index] = { result: { supersededByHumanSteering: true, executed: false }, failed: false }
+            outcomes[index] = { result: { supersededByHumanSteering: true, executed: attempt > 0 }, failed: false }
             break
           }
           try {
@@ -856,8 +856,14 @@ export class NativeCodingLoop {
               ? evaluateToolTimeoutDecision({ toolName: call.function.name, attempt, deliveryState })
               : undefined
             if (timeoutDecision?.retry) {
+              const latest = await this.read(session.id)
+              if (latest.status !== 'running' || latest.writer?.owner !== this.owner || signal.aborted) return
+              if (latest.pendingInput.length) {
+                outcomes[index] = { result: { supersededByHumanSteering: true, executed: true }, failed: false }
+                break
+              }
               try {
-                run = await this.host.tools.authorize!(call.function.name, inputs[index]!, { session: current, operationId: call.id, signal })
+                run = await this.host.tools.authorize!(call.function.name, inputs[index]!, { session: latest, operationId: call.id, signal })
                 continue
               } catch (authError) {
                 if (signal.aborted) return

@@ -4,7 +4,12 @@ import { classifyToolSideEffect, evaluateToolTimeoutDecision, type ToolTimeoutDe
 const deliveryStates: ToolTimeoutDeliveryState[] = ['not_sent', 'pre_execution', 'unknown_delivery', 'timed_out']
 describe('tool timeout policy', () => {
   for (const [classification, names] of [
-    ['read_only', ['read_file', 'read_file_slice', 'read_history', 'read_ranges', 'list_files', 'search_text', 'repo_read', 'workspace_read', 'conversation_read']],
+    ['read_only', [
+      'read_file', 'read_file_slice', 'read_history', 'read_ranges', 'list_files', 'search_text',
+      'repo_read', 'workspace_read', 'conversation_read',
+      'list_directory', 'glob_files', 'find_symbol', 'find_references', 'repo_status',
+      'read_source', 'list_skills', 'read_skill', 'list_mcp',
+    ]],
     ['idempotent_write', ['update_plan']],
     ['non_idempotent_write', ['write_file', 'apply_patch', 'run_command', 'request_user_input', 'unknown', '__proto__', 'constructor']],
   ] as const) {
