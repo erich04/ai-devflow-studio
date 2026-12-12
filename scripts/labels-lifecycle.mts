@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,6 +12,7 @@ import { createPostgresTeamRepository } from '../apps/api/src/repositories/postg
 import { startCloudWorkerDaemon } from '../apps/worker/src/daemon.ts'
 import { publishDeliveryPlan, readDeliveryArtifact } from '../apps/worker/src/runner/verified-delivery.ts'
 import { verifiedReference } from '../packages/shared/src/delivery-evidence.ts'
+import { sha256Text } from '../packages/shared/src/digest.ts'
 import { deliveryReceipt, executionRecord, parseExecutionJobRecord } from '../packages/shared/src/execution-job.ts'
 import { createTenant, secret, startFixtureChild, stopChild, withDatabase } from './disposable-team.mts'
 import { incident, labelsFixture, lifecyclePlan, requestText, followUp } from './labels-lifecycle-fixture.mts'
@@ -92,6 +93,19 @@ await withDatabase(async ({ db, connectionString }) => {
       throw new Error('Request failed ' + route + ' ' + r.status + ' ' + String(result.code ?? result.error))
     return result
   }
+  function catalogAction(action: 'export' | 'incident', jobId: string, data: string) {
+    const output = execFileSync(
+      process.execPath,
+      ['--import', 'tsx', 'scripts/delivery-catalog.mts', action, catalog, jobId, data],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 15000,
+        env: { PATH: process.env.PATH, DEVFLOW_API_BASE_URL: apiBaseUrl, DEVFLOW_WORKER_TOKEN: token(true) },
+      },
+    )
+    return JSON.parse(output)
+  }
   let modelCalls = 0
   const jobs = '/api/worker/jobs'
   const plan = lifecyclePlan(orgId, projectId)
@@ -154,6 +168,22 @@ await withDatabase(async ({ db, connectionString }) => {
       assert(await verifiedReference(record))
       const receipt = deliveryReceipt(summary.verification, deliveryDigest, record.leaseEpoch)
       const artifact = await readDeliveryArtifact(catalog, receipt.artifactDigest)
+      const exported = catalogAction('export', record.id, root)
+      assert.equal(path.dirname(exported.directory), root)
+      const manifest = await readFile(path.join(exported.directory, 'manifest.json'), 'utf8')
+      assert.equal(await sha256Text(manifest), exported.manifestDigest)
+      const review = JSON.parse(manifest)
+      assert.equal(review.workRequestId, record.workRequestId)
+      assert.equal(review.artifactDigest, receipt.artifactDigest)
+      assert.equal(review.files.length, Object.keys(artifact.files).length)
+      for (const file of review.files) {
+        const source = await readFile(path.join(exported.directory, 'baseline', file.path), 'utf8')
+        const candidate = await readFile(path.join(exported.directory, 'candidate', file.path), 'utf8')
+        assert.equal(await sha256Text(source), file.before)
+        assert.equal(await sha256Text(candidate), file.after)
+        assert.equal(candidate, artifact.files[file.path])
+        assert.equal(exported.changed.includes(file.path), source !== candidate)
+      }
       assert.equal(artifact.id, record.id)
       assert.equal(artifact.inputDigest, record.inputDigest)
       assert.deepEqual(artifact.cases, receipt.cases)
@@ -193,6 +223,7 @@ await withDatabase(async ({ db, connectionString }) => {
         recall,
         deliveryDigest,
         artifact: receipt.artifactDigest,
+        review: { manifestDigest: exported.manifestDigest, changed: exported.changed },
         cases: receipt.cases,
         repairs: proof.repairs,
         coverage: proof.coverage,
@@ -251,17 +282,13 @@ await withDatabase(async ({ db, connectionString }) => {
       disabledJob = await execute('repeat', digest)
       if (web) await web.review(disabledJob, 'quarantine', 1)
       else await api(jobs + '/' + disabledJob + '/lesson', { action: 'quarantine', expectedRevision: 0 })
+      assert.throws(
+        () => catalogAction('export', disabledJob!, root),
+        (e: unknown) => String((e as { stderr?: unknown }).stderr).includes('Cannot promote a quarantined lesson'),
+      )
       const issue = path.join(root, 'incident.json')
       await writeFile(issue, JSON.stringify(incident), { mode: 0o600 })
-      const output = execFileSync(
-        process.execPath,
-        ['--import', 'tsx', 'scripts/delivery-catalog.mts', 'incident', catalog, first, issue],
-        {
-          encoding: 'utf8',
-          env: { PATH: process.env.PATH, DEVFLOW_API_BASE_URL: apiBaseUrl, DEVFLOW_WORKER_TOKEN: token(true) },
-        },
-      )
-      await execute('incident', JSON.parse(output).deliveryDigest)
+      await execute('incident', catalogAction('incident', first, issue).deliveryDigest)
     }
     const usage = await api(jobs + '/usage?projectId=' + projectId)
     assert(Array.isArray(usage.members) && usage.members.length === 1)

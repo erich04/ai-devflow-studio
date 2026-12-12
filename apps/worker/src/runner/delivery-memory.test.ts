@@ -1,15 +1,16 @@
 // @vitest-environment node
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, readFile, readdir, stat, symlink, realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { digestExecutionJson, ExecutionJobError, type DeliveryHistory } from '@ai-devflow/shared'
+import { digestExecutionJson, ExecutionJobError, sha256Text, type DeliveryHistory } from '@ai-devflow/shared'
+import { exportDelivery } from '../delivery-export'
 import { buildIncidentPlan, prepareDelivery, compileDeliveryPlan, publishDeliveryPlan } from './verified-delivery'
 
 const roots:string[] = []
 afterEach(async () => { for (const dir of roots.splice(0)) await rm(dir,{recursive:true,force:true}) })
 
-const job = { id:'prior', orgId:'org',projectId:'p',inputDigest:'a'.repeat(64),leaseEpoch:2 }
+const job = { id:'prior',workRequestId:null, orgId:'org',projectId:'p',inputDigest:'a'.repeat(64),leaseEpoch:2 }
 const sources = [{ id:'labels', path:'docs/labels.md',text:'Use the shipping labels domain helper for every normalization.' },
   { id:'unrelated', path:'docs/other.md',text:'Account reconciliation batch runs monthly.' }]
 const plan = {version:2,orgId:job.orgId,projectId:job.projectId,entry:'app.py',files:{'app.py':'base'},
@@ -96,4 +97,35 @@ it('turns an incident into a new change against the accepted code, with old chec
   await expect(buildIncidentPlan(root,{...job,projectId:'other'},reference,incident)).rejects.toThrow()
   await expect(buildIncidentPlan(root,job,reference,{...incident, files:{}})).rejects.toThrow()
   await expect(buildIncidentPlan(root,job,reference,{...incident,criterion:plan.criteria[0]})).rejects.toThrow()
+})
+
+it('exports fresh private review trees only for the verified scope, lease and checks', async () => {
+  const {root, reference}=await setup()
+  const parent=await mkdtemp(path.join(os.tmpdir(),'operator-review-'))
+  roots.push(parent)
+  const linked=path.join(root,'link')
+  await symlink(parent,linked,'dir')
+  await expect(exportDelivery(root,job,reference,linked)).rejects.toThrow()
+  await expect(exportDelivery(root,{...job,projectId:'foreign'},reference,parent)).rejects.toThrow()
+  await expect(exportDelivery(root,job,{...reference,leaseEpoch:1},parent)).rejects.toThrow()
+  await expect(exportDelivery(root,job,{...reference,casesDigest:'b'.repeat(64)},parent)).rejects.toThrow()
+  expect(await readdir(parent)).toEqual([])
+  const review=await exportDelivery(root,{...job,workRequestId:'request'},reference,parent)
+  expect(review.changed).toEqual(['app.py'])
+  expect(path.dirname(review.directory)).toBe(await realpath(parent))
+  const candidate=path.join(review.directory,'candidate','app.py')
+  expect((await stat(review.directory)).mode & 0o077).toBe(0)
+  expect((await stat(candidate)).mode & 0o177).toBe(0)
+  expect(await readFile(path.join(review.directory,'baseline','app.py'),'utf8')).toBe('base')
+  expect(await readFile(candidate,'utf8')).toBe('private source')
+  const manifest=await readFile(path.join(review.directory,'manifest.json'),'utf8')
+  expect(manifest).not.toMatch(/private|blind input|domain helper/)
+  expect(await sha256Text(manifest)).toBe(review.manifestDigest)
+  expect(JSON.parse(manifest)).toMatchObject({
+    jobId:job.id,workRequestId:'request',artifactDigest:reference.artifactDigest,leaseEpoch:job.leaseEpoch,
+    files:[{path:'app.py',before:await sha256Text('base'),after:await sha256Text('private source')}],
+  })
+  await writeFile(candidate,'local edit')
+  expect((await exportDelivery(root,job,reference,parent)).directory).not.toBe(review.directory)
+  expect(await readFile(candidate,'utf8')).toBe('local edit')
 })
