@@ -32,10 +32,23 @@ function foldSpan(messages: NativeToolMessage[], start: number, reader: ArchiveR
     } catch { /* Non-JSON tools retain their textual excerpt and reference. */ }
     const failure = result.match(/(?:error|fail(?:ed|ure)?|exception|finding)[^\n]{0,220}/iu)?.[0]
     const argv = Array.isArray(args.args) ? args.args.filter((arg): arg is string => typeof arg === 'string') : []
-    const command = typeof args.executable === 'string' ? redactSensitiveText([args.executable, ...argv].join(' ')).value.slice(0, 320)
+    // Worker commands use a complete argv. Avoid replaying inline scripts or
+    // arbitrary flag values as a summary, even when the source tool was valid.
+    const simple = call.function.name==='run_command' && Array.isArray(args.argv) && args.argv.length <= 8 &&
+      args.argv.every(a=>typeof a==='string' && /^[a-zA-Z0-9_./-]{1,80}$/.test(a)) &&
+      !args.argv.some(a=>['-c','-e','--eval','--token','--password'].includes(a))
+    let exitCode: number | undefined
+    if (call.function.name==='run_command') {
+      try {
+        const status = JSON.parse(result).exitCode
+        if (Number.isSafeInteger(status)) exitCode = status
+      } catch { /* An incomplete result is not evidence of a successful command. */ }
+    }
+    const command = simple ? redactSensitiveText((args.argv as string[]).join(' ')).value.slice(0,320)
+      : typeof args.executable === 'string' ? redactSensitiveText([args.executable, ...argv].join(' ')).value.slice(0, 320)
       : typeof args.planIndex === 'number' ? 'planIndex=' + args.planIndex : undefined
     return { tool: call.function.name, id: call.id, ...(typeof args.path === 'string' ? { path: redactSensitiveText(args.path).value } : {}),
-      ...(typeof args.destination === 'string' ? { destination: redactSensitiveText(args.destination).value } : {}), ...(command ? { command } : {}),
+      ...(typeof args.destination === 'string' ? { destination: redactSensitiveText(args.destination).value } : {}), ...(command ? { command } : {}), ...(exitCode!==undefined && {exitCode}),
       ...(files.length ? { files: files.slice(0, 20).map(file => redactSensitiveText(file).value) } : {}), finding: result.slice(0, 200), ...(failure ? { error: failure } : {}), ...(reference ? { reference } : {}) }
   })
   // Data from a tool must not acquire user authority when projected into a text turn.

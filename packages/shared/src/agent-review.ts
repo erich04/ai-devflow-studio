@@ -2,7 +2,7 @@ import type { AnthropicCacheControl, PromptCacheWireOptions } from './context-en
 import type { PromptCacheProviderUsage } from './provider-usage'
 import { providerDiagnosticDigest, safeJsonParseDiagnostics, safeProviderDiagnosticIdentifier, sanitizeAgentProviderRequestMetadata, sanitizeAgentProviderResponseMetadata, type AgentProviderRequestMetadata } from './provider-diagnostics'
 export { sanitizeAgentProviderRequestMetadata, sanitizeAgentProviderResponseMetadata, type AgentProviderRequestMetadata } from './provider-diagnostics'
-import { nativeCallEnvelope, validateNativeHistory } from './native-conversation-protocol'
+import { deepSeekToolHistory, nativeCallEnvelope, validateNativeHistory } from './native-conversation-protocol'
 import { expandedOutputAllowance } from './provider-request-policy'
 import { modelExecutionRollout } from './model-execution-rollout'
 import { validateNativeToolBatch, type NativeToolCall, type NativeToolMessage, type ReadOnlyFunctionDefinition } from './native-readonly-tools'
@@ -2337,7 +2337,9 @@ export function createOpenAiCompatibleAgentProvider({
         ...(!input.nativeTools ? { response_format: { type: 'json_object' } } : {}),
       } : {}),
       ...thinkingFields,
-      messages: [{ role: 'system', content: input.systemPrompt }, ...(input.nativeTools?.messages ?? []), ...(!native ? [{ role: 'user', content: input.userPrompt }] : [])],
+      messages: [{ role: 'system', content: input.systemPrompt },
+        ...(deepSeek && effectiveThinking.mode === 'enabled' && input.nativeTools
+          ? deepSeekToolHistory(input.nativeTools.messages) : input.nativeTools?.messages ?? []), ...(!native ? [{ role: 'user', content: input.userPrompt }] : [])],
       ...(input.nativeTools ? { tools: input.nativeTools.definitions, tool_choice: 'auto' } : {}),
     })
   }

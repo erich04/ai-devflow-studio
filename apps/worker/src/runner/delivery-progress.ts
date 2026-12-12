@@ -2,19 +2,23 @@ import { digestExecutionJson, executionRecord, type ExecutionObject } from '@ai-
 import { DeliveryError, type DeliveryAttempt, type FileSet } from './verified-delivery'
 
 type Step = { criterionId:string; files:string[] }
-export const planTool = { type:'function', function:{ name:'set_plan',
+export function planTool(delivery:DeliveryAttempt) {
+  return { type:'function', function:{ name:'set_plan',
   description:'Plan which declared files to inspect for each approved criterion. Include every criterion exactly once. This does not change any checks.',
   parameters:{ type:'object', additionalProperties:false, required:['steps'], properties:{ steps:{
     type:'array', minItems:1, maxItems:12, items:{ type:'object', required:['criterionId','files'], additionalProperties:false,
-      properties:{ criterionId:{type:'string'}, files:{type:'array',minItems:1,items:{type:'string'}} } },
+      properties:{ criterionId:{type:'string',enum:delivery.steps.map(row=>row.criterionId)},
+        files:{type:'array',minItems:1,items:{type:'string',enum:Object.keys(delivery.files)}} } },
   } } },
 } }
+}
 
-export function planAction(args: Record<string,unknown>, allowed: Step[]) {
+export function planAction(args: Record<string,unknown>, delivery: DeliveryAttempt) {
+  const allowed = delivery.steps
   if (Object.keys(args).length !== 1 || !Array.isArray(args.steps) || args.steps.length !== allowed.length)
     throw new Error('Incomplete delivery plan')
   const criteria = new Set(allowed.map(row => row.criterionId))
-  const paths = new Set(allowed.flatMap(row => row.files))
+  const paths = new Set(Object.keys(delivery.files))
   const steps = args.steps.map(raw => {
     const row = executionRecord(raw)
     if (Object.keys(row).length !== 2 || typeof row.criterionId !== 'string' || !criteria.delete(row.criterionId) ||

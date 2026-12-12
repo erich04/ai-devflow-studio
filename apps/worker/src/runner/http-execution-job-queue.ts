@@ -1,5 +1,5 @@
 import {
-  ExecutionJobError, executionChoice, executionRecord, executionRejectionCodes, parseExecutionJobRecord,
+  type ExecutionJob, parseDeliveryHistory, ExecutionJobError, executionChoice, executionRecord, executionRejectionCodes, parseExecutionJobRecord,
   type CompleteExecutionJobInput, type ExecutionJobFilter, type ExecutionJobQueue, type FailExecutionJobInput,
   DEVFLOW_TRACE_HEADER, resolveOrCreateTraceId, type LeaseReconciliation,
 } from '@ai-devflow/shared'
@@ -37,6 +37,11 @@ export class HttpExecutionJobQueue implements ExecutionJobQueue {
     if (allowBudgetBlock) return { ...(response.status === 402 && rejection), accepted: false, decision: { blocksRun: true } }
     if (response.status === 401) throw new ExecutionJobError('FORBIDDEN', 'Worker authentication required')
     throw new ExecutionJobError(executionChoice(rejection.code,executionRejectionCodes,'server rejection'))
+  }
+  async deliveryHistory(job:ExecutionJob,traceId?:string) {
+    const path = encodeURIComponent(job.id) + '/context'
+    return parseDeliveryHistory(await this.post(path, { workerId:job.leaseOwner, leaseEpoch:job.leaseEpoch,
+      inputDigest:job.inputDigest }, traceId))
   }
   async claimableExecutionJobs(filter: ExecutionJobFilter) {
     const { claimable } = await this.post('demand', { filter })

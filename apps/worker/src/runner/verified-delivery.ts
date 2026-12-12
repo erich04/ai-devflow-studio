@@ -3,8 +3,10 @@ import { link, lstat, mkdir, open, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import {
+  type DeliveryHistory, type DeliveryReference, deliveryReceipt,
   canonicalExecutionJson, isApplicationExit, sameCliOutcome, digestExecutionJson, executionDigest, executionIdentifier, executionRecord, sha256Text, type ExecutionJob,
 } from '@ai-devflow/shared'
+import { recallDelivery, reviewedKnowledge } from './delivery-memory'
 import { compileChecks, impactPlan, type DeliveryCase, type ServiceProbe } from './service-checks'
 import { lineCoverage, type LineTrace, type Observation } from './service-probe'
 
@@ -13,7 +15,7 @@ export type Binding = Pick<ExecutionJob, 'id' | 'orgId' | 'projectId' | 'leaseEp
 type RunExample = (files: FileSet, entry: string, argv: string[], probe?: ServiceProbe) => Promise<Observation>
 export type DeliveryAttempt = Awaited<ReturnType<typeof prepareDelivery>>
 export class DeliveryError extends Error {
-  constructor(readonly code: 'CONTEXT_LIMIT' | 'PLAN_UNAVAILABLE' | 'BASELINE_MISMATCH' | 'VERIFICATION_FAILED' | 'VERIFIER_ERROR',
+  constructor(readonly code: 'TURN_LIMIT' | 'NO_PROGRESS' | 'MODEL_REQUEST_FAILED' | 'MODEL_NOT_SENT' | 'CONTEXT_LIMIT' | 'PLAN_UNAVAILABLE' | 'BASELINE_MISMATCH' | 'VERIFICATION_FAILED' | 'VERIFIER_ERROR',
     message: string, readonly evidence?: Record<string, unknown>) { super(message) }
 }
 
@@ -45,15 +47,16 @@ function fileSet(raw: unknown) {
  */
 export function compileDeliveryPlan(value: unknown) {
   const plan = executionRecord(value)
-  if (Object.keys(plan).some(key => !['version','orgId','projectId','files','entry','criteria'].includes(key)))
+  if (Object.keys(plan).some(key => !(key === 'knowledge' && plan.version === 2) &&
+      !['version','orgId','projectId','files','entry','criteria'].includes(key)))
     throw new Error('Unexpected delivery plan field')
   const files = fileSet(plan.files)
   const entry = boundedString(plan.entry, 180)
   if ((plan.version !== 1 && plan.version !== 2) || !Object.hasOwn(files, entry) || !entry.endsWith('.py'))
     throw new Error('Invalid delivery plan')
-  const { requirements, cases } = compileChecks(plan.version, plan.criteria, Object.keys(files))
+  const { requirements, statements, cases } = compileChecks(plan.version, plan.criteria, Object.keys(files))
   return { version:plan.version, orgId: executionIdentifier(plan.orgId, 'orgId'), projectId: executionIdentifier(plan.projectId, 'projectId'),
-    files, entry, requirements, cases }
+    files, entry, requirements, statements, cases, knowledge:reviewedKnowledge(plan.knowledge) }
 }
 
 // The operator owns this private directory. Jobs can select only a content digest,
@@ -101,7 +104,24 @@ export async function readDeliveryArtifact(root: string, digest: string) {
   const data = await readObject(root, 'artifacts', digest)
   return { ...data, id: executionIdentifier(data.id, 'job'), orgId: executionIdentifier(data.orgId, 'org'),
     projectId: executionIdentifier(data.projectId, 'project'), deliveryDigest: executionDigest(data.deliveryDigest),
-    inputDigest: executionDigest(data.inputDigest), leaseEpoch: data.leaseEpoch, cases: data.cases, files: fileSet(data.files) }
+    inputDigest: executionDigest(data.inputDigest), leaseEpoch: data.leaseEpoch, cases: data.cases, ...(data.coverage !== undefined && {coverage:data.coverage}), files: fileSet(data.files) }
+}
+
+/** A catalog blob can outlive a rejected lease. Require the server's committed reference as well. */
+export async function readAcceptedDelivery(root:string, scope:Pick<Binding,'orgId'|'projectId'>, ref:DeliveryReference) {
+  const artifact = await readDeliveryArtifact(root,ref.artifactDigest)
+  if (artifact.orgId !== scope.orgId || artifact.projectId !== scope.projectId || artifact.id !== ref.id ||
+      artifact.leaseEpoch !== ref.leaseEpoch || artifact.deliveryDigest !== ref.deliveryDigest ||
+      artifact.inputDigest !== ref.inputDigest) throw new Error('Unbound delivery')
+  const raw = await readObject(root,'plans',ref.deliveryDigest)
+  const plan = compileDeliveryPlan(raw)
+  const { cases } = deliveryReceipt({...artifact,status:'passed',artifactDigest:ref.artifactDigest},ref.deliveryDigest,ref.leaseEpoch)
+  if (plan.orgId !== scope.orgId || plan.projectId !== scope.projectId || cases.length !== plan.cases.length ||
+      !plan.cases.every(row=>cases.some(c=>row.id===c.id && row.criterionId===c.criterionId && row.kind===c.kind && row.probe?.layer===c.layer)) ||
+      await digestExecutionJson(cases) !== ref.casesDigest ||
+      canonicalExecutionJson(Object.keys(artifact.files).sort()) !== canonicalExecutionJson(Object.keys(plan.files).sort()) ||
+      canonicalExecutionJson(artifact.files) === canonicalExecutionJson(plan.files)) throw new Error('Invalid delivery evidence')
+  return { raw,plan,artifact }
 }
 
 export async function prepareDelivery(root: string, job: Binding, deliveryDigest: string, run: RunExample) {
@@ -131,6 +151,7 @@ export async function prepareDelivery(root: string, job: Binding, deliveryDigest
   const failed = new Set<string>()
   return {
     files: { ...plan.files }, steps,
+    recall:(query:string,load?:()=>Promise<DeliveryHistory>)=>recallDelivery(plan,query,ref=>readAcceptedDelivery(root,job,ref),load),
     brief: [...plan.requirements, 'Deliver only these files: ' + Object.keys(plan.files).join(', ')].join('\n'),
     async check(candidate: FileSet) {
       const files = fileSet(candidate)
@@ -161,4 +182,24 @@ export async function prepareDelivery(root: string, job: Binding, deliveryDigest
       return { ...receipt, status: 'passed' as const, artifactDigest }
     },
   }
+}
+
+/** Operator-reviewed incident, never a model-generated patch or an arbitrary worktree. */
+export async function buildIncidentPlan(root:string, scope:Pick<Binding,'orgId'|'projectId'>, ref:DeliveryReference, input:unknown) {
+  const incident = executionRecord(input)
+  if (Object.keys(incident).length !== 2 || !incident.source || !incident.criterion) throw new Error('Expected source and criterion')
+  const { raw,plan,artifact } = await readAcceptedDelivery(root,scope,ref)
+  if (plan.version !== 2 || !Array.isArray(raw.criteria)) throw new Error('Incident requires a service delivery')
+  const criteria = raw.criteria.map(value => {
+    const prior = executionRecord(value)
+    if (!Array.isArray(prior.examples)) throw new Error('Expected service examples')
+    return { ...prior, examples:prior.examples.map(sample=>{
+      const row = executionRecord(sample)
+      return { ...row, before:row.after }
+    }) }
+  })
+  const next = { ...raw, files:artifact.files,criteria:[...criteria,incident.criterion],
+    knowledge:{lessons:plan.knowledge.lessons,sources:[...plan.knowledge.sources,incident.source]} }
+  compileDeliveryPlan(next)
+  return next
 }

@@ -14,7 +14,7 @@ import { DockerSandboxProvider } from './sandbox/docker-sandbox-provider'
 import { LocalReadOnlySandboxProvider } from './sandbox/local-readonly-sandbox-provider'
 import type { SandboxProvider, SandboxHandle } from './sandbox/sandbox-provider'
 
-export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClient' | 'delivery'> {
+export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClient' | 'delivery' | 'deliveryHistory'> {
   deliveryRoot?: string
   browserCheck?: ServiceBrowser
   sandboxImage?: string
@@ -58,12 +58,13 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   if (catalog && (sandboxMode !== 'docker' || !config.sandboxImage || catalog === root ||
       catalog.startsWith(root + path.sep) || root.startsWith(catalog + path.sep)))
     throw new Error('Delivery requires a separate private catalog and pinned Docker image')
+  const queue = new HttpExecutionJobQueue(config.apiBaseUrl, typeof token === 'function' ? token : () => token)
   const native = createCloudNativeExecutor({ provider, model,
-    ...(catalog && { delivery: dockerDelivery(catalog, root, config.sandboxImage, config.browserCheck) }),
+    ...(catalog && { deliveryHistory:(job,traceId)=>queue.deliveryHistory(job,traceId),
+      delivery: dockerDelivery(catalog, root, config.sandboxImage, config.browserCheck) }),
     ...(config.contextTokens !== undefined && { contextTokens: config.contextTokens }),
     ...(config.maxTurns !== undefined && { maxTurns: config.maxTurns }),
     ...(config.maxToolOutputBytes !== undefined && { maxToolOutputBytes: config.maxToolOutputBytes }) })
-  const queue = new HttpExecutionJobQueue(config.apiBaseUrl, typeof token === 'function' ? token : () => token)
   const providerSandbox = sandboxMode === 'docker' ? new DockerSandboxProvider({
     // Worker leases start empty. Only verifier inputs use read-only bind mounts.
     ephemeralWorkspace: true,

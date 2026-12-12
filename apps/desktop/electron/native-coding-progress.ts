@@ -1,7 +1,7 @@
 import { codingDigest } from './coding-candidate-workspace'
 import type { NativeCodingSession } from './native-coding-session'
 import type { CodingLoopTools } from './native-coding-loop'
-import type { NativeToolCall } from '@ai-devflow/shared'
+import { repeatedObservation, type NativeToolCall } from '@ai-devflow/shared'
 
 // Control tools, command polling and writes need their original scheduling.
 // A read-only step can be compared after all its results have been recorded.
@@ -31,11 +31,6 @@ export function recordCodingProgress(session: NativeCodingSession, kind: 'read' 
   if (session.progressNudge) return
   // Detect e.g. A B A B A B. Warn only after the third complete cycle.
   // A repeat must match both the next request AND its fresh result to pause.
-  for (let period = 1; period <= maxPeriod; period++) {
-    const recent = session.progressFingerprints.slice(-period * limit)
-    if (recent.length === period * limit && recent.every((value, i) => value === recent[i % period])) {
-      session.progressNudge = { fingerprint:recent[0]!, delivered:kind === 'text' }
-      return
-    }
-  }
+  const next = repeatedObservation(session.progressFingerprints, limit, maxPeriod)
+  if (next) session.progressNudge = { fingerprint:next, delivered:kind === 'text' }
 }

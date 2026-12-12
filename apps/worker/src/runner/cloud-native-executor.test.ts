@@ -68,6 +68,9 @@ describe('cloud native coding executor', () => {
     expect(sent).toHaveLength(4)
     expect(sent[1]).toContain('TAIL_MARKER')
     expect(sent[2]).toContain('Historical tool evidence')
+    const history = JSON.parse(sent[2]!).messages
+    expect(history.find((m: {content:string})=>m.content?.includes('Historical tool evidence')))
+      .toMatchObject({role:'assistant',reasoning_content:''})
     expect(sent[2]).not.toContain('TAIL_MARKER')
     expect(sent[2]).toContain('latest '.repeat(800))
     expect(sent[3]).toContain('TAIL_MARKER')
@@ -475,10 +478,11 @@ describe('per-turn cloud accounting', () => {
       for await (const chunk of req) chunks.push(chunk)
       const request = JSON.parse(Buffer.concat(chunks).toString())
       if (++turns === 5) { res.end(JSON.stringify(reply([]))); return }
-      const calls = [tool('t' + turns, 'list_files', {})]
+      // Use distinct observations to isolate serialization from the repeated-read guard.
+      const calls = [tool('t' + turns, 'read_file', {path:'sample'+turns+'.txt'})]
       const result = reply(calls)
       const message = Object.assign(result.choices[0]!.message, { reasoning_content: '' })
-      const output = JSON.stringify({exitCode:0,timedOut:false,stdout:'hello.txt',stderr:''})
+      const output = ''
       const next = { ...request, messages: [...request.messages, message, {role:'tool',tool_call_id:'t' + turns,content:output}] }
       const bytes = turns < 4 ? 500_000 : 2_000_000 + excess - REQUEST_TEMPLATE_TOKEN_MARGIN - Buffer.byteLength(JSON.stringify(next))
       message.reasoning_content = 'a'.repeat(bytes)
@@ -552,13 +556,77 @@ it('accepts a bounded agent plan and stops a repeated failed revision before ano
   })
   const check = vi.fn(async () => ({ stdout:'old',stderr:'',exitCode:0,timedOut:false,truncated:false }))
   const plan = tool('plan','set_plan',{ steps:[{criterionId:'AC',files:['main.py']}] })
-  const responses = [reply([plan]), reply([]), reply([]), reply([])]
+  const invalid = tool('bad','set_plan',{steps:[{criterionId:'AC',files:['outside.py']}]})
+  const responses = [reply([invalid,tool('write','write_file',{path:'main.py',content:'ignored'})]),reply([plan]), reply([]), reply([]), reply([])]
   const ctx = await context(await proxy((_,res) => res.end(JSON.stringify(responses.shift()))), fixtureSandbox())
   ctx.job.payload.deliveryDigest = deliveryDigest
   const run = createCloudNativeExecutor({provider:'openai',model:'mock',
     delivery: (ctx, digest) => prepareDelivery(dir, ctx.job, digest, check)})
   await expect(run(ctx)).rejects.toMatchObject({ code:'VERIFICATION_FAILED',
     evidence:{ stopReason:'unchanged_candidate', executionPlan:{ source:'agent' } } })
+  expect(ctx.sandbox.writeFile).toHaveBeenCalledTimes(1)
   expect(check).toHaveBeenCalledTimes(2)
   expect(responses).toHaveLength(1)
+})
+
+it('classifies a denied model request without relaying proxy details or upstream text', async () => {
+  for (const sent of [false,true]) {
+    const url = await proxy((_,res)=>{
+      res.writeHead(403, sent ? {} : {'x-devflow-egress-delivery':'not_sent'})
+      res.end(JSON.stringify({error:'ssrf_dns_blocked',message:'private'}))
+    })
+    const result = createCloudNativeExecutor({provider:'deepseek',model:'mock'})(await context(url,fixtureSandbox()))
+    const failure = await result.catch(error=>error)
+    expect(failure).toMatchObject({code:sent?'MODEL_REQUEST_FAILED':'MODEL_NOT_SENT',evidence:{httpStatus:403}})
+    expect(failure.evidence.reason).toBe(sent?'request_failed':'ssrf_dns_blocked')
+    expect(JSON.stringify(failure)).not.toContain('private')
+  }
+})
+
+it.each([false,true])('detects unchanged read cycles after a nudge but accepts changed observations (%s)',async changed=>{
+  const sandbox = fixtureSandbox()
+  sandbox.readFile.mockImplementation(async()=>changed && sandbox.readFile.mock.calls.length===7?'new':'same')
+  const bodies:string[] = []
+  const url = await proxy(async(req,res)=>{
+    const chunks = []
+    for await (const part of req) chunks.push(part)
+    bodies.push(Buffer.concat(chunks).toString())
+    const i=bodies.length
+    res.end(JSON.stringify(reply(i<8?[tool('query'+i,'read_file',{path:i%2?'a.txt':'b.txt'})]:[])))
+  })
+  const run = createCloudNativeExecutor({provider:'deepseek',model:'mock',maxTurns:12})(await context(url,sandbox))
+  if (!changed) await expect(run).rejects.toMatchObject({code:'NO_PROGRESS',evidence:{turns:7,
+    stopReason:'repeated_observation',toolCounts:{read_file:7}}})
+  else await expect(run).resolves.toMatchObject({resultSummary:{turns:8}})
+  expect(bodies[6]).toContain('Repeated reads returned the same results')
+})
+
+it('keeps a bounded, content-free diagnosis at the turn limit',async()=>{
+  const url = await proxy((_,res)=>res.end(JSON.stringify(reply([tool('r','read_file',{path:'sensitive.txt'})]))))
+  const run = createCloudNativeExecutor({provider:'deepseek',model:'mock',maxTurns:2})(await context(url,fixtureSandbox()))
+  const failure = await run.catch(error=>error)
+  expect(failure).toMatchObject({code:'TURN_LIMIT',evidence:{turns:2,toolCounts:{read_file:2},context:{windowTokens:65536}}})
+  expect(JSON.stringify(failure)).not.toContain('sensitive.txt')
+})
+
+it('keeps one current checkpoint, complete command identities and the return status across folds',async()=>{
+  const sandbox = fixtureSandbox()
+  sandbox.exec.mockImplementation(async(_,cmd)=>({stdout:cmd.argv[0]==='/usr/local/bin/python3'?'{}':'audit '.repeat(1120),stderr:'',truncated:false,exitCode:0,timedOut:false}))
+  const bodies:string[]=[]
+  const url = await proxy(async(req,res)=>{
+    const chunks=[]
+    for await(const part of req) chunks.push(part)
+    const wire=Buffer.concat(chunks).toString()
+    bodies.push(wire)
+    const i=bodies.length
+    const calls=i<4?[tool('step'+i,'run_command',{argv:['python','audit.py','part'+i]})]:[]
+    res.end(JSON.stringify(reply(calls,{prompt_tokens:Math.floor(Buffer.byteLength(wire)/3),completion_tokens:25})))
+  })
+  const run = createCloudNativeExecutor({provider:'deepseek',model:'mock',contextTokens:13200})
+  await run(await context(url,sandbox))
+  for (const wire of bodies.slice(2)) {
+    const transcript=JSON.parse(wire).messages
+    expect(transcript.filter((m:{role:string;content:string})=>m.role==='user' && m.content.includes('Host checkpoint'))).toHaveLength(1)
+    expect(transcript.some((m:{content:string})=>m.content?.includes('python audit.py part1') && m.content.includes('"exitCode":0'))).toBe(true)
+  }
 })

@@ -1,4 +1,4 @@
-import { isArchiveNeedle, type NativeToolMessage } from '@ai-devflow/shared'
+import { repeatedObservation, sha256Text, isArchiveNeedle, type NativeToolMessage } from '@ai-devflow/shared'
 import { ContextCollapseEngine } from '@ai-devflow/shared/node/context-collapse'
 import { archivedTextPage } from '@ai-devflow/shared/node/archived-tool-result'
 import { DeliveryError } from './verified-delivery'
@@ -31,6 +31,7 @@ export function historyAction(args: Record<string, unknown>) {
 export class CloudContext {
   private readonly collapse = new ContextCollapseEngine({ enabled:true })
   private readonly archive = new Map<string,string>()
+  private checkpoint?: NativeToolMessage
   private archiveBytes = 0
   private previous: { bytes:number; tokens:number; hot:boolean } | undefined
   private bytesPerToken = 3
@@ -74,7 +75,7 @@ export class CloudContext {
     this.previous = { tokens:inputTokens, bytes:this.sentBytes, hot:cachedTokens >= inputTokens * .65 }
   }
 
-  project(messages: NativeToolMessage[], serialize: (messages: NativeToolMessage[]) => string, overflow = false) {
+  project(messages: NativeToolMessage[], serialize: (messages: NativeToolMessage[]) => string, overflow = false, checkpoint?:string) {
     let body = serialize(messages)
     const original = Buffer.byteLength(body)
     const prior = this.previous
@@ -94,7 +95,12 @@ export class CloudContext {
       }
       const folded = this.collapse.commitAtBoundary(messages, overflow ? 'reactive_overflow' : 'window_threshold', before)
       if (folded.committedSpans) {
-        messages = folded.messages
+        messages = folded.messages.filter(message=>message!==this.checkpoint)
+        if (checkpoint) {
+          // A host notice is built only from counters. Tool excerpts stay in untrusted summaries.
+          this.checkpoint = {role:'user',content:'Host checkpoint. '+checkpoint}
+          messages.push(this.checkpoint)
+        }
         body = serialize(messages)
         const bytes = Buffer.byteLength(body)
         this.counts.boundaries++
@@ -115,5 +121,24 @@ export class CloudContext {
   }
   summary() {
     return { windowTokens:this.windowTokens, inputLimit:this.inputLimit, ...this.counts }
+  }
+}
+
+/** A batch identity excludes volatile call IDs. Writes and arbitrary commands
+ * reset the read streak even if their textual acknowledgement is identical. */
+export class ReadProgress {
+  private fingerprints:string[] = []
+  private next:string|undefined
+  async observe(reads:unknown[] | null) {
+    if (!reads) {
+      this.fingerprints=[]
+      this.next=undefined
+      return 'continue'
+    }
+    const current = await sha256Text(JSON.stringify(reads))
+    if (current === this.next) return 'stop'
+    this.fingerprints = [...this.fingerprints,current].slice(-9)
+    this.next = repeatedObservation(this.fingerprints,3,3)
+    return this.next ? 'warn' : 'continue'
   }
 }
