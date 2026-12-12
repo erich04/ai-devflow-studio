@@ -17,6 +17,7 @@ import {
   selectMemoryWithinBudget,
   type ProjectMemoryConfiguration,
 } from '../packages/shared/src/index.ts'
+import { timingPlan, timingSummary } from './recall-timings.mjs'
 import { withRecallBank } from './disposable-hindsight.mts'
 import { recallCorpus, todoHoldout } from './project-memory-rerank-fixtures.ts'
 
@@ -154,40 +155,49 @@ await withRecallBank(corpus, async ({ endpoint, id, count, imageId }) => {
       ),
     ]),
   )
-  // Independently time real requests through the production port. Include every trial, including cold starts and skips.
-  const direct: Row[] = []
-  for (const [arm, reranker] of Object.entries(arms).filter(([name]) => name !== 'focus')) {
-    const port = createProjectMemoryRecall({
-      store,
-      transportAvailable: true,
-      ...(reranker ? { reranker } : {}),
-      client: async () => client,
-    })
-    for (const mode of ['discussion', 'long']) {
-      for (const c of cases.filter((c) => c.mode === mode)) {
-        const budget = mode === 'discussion' ? CONVERSATION_MEMORY_RECALL_BUDGET : CODING_MEMORY_RECALL_BUDGET
-        const start = performance.now()
-        const result = await port.recall({ projectId, userId, query: c.query, budget })
-        const ms = performance.now() - start
-        assert.ok(result && !result.degraded)
-        const stats = port.lastRecall(config)!
-        assert.equal(stats.failedQueries, 0)
-        direct.push({ mode, id: c.id, arm, rank: 0, ms, status: stats.rerankStatus! })
-      }
-    }
-  }
-  const measured = Object.fromEntries(
-    [...new Set(direct.map((r) => r.mode + '-' + r.arm))].map((label) => {
-      const { hits: _, mrr: __, ...latency } = metrics(direct.filter((r) => r.mode + '-' + r.arm === label))
-      return [label, latency]
-    }),
+  // Direct queries use the live transport. Rotate order independently of the paired quality replay.
+  const ports = new Map(
+    Object.entries(arms).map(([arm, reranker]) => [
+      arm,
+      createProjectMemoryRecall({
+        store,
+        transportAvailable: true,
+        ...(reranker ? { reranker } : {}),
+        client: async () => client,
+      }),
+    ]),
   )
+  const samples = []
+  for (const trial of timingPlan(Boolean(mac))) {
+    const c = cases.find((item) => item.id === trial.id && item.mode === trial.mode)!
+    const budget = c.mode === 'discussion' ? CONVERSATION_MEMORY_RECALL_BUDGET : CODING_MEMORY_RECALL_BUDGET
+    const start = performance.now()
+    let status = 'baseline'
+    if (trial.arm === 'original') {
+      // Reconstruct the old single-query path. "focus" is the current port with local reranking disabled.
+      const ask = planMemoryRecall(c.query, [], budget)[0]!
+      const items = await client.recallMemories(id, ask)
+      const first = rankMemoryCandidates(ask.query, items)
+      const old = fuseRecalledMemories([first.items]).memories
+      selectMemoryWithinBudget(old, (item) => projectMemoryStatement(item), budget)
+    } else {
+      const port = ports.get(trial.arm)!
+      const result = await port.recall({ projectId, userId, query: c.query, budget })
+      assert.ok(result && !result.degraded)
+      const stats = port.lastRecall(config)!
+      assert.equal(stats.failedQueries, 0)
+      status = stats.rerankStatus!
+    }
+    samples.push({ ...trial, ms: Number((performance.now() - start).toFixed(1)), status })
+  }
+  const measured = timingSummary(samples, Boolean(mac))
   console.log(
     JSON.stringify({
       count,
       imageId,
       digest,
       measured,
+      samples,
       pairedEstimates: summary,
       ranks: rows.map(({ ms, ...row }) => row),
     }),

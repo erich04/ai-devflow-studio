@@ -3,6 +3,9 @@ import { expect, it } from 'vitest'
 import { loadArchive, summarizeLifecycle } from './lifecycle-evidence.mjs'
 
 it('keeps all failures and separates targeted repeats from the paired matrix', () => {
+  const repeated = summarizeLifecycle(loadArchive()).repeatRecall
+  expect(repeated.measured['coding-lexical']).toMatchObject({ count: 36, p95Ms: 42.8 })
+  expect(repeated.memory.discussion.original.hits).toBe(28)
   const { trials, deliveries, controls, queue, workers, standby, memory, agreements, handoff } =
     summarizeLifecycle(loadArchive())
   expect(trials['initial:v2']).toMatchObject({ total: 8, passed: 2 })
@@ -59,6 +62,8 @@ it('checks recall denominators, agreement phases, ledger reconciliation, case si
     (d: ReturnType<typeof loadArchive>) => d.conditions.tasks.transport.controls.splice(1, 1),
     (d: ReturnType<typeof loadArchive>) => d.memory.ranks.coding['decision-0'].pop(),
     (d: ReturnType<typeof loadArchive>) => d.memory.agreements.pop(),
+    (d: ReturnType<typeof loadArchive>) => (d.repeat.digest = 'bad'),
+    (d: ReturnType<typeof loadArchive>) => d.repeat.samples.pop(),
     (d: ReturnType<typeof loadArchive>) => d.deliveries[0].ledger.cpuUsec++,
     (d: ReturnType<typeof loadArchive>) => d.deliveries[1].runs[0].cases.pop(),
     (d: ReturnType<typeof loadArchive>) => d.benchmarks.controls[0].mutations[4].signals.push('LABEL.1'),

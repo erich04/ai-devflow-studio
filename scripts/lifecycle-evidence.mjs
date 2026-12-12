@@ -1,3 +1,4 @@
+import { timingSummary } from './recall-timings.mjs'
 import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
 
@@ -7,6 +8,7 @@ export function loadArchive() {
   const root = new URL('../docs/validation/2026-12-12-lifecycle/', import.meta.url)
   const read = (file) => readFileSync(new URL(file, root), 'utf8')
   return {
+    repeat: JSON.parse(read('memory-repeat.json')),
     conditions: JSON.parse(read('conditions.json')),
     trials: read('trials.jsonl')
       .trimEnd()
@@ -172,7 +174,7 @@ function delivery({ snapshot, web, runs, ledger }) {
   }
 }
 
-function recall({ count: records, arms, ranks, agreements, measured }) {
+function recallRanks({ count: records, arms, ranks }) {
   assert.equal(records, 1218)
   assert.deepEqual(arms, ['original', 'focus', 'lexical', 'apple'])
   const modes = ['discussion', 'coding', 'long', 'held-discussion', 'held-coding']
@@ -195,6 +197,14 @@ function recall({ count: records, arms, ranks, agreements, measured }) {
       }),
     )
   }
+  return memory
+}
+
+function recall(source, repeat) {
+  const { agreements, measured } = source
+  const memory = recallRanks(source)
+  for (const key of ['digest', 'imageId', 'count']) assert.equal(repeat[key], source[key])
+  const repeatRecall = { memory: recallRanks(repeat), measured: timingSummary(repeat.samples, true) }
   for (const name of ['discussion', 'long'])
     for (const arm of ['lexical', 'apple']) {
       const latency = measured[name + '-' + arm]
@@ -227,6 +237,7 @@ function recall({ count: records, arms, ranks, agreements, measured }) {
   return {
     memory,
     measured,
+    repeatRecall,
     agreements: Object.fromEntries(
       Object.entries(phases).map(([phase, rows]) => {
         const total = sum(rows, 'attempts')
@@ -316,7 +327,7 @@ function infrastructure({ queue, workers, controls, sandbox: pools }) {
   }
 }
 
-export function summarizeLifecycle({ trials, conditions, deliveries, benchmarks, memory, handoff }) {
+export function summarizeLifecycle({ trials, conditions, deliveries, benchmarks, memory, repeat, handoff }) {
   assert.deepEqual(
     deliveries.map((row) => [row.snapshot, row.web]),
     [
@@ -335,7 +346,7 @@ export function summarizeLifecycle({ trials, conditions, deliveries, benchmarks,
     trials: matrix(trials, conditions),
     deliveries: deliveries.map(delivery),
     handoff,
-    ...recall(memory),
+    ...recall(memory, repeat),
     ...infrastructure(benchmarks),
   }
 }
@@ -358,13 +369,24 @@ if (import.meta.main) {
     )
     console.log('故障注入 · 相同候选实现')
     console.table(report.controls)
-    console.log('记忆召回 · 每格为命中数 / 总数和平均倒数排名')
+    for (const [label, result] of [
+      ['首次', report.memory],
+      ['重新建库', report.repeatRecall.memory],
+    ]) {
+      console.log('记忆召回', label, '· 每格为命中数 / 总数和平均倒数排名')
+      console.table(
+        Object.fromEntries(
+          Object.entries(result).map(([mode, arms]) => [
+            mode,
+            Object.fromEntries(Object.entries(arms).map(([arm, r]) => [arm, r.hits + '/' + r.total + '  ' + r.mrr])),
+          ]),
+        ),
+      )
+    }
+    console.log('重新建库后轮换查询顺序 · 直接召回耗时 ms')
     console.table(
       Object.fromEntries(
-        Object.entries(report.memory).map(([mode, arms]) => [
-          mode,
-          Object.fromEntries(Object.entries(arms).map(([arm, r]) => [arm, r.hits + '/' + r.total + '  ' + r.mrr])),
-        ]),
+        Object.entries(report.repeatRecall.measured).map(([name, { outcomes, ...row }]) => [name, row]),
       ),
     )
     console.log('长期约定 · 每批八个冲突任务')
