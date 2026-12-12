@@ -10,6 +10,7 @@ import type {
   WorkflowNode,
   WorkflowRun,
 } from './domain'
+import {verificationHistory,type VerifiedRepair} from './verification-history'
 import type { GateEnforcementDecision } from './enforcement'
 import { nextStatusAfterApproval } from './gates'
 import { redactLocalAbsolutePaths, redactSecrets } from './redaction'
@@ -68,6 +69,7 @@ export type DeliveryProjectReference = {
 }
 
 export type CreatePrDraftArtifactInput = {
+  repairHistory?: VerifiedRepair[]
   run: WorkflowRun
   project: DeliveryProjectReference
   artifacts: Artifact[]
@@ -81,6 +83,7 @@ export type CreatePrDraftArtifactInput = {
 }
 
 export type CreateAcceptanceEvidenceBundleArtifactInput = {
+  repairHistory?: VerifiedRepair[]
   approvedCriteria?: ApprovedCriteria
   latestBuild?: AcceptanceBuild
   run: WorkflowRun
@@ -547,7 +550,8 @@ export function createPrDraftArtifact(input: CreatePrDraftArtifactInput): Artifa
   const rawRequest = input.artifacts.find((artifact) => artifact.kind === 'raw_request')
   const design = input.artifacts.find((artifact) => artifact.kind === 'design')
   const changedPaths = unique(input.codingDiffs.flatMap((diff) => diff.changedPaths)).map(redactDeliveryText)
-  const latestTest = latestByTimestamp(input.testEvidence, (evidence) => evidence.createdAt)
+  const latestTest = input.testEvidence.find(test=>test.id===input.deliverySource.testEvidenceId &&
+    test.runId===input.run.id && test.projectId===input.run.projectId)
   const compareUrl = safeCompareUrl(
     input.project.repository,
     input.project.defaultBranch,
@@ -583,6 +587,7 @@ export function createPrDraftArtifact(input: CreatePrDraftArtifactInput): Artifa
       : '未评估'}`,
     `门禁审查：${reviewSummary}`,
     '',
+    ...verificationHistory(input.run,input.testEvidence,input.repairHistory,input.deliverySource.codingRunId),
     '## 核对清单',
     '- [ ] 已审阅差异',
     '- [ ] 已审阅测试结果',
@@ -679,6 +684,7 @@ export function createAcceptanceEvidenceBundleArtifact(input: CreateAcceptanceEv
     ] : ['No completed GitHub Delivery was supplied; do not infer a published PR from a PR package.']),
     '',
     ...coverage,
+    ...verificationHistory(input.run,runTests,input.repairHistory),
     '## Verification history',
     'Earlier failures remain audit history. The exact commit test above identifies verification of the delivered change.',
     ...runTests.map((test) => `- ${test.id}; node=${test.nodeId}; ${test.status}; exit=${test.exitCode}; ${test.createdAt}; commit=${test.sourceCommitSha ?? 'not recorded'}; ${redactDeliveryText(test.summary)}`),

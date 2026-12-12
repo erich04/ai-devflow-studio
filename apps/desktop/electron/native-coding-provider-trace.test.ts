@@ -791,6 +791,52 @@ describe('DevFlow Native v2 persistent Provider call Trace', () => {
     expect(await store.listCodingPermissionRequests(failed.id)).toEqual([])
   }, providerTimeoutTestDeadlineMs)
 
+  it('follows a real saved V2 failure through a second exact approval, store reopen and rerun',async()=>{
+    const { verifiedRepairHistory }=await import('./verified-repair-history')
+    const { createAcceptanceEvidenceBundleArtifact }=await import('@ai-devflow/shared')
+    const repair={...initialValue,changes:[{path:'src/message.ts',replacements:[{oldText:'message = "new"',newText:'message = "fixed"'}]}]}
+    const values=[analysisValue,initialValue,repair]
+    let call=0
+    const url=await startCompatibleServer((_request,response)=>sendStructuredResponse(response,values[call++]!,call))
+    const fixture=await createFixture(url)
+    const root=fixture.project.path
+    await writeFile(path.join(root,'package.json'),JSON.stringify({private:true,type:'module',scripts:{test:'node --test assertion.test.mjs'}}))
+    await writeFile(path.join(root,'assertion.test.mjs'),"import assert from 'node:assert/strict'\nimport {message} from './src/message.ts'\nassert.equal(message, 'fixed')\n")
+    await execFileAsync('git',['-C',root,'add','package.json','assertion.test.mjs'])
+    await execFileAsync('git',['-C',root,'commit','-qm','Add saved assertion'])
+    const {store,runtime}=await fixture.openRuntime()
+    const {codingRun}=await runtime.runCodingAgent(runInput(fixture))
+    for(let i=0;i<2;i++){
+      const pending=(await store.listCodingPermissionRequests(codingRun.id)).find(p=>p.status==='pending')!
+      expect(await verifiedRepairHistory(store,fixture.run,await store.listCodingAgentRuns(fixture.run.id))).toEqual([])
+      await runtime.replyCodingPermission({requestId:pending.id,codingRunId:codingRun.id,decidedBy:fixture.run.creatorId,
+        decision:'approved',comment:'Approve only these bytes.'})
+    }
+    await store.close()
+    stores.delete(store)
+    const {store:opened}=await fixture.openRuntime()
+    const runs=await opened.listCodingAgentRuns(fixture.run.id)
+    const tests=await opened.listTestEvidence(fixture.run.id)
+    expect(tests.map(row=>row.status).sort()).toEqual(['failed','passed'])
+    const links=await verifiedRepairHistory(opened,fixture.run,runs)
+    expect(links).toMatchObject([{codingRunId:codingRun.id,failedId:tests.find(row=>row.status==='failed')!.id,
+      rerunId:runs[0]!.testEvidenceId,changeSetId:runs[0]!.changeSetId,paths:['src/message.ts'],changedTestInputs:false}])
+    const evidence=createAcceptanceEvidenceBundleArtifact({run:fixture.run,artifacts:[],codingDiffs:[],
+      testEvidence:tests,repairHistory:links,now:new Date().toISOString()})
+    expect(evidence.content).toContain('ERR_ASSERTION')
+    expect(evidence.content).toContain(links[0]!.decisionId)
+    expect(evidence.content).toContain('assertion.test.mjs:3')
+    const decisions=await opened.listCodingPermissionDecisions(codingRun.id)
+    expect(decisions.some(d=>d.id===links[0]!.decisionId && d.decision==='approved')).toBe(true)
+    const original=await opened.listCodingAgentEvents(codingRun.id)
+    const simulated=vi.spyOn(opened,'listCodingAgentEvents')
+    simulated.mockResolvedValue(original.map(event=>event.kind==='test'?{...event,metadata:{...event.metadata,changeSetDigest:'0'.repeat(64)}}:event))
+    expect(await verifiedRepairHistory(opened,fixture.run,runs)).toEqual([])
+    simulated.mockRestore()
+    vi.spyOn(opened,'listCodingPermissionDecisions').mockResolvedValue(decisions.map(d=>({...d,decision:'rejected'})))
+    expect(await verifiedRepairHistory(opened,fixture.run,runs)).toEqual([])
+  },20000)
+
   it('persists a repair timeout after the initial permission is settled', async () => {
     let requestNumber = 0
     const baseUrl = await startCompatibleServer((_request, response) => {

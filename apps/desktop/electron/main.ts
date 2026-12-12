@@ -1,3 +1,4 @@
+import { verifiedRepairHistory } from './verified-repair-history.js'
 import { contextEngineeringState, triggerManualCompact } from './context-engineering-state.js'
 import { NATIVE_CODING_EXECUTOR_UNAVAILABLE } from '@ai-devflow/shared'
 import { createNativeCodingExecutorV3, shutdownNativeCodingHarnesses } from './native-coding-harness.js'
@@ -3903,6 +3904,7 @@ function registerIpcHandlers() {
     }
     const timestamp = new Date().toISOString()
     const artifact = createPrDraftArtifact({
+      repairHistory: await verifiedRepairHistory(store,run,[deliveryCodingRun]),
       run,
       project,
       artifacts,
@@ -4046,6 +4048,7 @@ function registerIpcHandlers() {
     const timestamp = new Date().toISOString()
     const approvedCriteria = await resolveApprovedCriteria(run, artifacts)
     const artifact = createAcceptanceEvidenceBundleArtifact({
+      repairHistory: await verifiedRepairHistory(store,run,codingRuns),
       ...(approvedCriteria && { approvedCriteria }),
       ...(latestCodingRun && { latestBuild: latestCodingRun }),
       run,
