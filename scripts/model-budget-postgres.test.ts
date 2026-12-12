@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { requestInputTokenBound, verifiedModelCallBound, type ModelCallAttempt, type ModelCallQuote, type ModelTaskBudget, type TeamSession } from '../packages/shared/src/index'
 import { createPostgresPoolClient } from '../apps/api/src/db/postgres-client'
 import { readTeamMigrationCatalog, runTeamMigrations } from '../apps/api/src/db/migrate'
@@ -17,7 +17,7 @@ describe.skipIf(!databaseUrl)('per-call budget and continuation with real Postgr
   let admin: TeamDbPoolClient
   let db: TeamDbPoolClient
   let scopedUrl: string
-  beforeAll(async () => {
+  beforeEach(async () => {
     admin = createPostgresPoolClient(config(databaseUrl!))
     await admin.query(`CREATE SCHEMA ${schema}`)
     const url = new URL(databaseUrl!)
@@ -27,7 +27,7 @@ describe.skipIf(!databaseUrl)('per-call budget and continuation with real Postgr
     await runTeamMigrations(db, await readTeamMigrationCatalog())
     await seedDemoTeamData(db)
   }, 60_000)
-  afterAll(async () => {
+  afterEach(async () => {
     await db?.close()
     if (admin) {
       await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`)
@@ -68,8 +68,19 @@ describe.skipIf(!databaseUrl)('per-call budget and continuation with real Postgr
     repo = createPostgresTeamRepository(db)
     expect(await repo.confirmModelBudgetContinuation(command, actor)).toEqual(confirmations[0])
     expect((await repo.reserveModelCall({ ...quote('wrong-operation'), continuationId: card.id, operation: { ...next.operation!, version: 'b'.repeat(64) } }, actor)).accepted).toBe(false)
-    const calls = await Promise.all(Array.from({ length: card.maxCalls + 4 }, (_, index) => repo.reserveModelCall({ ...quote(`continuation-${index}`), continuationId: card.id }, actor)))
-    expect(calls.filter(row => row.accepted)).toHaveLength(card.maxCalls)
+    // The first bounded reservation still occupies one organization slot.
+    // Finishing a wave frees concurrency, never the continuation's call count.
+    const { maxConcurrentRuns } = await repo.security.getQuota(actor.organizationId)
+    const reserve = (id: string) => repo.reserveModelCall({ ...quote(id), continuationId: card.id }, actor)
+    const first = await Promise.all(Array.from({ length: card.maxCalls + 4 }, (_, i) => reserve('first-' + i)))
+    const accepted = first.flatMap((row, i) => row.accepted ? ['first-' + i] : [])
+    expect(accepted).toHaveLength(Math.min(card.maxCalls, maxConcurrentRuns - 1))
+    if (accepted.length < card.maxCalls)
+      expect(first.filter(row => !row.accepted).every(row => row.orgQuota?.reason === 'concurrency')).toBe(true)
+    await Promise.all(accepted.map(id => repo.settleModelCall({ id, projectId: next.projectId, state: 'not_sent' }, actor)))
+    const second = await Promise.all(Array.from({ length: card.maxCalls - accepted.length + 4 }, (_, i) => reserve('second-' + i)))
+    expect(accepted.length + second.filter(row => row.accepted).length).toBe(card.maxCalls)
+    expect((await reserve('over-card-cap')).accepted).toBe(false)
     const unknown = (await repo.getTeamOverview(actor)).modelCostRecovery!.find(row => row.projectId === legacy.projectId)!.records.find(row => row.sourceId === legacy.id)!
     expect(unknown.costUsd).toBeNull()
     expect(unknown.usageKnown).toBe(false)

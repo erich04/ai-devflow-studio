@@ -17,6 +17,7 @@ import { resolveApiRouteRequest } from '../apps/api/src/server-request'
 import type { ApiRouteResult } from '../apps/api/src/routes/team-routes'
 import { createSessionCookie } from '../apps/api/src/auth/session-cookie'
 
+const crossTenantDenial = { status: 403, body: { error: 'CROSS_TENANT_ACCESS_DENIED' } }
 const databaseUrl = process.env['DEVFLOW_TENANCY_TEST_DATABASE_URL']
 const secret = 'organization-integration-test-only-secret'
 const schema = `tenancy_${randomUUID().replaceAll('-', '')}`
@@ -185,7 +186,7 @@ describe.skipIf(!databaseUrl)('multi-organization public API with real Postgres'
     expect((await request('PUT', '/api/runtime/budget-policy', bCookie, policy))?.status).toBe(200)
     expect((await request('PUT', '/api/runtime/budget-policy', ownerCookie, { ...policy, monthlyLimitUsd: 999 }))?.status).toBe(403)
     expect((await request('GET', `/api/runtime/budget-policy?projectId=${bProjectId}`, bCookie))?.body).toMatchObject({ policy: { monthlyLimitUsd: 20 } })
-    expect((await request('GET', `/api/runtime/budget-policy?projectId=${bProjectId}`))?.body).toEqual({ policy: null })
+    expect(await request('GET', `/api/runtime/budget-policy?projectId=${bProjectId}`)).toMatchObject(crossTenantDenial)
     const bSession = await repository.resolveBrowserSession('acct-github-1001', teamBId)
     const aSession = await repository.resolveBrowserSession('acct-github-1001')
     const metadata = { providerId: 'test-provider', name: 'B Provider', model: 'test', baseUrl: 'https://example.invalid', maskedCredential: '***B', updatedAt: new Date().toISOString() }
@@ -199,7 +200,7 @@ describe.skipIf(!databaseUrl)('multi-organization public API with real Postgres'
   it('rejects revoked or expired invitations and foreign project grants without exposing invitation secrets', async () => {
     const input = { providerAccountId: '4004', role: 'member', status: 'active', projects: [] }
     const aProjects = (await request('GET', '/api/team/overview'))!.body as { projects: { id: string }[] }
-    expect((await request('POST', `/api/organizations/${teamBId}/invitations`, bCookie, { ...input, projects: [{ projectId: aProjects.projects[0]!.id, role: 'owner' }] }))?.status).toBe(400)
+    expect(await request('POST', `/api/organizations/${teamBId}/invitations`, bCookie, { ...input, projects: [{ projectId: aProjects.projects[0]!.id, role: 'owner' }] })).toMatchObject(crossTenantDenial)
     const invite = (await request('POST', `/api/organizations/${teamBId}/invitations`, bCookie, input))!.body as { id: string; token: string }
     const cCookie = cookieFrom(await loginAccount('4004'))
     const listed = await request('GET', `/api/organizations/${teamBId}/invitations`, bCookie)
@@ -295,8 +296,8 @@ describe.skipIf(!databaseUrl)('multi-organization public API with real Postgres'
     for (const [own, other, cookie] of [[a, c, ownerCookie], [c, a, secondCookie]] as const) {
       const runs = await bearer('GET', '/api/runs', own.token)
       expect((runs!.body as { runs: { id: string }[] }).runs.map(r => r.id)).toEqual([own.runId])
-      // Collection reads deliberately return no records for an inaccessible scope.
-      expect(await request('GET', `/api/team/projects/${other.projectId}/work-requests`, cookie)).toMatchObject({ status: 200, body: { workRequests: [] } })
+      // An explicit foreign project ID is denied even on a collection endpoint.
+      expect(await request('GET', `/api/team/projects/${other.projectId}/work-requests`, cookie)).toMatchObject(crossTenantDenial)
       expect([403, 404]).toContain((await bearer('POST', `/api/desktop/work-requests/${other.workRequestId}/claim`, own.token, { workRequestId: other.workRequestId, expectedVersion: 3, runId: other.runId, idempotencyKey: `cross-${own.runId}` }))?.status)
       const audit = await request('GET', `/api/organizations/${teamBId}/audit`, secondCookie)
       expect(audit?.status).toBe(403)
@@ -416,7 +417,7 @@ describe.skipIf(!databaseUrl)('multi-organization public API with real Postgres'
         expect(overview.projectCost).toEqual([expect.objectContaining({ key: own.projectId, costUsd: 0.125 })])
         expect(overview.agentReviews.map(review => review.id)).toEqual([own.review.id])
         expect(JSON.stringify(overview)).not.toContain(other.runId)
-        expect((await bearer('DELETE', `/api/runs/${other.runId}`, own.token))?.status).toBe(404)
+        expect(await bearer('DELETE', `/api/runs/${other.runId}`, own.token)).toMatchObject(crossTenantDenial)
         expect((await bearer('POST', '/api/sync/agent-review-summary', own.token, other.review))?.status).toBe(403)
         const reopened = await createLocalStore({ dbPath: own.dbPath })
         try {
