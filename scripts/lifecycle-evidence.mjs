@@ -118,20 +118,30 @@ function scoreDiscovery(rows, task, limit) {
     'diagnostic/bank/deepseek-flash/v3/1',
     'guidance/bank/deepseek-flash/v3/1',
     'guidance/bank/deepseek-v4-pro/v3/1',
+    'dispatch/bank/deepseek-flash/v3/1',
+    'dispatch/bank/deepseek-v4-pro/v3/1',
   ])
-  for (const { views, calls, cohort } of rows) {
+  for (const { views, calls, cohort, preflight, revision, requestBytes, maxWireBytes } of rows) {
+    if (cohort === 'dispatch') {
+      assert.equal(revision, 'b05a23b4')
+      assert.equal(preflight.length, calls)
+      for (const sample of preflight) {
+        assert(count(sample.measured) > 0 && sample.measured <= maxWireBytes)
+        assert(count(sample.fullTools) >= sample.measured)
+        assert.equal(typeof sample.hint, 'boolean')
+      }
+      assert.equal(sum(preflight, 'measured'), requestBytes)
+      assert(preflight.some((sample) => sample.hint && sample.fullTools > sample.measured))
+    } else assert.equal(preflight, undefined)
     assert(views.length > 0 && views.length <= calls)
     for (const view of views) {
       count(view.errors)
       assert.equal(typeof view.anchor, 'boolean')
       assert.equal(typeof view.located, 'boolean')
       assert(count(view.reads) || !view.anchor)
-      if (view.guided !== undefined) assert(view.guided === true && cohort === 'guidance')
+      if (view.guided !== undefined) assert(view.guided === true && cohort !== 'diagnostic')
     }
-    assert.equal(
-      views.some((view) => view.guided),
-      cohort === 'guidance',
-    )
+    if (cohort === 'guidance') assert(views.some((view) => view.guided))
   }
   return validatedScores(rows, { bank: task }, expected, limit)
 }
@@ -460,7 +470,7 @@ if (import.meta.main) {
     console.table(report.trials)
     console.log('锁定执行器后的独立任务 #316 · 每组各两个模型，各一次')
     console.table(report.holdout)
-    console.log('V3 同题诊断与查找提醒复测 · 不计入独立任务')
+    console.log('V3 同题诊断、查找提醒与请求预算复测 · 不计入独立任务')
     console.table(report.discovery)
     console.log('签署、执行、验收及复用 · 每批三个交付任务')
     console.table(report.deliveries)

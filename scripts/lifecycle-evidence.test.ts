@@ -123,3 +123,19 @@ it('does not count V3 discovery diagnostics as holdout trials or as fully metere
   view.guided = true
   expect(() => summarizeLifecycle(archive)).toThrow()
 })
+
+it('reconciles every projected request with dispatched bytes without changing first-attempt results', () => {
+  const archive = loadArchive()
+  const report = summarizeLifecycle(archive)
+  expect(report.discovery['dispatch:v3']).toMatchObject({ total: 2 })
+  expect(report.holdout['holdout:v3']).toMatchObject({ total: 2, passed: 0 })
+  for (const change of ['drop', 'size', 'revision', 'projection']) {
+    const copy = structuredClone(archive)
+    const row = copy.discovery.at(-1)
+    if (change === 'drop') row.preflight.pop()
+    if (change === 'size') row.preflight[0].measured++
+    if (change === 'revision') row.revision = 'ae9061bd'
+    if (change === 'projection') row.preflight[0].fullTools = row.preflight[0].measured - 1
+    expect(() => summarizeLifecycle(copy)).toThrow()
+  }
+})
