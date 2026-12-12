@@ -15,28 +15,31 @@ export type ApprovedCriteria = {
   items: Array<{ id: string; text: string; digest: string }>
 }
 
-/** The numbering is local to this revision. Never trust an ordinal or a free-text
- * mention of an AC in logs as evidence that it was tested. */
-export async function resolveApprovedCriteria(run: WorkflowRun, artifacts: readonly Artifact[]): Promise<ApprovedCriteria | null> {
-  try {
-    const { artifact } = await resolveDesignClarificationInput(run, artifacts)
-    const revision = artifact.clarificationRevision
-    if (!revision || !revision.acceptanceCriteria.length || revision.acceptanceCriteria.length > 100 ||
-        !Number.isSafeInteger(revision.revision) || revision.revision <= 0 || !Number.isFinite(Date.parse(revision.generatedAt))) return null
-    const items = await Promise.all(revision.acceptanceCriteria.map(async (entry, index) => {
-      const text = entry.trim()
-      if (!text) throw new Error('Empty acceptance criterion')
-      return { id: 'AC-' + (index + 1), text, digest: await sha256Text(text) }
-    }))
-    return {
-      runId: run.id, projectId: run.projectId, artifactId: artifact.id, revision: revision.revision,
-      revisionDigest: revision.revisionDigest, generatedAt: revision.generatedAt, items,
-      nodeIds: run.nodes.filter(n => n.stage === 'test' || n.stage === 'build').map(n => n.id),
-    }
-  } catch {
-    // A legacy or unverifiable approval should not prevent manual review.
-    return null
+/** Structured coding inputs must resolve the same Gate as design. Legacy
+ * workflows without a structured subject can still use their original brief. */
+export async function resolveCodingApproval(run: WorkflowRun, artifacts: readonly Artifact[]): Promise<ApprovedCriteria | null> {
+  if (!artifacts.some(a => a.runId === run.id && a.kind === 'clarification' && a.clarificationRevision)) return null
+  const { artifact } = await resolveDesignClarificationInput(run, artifacts)
+  const revision = artifact.clarificationRevision
+  if (!revision || !revision.acceptanceCriteria.length) return null
+  if (revision.acceptanceCriteria.length > 100 || !Number.isSafeInteger(revision.revision) ||
+      revision.revision <= 0 || !Number.isFinite(Date.parse(revision.generatedAt)))
+    throw new Error('Invalid or oversized approved acceptance scope. Verify the approved revision before coding.')
+  const items = await Promise.all(revision.acceptanceCriteria.map(async (entry, index) => {
+    const text = entry.trim()
+    if (!text) throw new Error('Empty acceptance criterion')
+    return { id: 'AC-' + (index + 1), text, digest: await sha256Text(text) }
+  }))
+  return {
+    runId: run.id, projectId: run.projectId, artifactId: artifact.id, revision: revision.revision,
+    revisionDigest: revision.revisionDigest, generatedAt: revision.generatedAt, items,
+    nodeIds: run.nodes.filter(n => n.stage === 'test' || n.stage === 'build').map(n => n.id),
   }
+}
+
+/** Unverifiable legacy records remain available for manual review. */
+export async function resolveApprovedCriteria(run: WorkflowRun, artifacts: readonly Artifact[]): Promise<ApprovedCriteria | null> {
+  return resolveCodingApproval(run, artifacts).catch(() => null)
 }
 
 /** A precomputed approval can be passed to the synchronous bundle renderer.
@@ -90,19 +93,27 @@ export function selectAcceptanceEvidence(run: WorkflowRun, tests: readonly TestE
   return latest
 }
 
-type Result = 'manual' | 'ambiguous' | 'baseline_mismatch' | 'incomplete' | 'failed' | 'passed'
+export type NativeCheckReceipt = {
+  framework: 'node' | 'vitest'
+  planDigest: string
+  approvalId: string
+  approvalDigest: string
+  confirmedRevision: string
+  criteria: Array<{ digest: string; checks: number[]; contextOnly: number }>
+}
+
+type Result = 'independent' | 'partial' | 'manual' | 'ambiguous' | 'baseline_mismatch' | 'incomplete' | 'failed' | 'passed'
 export type CriterionTrace = ApprovedCriteria['items'][number] & {
   result: Result
   cases: AcceptanceReceipt['cases']
+  independent?: Pick<NativeCheckReceipt, 'framework' | 'planDigest'> & { checks: number[]; contextOnly: number }
 }
 
 const fullCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
 const sha256 = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)
 
-function eligibleProof(approval: ApprovedCriteria, evidence?: TestEvidence) {
-  if (!evidence || evidence.runId !== approval.runId || evidence.projectId !== approval.projectId ||
-      !approval.nodeIds.includes(evidence.nodeId) || !(Date.parse(evidence.createdAt) >= Date.parse(approval.generatedAt)) ||
-      evidence.execution?.mode !== 'container' || evidence.execution.network !== 'none') return
+function eligibleProof(evidence?: TestEvidence) {
+  if (evidence?.execution?.mode !== 'container' || evidence.execution.network !== 'none') return
   const proof = evidence.execution.acceptance
   if (!proof || !Array.isArray(proof.criteria) || !proof.criteria.length || proof.criteria.length > 12 ||
       !Array.isArray(proof.cases) || !proof.cases.length || proof.cases.length > 24 ||
@@ -131,15 +142,45 @@ function eligibleProof(approval: ApprovedCriteria, evidence?: TestEvidence) {
   return proof
 }
 
+function eligibleNative(approval: ApprovedCriteria, evidence?: TestEvidence) {
+  const verification = evidence?.codingVerification
+  const receipt = verification?.independent
+  if (!receipt || !verification || evidence?.status !== 'passed' || evidence.exitCode !== 0 || evidence.sourceCommitSha ||
+      verification.schemaVersion !== 1 || verification.executionLocation !== 'private_verification' ||
+      ![verification.revisionDigest, verification.productDigest, verification.environmentDigest, verification.testPlanDigest, receipt.planDigest].every(sha256) ||
+      [verification.verificationBefore, verification.verificationAfter, verification.deliveryAfter].some(hash => hash !== verification.productDigest) ||
+      receipt.confirmedRevision !== verification.revisionDigest ||
+      receipt.approvalId !== approval.artifactId || receipt.approvalDigest !== approval.revisionDigest ||
+      !['vitest', 'node'].includes(receipt.framework) || !Array.isArray(receipt.criteria) ||
+      receipt.criteria.length !== approval.items.length) return
+  const numbers = new Set<number>()
+  for (const [index, row] of receipt.criteria.entries()) {
+    if (!row || row.digest !== approval.items[index]?.digest || !Array.isArray(row.checks) || !row.checks.length ||
+        row.checks.length > 100 || !Number.isInteger(row.contextOnly) || row.contextOnly < 0 || row.contextOnly > 250) return
+    for (const n of row.checks) {
+      if (!Number.isInteger(n) || n < 1 || n > 100 || numbers.has(n)) return
+      numbers.add(n)
+    }
+  }
+  return receipt
+}
+
 /** Historical case results only. The caller checks current tree or publication
  * applicability independently. These results never authorize or approve a Gate. */
 export function traceAcceptance(approval: ApprovedCriteria, evidence?: TestEvidence): CriterionTrace[] {
-  const proof = eligibleProof(approval, evidence)
-  return approval.items.map((item): CriterionTrace => {
+  const owned = evidence && evidence.runId === approval.runId && evidence.projectId === approval.projectId &&
+    approval.nodeIds.includes(evidence.nodeId) && Date.parse(evidence.createdAt) >= Date.parse(approval.generatedAt) ? evidence : undefined
+  const proof = eligibleProof(owned)
+  const native = !owned?.execution?.acceptance || proof?.status === 'passed' ? eligibleNative(approval, owned) : undefined
+  return approval.items.map((item, index): CriterionTrace => {
     const matches = proof?.criteria?.filter(ref => ref.digest === item.digest)
-    if (!matches?.length || !proof) return { ...item, result: 'manual', cases: [] }
-    if (matches.length !== 1 || approval.items.some(other => other.id !== item.id && other.digest === item.digest))
+    const check = native?.criteria[index]
+    if (!matches?.length && !check) return { ...item, result: 'manual', cases: [] }
+    if ((matches?.length ?? 0) > 1 || approval.items.some(other => other.id !== item.id && other.digest === item.digest))
       return { ...item, result: 'ambiguous', cases: [] }
+    const link = native && check ? { independent: { framework: native.framework, planDigest: native.planDigest,
+      checks: check.checks, contextOnly: check.contextOnly } } : {}
+    if (!matches?.length || !proof) return { ...item, ...link, result: check?.contextOnly ? 'partial' : 'independent', cases: [] }
     const cases = proof.cases.filter(test => test.criterionId === matches[0]!.id)
     let result: Result = 'incomplete'
     if (proof.status === 'baseline_mismatch' || proof.cases.some(test => test.baseline === 'mismatch')) result = 'baseline_mismatch'
@@ -147,6 +188,6 @@ export function traceAcceptance(approval: ApprovedCriteria, evidence?: TestEvide
     else if (cases.length && proof.status === 'passed' && proof.baselineDigest !== proof.candidateDigest &&
         evidence?.status === 'passed' && evidence.exitCode === 0 &&
         proof.cases.every(test => test.baseline === 'matched' && test.candidate === 'passed')) result = 'passed'
-    return { ...item, result, cases }
+    return { ...item, ...link, result, cases }
   })
 }

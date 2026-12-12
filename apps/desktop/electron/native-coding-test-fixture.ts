@@ -4,12 +4,13 @@ import os from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { buildCodingBrief, createFakeAgentProvider, createWorkflowRunFromRequest, type AgentProvider, type NativeToolCall, type CodingHarnessCommand, type CodingCommandRule } from '@ai-devflow/shared'
+import { fixtureCodingApproval } from './native-coding-criteria.fixture'
 import { createLocalStore } from './local-store'
 import { createNativeCodingExecutorV3 } from './native-coding-harness'
 import type { ApprovedCodingTests } from './native-coding-approved-verification'
 
 /** Only the model endpoint is replaced. Git, SQLite, tools, processes and approval are real. */
-export async function codingHarnessFixture(model: NonNullable<AgentProvider['completeNativeConversation']>, testCommand = 'node -e "process.exit(0)"', providerOverrides: Partial<AgentProvider> = {}, acceptanceModel?: NonNullable<AgentProvider['completeNativeConversation']>, options: { projectId?: string; memoryContext?: Array<{ id:string; revision:number; statement:string }>; omitSampleSource?: boolean; taskTokens?: number; containerImage?: string; commandRules?: CodingCommandRule[]; baselineFiles?: Record<string, string>; userInstruction?: string; approvedTests?: ApprovedCodingTests } = {}) {
+export async function codingHarnessFixture(model: NonNullable<AgentProvider['completeNativeConversation']>, testCommand = 'node -e "process.exit(0)"', providerOverrides: Partial<AgentProvider> = {}, acceptanceModel?: NonNullable<AgentProvider['completeNativeConversation']>, options: { criteria?: string[]; projectId?: string; memoryContext?: Array<{ id:string; revision:number; statement:string }>; omitSampleSource?: boolean; taskTokens?: number; containerImage?: string; commandRules?: CodingCommandRule[]; baselineFiles?: Record<string, string>; userInstruction?: string; approvedTests?: ApprovedCodingTests } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-harness-lifecycle-'))
   const delivery = path.join(root, 'delivery'); await mkdir(delivery)
   if (!options.omitSampleSource) await writeFile(path.join(delivery, 'value.ts'), 'export const value = 1\n')
@@ -22,13 +23,16 @@ export async function codingHarnessFixture(model: NonNullable<AgentProvider['com
   const store = await createLocalStore({ dbPath: path.join(root, 'local.sqlite') }), now = new Date().toISOString()
   const project = { id: options.projectId ?? 'project', name: 'test', path: delivery, packageManager: 'npm' as const, testCommand, createdAt: now, updatedAt: now }
   await store.upsertProject(project)
-  const { run } = createWorkflowRunFromRequest({ runId: 'workflow', title: 'Review', request: options.userInstruction ?? 'Inspect value', projectId: project.id, creatorId: 'user', branchName: 'test', now })
+  const fixture = createWorkflowRunFromRequest({ runId: 'workflow', title: 'Review', request: options.userInstruction ?? 'Inspect value', projectId: project.id, creatorId: 'user', branchName: 'test', now })
+  const { run } = fixture
+  const upstreamArtifacts = options.criteria ? await fixtureCodingApproval(fixture, options.criteria) : []
   await store.saveRun(run)
+  for (const artifact of upstreamArtifacts) await store.saveArtifact(artifact)
   const node = run.nodes.find(item => item.stage === 'build' && item.kind === 'task')!
   const provider = { ...createFakeAgentProvider(), supportsNativeTools: true, serializeNativeRequest: (input: unknown) => JSON.stringify(input), ...providerOverrides, completeNativeConversation: withFixtureAcceptance(model, acceptanceModel) }
   const executor = createNativeCodingExecutorV3({ store, root: path.join(root, 'harness'), configVersion: 1, provider, ...(options.containerImage ? { containerProfile: { kind: 'container' as const, network: 'none' as const, image: options.containerImage } } : {}), ...(options.commandRules ? { commandRules: options.commandRules } : {}), ...(options.approvedTests ? { approvedTests: options.approvedTests } : {}) })
   const workspace = { id: 'workspace', projectId: project.id, codingRunId: 'coding', sourcePath: delivery, worktreePath: delivery, branchName: 'test', baseBranch: 'main', baseCommitSha: (await git(['rev-parse', 'HEAD'])).stdout.trim(), createdAt: now }
-  const context = { id: 'coding', run, node, project, workspace, requestedBy: 'user', providerId: provider.id, userInstruction: options.userInstruction ?? 'Inspect value', now, upstreamArtifacts: [], knowledgeReferences: [], governanceChecks: [], gateDecisions: [], testEvidence: [], brief: buildCodingBrief({ project, ...(options.memoryContext && { memoryContext: options.memoryContext }), worktreePath: delivery, branchName: workspace.branchName, run, node, userInstruction: options.userInstruction ?? 'Inspect value', upstreamArtifacts: [], knowledgeReferences: [], governanceChecks: [], gateDecisions: [], testEvidence: [] }) }
+  const context = { id: 'coding', run, node, project, workspace, requestedBy: 'user', providerId: provider.id, userInstruction: options.userInstruction ?? 'Inspect value', now, upstreamArtifacts, knowledgeReferences: [], governanceChecks: [], gateDecisions: [], testEvidence: [], brief: buildCodingBrief({ project, ...(options.memoryContext && { memoryContext: options.memoryContext }), worktreePath: delivery, branchName: workspace.branchName, run, node, userInstruction: options.userInstruction ?? 'Inspect value', upstreamArtifacts, knowledgeReferences: [], governanceChecks: [], gateDecisions: [], testEvidence: [] }) }
   const started = await executor.start({ request: { stateVersion: 1, id: 'coding', executor: { id: executor.descriptor.id, version: 3 }, scope: { organizationId: null, projectId: null, userId: 'user', sessionId: 'local', localProjectId: project.id, managedWorkspaceId: workspace.id }, authority: { runId: run.id, nodeId: node.id, runVersion: run.version, policyVersion: 1 }, objectiveDigest: 'b'.repeat(64), contextDigest: 'c'.repeat(64), requiredCapabilities: ['workspace_read'], budget: { maxTokens: options.taskTokens ?? 10000, maxCostUsd: 1 }, expectedCheckpointVersion: 0, requestedAt: now, deadline: new Date(Date.now() + 60_000).toISOString() }, runtimeContext: context })
   if (started.kind !== 'harness') throw new Error('Expected harness protocol')
   await store.saveCodingAgentRun(started.codingRun)

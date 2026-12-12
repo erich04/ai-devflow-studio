@@ -1349,7 +1349,18 @@ export type TestEvidence = {
    */
   sourceTree?: { digest: string; workspaceId?: string }
   /** Local provenance for Native v3. The test process ran in a private copy, not the delivery tree. */
-  codingVerification?: { schemaVersion: 1; executionLocation: 'private_verification'; revisionDigest: string; productDigest: string; testPlanDigest: string; verificationBefore: string; verificationAfter: string; deliveryAfter: string; environmentDigest: string }
+  codingVerification?: {
+    schemaVersion: 1
+    executionLocation: 'private_verification'
+    revisionDigest: string
+    productDigest: string
+    testPlanDigest: string
+    verificationBefore: string
+    verificationAfter: string
+    deliveryAfter: string
+    environmentDigest: string
+    independent?: import('./acceptance-trace').NativeCheckReceipt
+  }
   /** Local-only provenance of relevant standards; does not constitute test execution. */
   knowledgeContext?: { retrievedKnowledge: RetrievedKnowledgeManifest }
   createdAt: string

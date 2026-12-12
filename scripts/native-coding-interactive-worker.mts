@@ -3,6 +3,7 @@ import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { AgentProviderRequestError, createOpenAiCompatibleAgentProvider, governAgentProvider, buildCodingBrief, createWorkflowRunFromRequest, type AgentProvider, type CodingHarnessCommand, type Artifact } from '../packages/shared/src/index.ts'
+import { fixtureCodingApproval } from '../apps/desktop/electron/native-coding-criteria.fixture.ts'
 import { createLocalStore } from '../apps/desktop/electron/local-store.ts'
 import { createNativeCodingExecutorV3 } from '../apps/desktop/electron/native-coding-harness.ts'
 import { evaluationUsage, saveJson, digest } from './native-coding-live-support.ts'
@@ -82,12 +83,11 @@ if (mode === 'new') {
   const now = new Date().toISOString(), project = { id: 'interactive', name: 'Authorized live fault scenario', path: delivery, packageManager: 'npm' as const, testCommand: config.testCommand, createdAt: now, updatedAt: now }
   await store.upsertProject(project)
   const fixture = createWorkflowRunFromRequest({ runId: 'workflow', title: 'Live scenario', request: config.prompt, projectId: project.id, creatorId: 'operator', branchName: 'scenario', now })
+  const upstreamArtifacts: Artifact[] = config.criteria ? await fixtureCodingApproval(fixture, config.criteria) : []
   await store.saveRun(fixture.run)
+  for (const artifact of upstreamArtifacts) await store.saveArtifact(artifact)
   const node = fixture.run.nodes.find(item => item.stage === 'build' && item.kind === 'task')!
   const workspace = { id: 'workspace', projectId: project.id, codingRunId: 'coding', sourcePath: delivery, worktreePath: delivery, branchName: 'main', baseBranch: 'main', baseCommitSha: git(['rev-parse', 'HEAD']).toString().trim(), createdAt: now }
-  const upstreamArtifacts: Artifact[] = config.criteria ? [{ id: 'operator-criteria', runId: fixture.run.id, nodeId: node.id, kind: 'clarification', title: 'Operator-authored test fixture requirements', summary: 'Predeclared human criterion for the acceptance-boundary experiment.', content: config.criteria.join('\n'), redacted: true, updatedAt: now,
-    clarificationRevision: { version: 1, revision: 1, status: 'approved', revisionDigest: digest(JSON.stringify(config.criteria)), rawRequestArtifactId: 'operator-input', feedbackArtifactIds: [], goals: [], acceptanceCriteria: config.criteria, nonGoals: [], assumptions: [], risks: [], openQuestions: [], generatedAt: now,
-      executor: { version: 1, kind: 'direct-provider', executorId: 'operator-authored-fixture', executorVersion: '1', capabilityProfile: 'repository-read-only-v1', model: 'none-fixture-metadata', startedAt: now, completedAt: now, durationMs: 0, terminalReason: 'success', contextDigest: digest(config.prompt) } } }] : []
   const briefInput = { project, worktreePath: delivery, branchName: 'main', run: fixture.run, node, userInstruction: config.prompt, upstreamArtifacts, knowledgeReferences: [], governanceChecks: [], gateDecisions: [], testEvidence: [] }
   const context = { ...briefInput, id: 'coding', workspace, requestedBy: 'operator', providerId: provider.id, now, brief: buildCodingBrief(briefInput) }
   const result = await executor.start({ request: { stateVersion: 1, id: 'coding', executor: { id: executor.descriptor.id, version: 3 }, scope: { organizationId: null, projectId: null, userId: 'operator', sessionId: 'isolated', localProjectId: project.id, managedWorkspaceId: 'workspace' }, authority: { runId: fixture.run.id, nodeId: node.id, runVersion: fixture.run.version, policyVersion: 1 }, objectiveDigest: digest(config.prompt), contextDigest: digest(context.brief.prompt), requiredCapabilities: ['workspace_read'], budget: { maxTokens: 10000000, maxCostUsd: ledger.limits.maxCostUsd }, expectedCheckpointVersion: 0, requestedAt: now, deadline: new Date(Date.now() + 900000).toISOString() }, runtimeContext: context })

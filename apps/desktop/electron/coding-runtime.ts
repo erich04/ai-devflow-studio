@@ -1,5 +1,5 @@
 import type { NativeCodingSession } from './native-coding-session'
-import { NATIVE_CODING_EXECUTOR_UNAVAILABLE } from '@ai-devflow/shared'
+import { NATIVE_CODING_EXECUTOR_UNAVAILABLE, resolveCodingApproval } from '@ai-devflow/shared'
 import { snapshotCodingTree } from './coding-candidate-workspace.js'
 import { resolveCodingRetryContext } from './coding-retry-context.js'
 import type { CodingRetryContext } from './build-test-contract.js'
@@ -879,6 +879,8 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
 
   async function loadCodingBriefContext(run: WorkflowRun, node: WorkflowNode) {
     const artifacts = await deps.store.listArtifacts(run.id)
+    // Recheck the structured Gate before building any V2, V3 or OpenCode context.
+    await resolveCodingApproval(run, artifacts)
     const events = await deps.store.listEvents(run.id)
     const testEvidence = await deps.store.listTestEvidence(run.id)
     // Standards that apply to this node's stage (ADR 0025). References stay for the engine

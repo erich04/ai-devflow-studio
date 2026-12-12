@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { acceptanceTraceFixture } from './acceptance-trace.fixture'
-import { resolveApprovedCriteria, traceAcceptance, selectAcceptanceEvidence } from './acceptance-trace'
+import { resolveCodingApproval, resolveApprovedCriteria, traceAcceptance, selectAcceptanceEvidence } from './acceptance-trace'
 import { createAcceptanceEvidenceBundleArtifact } from './workflow'
 
 it('matches unique trimmed text from the approved Gate and includes every associated example regardless of numbering', async () => {
@@ -135,4 +135,19 @@ it('counts only actual attempts and rejects a superseded Build workspace even wh
   expect(selectAcceptanceEvidence(run, tests, undefined, { ...latest, status:'failed' })).toBeUndefined()
   expect(selectAcceptanceEvidence(run, [{ ...build, nodeId:evidence.nodeId }], undefined,
     { ...latest, startedAt: '2026-11-10T11:00:00.000Z' })).toBeUndefined()
+})
+
+it('limits coding authority to the approved Gate, including when old structured revisions still say approved', async () => {
+  const { run, artifacts, approval } = await acceptanceTraceFixture()
+  const old = structuredClone(approval)
+  old.id = 'earlier'
+  old.clarificationRevision!.acceptanceCriteria = ['Older, unrelated criterion']
+  const selected = await resolveCodingApproval(run, [old, ...artifacts])
+  expect(selected?.items.map(item => item.text)).toEqual(approval.clarificationRevision!.acceptanceCriteria)
+  expect(await resolveCodingApproval(run, [])).toBeNull()
+  await expect(resolveCodingApproval(run, [approval])).rejects.toThrow()
+  approval.clarificationRevision!.acceptanceCriteria[1] = 'Changed after review'
+  await expect(resolveCodingApproval(run, artifacts)).rejects.toThrow()
+  approval.clarificationRevision!.status = 'draft'
+  await expect(resolveCodingApproval(run, artifacts)).rejects.toThrow()
 })

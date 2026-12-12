@@ -48,6 +48,7 @@ const after = { passed: '通过', failed: '未通过', not_run: '未完成' }
 const labels = {
   manual: '待人工核对', ambiguous: '文字重复，需核对', baseline_mismatch: '基线不符',
   incomplete: '未完整通过', failed: '用例未通过', passed: '用例通过',
+  independent: '独立检查通过', partial: '部分需人工核对',
 }
 
 export function AcceptanceSummary({ approval, evidence, freshness, refresh, published = false }: {
@@ -60,7 +61,7 @@ export function AcceptanceSummary({ approval, evidence, freshness, refresh, publ
   const rows = traceAcceptance(approval, evidence)
   const state = evidence && freshness[evidence.id]
   const applies = published ? !!evidence : state === 'current' && /^[0-9a-f]{64}$/u.test(evidence?.sourceTree?.digest ?? '')
-  const passed = applies ? rows.filter(row => row.result === 'passed').length : 0
+  const passed = applies ? rows.filter(row => row.result === 'passed' || row.result === 'independent').length : 0
   const unknown = state === 'stale' ? '源码已变，需复测' : '适用性待核实'
   return <details className="acceptance-coverage" data-testid="acceptance-coverage" onToggle={event => {
     if (event.target === event.currentTarget && event.currentTarget.open && evidence && !published) refresh?.()
@@ -72,19 +73,25 @@ export function AcceptanceSummary({ approval, evidence, freshness, refresh, publ
           : published ? ' · 无法核对交付测试' : ' · 暂无可关联的测试'}</p>
       <ol>
         {rows.map(row => {
-          const good = row.result === 'passed' && applies
+          const passedCheck = row.result === 'passed' || row.result === 'independent'
+          const good = passedCheck && applies
           const bad = row.result === 'failed' || row.result === 'baseline_mismatch'
           return <li key={row.id}>
             <div className="criterion-heading">
               <code>{row.id}</code>
               <p>{row.text}</p>
               <span className={'pill ' + (good ? 'good' : bad ? 'bad' : row.result === 'manual' ? 'soft' : 'warn')}>
-                {row.result === 'passed' && !good ? unknown : labels[row.result]}
+                {passedCheck && !good ? unknown : labels[row.result]}
               </span>
             </div>
             {row.cases.map(test => <p key={test.id} className="meta">
               <code>{test.id}</code> · {test.kind === 'change' ? '变更' : '回归'} · 基线{before[test.baseline]} · 新版本{after[test.candidate]}
             </p>)}
+            {row.independent && <p className="meta">
+              V3 · {row.independent.framework === 'vitest' ? 'Vitest' : 'Node'} 独立检查 {row.independent.checks.join('、')} 通过
+              {row.independent.contextOnly > 0 && <> · {row.independent.contextOnly} 段仅作背景</>}
+              {' · 计划 '}<code title={row.independent.planDigest}>{row.independent.planDigest.slice(0, 12)}</code>
+            </p>}
           </li>
         })}
       </ol>

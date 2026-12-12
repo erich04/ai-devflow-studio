@@ -1,3 +1,4 @@
+import { initialCodingCriteria, independentReceipt } from './native-coding-criteria'
 import { assertCodingMemoryReadsCurrent, bindCodingMemorySearch } from './native-coding-memory'
 import { registeredProjectMemory } from './coding-context'
 import { completeCodingPlan } from './native-coding-plan'
@@ -519,12 +520,13 @@ function createHarnessService(host: HarnessHost): Harness {
       }
       const command = evidence.result ? await core.commands.read(evidence.result.logId, 0, 16000, { publicLog: true }) : undefined
       const tree = await computeSourceTreeDigest(binding.context.workspace.worktreePath)
+      const independent = await independentReceipt(session, evidence)
       const testEvidence: TestEvidence = { id: evidence.id, runId: session.workflowRunId, nodeId: session.nodeId, projectId: session.localProjectId,
         command: binding.context.project.testCommand, cwd: evidence.verificationDirectory!, status: 'passed', exitCode: 0,
         durationMs: Date.parse(evidence.completedAt) - Date.parse(evidence.startedAt), stdout: command?.output ?? '', stderr: '', summary: `批准修订 ${revision.digest} 已在独立验证目录通过；交付内容一致。`,
         ...(evidence.result?.execution ? { execution: evidence.result.execution } : {}),
         redacted: true, createdAt: evidence.completedAt, ...(tree ? { sourceTree: { digest: tree.full, workspaceId: binding.context.workspace.id } } : {}),
-        codingVerification: { schemaVersion: 1, executionLocation: 'private_verification', revisionDigest: revision.digest, productDigest: evidence.targetDigest, testPlanDigest: revision.testPlanDigest, verificationBefore: evidence.verificationBefore!, verificationAfter: evidence.verificationAfter!, deliveryAfter: evidence.deliveryAfter!, environmentDigest: evidence.environmentDigest! } }
+        codingVerification: { ...(independent && { independent }), schemaVersion: 1, executionLocation: 'private_verification', revisionDigest: revision.digest, productDigest: evidence.targetDigest, testPlanDigest: revision.testPlanDigest, verificationBefore: evidence.verificationBefore!, verificationAfter: evidence.verificationAfter!, deliveryAfter: evidence.deliveryAfter!, environmentDigest: evidence.environmentDigest! } }
       const captured = await captureWorktreeDiff({ worktreePath: binding.context.workspace.worktreePath })
       const diff = sanitizeCodingDiffArtifact({ id: revision.id, runId: session.workflowRunId, nodeId: session.nodeId, projectId: session.localProjectId,
         changedPaths: captured.changedPaths, patch: captured.patch, sourceDigest: codingDigest(captured.patch), createdAt: revision.createdAt })
@@ -824,8 +826,7 @@ function createHarnessService(host: HarnessHost): Harness {
       session.binding.independentVerificationRequired = true
       session.binding.independentVerificationVersion = 4
       session.independentVerification = { plans: [], humanInputs: [] }
-      session.acceptance = context.upstreamArtifacts.flatMap(artifact => artifact.clarificationRevision?.status === 'approved' ? artifact.clarificationRevision.acceptanceCriteria.map((text, index) => ({ id: `criterion-${codingDigest(`${artifact.id}:${index}:${text}`)}`, objectiveVersion: 1, sourceRef: `${artifact.id}@${artifact.clarificationRevision!.revisionDigest}`, text, confirmation: 'approved_source' as const, resolution: 'unresolved' as const })) : [])
-      if (session.acceptance.length > 100) throw new Error('More than 100 confirmed acceptance criteria; split the approved workflow scope first')
+      session.acceptance = await initialCodingCriteria(context.run, context.upstreamArtifacts)
       const taskId = `coding-task-${codingDigest(session.id)}`
       session.taskBudget = { rootId: taskId, taskId, maxTokens: input.request.budget.maxTokens, rootMaxTokens: input.request.budget.maxTokens, maxCostUsd: input.request.budget.maxCostUsd, rootMaxCostUsd: input.request.budget.maxCostUsd }
       session.status = 'waiting_permission'

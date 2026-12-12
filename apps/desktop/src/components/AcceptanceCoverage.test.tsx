@@ -104,3 +104,30 @@ it('never suggests or sends examples in the editor and only hands off explicitly
   expect(screen.getByRole('alert').textContent).toContain('敏感')
   expect(screen.queryByLabelText('brief.json')).toBeNull()
 })
+
+it('labels V3 checks separately, including partially exercised criteria and stale historical evidence', () => {
+  const evidence = { ...tested }
+  delete evidence.execution
+  delete evidence.sourceCommitSha
+  evidence.codingVerification = {
+    schemaVersion: 1, executionLocation: 'private_verification', revisionDigest: hash('5'), productDigest: hash('a'),
+    testPlanDigest: hash('2'), environmentDigest: hash('c'), deliveryAfter: hash('a'), verificationBefore: hash('a'), verificationAfter: hash('a'),
+    independent: {
+      approvalId: 'v2', approvalDigest: approval.revisionDigest, confirmedRevision: hash('5'), planDigest: hash('f'), framework: 'vitest',
+      criteria: [
+        { digest: hash('1'), checks: [3, 4], contextOnly: 0 },
+        { digest: hash('2'), checks: [1], contextOnly: 1 },
+        { digest: hash('3'), checks: [2], contextOnly: 0 },
+      ],
+    },
+  }
+  const { rerender } = render(<AcceptanceSummary approval={approval} evidence={evidence} freshness={{ 'test-colors': 'current' }} />)
+  const panel = screen.getByTestId('acceptance-coverage')
+  expect(panel.textContent).toContain('2/3 条有用例通过')
+  expect(panel.textContent).toContain('V3 · Vitest 独立检查 3、4 通过')
+  expect(panel.textContent).toContain('1 段仅作背景')
+  expect(panel.textContent).not.toContain('基线符合')
+  rerender(<AcceptanceSummary approval={approval} evidence={evidence} freshness={{ 'test-colors': 'stale' }} />)
+  expect(panel.textContent).toContain('0/3 条有用例通过')
+  expect(screen.getAllByText('源码已变，需复测')).toHaveLength(2)
+})

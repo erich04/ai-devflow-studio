@@ -637,7 +637,10 @@ export function createAcceptanceEvidenceBundleArtifact(input: CreateAcceptanceEv
         'Approved revision ' + approved.revision + ' · ' + approved.revisionDigest,
         'Evidence ' + (recorded ? redactDeliveryText(recorded.id) : 'not linked'),
         ...traceAcceptance(approved, recorded).map(row =>
-          '- ' + row.id + ' · ' + row.result + (row.cases.length ? ' · ' + row.cases.map(item => redactDeliveryText(item.id)).join(', ') : '')),
+          '- ' + row.id + ' · ' + row.result +
+          (row.cases.length ? ' · ' + row.cases.map(item => redactDeliveryText(item.id)).join(', ') : '') +
+          (row.independent ? ' · V3 ' + row.independent.framework + ' checks ' + row.independent.checks.join(', ') +
+            ' passed · context only ' + row.independent.contextOnly + ' · plan ' + row.independent.planDigest : '')),
         '',
       ]
     : []
