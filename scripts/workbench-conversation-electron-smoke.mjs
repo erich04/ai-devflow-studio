@@ -17,7 +17,7 @@ const output = path.join(root, 'out', 'workbench-conversation-qa')
 await mkdir(repository, { recursive: true }); await mkdir(output, { recursive: true })
 const git = (args) => promisify(execFile)('git', args, { cwd: repository })
 await writeFile(path.join(repository, 'package.json'), JSON.stringify({ name: 'task-list', version: '1.0.0', scripts: { test: 'node --test' } }))
-await writeFile(path.join(repository, 'tasks.js'), 'export function clearDone(tasks) { return tasks.filter(task => !task.done) }\n')
+await writeFile(path.join(repository, 'tasks.js'), 'export function clearDone(tasks) { return tasks.filter(task => !task.done) }\n' + '// retained history\n'.repeat(65) + '// archive-sentinel-9e1d\n')
 await writeFile(path.join(repository, 'README.md'), '# 中文任务清单\n\n清理已完成任务，保留未完成任务。\n')
 await mkdir(path.join(repository, 'docs', 'knowledge'), { recursive: true })
 await writeFile(path.join(repository, 'docs', 'knowledge', 'cleanup.md'), '---\ntitle: 任务清理规范\ncategory: development_standard\nstages: [clarify, build]\nsummary: 清理规则。\n---\n# 任务清理规范\n\n清理只删除已完成任务，未完成任务的顺序保持不变。\n')
@@ -111,6 +111,21 @@ const server = createServer(async (request, response) => {
       expect(body.messages.some(message => message.role === 'assistant' && message.reasoning_content === 'NATIVE_REQUIRED_HISTORY')).toBe(true)
       response.write(`data: ${JSON.stringify({choices:[{index:0,delta:{content:'原生工具已核实清理函数保留未完成任务。'},finish_reason:'stop'}],usage:reportedUsage()})}\n\n`)
     }
+    response.end('data: [DONE]\n\n'); return
+  }
+  if (body.tools && user.includes('折叠后回读验证')) {
+    expect(body.tools.some(tool => tool.function.name === 'conversation_read')).toBe(true)
+    expect(body.messages.some(message => message.role === 'assistant' && message.content?.includes('Historical tool evidence') && message.content?.includes('native-read'))).toBe(true)
+    expect(body.messages.some(message => message.role === 'assistant' && message.reasoning_content === 'NATIVE_REQUIRED_HISTORY')).toBe(false)
+    const completed = body.messages.find(message => message.role === 'tool' && message.tool_call_id === 'archive-read')
+    if (completed) expect(completed.content).toContain('archive-sentinel-9e1d')
+    else expect(JSON.stringify(body.messages)).not.toContain('archive-sentinel-9e1d')
+    const delta = completed ? { content: '已按调用编号恢复归档证据。' } : {
+      role: 'assistant', reasoning_content: 'Recover original evidence.',
+      tool_calls: [{index:0,id:'archive-read',type:'function',function:{name:'conversation_read',arguments:'{"toolCallId":"native-read","limit":4000}'}}],
+    }
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.write('data: ' + JSON.stringify({choices:[{index:0,delta,finish_reason:completed ? 'stop' : 'tool_calls'}],usage:reportedUsage()}) + '\n\n')
     response.end('data: [DONE]\n\n'); return
   }
   if (body.tools && user.includes('原生提案验证')) {
@@ -614,6 +629,26 @@ try {
   expect(native.messages.at(-1).citations.some(c => c.label.includes('tasks.js'))).toBe(true)
   expect(native.messages.filter(message => message.role === 'tool')).toHaveLength(2)
   expect(native.status).toBe('idle')
+  await disclosure.locator('summary').click()
+  const collapseToggle = disclosure.getByRole('checkbox', { name: /Context Collapse/ })
+  await expect(collapseToggle).toBeEnabled()
+  const wasEnabled = await collapseToggle.isChecked()
+  // The controlled checkbox changes only after Electron has acknowledged the switch.
+  if (!wasEnabled) await collapseToggle.click()
+  await expect(collapseToggle).toBeChecked()
+  await disclosure.getByRole('button', { name: '手动 /compact 压缩' }).click()
+  await expect(disclosure.getByText('压缩完成', { exact: false })).toBeVisible()
+  const receiptRow = disclosure.getByRole('table', { name: '压缩回执记录' }).locator('tbody tr').first()
+  await expect(receiptRow.locator('td').nth(1)).toHaveText('manual_compact')
+  await expect(receiptRow.locator('td').nth(3)).toHaveText(/^1/)
+  expect(requests.length - beforeNative).toBe(2)
+  await page.screenshot({ scale: 'css', path: path.join(output, '12-compact-receipt.png') })
+  if (!wasEnabled) await collapseToggle.click()
+  await expect(collapseToggle).toBeChecked({ checked: wasEnabled })
+  await disclosure.locator('summary').click()
+  await send('折叠后回读验证：恢复刚才工具结果末尾的注释。')
+  await readyText('已按调用编号恢复归档证据。')
+  expect(requests.length - beforeNative).toBe(4)
   await page.getByRole('button', { name: '新建对话', exact: true }).click()
   await page.getByLabel('新对话执行方式').selectOption('native-tools')
   await page.getByRole('button', { name: '创建对话', exact: true }).click()
@@ -636,7 +671,7 @@ try {
   expect((await git(['status', '--porcelain'])).stdout).toBe(before)
   expect(errors).toEqual([])
   expect(modelErrors).toEqual([])
-  const report = { passed: true, checked, modelCalls: requests.length, model: 'controlled local SSE endpoint through the real DeepSeek Provider/IPC/SQLite implementation', reasoningEffort: 'low', liveReasoningBeforeAnswer: true, sourceFilesUnchanged: true, sessionIsolation: true, restartAndHistory: true, helpDialogKeyboardAndNarrowLayout: true, independentTabDetails: true, detailsPreserveLiveRequestAndScroll: true, tabMenuKeyboardAccess: true, noPermanentHeader: true, shortWindow: { width: 1280, height: 760 }, cancelledCreationHasNoEffects: true, executorChoiceSurvivesRestart: true, fullOriginalRequirement: true, boundedFormatRecovery: true, nativeReadOnlyPilot: true, nativeCandidateManualSave: true, budgetContinuationCheckbox: true, proposalMarkdownAndExactRaw: true, proposalNarrowWidth: 320, proposalSourcePreservedOnSave: true, proposalReadingModelCalls: 0, pendingComposerWithoutDialog: true, referenceNotEchoedInBubble: true, externalProviderCalled: false, generatedAt: new Date().toISOString() }
+  const report = { passed: true, checked, modelCalls: requests.length, model: 'controlled local SSE endpoint through the real DeepSeek Provider/IPC/SQLite implementation', reasoningEffort: 'low', liveReasoningBeforeAnswer: true, sourceFilesUnchanged: true, sessionIsolation: true, restartAndHistory: true, helpDialogKeyboardAndNarrowLayout: true, independentTabDetails: true, detailsPreserveLiveRequestAndScroll: true, tabMenuKeyboardAccess: true, noPermanentHeader: true, shortWindow: { width: 1280, height: 760 }, cancelledCreationHasNoEffects: true, executorChoiceSurvivesRestart: true, fullOriginalRequirement: true, boundedFormatRecovery: true, nativeReadOnlyPilot: true, manualCollapseAndRecovery: true, nativeCandidateManualSave: true, budgetContinuationCheckbox: true, proposalMarkdownAndExactRaw: true, proposalNarrowWidth: 320, proposalSourcePreservedOnSave: true, proposalReadingModelCalls: 0, pendingComposerWithoutDialog: true, referenceNotEchoedInBubble: true, externalProviderCalled: false, generatedAt: new Date().toISOString() }
   await writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2))
   console.log(JSON.stringify(report, null, 2))
 } catch (error) {

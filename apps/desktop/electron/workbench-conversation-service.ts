@@ -1,5 +1,5 @@
 import { readBuildTestTool, validateBuildTestRead, validateBuildTestWorkspacePath, resolveConversationFocus, conversationViewing } from './workbench-build-test-tools.js'
-import { archivedToolResult } from './archived-tool-result'
+import { archivedTextPage, archivedToolResult } from './archived-tool-result'
 import { summarizeRunBuildTestMaterials } from '@ai-devflow/shared'
 import { investigationAttemptContext, beginInvestigationBatch, canStartInvestigationRequest, investigationBoundary, investigationProgress, advanceInvestigationStep, recordInvestigationRequest, recordInvestigationQuery, investigationQueryKey, investigationCanRevalidate, investigationObservationCurrent, boundInvestigationResult } from './investigation-policy'
 import { pauseWithInvestigationSummary } from './investigation-summary'
@@ -611,8 +611,9 @@ export class WorkbenchConversationService {
     const message = session.messages.find((entry) => entry.id === args.messageId && entry.role !== 'notice')
     const source = args.eventId ? session.toolEvents?.find((entry) => entry.id === args.eventId) : message ? conversationMessageContext(message) : undefined
     if (!source) throw new NativeReadArgumentError('本会话中没有这个原文来源。')
-    const content = redactSensitiveText(JSON.stringify(source)).value
-    return { sourceId: args.messageId ?? args.eventId, offset, endOffset: Math.min(content.length, offset + limit), total: content.length, content: content.slice(offset, offset + limit), nextOffset: offset + limit < content.length ? offset + limit : null }
+    const page = archivedTextPage(JSON.stringify(source), offset, limit)
+    if (!page) throw new NativeReadArgumentError('无效的续读范围。')
+    return { sourceId: args.messageId ?? args.eventId, ...page }
   }
 
   private async tool(projectId: string, name: string, args: Record<string, unknown>, signal: AbortSignal, searchTurn: HindsightSearchTurn): Promise<unknown> {

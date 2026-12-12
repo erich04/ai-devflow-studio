@@ -357,6 +357,15 @@
 .context-disclosure > summary { cursor: pointer; color: var(--text); }
 .context-engineering { display: grid; gap: 8px; padding-block: 8px; color: var(--text); }
 .context-engineering .agent-evidence-card { min-width: 0; }
+.context-engineering .context-compact-feedback {
+  margin: 0;
+  padding: 8px 10px;
+  border-inline-start: 3px solid var(--text);
+  background: var(--surface);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 8px;
+}
 .context-engineering ul { margin: 0; padding-inline-start: 1.3em; }
 .context-engineering li + li { margin-top: 6px; }
 .context-engineering time { font-size: var(--font-size-xs); }

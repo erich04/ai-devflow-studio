@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { AgentProviderRequestError, DEFAULT_CACHE_TTL_MS, validateNativeHistory, type CallDeliveryState, type CollapseCommitBoundary, type CollapseCommitResult, type CompactionProvenanceReceipt, type NativeToolMessage, type ReactiveOverflowConfig, type ReactiveOverflowDecision, type TtlMicrocompactConfig } from '@ai-devflow/shared'
+import { AgentProviderRequestError, redactSensitiveText, DEFAULT_CACHE_TTL_MS, validateNativeHistory, type CallDeliveryState, type CollapseCommitBoundary, type CollapseCommitResult, type CompactionProvenanceReceipt, type NativeToolMessage, type ReactiveOverflowConfig, type ReactiveOverflowDecision, type TtlMicrocompactConfig } from '@ai-devflow/shared'
 import { ContextCollapseEngine, contextTokens, sourceDigest } from './context-collapse'
 import { persistedOutputTag } from './tool-result-offload'
 
@@ -38,8 +38,9 @@ export function compactAtBoundary(messages: NativeToolMessage[], boundary: Colla
       try { if (JSON.parse(m.content).toolCallId === m.tool_call_id) return m } catch { /* ordinary tool output */ }
     }
     const tag = persistedOutputTag(m.content)
+    const visible = redactSensitiveText(m.content).value
     const pointer = JSON.stringify({ historyTool: names.get(m.tool_call_id), toolCallId: m.tool_call_id, readWith: tag ? 'read_file / repo_read' : 'read_history or conversation_read with toolCallId',
-      ...(tag ? { persistedOutput: tag } : { bytes: Buffer.byteLength(m.content), sha256: createHash('sha256').update(m.content).digest('hex') }) })
+      ...(tag ? { persistedOutput: tag } : { bytes: Buffer.byteLength(visible), sha256: createHash('sha256').update(visible).digest('hex') }) })
     if (Buffer.byteLength(pointer) >= Buffer.byteLength(m.content)) return m
     compacted++
     return { ...m, content: pointer }

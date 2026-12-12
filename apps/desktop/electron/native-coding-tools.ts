@@ -1,4 +1,4 @@
-import { archivedToolResult } from './archived-tool-result'
+import { archivedTextPage, archivedToolResult } from './archived-tool-result'
 import { isPersistedOutputPath, persistedOutputFile, persistedOutputTag } from './tool-result-offload'
 import { unfinishedPlanWork } from './native-coding-plan'
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
@@ -168,7 +168,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       const history = JSON.stringify(current!.transcript.map((message, index) => ({ index, message:
         message.role === 'assistant' ? { ...message, reasoning_content: undefined } :
         message.role === 'tool' && persistedOutputTag(message.content) && originals.get(message.tool_call_id) !== undefined ? { ...message, content: JSON.stringify(originals.get(message.tool_call_id)) } : message })))
-      return { sourceDigest: codingDigest(history), content: history.slice(offset, offset + limit), nextOffset: offset + limit < history.length ? offset + limit : null }
+      return archivedTextPage(history, offset, limit) ?? { error: 'invalid_history_range' }
     }
     if (name === 'read_source') {
       if (!input.id) return { sources: host.sources.map(({ id, title, version }) => ({ id, title, version })) }
