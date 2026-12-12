@@ -6,7 +6,7 @@ import { appendFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, r
 import os from 'node:os'
 import path from 'node:path'
 import { atomicCodingFile, codingDigest, codingFilePath } from './coding-candidate-workspace'
-import { terminateProcessTree } from './opencode-process'
+import { terminateProcessGroup, terminateProcessTree } from './opencode-process'
 import { publicCommandPage, testOutputTail } from './command-log'
 import { prepareCodingSandbox } from './coding-os-sandbox'
 
@@ -75,6 +75,45 @@ async function waitForWorkerExit(pid: number, timeoutMs = 2000): Promise<boolean
     if (Date.now() >= deadline) return false
     await new Promise(resolve => setTimeout(resolve, 25))
   } while (true)
+}
+
+/** Check only the process launched by this receipt store. Never persist command lines. */
+async function identifyWorker(pid: number, token: string | undefined, root: string): Promise<'owned' | 'gone' | 'unknown'> {
+  if (!Number.isSafeInteger(pid) || pid <= 1 || pid > 0x7fff_ffff) return 'unknown'
+  const worker = path.join(root, 'command-worker.cjs')
+  const missing = async (): Promise<'gone' | 'unknown'> => (await waitForWorkerExit(pid, 0)) ? 'gone' : 'unknown'
+
+  if (process.platform === 'linux') {
+    // Minimal images often have no ps. procfs preserves argv boundaries, including spaces.
+    const file = await open('/proc/' + pid + '/cmdline', 'r').catch(error => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw error
+    })
+    if (!file) return missing()
+    try {
+      const buffer = Buffer.alloc(16_384)
+      const { bytesRead } = await file.read(buffer)
+      if (bytesRead === 0) return missing()
+      if (bytesRead === buffer.length) return 'unknown'
+      const argv = buffer.toString('utf8', 0, bytesRead).split('\0')
+      return token && argv.length === 4 && argv[1] === worker && argv[2] === token && argv[3] === '' ? 'owned' : 'unknown'
+    } finally { await file.close() }
+  }
+
+  // Cold PowerShell/CIM startup can exceed five seconds. A flattened command
+  // must end in the complete worker path and token, including Windows quoting.
+  const { stdout } = process.platform === 'win32'
+    ? await exec('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+      '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ' +
+      '(Get-CimInstance Win32_Process -Filter "ProcessId = ' + pid + '" -OperationTimeoutSec 5).CommandLine'], { timeout: 15000 })
+    : await exec('ps', ['-ww', '-p', String(pid), '-o', 'command='], { timeout: 5000 }).catch(error => {
+      if (error.code === 1) return { stdout: '' }
+      throw error
+    })
+  if (!stdout.trim()) return missing()
+  if (typeof token !== 'string' || !token) return 'unknown'
+  const forms = (value: string) => process.platform === 'win32' ? [value, '"' + value + '"'] : [value]
+  return forms(worker).some(script => forms(token).some(id => stdout.trimEnd().endsWith(' ' + script + ' ' + id))) ? 'owned' : 'unknown'
 }
 
 async function terminateCodingWorker(child: ChildProcess): Promise<void> {
@@ -405,20 +444,21 @@ export class CodingCommandRunner {
         if (receipt.temporaryDirectory && receipt.temporaryCleanupStatus !== 'completed') { if (!await this.cleanupTemporary(receipt)) safe = false; await this.save(receipt) }
         continue
       }
-      if (!receipt.pid) {
+      if (receipt.pid === undefined) {
         if (!await this.cleanupTemporary(receipt)) safe = false
         receipt.status = 'failed'; receipt.error = 'Host stopped before the durable worker grant; command was not started'; await this.save(receipt); continue
       }
       try {
-        let identity = ''
-        // Cold PowerShell/CIM startup can exceed five seconds on Windows. This
-        // bounded read only authenticates the old worker; it never grants work.
-        if (process.platform === 'win32') identity = (await exec('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId = ${receipt.pid}" -OperationTimeoutSec 5).CommandLine`], { timeout: 15000 })).stdout
-        else identity = (await exec('ps', ['-p', String(receipt.pid), '-o', 'command='], { timeout: 5000 }).catch(error => { if (error.code === 1) return { stdout: '' }; throw error })).stdout
-        if (identity.trim()) {
-          if (!receipt.workerToken || !identity.includes(receipt.workerToken) || !identity.includes('command-worker.cjs')) { receipt.error = 'Recovery could not authenticate the recorded worker'; await this.save(receipt); safe = false; continue }
+        const identity = await identifyWorker(receipt.pid, receipt.workerToken, this.root)
+        if (identity === 'unknown') {
+          receipt.error = 'Recovery could not authenticate the recorded worker'
+          await this.save(receipt)
+          safe = false
+          continue
+        }
+        if (identity === 'owned') {
           if (process.platform === 'win32') await exec('taskkill', ['/PID', String(receipt.pid), '/T', '/F'], { timeout: 5000 }).catch(async error => { if (!await waitForWorkerExit(receipt.pid!, 0)) throw error })
-          else { try { process.kill(-receipt.pid, 'SIGTERM') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }; await new Promise(resolve => setTimeout(resolve, 400)); try { process.kill(-receipt.pid, 'SIGKILL') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error } }
+          else await terminateProcessGroup(receipt.pid, { timeoutMs: 400, forceTimeoutMs: 2000 })
         }
         if (receipt.plan.profile.kind === 'container') await exec('docker', ['rm', '--force', `devflow-${codingDigest(receipt.id).slice(0, 24)}`], { timeout: 10000 }).catch(error => { if (!String(error.stderr).includes('No such container')) throw error })
         if (!await waitForWorkerExit(receipt.pid)) { receipt.error = 'Recorded worker still exists after termination'; await this.save(receipt); safe = false; continue }

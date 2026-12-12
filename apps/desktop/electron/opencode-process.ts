@@ -536,45 +536,47 @@ export type TerminateProcessTreeOptions = {
   killProcess?: (pid: number, signal?: NodeJS.Signals | number) => boolean
 }
 
+/** The caller must first verify that this is its own detached process group. */
+export async function terminateProcessGroup(groupId: number, options: TerminateProcessTreeOptions): Promise<void> {
+  if (!Number.isSafeInteger(groupId) || groupId <= 1 || groupId > 0x7fff_ffff) throw new Error('Invalid process group')
+  const killProcess = options.killProcess ?? process.kill
+  if (!isProcessGroupAlive(killProcess, groupId)) {
+    return
+  }
+  try {
+    killProcess(-groupId, 'SIGTERM')
+  } catch {
+    // On macOS, a group exiting after docker rm can briefly return EPERM
+    // for both TERM and signal 0. Only a confirmed exit counts as success.
+    if (await waitForProcessGroupExit(killProcess, groupId, options.timeoutMs)) {
+      return
+    }
+    throw new Error('opencode process group could not be terminated')
+  }
+  if (await waitForProcessGroupExit(killProcess, groupId, options.timeoutMs)) {
+    return
+  }
+  const forceTimeoutMs = options.forceTimeoutMs ?? 1_000
+  try {
+    killProcess(-groupId, 'SIGKILL')
+  } catch {
+    if (await waitForProcessGroupExit(killProcess, groupId, forceTimeoutMs)) {
+      return
+    }
+    throw new Error('opencode process group could not be force terminated')
+  }
+  if (!(await waitForProcessGroupExit(killProcess, groupId, forceTimeoutMs))) {
+    throw new Error('opencode process group did not exit after forced termination')
+  }
+}
+
 export async function terminateProcessTree(
   child: ManagedOpencodeChild,
   options: TerminateProcessTreeOptions,
 ): Promise<void> {
   const platform = options.platform ?? process.platform
-  const killProcess = options.killProcess ?? process.kill
-  const canKillProcessGroup = platform !== 'win32' && typeof child.pid === 'number'
-
-  if (canKillProcessGroup) {
-    const groupId = child.pid!
-    if (!isProcessGroupAlive(killProcess, groupId)) {
-      return
-    }
-    try {
-      killProcess(-groupId, 'SIGTERM')
-    } catch {
-      // On macOS, a group exiting after docker rm can briefly return EPERM
-      // for both TERM and signal 0. Only a confirmed exit counts as success.
-      if (await waitForProcessGroupExit(killProcess, groupId, options.timeoutMs)) {
-        return
-      }
-      throw new Error('opencode process group could not be terminated')
-    }
-    if (await waitForProcessGroupExit(killProcess, groupId, options.timeoutMs)) {
-      return
-    }
-    const forceTimeoutMs = options.forceTimeoutMs ?? 1_000
-    try {
-      killProcess(-groupId, 'SIGKILL')
-    } catch {
-      if (await waitForProcessGroupExit(killProcess, groupId, forceTimeoutMs)) {
-        return
-      }
-      throw new Error('opencode process group could not be force terminated')
-    }
-    if (!(await waitForProcessGroupExit(killProcess, groupId, forceTimeoutMs))) {
-      throw new Error('opencode process group did not exit after forced termination')
-    }
-    return
+  if (platform !== 'win32' && typeof child.pid === 'number') {
+    return terminateProcessGroup(child.pid, options)
   }
 
   if (child.exitCode !== null) {

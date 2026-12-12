@@ -1,9 +1,10 @@
 // @vitest-environment node
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { CodingCommandRunner } from './coding-command-runner'
+import { codingDigest } from './coding-candidate-workspace'
 import { codingShellPlan } from './coding-dependency-preparation'
 
 const directories: string[] = []
@@ -129,6 +130,33 @@ it('reconciles a surviving authenticated worker even when no logical writer leas
     await original.wait('old-worker')
     expect(['cancelled', 'failed']).toContain((await replacement.get('old-worker'))!.status)
     expect(() => process.kill(started.pid!, 0)).toThrow()
+  } finally { await original.cancelAll() }
+})
+
+it('refuses a copied receipt or partial worker token without signalling the live worker', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'devflow 恢复 ')); directories.push(root)
+  const original = new CodingCommandRunner(path.join(root, 'original receipts'))
+  const copy = new CodingCommandRunner(path.join(root, 'other receipts'))
+  const plan = { executable: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'], timeoutMs: 30000, profile: { kind: 'trusted_local' as const } }
+  const receipt = await original.start('managed', plan, root)
+  const file = codingDigest(receipt.id) + '.json'
+  try {
+    await mkdir(copy.root)
+    await writeFile(path.join(copy.root, file), JSON.stringify(receipt))
+    expect(await copy.reconcile()).toBe(false)
+    expect((await copy.get(receipt.id))?.error).toContain('authenticate')
+    expect(process.kill(receipt.pid!, 0)).toBe(true)
+
+    const replacement = new CodingCommandRunner(original.root)
+    await writeFile(path.join(original.root, file), JSON.stringify({ ...receipt, workerToken: receipt.workerToken!.slice(0, 20) }))
+    expect(await replacement.reconcile()).toBe(false)
+    expect((await replacement.get(receipt.id))?.error).toContain('authenticate')
+    expect(process.kill(receipt.pid!, 0)).toBe(true)
+
+    await writeFile(path.join(original.root, file), JSON.stringify(receipt))
+    expect(await replacement.reconcile()).toBe(true)
+    await original.wait(receipt.id)
+    expect(() => process.kill(receipt.pid!, 0)).toThrow()
   } finally { await original.cancelAll() }
 })
 
