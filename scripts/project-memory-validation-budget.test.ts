@@ -50,3 +50,15 @@ it('uses actual complete usage once, credits unsent requests, and conservatively
   await g.settle({ projectId: quote.projectId, id: 'three', state: 'failed' })
   expect(read()[0].spentUsd).toBeGreaterThan(0.3)
 })
+
+it('explains a refused pre-dispatch bound without charging, retaining credentials or quote bodies', async () => {
+  const { use, read } = fixture()
+  const budget = use()
+  expect(budget.admission()).toEqual({ refused:0 })
+  await budget.governance.reserve(quote)
+  const reserved = budget.reservedUsd()
+  const refused = await budget.governance.reserve({ ...quote, id:'unrelated', projectId:'redact-this' })
+  expect(refused.accepted).toBe(false)
+  expect(budget.admission()).toEqual({ refused:1, last:{ committedUsd:reserved, requestedUsd:reserved, limitUsd:0.55 } })
+  expect(read()[0]).toMatchObject({ spentUsd:reserved, reservedUsd:reserved, calls:0 })
+})

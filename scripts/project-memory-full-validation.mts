@@ -88,7 +88,7 @@ const log = (message: string, detail?: unknown) =>
 // ---- Ledger: its own cap; reservations are worst case and unknown outcomes keep them.
 let phase: Phase = fromPhase
 let stage = 'setup'
-const { governance, priorSpentUsd, capUsd, thisRun, reservedUsd, stageSpend, close: closeBudget } = openValidationBudget({
+const { governance, priorSpentUsd, capUsd, thisRun, reservedUsd, stageSpend, admission, close: closeBudget } = openValidationBudget({
   file: path.resolve(env.DEVFLOW_MEMORY_FULL_LEDGER ?? path.join(outDir, 'ledger-full.json')),
   ledgerCapUsd: LEDGER_CAP_USD, runCapUsd, id: runId, model, phases: `${fromPhase}..${toPhase}`, stage: () => stage,
 })
@@ -1091,7 +1091,9 @@ try {
 } finally {
   await relay.close()
   const summary = {
-    passed: report.checks.length > 0 && report.checks.every((item) => item.passed),
+    passed: report.checks.length > 0 && report.checks.every((item) => item.passed) &&
+      !reservedUsd() && !admission().refused && relayCalls.every(call => call.status === 'succeeded'),
+    admission: admission(),
     failed: report.checks.filter((item) => !item.passed).map((item) => `${item.phase}: ${item.name}`),
     checks: report.checks.length, stageSpend, spentUsd: +thisRun.spentUsd.toFixed(4),
     unsettledReservationsUsd: reservedUsd(),

@@ -21,6 +21,7 @@ import { mutateNativeCodingSession } from '../apps/desktop/electron/native-codin
 import { codingHarnessFixture } from '../apps/desktop/electron/native-coding-test-fixture.ts'
 import { createProjectMemoryRecall, projectMemoryIdentity, projectMemoryStatement } from '../apps/desktop/electron/project-memory-recall.ts'
 import { projectMemoryBankId } from '../apps/desktop/electron/project-memory-store.ts'
+import { probeSettings } from './project-memory-settings.ts'
 import { openValidationBudget } from './project-memory-validation-budget.ts'
 
 const env = process.env
@@ -29,17 +30,18 @@ const relayToken = env.DEVFLOW_MEMORY_RELAY_TOKEN
 delete env.DEEPSEEK_API_KEY
 delete env.DEVFLOW_MEMORY_RELAY_TOKEN
 const endpoint = env.HINDSIGHT_ENDPOINT ?? '', image = env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''
-if (env.DEVFLOW_MEMORY_CODING_LAB !== '1' || env.DEVFLOW_MEMORY_LIVE_AUTHORIZED !== '1' || !secret || !relayToken ||
-    !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/u.test(endpoint) || !/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(image))
-  throw new Error('Start with test:memory-lab --deepseek --coding and a pinned Node image')
-const id = 'coding-' + randomUUID(), projectId = 'lab-' + id, userId = 'user'
+const settings = env.DEVFLOW_MEMORY_SETTINGS_LAB === 'holdout' || env.DEVFLOW_MEMORY_SETTINGS_LAB === 'pilot'
+if ((!settings && env.DEVFLOW_MEMORY_CODING_LAB !== '1') || env.DEVFLOW_MEMORY_LIVE_AUTHORIZED !== '1' || !secret || !relayToken ||
+    !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/u.test(endpoint) || (!settings && !/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(image)))
+  throw new Error('Start with test:memory-lab --deepseek --settings or --coding with a pinned Node image')
+const id = (settings ? 'settings-' + env.DEVFLOW_MEMORY_SETTINGS_LAB + '-' : 'coding-') + randomUUID(), projectId = 'lab-' + id, userId = 'user'
 const bank = projectMemoryBankId(projectId, userId)
 const output = path.resolve('out/project-memory-validation', id)
 await mkdir(output, { recursive:true, mode:0o700 })
 const model = 'deepseek-v4-flash', baseUrl = 'https://api.deepseek.com'
 let stage = 'seed'
 const ledger = openValidationBudget({
-  file:path.resolve(env.DEVFLOW_MEMORY_FULL_LEDGER!), id, model, phases:'v3-memory-lookup',
+  file:path.resolve(env.DEVFLOW_MEMORY_FULL_LEDGER!), id, model, phases:settings ? 'settings' : 'v3-memory-lookup',
   ledgerCapUsd:Number(env.DEVFLOW_MEMORY_FULL_LEDGER_CAP_USD), runCapUsd:Number(env.DEVFLOW_MEMORY_LIVE_MAX_USD),
   stage:() => stage,
 })
@@ -162,6 +164,13 @@ async function runArm(target: typeof targets[number], active: boolean, context: 
 
 async function probe() {
   await client.configureMemoryBank(bank, PROJECT_MEMORY_MISSIONS)
+  if (settings) {
+    rows.push(...await probeSettings(client, endpoint, bank, env.DEVFLOW_MEMORY_SETTINGS_LAB === 'holdout'))
+    for (const row of rows) console.log(JSON.stringify(row))
+    assert(rows.length === 48 && rows.some(row => row.fact && row.ranked != null), 'No verifiable retrieval')
+    assert(relayCalls.length && relayCalls.every(r => r.status === 'succeeded') && !ledger.reservedUsd(), 'Check model usage')
+    return
+  }
   // One short synthetic conversation per group of unrelated queue policies.
   for (let offset = 0; offset < targets.length; offset += 4) {
     const operationId = randomUUID()
@@ -214,8 +223,10 @@ try {
 } finally {
   ledger.close()
   const summary = { id, model, reverse, calls:ledger.thisRun.calls, estimatedUsd:ledger.thisRun.spentUsd,
-    reservedUsd:ledger.reservedUsd(), relayCalls:relayCalls.length,
-    relayFailures:relayCalls.filter(r => r.status !== 'succeeded').length }
+    reservedUsd:ledger.reservedUsd(), admission:ledger.admission(), relayCalls:relayCalls.length,
+    relayFailures:relayCalls.filter(r => r.status !== 'succeeded').length,
+    relayRefusals:relayCalls.filter(r => r.status === 'refused').length }
+  if (summary.reservedUsd || summary.admission.refused || summary.relayFailures) process.exitCode = 1
   console.log(JSON.stringify(summary))
   await writeFile(path.join(output,'summary.json'), JSON.stringify({ ...summary, rows },null,2) + '\n', { flag:'wx',mode:0o600 })
 }

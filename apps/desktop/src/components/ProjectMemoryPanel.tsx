@@ -221,6 +221,7 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       <p>共 {status.lastRecall.queries} 个查询，返回上限合计 {status.lastRecall.tokenLimit} tokens。收到 {status.lastRecall.candidates} 条，合并后 {status.lastRecall.uniqueItems} 条，预算内可选 {status.lastRecall.fitItems} 条。</p>
       {status.lastRecall.primaryFailed ? <p role="status">主查询失败，本次未使用召回结果。</p> :
         status.lastRecall.failedQueries > 0 && <p role="status">{status.lastRecall.failedQueries} 个子查询失败，其余结果仍可用。</p>}
+      {!!status.lastRecall.literalPromotions && <p>有 {status.lastRecall.literalPromotions} 个查询将完整标识符匹配的记录排到首位。请结合来源核对当前值。</p>}
       {!!status.lastRecall.revisionPromotions && <p>有 {status.lastRecall.revisionPromotions} 个查询优先展示了提到变更的摘要。旧记录仍在候选中。</p>}
       {status.lastRecall.conflictingIds > 0 && <p>已排除 {status.lastRecall.conflictingIds} 个版本不一致的记忆 ID。</p>}
       <small>候选数量按入口预算计算。最终发送内容还受约定页和模型上下文限制。仅在本次应用运行期间保留统计。</small>

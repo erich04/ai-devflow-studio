@@ -2,7 +2,7 @@
 // policy. A small projection changes the output budget, not the candidate pool.
 import { CODING_MEMORY_RECALL_BUDGET, CONVERSATION_MEMORY_RECALL_BUDGET, selectMemoryWithinBudget, type MemoryRecallBudget } from '../packages/shared/src/index.ts'
 import type { HindsightMemory } from '../apps/desktop/electron/hindsight-client.js'
-import { mergeRecalledMemories, planMemoryRecall, preferNearbyRevision, preferObservationsFor, projectMemoryStatement } from '../apps/desktop/electron/project-memory-recall.js'
+import { mergeRecalledMemories, planMemoryRecall, rankMemoryCandidates, preferObservationsFor, projectMemoryStatement } from '../apps/desktop/electron/project-memory-recall.js'
 
 type Suite = ReadonlyArray<{ query: string; expect: Array<string | RegExp> }>
 type Plan = ReturnType<typeof planMemoryRecall>
@@ -58,7 +58,7 @@ export async function measureSourceSelection(suite: Suite, fetch: (ask: Plan[num
     const [ask] = planMemoryRecall(query, [], CODING_MEMORY_RECALL_BUDGET)
     if (!ask) throw new Error('Empty recall probe')
     const [observations, mixed] = await Promise.all([true, false].map(async preferObservations =>
-      mergeRecalledMemories([preferNearbyRevision(query, await fetch({ ...ask, preferObservations }), now.valueOf())])))
+      mergeRecalledMemories([rankMemoryCandidates(query, await fetch({ ...ask, preferObservations }), now.valueOf()).items])))
     const first = preferObservationsFor(query)
     if (!first) result.mixedSelected.push(i)
     for (const [key, budget] of [['coding', CODING_MEMORY_RECALL_BUDGET], ['small', CONVERSATION_MEMORY_RECALL_BUDGET]] as const) {
@@ -79,7 +79,7 @@ export function measureFusionPairs(suite: Suite, pairs: Pair[], now = new Date()
     if (index !== i || plan.length !== 3 || lanes.length !== plan.length || expected.length !== plan.length ||
         plan.some((p, j) => p.query !== expected[j]!.query || p.maxTokens !== expected[j]!.maxTokens || p.preferObservations !== expected[j]!.preferObservations))
       throw new Error('Recall candidates do not match the paired queries')
-    const revised = lanes.map((lane, j) => preferNearbyRevision(plan[j]!.query, lane, now.valueOf()))
+    const revised = lanes.map((lane, j) => rankMemoryCandidates(plan[j]!.query, lane, now.valueOf()).items)
     return {
       terms: pairOf(suite, i).flatMap(item => item.expect),
       primary: mergeRecalledMemories([revised[0]!]),

@@ -16,7 +16,7 @@ import { verifyAcceptance } from '../apps/desktop/electron/acceptance-verificati
 import { createLocalStore } from '../apps/desktop/electron/local-store.ts'
 import { createCodingRuntime } from '../apps/desktop/electron/coding-runtime.ts'
 import { registerProjectMemoryRecall } from '../apps/desktop/electron/coding-context.ts'
-import { preferNearbyRevision, fuseRecalledMemories, projectMemoryStatement, projectMemoryIdentity } from '../apps/desktop/electron/project-memory-recall.ts'
+import { rankMemoryCandidates, fuseRecalledMemories, projectMemoryStatement, projectMemoryIdentity } from '../apps/desktop/electron/project-memory-recall.ts'
 import { savedCheck } from './harness-delivery-fixture.ts'
 import { singleHitTrials, trials } from './recall-coding-fixtures.ts'
 
@@ -83,7 +83,7 @@ async function trial(task: Trial, treatment: boolean) {
     await store.upsertProject({id:run.projectId,name:'fixture',path:repo,packageManager:'npm',testCommand:'npm test',createdAt:now,updatedAt:now})
     await store.saveRun(run)
     if (memory) {
-      const ranked = fuseRecalledMemories([preferNearbyRevision(task.question, task.hits, time.getTime())]).memories
+      const ranked = fuseRecalledMemories([rankMemoryCandidates(task.question, task.hits, time.getTime()).items]).memories
       const selected = narrow ? (treatment ? ranked : task.hits).slice(0,1) : ranked
       const items = selected.map(hit => projectMemoryIdentity(hit,projectMemoryStatement(hit,time)))
       registerProjectMemoryRecall(store,{recall:async () => ({items,degraded:false}),assertCurrent:async () => {}})

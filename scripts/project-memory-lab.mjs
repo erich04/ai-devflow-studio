@@ -11,9 +11,11 @@ delete process.env.DEEPSEEK_API_KEY
 const cap = Number(process.env.DEVFLOW_MEMORY_LIVE_MAX_USD)
 const coding = process.argv[3] === '--coding'
 const reverse = coding && process.argv[4] === '--reverse'
+const settings = process.argv[3] === '--settings'
+const holdout = settings && process.argv[4] === '--holdout'
 if (coding && !/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''))
   throw new Error('Set DEVFLOW_ACCEPTANCE_IMAGE to the pinned Node image')
-if (process.argv.length !== (reverse ? 5 : coding ? 4 : 3) || process.argv[2] !== '--deepseek' || !key?.trim() ||
+if (process.argv.length !== (reverse || holdout ? 5 : coding || settings ? 4 : 3) || process.argv[2] !== '--deepseek' || !key?.trim() ||
     !Number.isFinite(cap) || cap <= 0) {
   throw new Error('A live lab requires --deepseek, DEEPSEEK_API_KEY and an explicit DEVFLOW_MEMORY_LIVE_MAX_USD')
 }
@@ -48,11 +50,12 @@ try {
   compose('up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '180')
   const address = compose('port','hindsight','8888')
   if (!/^127\.0\.0\.1:[1-9]\d{0,4}$/u.test(address) || interrupted) throw new Error('Local validation unavailable')
-  child = spawn(process.execPath, ['--import', 'tsx', coding ? 'scripts/project-memory-coding-probe.mts' : 'scripts/project-memory-full-validation.mts'], {
+  child = spawn(process.execPath, ['--import', 'tsx', coding || settings ? 'scripts/project-memory-coding-probe.mts' : 'scripts/project-memory-full-validation.mts'], {
     cwd: root, stdio: 'inherit',
     env: {
       ...host, ...relay, DEEPSEEK_API_KEY: key, HINDSIGHT_ENDPOINT: 'http://' + address,
       DEVFLOW_MEMORY_LIVE_AUTHORIZED: '1', DEVFLOW_MEMORY_LIVE_MAX_USD: String(cap),
+      ...(settings && { DEVFLOW_MEMORY_SETTINGS_LAB: holdout ? 'holdout' : 'pilot' }),
       ...(coding && { DEVFLOW_ACCEPTANCE_IMAGE: process.env.DEVFLOW_ACCEPTANCE_IMAGE, DEVFLOW_MEMORY_CODING_LAB: '1', DEVFLOW_MEMORY_CODING_REVERSE: reverse ? '1' : '0' }),
       DEVFLOW_MEMORY_FULL_LEDGER: 'out/project-memory-validation/ledger-isolated.json',
       DEVFLOW_MEMORY_FULL_LEDGER_CAP_USD: process.env.DEVFLOW_MEMORY_FULL_LEDGER_CAP_USD || String(cap),

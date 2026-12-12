@@ -123,6 +123,13 @@ function quantityKinds(text: string): Set<string> {
   }
   return kinds
 }
+// A shared service and unit do not make readTimeout and writeTimeout the
+// same setting. Match complete, case-sensitive keys even next to Han text.
+function codeLiterals(value: string) {
+  const tokens = value.match(/[a-zA-Z0-9_]+(?:[.-][a-zA-Z0-9_]+)*/gu) ?? []
+  return new Set(tokens.filter(key => /[a-zA-Z]/u.test(key) && /[_.]|[a-z][A-Z]/u.test(key)))
+}
+const historicalQuestion = /原来|之前|曾经|最初|历史|当时|以前|上次|为什么|为何|原因|\b(?:history|historical|before|previous(?:ly)?|original(?:ly)?|why|when|used to)\b/iu
 function revisionAnchors(value: string) {
   const anchors = value.match(/\b[a-z]+(?:[-_.][a-z]+){1,5}\b|\d+(?:\.\d+)?\s{0,5}(?:次|秒|行|条|个|像素|毫秒|ms\b|s\b|px\b|jobs?\b|seconds?\b|times\b)/gu) ?? []
   return new Set(anchors.map(anchor => anchor.replace(/\s+/gu, '')))
@@ -136,8 +143,11 @@ function revisionAnchors(value: string) {
 export function preferNearbyRevision(query: string, hits: readonly HindsightMemory[], now = Date.now()) {
   const fact = hits[0]
   if (hits.length < 2 || !fact?.occurredAt || !(now - Date.parse(fact.occurredAt) >= 7 * DAY_MS) ||
-      /原来|之前|曾经|最初|历史|当时|以前|上次|为什么|为何|原因|\b(?:history|historical|before|previous(?:ly)?|original(?:ly)?|why|when|used to)\b/iu.test(query)) return hits
-  const previous = redactSensitiveText(fact.text).value.toLowerCase()
+      historicalQuestion.test(query)) return hits
+  const source = redactSensitiveText(fact.text).value
+  const previous = source.toLowerCase()
+  const requested = codeLiterals(query)
+  const shared = [...codeLiterals(source)].filter(key => requested.has(key))
   const terms = new Set<string>()
   for (const [, pair, word] of query.toLowerCase().matchAll(/(?=([\p{Script=Han}]{2}))|\b([a-z][a-z0-9_-]{3,})\b/gu)) {
     const term = (pair ?? word)!
@@ -148,8 +158,17 @@ export function preferNearbyRevision(query: string, hits: readonly HindsightMemo
   const priorKinds = quantityKinds(previous)
   for (let i = 1; i < Math.min(6, hits.length); i++) {
     const revision = hits[i]!
-    if (revision.type !== 'observation' || (revision.occurredAt && Date.parse(revision.occurredAt) < Date.parse(fact.occurredAt))) continue
-    const text = redactSensitiveText(revision.text).value.toLowerCase()
+    if (revision.type !== 'observation') continue
+    if (revision.occurredAt !== undefined) {
+      const when = Date.parse(revision.occurredAt)
+      if (!(when >= Date.parse(fact.occurredAt) && when <= now)) continue
+    }
+    const statement = redactSensitiveText(revision.text).value
+    if (shared.length) {
+      const next = codeLiterals(statement)
+      if (shared.some(key => !next.has(key))) continue
+    }
+    const text = statement.toLowerCase()
     if (!/取代|替代|推翻|改为|改成|调整为|变更为|不再|现行|最终定为|\b(?:replac(?:es?|ed|ing)|supersed(?:es?|ed|ing)|changed to|now uses?|no longer|final decision)\b/iu.test(text)) continue
     const matches = [...terms].filter(term => text.includes(term))
     if (!matches.length) continue
@@ -164,6 +183,22 @@ export function preferNearbyRevision(query: string, hits: readonly HindsightMemo
   }
   return hits
 }
+// Move a single exact match forward without filling the brief with repetitions
+// of the same key. Broad task descriptions and historical queries retain the
+// server's semantic ordering. Apply this before cross-intent conflict checks.
+export function rankMemoryCandidates(query: string, hits: readonly HindsightMemory[], now = Date.now()) {
+  const revised = preferNearbyRevision(query, hits, now)
+  const unchanged = { items: revised, revisionPromoted: revised !== hits, literalPromoted: false }
+  if (revised.length < 2 || query.length > 256 || historicalQuestion.test(query)) return unchanged
+  const identifiers = codeLiterals(query)
+  const [key] = identifiers
+  if (identifiers.size !== 1 || !key) return unchanged
+  const index = revised.slice(0, 16).findIndex(item => codeLiterals(redactSensitiveText(item.text).value).has(key))
+  if (index <= 0) return unchanged
+  return { ...unchanged, literalPromoted: true,
+    items: [revised[index]!, ...revised.slice(0, index), ...revised.slice(index + 1)] }
+}
+
 /** Respect best rank before using reciprocal rank to break ties. Even a
  * three-way consensus far down long recall lists must not displace the first
  * few hits of a single intent. At rank 1 preserve the original intent order.
@@ -269,8 +304,8 @@ export function createProjectMemoryRecall(deps: {
       const results = await Promise.all(plan.map(item => query(configuration, item, input.signal)))
       const all = results.flatMap(item => item.memories)
       const primaryFailed = results[0]!.degraded
-      const lanes = results.map((item, index) => preferNearbyRevision(plan[index]!.query, item.memories))
-      const { memories, conflictingIds } = fuseRecalledMemories(lanes)
+      const lanes = results.map((item, index) => rankMemoryCandidates(plan[index]!.query, item.memories))
+      const { memories, conflictingIds } = fuseRecalledMemories(lanes.map(lane => lane.items))
       const items = primaryFailed ? [] : memories.map(memory => projectMemoryIdentity(memory, projectMemoryStatement(memory)))
       if (!await stillCurrent(configuration, all.map(memory => memory.id))) return { degraded: true, items: [] }
       input.signal?.throwIfAborted()
@@ -280,7 +315,8 @@ export function createProjectMemoryRecall(deps: {
       recent.set(key, { queries: plan.length, failedQueries: results.filter(item => item.degraded).length, primaryFailed,
         tokenLimit: plan.reduce((sum, item) => sum + item.maxTokens, 0), candidates: all.length,
         uniqueItems: memories.length, conflictingIds,
-        revisionPromotions: lanes.filter((lane, index) => lane !== results[index]!.memories).length,
+        revisionPromotions: lanes.filter(lane => lane.revisionPromoted).length,
+        literalPromotions: lanes.filter(lane => lane.literalPromoted).length,
         fitItems: selectMemoryWithinBudget(items, item => item.statement, input.budget).length,
         elapsedMs: Math.round(performance.now() - start) })
       return { degraded: primaryFailed, items }
@@ -322,7 +358,7 @@ export function createProjectMemoryRecall(deps: {
       if (!await stillCurrent(configuration, memories.map(memory => memory.id))) return { degraded: true as const, items: [] }
       input.signal?.throwIfAborted()
       return {
-        items: mergeRecalledMemories([preferNearbyRevision(text, memories)]).slice(0, Math.min(PROJECT_MEMORY_SEARCH_MAX_ITEMS, input.limit)).map((memory) => ({
+        items: mergeRecalledMemories([rankMemoryCandidates(text, memories).items]).slice(0, Math.min(PROJECT_MEMORY_SEARCH_MAX_ITEMS, input.limit)).map((memory) => ({
           id: `${PROJECT_MEMORY_IDENTITY_PREFIX}${memory.id}`, kind: memory.type === 'observation' ? 'observation' : 'fact',
           text: redactSensitiveText(memory.text).value, ...(memory.occurredAt ? { date: memory.occurredAt.slice(0, 10) } : {}),
         })),

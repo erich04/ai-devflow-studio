@@ -47,6 +47,9 @@ export function openValidationBudget(input: Pick<Run, 'model' | 'id' | 'phases'>
       renameSync(temporary, file)
     }
     save()
+    let refused = 0
+    let last: { committedUsd: number; requestedUsd: number; limitUsd: number } | undefined
+    const admission = () => ({ refused, ...(last && { last: { ...last } }) })
     const governance: ModelCallGovernance = {
       async reserve(quote) {
         const bound = verifiedModelCallBound(quote)?.costUsd
@@ -56,6 +59,9 @@ export function openValidationBudget(input: Pick<Run, 'model' | 'id' | 'phases'>
         if (accepted) {
           outstanding.set(quote.id, { bound, quote, stage: input.stage?.() ?? 'setup' })
           save()
+        } else {
+          refused++
+          last = { committedUsd:committed, requestedUsd:bound, limitUsd:capUsd }
         }
         return { accepted, decision: { blocksRun: !accepted, status: accepted ? 'allowed' : 'unavailable',
           currentSpendUsd: committed, projectedCostUsd: bound, limitUsd: capUsd,
@@ -77,6 +83,6 @@ export function openValidationBudget(input: Pick<Run, 'model' | 'id' | 'phases'>
         save()
       },
     }
-    return { governance, priorSpentUsd, capUsd, thisRun, reservedUsd, stageSpend, close }
+    return { governance, priorSpentUsd, capUsd, thisRun, reservedUsd, stageSpend, admission, close }
   } catch (error) { close(); throw error }
 }
