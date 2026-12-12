@@ -1650,6 +1650,18 @@ export async function enqueueExecutionJob(options: ControlPlaneOptions & { input
   return result
 }
 
+export async function reviewDeliveryLesson(options:OrgOptions & {
+  jobId:string; projectId:string; action:'quarantine'|'restore'; expectedRevision:number
+}) {
+  const path = `/api/worker/jobs/${encodeURIComponent(options.jobId)}/lesson`
+  const result = await controlPlaneRequest<{ job:ExecutionJob; quarantined:boolean; revision:number }>(
+    path, options, 'POST', { action:options.action,expectedRevision:options.expectedRevision })
+  if (result.job.id !== options.jobId || result.job.orgId !== options.orgId || result.job.projectId !== options.projectId ||
+      result.revision !== options.expectedRevision+1 || result.quarantined !== (options.action==='quarantine'))
+    throw new Error('Invalid review response')
+  return result
+}
+
 export async function fetchExecutionJobEvents(options: OrgOptions & { jobId: string }) {
   const path = `/api/worker/jobs/${encodeURIComponent(options.jobId)}/events`
   const { events } = await controlPlaneRequest<{ events: ExecutionJobEvent[] }>(path, options)

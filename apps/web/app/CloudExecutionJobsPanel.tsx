@@ -1,14 +1,15 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { executionCompute, deliveryReceipt, executionJobStatuses, type ExecutionJob, type ExecutionJobStatus, type ExecutionObject } from '@ai-devflow/shared'
+import { DeliveryOutcome, LessonReview } from './DeliveryEvidence'
+import { executionCompute, executionJobStatuses, type ExecutionJob, type ExecutionJobStatus, type ExecutionObject } from '@ai-devflow/shared'
 import { DevFlowApiError, enqueueExecutionJob, fetchExecutionJobEvents, fetchExecutionJobs, fetchProjectCompute } from './lib/devflow-api'
 import { usePanelQuery } from './lib/use-panel-query'
 
 const liveEvents = ['execution_job.updated', 'security_audit.recorded', 'work_request.created'] as const
 type LiveEvent = typeof liveEvents[number]
 type Scope = { orgId: string; projectId: string }
-type Props = Scope & { projectName?: string; onLiveEvent?: (type: LiveEvent) => void }
+type Props = Scope & { canReview?:boolean; projectName?: string; onLiveEvent?: (type: LiveEvent) => void }
 const pageSize = 20
 
 // Use the same labels above the table and beside values in narrow panels.
@@ -95,10 +96,13 @@ function Measurement({ value }: { value: unknown }) {
   } catch { return <span>资源读数无效</span> }
 }
 
-function Timeline({ orgId, jobId, revision }: { orgId: string; jobId: string; revision: number }) {
+function Timeline({ job, revision, canReview, refresh }: { job:ExecutionJob; revision:number; canReview:boolean; refresh:()=>void }) {
+  const {orgId,id:jobId} = job
   const load = useCallback((signal: AbortSignal) => fetchExecutionJobEvents({ orgId, jobId, signal }), [orgId, jobId])
   const events = usePanelQuery(load, revision)
-  return <div className="control-history"><h3>执行事件 · 仅追加</h3>
+  return <div className="control-history">
+    {events.state==='ready' && <LessonReview job={job} events={events.data} canReview={canReview} refresh={refresh} />}
+    <h3>执行事件 · 仅追加</h3>
     {events.state === 'loading' ? <p>正在读取执行事件…</p> : events.state === 'error' ? <p role="alert">无法读取当前任务的事件。</p> :
       events.data.length ? <ol>{events.data.map(event => <li key={event.id}>
         <time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString()}</time>
@@ -106,23 +110,6 @@ function Timeline({ orgId, jobId, revision }: { orgId: string; jobId: string; re
         <Measurement value={event.detail?.compute} />
       </li>)}</ol> : <p>暂无执行事件。</p>}
   </div>
-}
-
-function DeliveryOutcome({ job }: { job: ExecutionJob }) {
-  if (job.executorKind !== 'native') return null
-  const digest = job.payload?.deliveryDigest
-  if (typeof digest !== 'string') return <p>未执行独立验收。执行结束仅表示本次运行已停止。</p>
-  if (job.status !== 'completed') return <p>独立验收尚未通过。{job.failureCode ?? '等待任务完成。'}</p>
-  try {
-    const proof = deliveryReceipt(job.resultSummary?.verification, digest, job.leaseEpoch)
-    return <div className="control-history">
-      <h3>独立验收通过 · {proof.cases.length} 项</h3>
-      <ul>{proof.cases.map(item => <li key={item.id}><code>{item.id}</code>
-        <span>{item.kind === 'change' ? '已复现并修复' : '回归通过'}</span></li>)}</ul>
-      <p>交付物 SHA-256 <code style={{ overflowWrap: 'anywhere' }}>{proof.artifactDigest}</code></p>
-      <small>交付文件保存在 Worker 私有目录。业务验收仍需人工确认。</small>
-    </div>
-  } catch { return <p role="alert">验收记录与当前计划或执行代次不符，请核对任务。</p> }
 }
 
 function newKey() {
@@ -234,7 +221,7 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
   </section>
 }
 
-function Queue({ orgId, projectId, projectName, onLiveEvent }: Props) {
+function Queue({ orgId, projectId, projectName, onLiveEvent, canReview=false }: Props) {
   const [status, setStatus] = useState<ExecutionJobStatus | ''>('')
   const [offset, setOffset] = useState(0)
   const [usageOpen, setUsageOpen] = useState(false)
@@ -276,7 +263,7 @@ function Queue({ orgId, projectId, projectName, onLiveEvent }: Props) {
               </tr>
               {expanded === job.id && <tr role="row"><td role="cell" colSpan={queueColumns.length}>
                 <DeliveryOutcome job={job} />
-                <Timeline jobId={job.id} orgId={orgId} revision={revision} />
+                <Timeline job={job} revision={revision} canReview={canReview} refresh={refresh} />
               </td></tr>}
             </Fragment>)}</tbody>
           </table>

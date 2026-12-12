@@ -6,7 +6,7 @@ import { resolveDevFlowApiBaseUrl } from '../../lib/devflow-api'
 const paths: Record<string, RegExp> = {
   GET: /^\/api\/(?:organizations\/[^/]+\/(?:quotas|security-audit)|projects\/[^/]+\/memory-bank|worker\/jobs(?:\/usage|\/[^/]+\/events)?|events\/stream)$/,
   PUT: /^\/api\/organizations\/[^/]+\/quotas$/,
-  POST: /^\/api\/worker\/jobs$/,
+  POST: /^\/api\/worker\/jobs(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]{0,199}\/lesson)?$/,
 }
 
 function mediaType(headers: Headers) {

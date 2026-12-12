@@ -293,3 +293,43 @@ it('sends only a plan digest and distinguishes checked revisions from ordinary c
   await waitFor(() => expect(bodies).toHaveLength(1))
   expect(bodies[0]).toMatchObject({ payload: { prompt: 'rewrite labels', deliveryDigest:digest } })
 })
+
+it('presents reviewed checks, repairs and recall without rendering model prose and applies versioned owner corrections',async()=>{
+  const digest = 'a'.repeat(64)
+  const history:unknown[] = []
+  const posts:unknown[] = []
+  const checked = {...job,executorKind:'native',status:'completed',payload:{deliveryDigest:digest},resultSummary:{
+    executionPlan:{source:'agent',steps:[{criterionId:'B',files:['app.py']}]},
+    context:{collapsedSpans:3,restoredPages:1,bytesSaved:2902},usage:{promptTokens:2000,cacheHitTokens:500},
+    recall:{status:'ready',lessons:[{jobId:'old',criterionId:'B'}],sources:[{id:'shipping',path:'docs/shipping.md',text:'PRIVATE'}],
+      rejected:{stale:2,quarantined:1}},
+    verification:{status:'passed',deliveryDigest:digest,artifactDigest:'b'.repeat(64),leaseEpoch:job.leaseEpoch,
+      cases:[{id:'B.1',criterionId:'B',layer:'api',kind:'change',passed:true}],
+      repairs:[{failed:[{id:'B.1',reason:'unexpected_result',inspect:['app.py'],private:'PRIVATE'}]}],
+      coverage:{total:1,executed:1,criteria:1,skipped:[],focused:['B.1'],lines:{total:12,executed:10,uncovered:{'app.py':[7,8]}}}}}}
+  mockApi((url,init)=>{
+    if (url.pathname.endsWith('/jobs')) return Response.json({jobs:[checked]})
+    if (url.pathname.endsWith('/events')) return Response.json({events:history})
+    if (url.pathname.endsWith('/lesson') && init.method==='POST') {
+      const action = JSON.parse(String(init.body))
+      posts.push(action)
+      const revision = history.length+1, quarantined = action.action==='quarantine'
+      history.push({...event,id:String(revision),eventType:quarantined?'lesson_quarantined':'lesson_restored',detail:{revision,reviewer:'owner'}})
+      return Response.json({revision,quarantined,job:checked})
+    }
+  })
+  const view=render(<CloudExecutionJobsPanel {...props} />)
+  fireEvent.click(await screen.findByRole('button',{name:job.id}))
+  expect(screen.getByText(/代码行.*10.*12/)).toBeVisible()
+  expect(screen.getByText(/app.py.*7.*8/)).toBeVisible()
+  expect(screen.getByText(/折叠 3.*恢复 1/)).toBeVisible()
+  expect(screen.getByText(/第 1 轮.*B.1/)).toBeVisible()
+  expect(screen.getByText(/docs\/shipping.md/)).toBeVisible()
+  expect(screen.queryByText(/PRIVATE/)).toBeNull()
+  expect(screen.queryByRole('button',{name:'停用这条经验'})).toBeNull()
+  view.rerender(<CloudExecutionJobsPanel {...props} canReview />)
+  fireEvent.click(await screen.findByRole('button',{name:'停用这条经验'}))
+  fireEvent.click(await screen.findByRole('button',{name:'恢复这条经验'}))
+  expect(await screen.findByRole('button',{name:'停用这条经验'})).toBeVisible()
+  expect(posts).toEqual([{action:'quarantine',expectedRevision:0},{action:'restore',expectedRevision:1}])
+})

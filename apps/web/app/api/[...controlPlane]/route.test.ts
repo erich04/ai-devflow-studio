@@ -108,4 +108,15 @@ describe('control plane browser session forwarding', () => {
     expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get('x-devflow-trace-id')).toBeNull()
     expect(unsafeRes.headers.get('x-devflow-trace-id')).toBeNull()
   })
+
+  it('allows a review but never forwards worker context reads from a browser',async()=>{
+    vi.stubEnv('DEVFLOW_INTERNAL_API_BASE_URL','https://api.internal')
+    const forward = vi.fn<typeof fetch>().mockResolvedValue(Response.json({revision:1}))
+    vi.stubGlobal('fetch',forward)
+    const post = (verb:string)=>POST(new NextRequest(base+'/api/worker/jobs/job-1/'+verb,{
+      method:'POST',headers:{cookie,'content-type':'application/json',origin:base},body:'{}' }))
+    expect((await post('context')).status).toBe(404)
+    expect((await post('lesson')).status).toBe(200)
+    expect(forward).toHaveBeenCalledTimes(1)
+  })
 })

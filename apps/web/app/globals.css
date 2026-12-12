@@ -2153,6 +2153,10 @@ button {
 
 /* Keep the delivery proof next to its job, even in a narrow settings pane. */
 .queue-records { container: queue / inline-size; }
+.delivery-detail { line-height: 1.55; overflow-wrap: anywhere; white-space: normal; }
+.delivery-detail p { margin: 5px 0; }
+.delivery-detail summary { cursor: pointer; color: var(--accent); }
+.delivery-detail button { margin: 4px 0 8px; }
 .queue-label { display: none; }
 .queue-records .control-history ul { list-style: none; margin: 0; padding: 0; }
 .queue-records .control-history :is(code, strong) { min-width: 0; overflow-wrap: anywhere; }
