@@ -1,6 +1,6 @@
 import { ARCHIVE_MATCH_WINDOW, ARCHIVE_NEEDLE_LIMIT } from '@ai-devflow/shared'
-import { archivedTextPage, archivedToolResult } from './archived-tool-result'
-import { isPersistedOutputPath, persistedOutputFile, persistedOutputTag } from './tool-result-offload'
+import { archivedMessage, archivedTextPage, archivedToolResult, publicHistoryMessage } from './archived-tool-result'
+import { isPersistedOutputPath, persistedOutputFile } from './tool-result-offload'
 import { unfinishedPlanWork } from './native-coding-plan'
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
@@ -60,7 +60,7 @@ const builtinDefinitions = [
   definition('find_references', '按已读文件摘要及行列定位 TypeScript/JavaScript 符号引用。', { path: string(1000), expectedHash: string(64), line: integer(10000000), column: integer(10000000), offset: integer(200000), limit: integer(100) }, ['path', 'expectedHash', 'line', 'column']),
   definition('repo_status', '读取当前候选的真实内容身份和变化。', {}, []),
   definition('memory_search', '按需查询当前项目中与实现有关的历史决定，优先用文件中读到的准确名称或标识符查询。每次 1 到 8 条，默认 4 条，每个根任务最多 4 次。只传问题，勿传凭证或源文件。结果仅作背景。', { query: string(500), limit: { type:'integer', minimum:1, maximum:8 } }, ['query']),
-  definition('read_history', '按 toolCallId 查折叠前的原始返回。已知标识符、关键字或报错时优先传 needle（原始字面量，区分大小写），不要从头翻页。默认共 480 字，content 与 moreMatches 最多显示三处，nextMatchOffset 非空时可作为 offset 查下一处。需要全文时省略 needle，默认 6000 字，按 nextOffset 续读。省略 ID 时仅分页读会话历史。', { toolCallId: string(160), needle: string(ARCHIVE_NEEDLE_LIMIT), offset: integer(100000000), limit: integer(16000) }, []),
+  definition('read_history', '按 toolCallId 查折叠前的原始返回，或按 messageIndex 查摘要中的原消息序号（从 0 开始），二选一。已知标识符、关键字或报错时优先传 needle（原始字面量，区分大小写），不要从头翻页。默认共 480 字，content 与 moreMatches 最多显示三处，nextMatchOffset 非空时可作为 offset 查下一处。需要全文时省略 needle，默认 6000 字，按 nextOffset 续读。两者均省略时仅分页读会话历史。', { messageIndex: integer(1000000), toolCallId: string(160), needle: string(ARCHIVE_NEEDLE_LIMIT), offset: integer(100000000), limit: integer(16000) }, []),
   definition('write_file', '写入候选文本或明确 base64 字节。expectedHash 来自读取；创建时用空字符串；mode 可为 644/755。JS/TS 写入后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), content: string(120000), encoding: { type: 'string', enum: ['utf8', 'base64'] }, mode: { type: 'integer', minimum: 420, maximum: 493 }, expectedHash: string(64) }, ['path', 'content', 'expectedHash'], 'write'),
   definition('apply_patch', '在已读文件中精确替换唯一片段，要求读取时摘要。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), before: string(60000), after: string(60000) }, ['path', 'expectedHash', 'before', 'after'], 'write'),
   definition('delete_file', '按读取摘要删除候选文件。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash'], 'write'),
@@ -171,16 +171,18 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     }
     if (name === 'memory_search' && host.memorySearch && !host.child) return host.memorySearch(input, ctx)
     if (name === 'read_history') {
-      if (input.needle !== undefined && input.toolCallId === undefined) return { error:'needle_requires_tool_call_id' }
+      if (input.toolCallId !== undefined && input.messageIndex !== undefined) return { error:'ambiguous_history_target' }
+      if (input.needle !== undefined && input.toolCallId === undefined && input.messageIndex === undefined) return { error:'needle_requires_tool_call_id' }
       const current = await host.store.getNativeCodingSession(host.sessionId)
+      const size = input.limit === undefined ? (input.needle === undefined ? 6000 : ARCHIVE_MATCH_WINDOW) : limit
+      if (input.messageIndex !== undefined) {
+        return archivedMessage(current!.transcript, input.messageIndex, offset, size, input.needle) ?? { error:'message_unavailable' }
+      }
       if (input.toolCallId !== undefined) {
-        return archivedToolResult(current!.transcript, input.toolCallId, offset, input.limit === undefined ? (input.needle === undefined ? 6000 : ARCHIVE_MATCH_WINDOW) : limit, input.needle)
+        return archivedToolResult(current!.transcript, input.toolCallId, offset, size, input.needle)
           ?? { error: 'tool_result_unavailable' }
       }
-      const originals = new Map(current!.toolReceipts.map(receipt => [receipt.id, receipt.result]))
-      const history = JSON.stringify(current!.transcript.map((message, index) => ({ index, message:
-        message.role === 'assistant' ? { ...message, reasoning_content: undefined } :
-        message.role === 'tool' && persistedOutputTag(message.content) && originals.get(message.tool_call_id) !== undefined ? { ...message, content: JSON.stringify(originals.get(message.tool_call_id)) } : message })))
+      const history = JSON.stringify(current!.transcript.map((message, index) => ({ index, message: publicHistoryMessage(message) })))
       return archivedTextPage(history, offset, limit) ?? { error: 'invalid_history_range' }
     }
     if (name === 'read_source') {

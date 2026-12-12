@@ -8,6 +8,13 @@ type Props = {
   target?: ManualCompactInput['target']
 }
 
+function receiptLabel(reason: string) {
+  if (reason === 'model_summary') return '编码摘要'
+  if (reason === 'rolling_summary') return '对话摘要'
+  if (reason === 'summary_output_limit') return '摘要截断，改用历史索引'
+  return undefined
+}
+
 function compactSummary(receipt: CompactionProvenanceReceipt) {
   const { tokensBefore, tokensAfter, collapsedSpansCommitted, compactedToolResults } = receipt
   if (!tokensBefore || tokensAfter >= tokensBefore) return '本次没有可缩短的历史。'
@@ -105,7 +112,7 @@ export function ContextEngineeringPanel({ api = window.devflow ?? window.aiDevFl
         {telemetry.recentReceipts.length ? <div className="context-receipts"><table aria-label="压缩回执记录">
           <thead><tr><th>mode</th><th>boundary</th><th>tokensBefore → tokensAfter</th><th>collapsedSpansCommitted</th><th>compactedToolResults</th></tr></thead>
           <tbody>{telemetry.recentReceipts.map((r, i) => <tr key={`${r.createdAt}-${r.sourceDigest}-${i}`}>
-            <td title={r.reason}>{r.mode}</td><td>{r.boundary}</td><td>{r.tokensBefore} → {r.tokensAfter}</td><td>{r.collapsedSpansCommitted}{r.collapse?.rebuiltSpans ? <small> · 按需重建 {r.collapse.rebuiltSpans} 段</small> : null}{r.collapse?.pinnedSourceLines ? <small> · 匹配源码 {r.collapse.pinnedSourceLines} 行</small> : null}</td><td>{r.compactedToolResults}</td>
+            <td title={r.reason}>{receiptLabel(r.reason) ?? r.mode}</td><td>{r.boundary}</td><td>{r.tokensBefore} → {r.tokensAfter}</td><td>{r.collapsedSpansCommitted}{r.collapse?.rebuiltSpans ? <small> · 按需重建 {r.collapse.rebuiltSpans} 段</small> : null}{r.collapse?.pinnedSourceLines ? <small> · 匹配源码 {r.collapse.pinnedSourceLines} 行</small> : null}</td><td>{r.compactedToolResults}</td>
           </tr>)}</tbody>
         </table></div> : <p>暂无压缩回执。</p>}
       </article>

@@ -5,7 +5,8 @@ import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { AgentProviderRequestError, createFakeAgentProvider, createOpenAiCompatibleAgentProvider, governAgentProvider, type AgentProvider, type ModelCallGovernance, type ModelCallQuote, type ModelCallSettlement, type NativeConversationRequest, type NativeToolCall, type NativeToolMessage } from '@ai-devflow/shared'
 import { createLocalStore, type LocalStore } from './local-store'
-import { createNativeCodingSession } from './native-coding-session'
+import { boundedContext } from './native-coding-context-fixture'
+import { createNativeCodingSession, mutateNativeCodingSession } from './native-coding-session'
 import { NativeCodingLoop, type CodingLoopTools } from './native-coding-loop'
 import { codingHarnessFixture, codingToolReply } from './native-coding-test-fixture'
 
@@ -527,4 +528,75 @@ it('applies evaluateToolTimeoutDecision on tool timeouts: retries read_only once
     const globReceipt = result.toolReceipts.find(item => item.id === 'p-1')
     expect(globReceipt?.result).toEqual({ supersededByHumanSteering: true, executed: true })
   } finally { await fourth.store.close() }
+})
+
+const stoppedTool = (finishReason: string) => json(200, {
+  choices: [{ finish_reason: finishReason, message: { role: 'assistant', content: null, tool_calls: [
+    { type: 'function', id: 'uncommitted', function: { name: 'report_blocked', arguments: '{"reason":"NEVER_EXECUTE"}' } },
+  ] } }], usage: { prompt_tokens: 100, completion_tokens: 768, total_tokens: 868 },
+})
+
+it('charges an output stop, discards every partial call, and allows one fresh, budgeted smaller step', async () => {
+  const { session, sent, reservations } = await runWith([stoppedTool('length'), blocked()])
+  expect(session).toMatchObject({ status: 'paused', pauseReason: 'scripted stop', steps: 2 })
+  expect(sent).toBe(2)
+  expect(reservations).toHaveLength(2)
+  expect(new Set(session.attempts.map(a => a.operationKey)).size).toBe(2)
+  expect(session.attempts[0]).toMatchObject({ status: 'completed', usage: { outputTokens: 768 } })
+  expect(session.attempts[1]?.retryOf).toBeUndefined()
+  expect(JSON.stringify(session.transcript)).toContain('输出上限')
+  expect(JSON.stringify(session)).not.toMatch(/NEVER_EXECUTE|uncommitted/)
+})
+
+it('does not loop on repeated output stops or attempt to work around a provider filter', async () => {
+  const { session, sent } = await runWith([stoppedTool('length'), stoppedTool('length'), blocked()])
+  expect(session).toMatchObject({ status: 'paused', pauseReason: 'invalid_tool_batch', steps: 2 })
+  expect(sent).toBe(2)
+  expect(session.toolReceipts).toHaveLength(0)
+  const filtered = await runWith([stoppedTool('content_filter'), blocked()])
+  expect(filtered.sent).toBe(1)
+  expect(filtered.session.pauseReason).toBe('invalid_model_response')
+})
+
+it.each([
+  ['recoverable', 4, 'scripted stop', 2],
+  ['still over threshold', 22, 'invalid_model_response', 1],
+  ['no smaller window', 24, 'invalid_model_response', 1],
+  ['no history reader', 4, 'invalid_model_response', 1],
+  ['unknown delivery', 4, 'model_delivery_unknown', 1],
+  ['other finish', 4, 'invalid_model_response', 1],
+  ['last step', 4, 'task_limit', 1],
+] as const)('retains summary cost and respects the replay boundary: %s', async (scenario, keep, reason, calls) => {
+  const { store } = await sessionStore()
+  const replies: Reply[] = [scenario === 'unknown delivery' ? 'hang' : stoppedTool(scenario === 'other finish' ? 'stop' : 'length'), blocked()]
+  const network = scripted(replies)
+  const { provider, reservations } = deepSeek(network.fetcher, scenario === 'unknown delivery' ? 50 : undefined)
+  const policy = provider.resolveRequestPolicy!
+  provider.resolveRequestPolicy = input => ({ ...policy(input), maxInputBytes: 60000 })
+  const tools: CodingLoopTools = scenario === 'no history reader' ? noTools : {
+    ...noTools, definitions: [{ type: 'function', function: { name: 'read_history', description: '', parameters: { type: 'object', properties: {} } } }],
+    effects: { read_history: 'read' },
+  }
+  try {
+    const source = boundedContext(12, 60000, 4000).session.transcript.slice(1)
+    const original = await mutateNativeCodingSession(store, 'session', draft => {
+      draft.transcript.push(...source)
+      if (scenario === 'last step') draft.limits.maxSteps = 1
+    })
+    const loop = new NativeCodingLoop({ store, provider, tools, collapse: { enabled: false }, ttl: { keepRecentToolResults: keep } })
+    const updated = await loop.runBatch('session')
+    expect(updated.pauseReason).toBe(reason)
+    expect(network.sent).toHaveLength(calls)
+    expect(reservations).toHaveLength(calls)
+    expect(updated.transcript.slice(0, original.transcript.length)).toEqual(original.transcript)
+    const recovered = scenario === 'recoverable' || scenario === 'last step'
+    expect(updated.compactions).toHaveLength(recovered ? 1 : 0)
+    if (recovered) expect(updated.compactions[0]?.projection?.receipt).toMatchObject({
+      // Four protected results span two complete parallel batches. Small OK results stay inline.
+      reason: 'summary_output_limit', compactedToolResults: 10,
+    })
+    expect(updated.toolReceipts).toHaveLength(0)
+    if (scenario !== 'unknown delivery') expect(updated.attempts[0]?.usage?.outputTokens).toBe(768)
+    expect(JSON.stringify(updated.transcript)).not.toContain('NEVER_EXECUTE')
+  } finally { await store.close() }
 })

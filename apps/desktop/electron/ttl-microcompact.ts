@@ -147,8 +147,11 @@ export function packProjection(original: NativeToolMessage[], result: CompactedC
   }
   return { through: original.length, entries: result.messages.map(m => indices.get(m) ?? byValue.get(JSON.stringify(m)) ?? m), receipt: result.receipt }
 }
-export function projectHistory(original: NativeToolMessage[], projection?: ContextProjection): NativeToolMessage[] {
+export function projectHistory(original: NativeToolMessage[], projection?: Pick<ContextProjection, 'entries' | 'through'>): NativeToolMessage[] {
   if (!projection) return original
+  if (!Number.isSafeInteger(projection.through) || projection.through < 0 || projection.through > original.length ||
+      !Array.isArray(projection.entries) || projection.entries.some(entry => typeof entry === 'number' &&
+        (!Number.isSafeInteger(entry) || entry < 0 || entry >= projection.through))) throw new Error('Invalid history projection range')
   const messages = [...projection.entries.map(entry => typeof entry === 'number' ? original[entry]! : entry), ...original.slice(projection.through)]
   if (messages.length) validateNativeHistory(messages)
   return messages

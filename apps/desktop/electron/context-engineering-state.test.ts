@@ -131,3 +131,11 @@ it.each(['coding', 'conversation'] as const)('checks pairing and project before 
   expect(operation).toHaveBeenCalledExactlyOnceWith('id', 'bound')
   expect(getSessionProjectId).toHaveBeenCalledWith(target, 'id')
 })
+
+it('allows a summary limit recovery receipt but never forwards a partial reply', () => {
+  const state = new ContextEngineeringState()
+  const fallback = { ...receipt, mode: 'collapse', boundary: 'window_threshold', reason: 'summary_output_limit' }
+  state.recordReceipt({ ...fallback, partial: 'sensitive' })
+  state.recordReceipt({ ...fallback, reason: 'sensitive' })
+  expect(state.snapshot().recentReceipts).toEqual([fallback])
+})

@@ -9,11 +9,11 @@ import { nativeRequestBudget } from './native-request-budget'
 import { codingPlanContext, unfinishedPlanWork, updateCodingPlan, updatePlanTool } from './native-coding-plan'
 import { capturePrivateAuthorTurn, continuePrivateAuthor, type PrivateAuthorTurn } from './native-coding-author-continuation'
 import { randomUUID } from 'node:crypto'
-import { AgentProviderRequestError, evaluateToolTimeoutDecision, nativeCallEnvelope, validateNativeHistory, nativeToolValueProblem, type NativeToolJsonSchema, type AgentProvider, type AgentProviderUsage, type CodingModelRetryReason, type NativeConversationRequest, type NativeToolCall, type ReadOnlyFunctionDefinition, type ToolTimeoutDeliveryState } from '@ai-devflow/shared'
+import { AgentProviderRequestError, redactSensitiveText, evaluateToolTimeoutDecision, nativeCallEnvelope, validateNativeHistory, nativeToolValueProblem, type NativeToolJsonSchema, type AgentProvider, type AgentProviderUsage, type CodingModelRetryReason, type NativeConversationRequest, type NativeToolCall, type ReadOnlyFunctionDefinition, type ToolTimeoutDeliveryState } from '@ai-devflow/shared'
 import type { LocalStore } from './local-store'
 import { codingDigest, type CodingCandidateWorkspace } from './coding-candidate-workspace'
 import { updateNativeCodingSession, type NativeCodingSession, type CodingModelAttempt, type CodingModelRetry, type CodingToolReceipt } from './native-coding-session'
-import { codingContext, codingHistory, codingProjection } from './native-coding-context'
+import { codingContext, codingHistory, codingProjection, codingSummaryFallback } from './native-coding-context'
 import { fixtureSelectionFromResponse, fixtureChecksFromResponse, independentCheckRequest, independentCheckSourceDigest, independentChecksFromResponse, currentIndependentChecks, currentApprovedVerification, needsIndependentChecks, type FrozenIndependentChecks } from './native-coding-independent-verification'
 import { NoFixtureChangeWitness, FixtureCaseCorrection, InvalidFixtureDraft } from './native-coding-fixture-cases'
 import type { IndependentPreflight } from './native-coding-check-preflight'
@@ -421,7 +421,8 @@ export class NativeCodingLoop {
         const context = planning ? { request: { ...planning.request, messages: continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions }, compact: undefined }
           : codingContext(session, provider, normalInput, JSON.stringify(runtimeState))
         const request: NativeConversationRequest = context.request
-        request.maxOutputTokens = provider.resolveRequestPolicy?.(request).maxOutputTokens ?? request.maxOutputTokens ?? 8192
+        const maxOutput = provider.resolveRequestPolicy?.(request).maxOutputTokens ?? request.maxOutputTokens ?? 8192
+        request.maxOutputTokens = context.compact ? Math.min(maxOutput, request.maxOutputTokens ?? 4096) : maxOutput
         validateNativeHistory(request.messages)
         provider.validateNativeRequest?.(request)
         const serialized = provider.serializeNativeRequest(request)
@@ -543,7 +544,7 @@ export class NativeCodingLoop {
             if (response.kind !== 'tools' || response.toolCalls.length !== 1 || response.toolCalls[0]!.function.name !== 'compact_context') throw new Error('Compaction must return a bounded context summary')
             const args = JSON.parse(response.toolCalls[0]!.function.arguments) as { summary?: unknown }
             if (typeof args.summary !== 'string' || !args.summary.trim() || args.summary.length > 16000) throw new Error('Invalid context summary')
-            const summary = args.summary
+            const summary = redactSensitiveText(args.summary).value.slice(0, 16000)
             session = await this.change(id, draft => {
               const attempt = draft.attempts.find(item => item.id === attemptId)!
               attempt.status = 'completed'; attempt.completedAt = this.now(); if (response.usage) attempt.usage = response.usage
@@ -571,10 +572,20 @@ export class NativeCodingLoop {
           const rejection = !received && !planning && !context.compact ? providerOverflowFailure(error) : undefined
           const alreadyRetried = session.compactions.some(c => c.projection?.receipt.boundary === 'reactive_overflow' && c.through === session.transcript.length)
           const recovery = rejection && overflow.recoverFromContextOverflow(overflowTurn, rejection, codingHistory(session), collapse, undefined, alreadyRetried)
-          const projection = recovery?.retry ? codingProjection(session, recovery, attemptId) : undefined
           let failure = planning && received ? { kind: 'pause' as const, reason: 'independent_verification_plan_invalid' } : classifyModelFailure(error, received)
           const invalidEnvelope = failure.kind === 'invalid_batch' ? failure.problem : undefined
           const outputTruncated = error instanceof AgentProviderRequestError && error.sanitizedCause === 'output_length'
+          const stoppedBeforeTools = !received && !planning && !controller.signal.aborted && outputTruncated &&
+            error.code === 'invalid_model_output' && error.deliveryState === 'response_received'
+          if (stoppedBeforeTools && !context.compact) {
+            failure = { kind: 'invalid_batch', problem: '达到模型输出上限。请缩短分析，将本步拆小，只发出一次完整的工具调用' }
+          }
+          const truncatedSummary = stoppedBeforeTools && context.compact
+          const staged = truncatedSummary ? collapse.stageBoundary() : undefined
+          const projection = recovery?.retry ? codingProjection(session, recovery, attemptId)
+            : staged ? codingSummaryFallback(session, provider, normalInput, JSON.stringify(runtimeState), attemptId,
+              active => compactAtBoundary(active, 'window_threshold', this.host.ttl, staged))
+            : undefined
           if (planning && failure.kind === 'invalid_batch') failure = { kind: 'pause', reason: 'independent_verification_plan_invalid' }
           if (failure.kind === 'invalid_batch' && context.compact) failure = { kind: 'pause', reason: 'invalid_model_response' }
           const responseReceived = received || error instanceof AgentProviderRequestError && error.deliveryState === 'response_received'
@@ -615,6 +626,7 @@ export class NativeCodingLoop {
             draft.status = 'paused'
             draft.pauseReason = failure.kind === 'pause' ? failure.reason : failure.kind === 'retry' && failure.reason === 'connection_not_sent' ? 'provider_not_sent' : failure.kind === 'retry' ? 'provider_unavailable' : 'invalid_model_response'
           })
+          if (session.compactions.at(-1)?.attemptId === attemptId) staged?.accept()
           if (session.status !== 'running') return session
         }
       }

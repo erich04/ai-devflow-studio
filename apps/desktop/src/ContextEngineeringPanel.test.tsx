@@ -126,3 +126,12 @@ it('distinguishes a rebuilt span from a pointer and reports estimates, including
   expect(await screen.findByRole('status')).toHaveTextContent('没有可缩短的历史')
   expect(screen.getByRole('status')).not.toHaveTextContent('%')
 })
+
+it('identifies summary replacement and recovery even without hovering the technical mode', async () => {
+  const { state, api } = bridge()
+  for (const reason of ['model_summary', 'rolling_summary', 'summary_output_limit'])
+    state.recentReceipts.push({ ...receipt, mode: 'collapse', boundary: 'window_threshold', reason })
+  render(<ContextEngineeringPanel api={api} />)
+  const table = await screen.findByRole('table', { name: '压缩回执记录' })
+  for (const label of ['编码摘要', '对话摘要', '摘要截断，改用历史索引']) expect(within(table).getByText(label)).toBeVisible()
+})

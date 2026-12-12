@@ -68,3 +68,30 @@ export function archivedToolResult(messages: readonly NativeToolMessage[], id: u
   const page = archivedTextPage(found, offset, limit, needle)
   return page && { toolCallId: id, ...page }
 }
+
+/** A model summary and an archive page both see the original public message.
+ * Decode individual fields before escaping them as JSON, never pull data back
+ * out of private receipts, and omit reasoning instead of quoting it as user text. */
+export function publicHistoryMessage(message: NativeToolMessage): NativeToolMessage {
+  const redact = (text: string) => redactSensitiveText(text).value
+  if (message.role === 'user') return { role: message.role, content: redact(message.content) }
+  if (message.role === 'tool') return { role: message.role, tool_call_id: message.tool_call_id, content: redact(message.content) }
+  return {
+    role: message.role, content: message.content === null ? null : redact(message.content),
+    ...(message.tool_calls && { tool_calls: message.tool_calls.map(call => ({
+      id: call.id, type: call.type, function: { name: call.function.name, arguments: redact(call.function.arguments) },
+    })) }),
+  }
+}
+
+export function archivedMessage(messages: readonly NativeToolMessage[], index: unknown, offset: number, limit: number, needle?: unknown) {
+  if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) return
+  const message = messages[index]
+  if (!message) return
+  if (message.role === 'tool') {
+    const reply = archivedToolResult(messages, message.tool_call_id, offset, limit, needle)
+    return reply && { messageIndex: index, role: message.role, ...reply }
+  }
+  const page = archivedTextPage(JSON.stringify(publicHistoryMessage(message)), offset, limit, needle)
+  return page && { messageIndex: index, role: message.role, ...page }
+}
