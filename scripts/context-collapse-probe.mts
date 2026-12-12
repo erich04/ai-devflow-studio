@@ -1,4 +1,4 @@
-/** Four independent V3 sessions, identical synthetic input, no shell. */
+/** Independent V3 sessions, identical synthetic input, no shell. */
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
@@ -18,8 +18,10 @@ const apiKey = live ? process.env.DEEPSEEK_API_KEY : 'fixture'
 if (!apiKey) throw new Error('Explicit --deepseek requires DEEPSEEK_API_KEY')
 delete process.env.DEEPSEEK_API_KEY
 const visible = process.argv.includes('--visible')
-const record = process.argv.includes('--record')
-const ambiguous = process.argv.includes('--ambiguous')
+const locate = process.argv.includes('--locate')
+if (locate && visible) throw new Error('--locate requires a hidden target')
+const record = locate || process.argv.includes('--record')
+const ambiguous = locate || process.argv.includes('--ambiguous')
 const cold = process.argv.includes('--cold')
 const thinking = process.argv.includes('--thinking')
 const model = 'deepseek-v4-flash'
@@ -29,10 +31,11 @@ const history: NativeToolMessage[] = []
 for (let i = 0; i < 12; i++) {
   const name = i === 3 ? 'routing' : 'report' + i
   const id = 'history_' + (i * 31 + 13)
-  const lines = Array.from({ length: 80 }, (_, line) => 'inactive route ' + i + ' ' + line + '    delivery completed')
-  if (i === 3) lines[visible ? 0 : 41] = 'ACTIVE_QUEUE=' + expected
-  if (i === 3 && ambiguous) lines[59] = '# The ACTIVE_QUEUE value is mandatory.'
+  const lines = Array.from({ length: locate && i === 3 ? 370 : 80 }, (_, line) => 'inactive route ' + i + ' ' + line + '    delivery completed')
+  if (i === 3) lines[visible ? 0 : locate ? 326 : 41] = 'ACTIVE_QUEUE=' + expected
+  if (i === 3 && ambiguous) lines[locate ? 353 : 59] = '# The ACTIVE_QUEUE value is mandatory.'
   const content = lines.join('\n')
+  if (locate && i === 3) assert(content.indexOf(expected) > 12_000 && content.length <= 16_000)
   history.push(
     { role: 'assistant', content: null, ...(thinking ? { reasoning_content: 'Check the route archive.' } : {}), tool_calls: [{ id, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'archive/' + name + '.txt' }) } }] },
     { role: 'tool', tool_call_id: id, content: record ? JSON.stringify({
@@ -42,23 +45,28 @@ for (let i = 0; i < 12; i++) {
 }
 history.push({ role: 'user', content: '按原要求继续完成 queue.txt。' })
 
-function fixture(messages: NativeToolMessage[], step: number) {
+function fixture(messages: NativeToolMessage[], step: number, arm: Arm) {
   const text = messages.map(m => m.content).join('\n')
   const value = /ACTIVE_QUEUE=(q-[0-9a-f]+)/u.exec(text)?.[1]
   const id = /"id":"(history_\d+)","path":"archive\/routing.txt"/u.exec(text)?.[1]
     ?? messages.flatMap(m => m.role === 'assistant' ? m.tool_calls ?? [] : [])
       .find(c => JSON.parse(c.function.arguments).path === 'archive/routing.txt')?.id
   const name = value ? 'write_file' : 'read_history'
-  const args = value ? { path: 'queue.txt', expectedHash: '', content: value } : { toolCallId: id }
+  const previous = messages.slice().reverse().find(m => m.role === 'tool' && m.tool_call_id.startsWith('probe_'))
+  const page = previous?.content && JSON.parse(previous.content)
+  const args = value ? { path: 'queue.txt', expectedHash: '', content: value } : {
+    toolCallId: id, ...(arm === 'locate' ? { needle:'ACTIVE_QUEUE=' } : {}),
+    ...(arm === 'pages' && page?.nextOffset && { offset:page.nextOffset }),
+  }
   const call = { type: 'function', id: 'probe_' + step, function: { name, arguments: JSON.stringify(args) } }
   return Response.json({ model, choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [call] } }],
     usage: { prompt_tokens: 100, completion_tokens: 10, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 100 } })
 }
 
-type Arm = 'raw' | 'pointers' | 'head' | 'collapse'
+type Arm = 'raw' | 'pointers' | 'head' | 'collapse' | 'pages' | 'locate'
 
 async function run(arm: Arm) {
-  const collapse = arm === 'collapse' || arm === 'head'
+  const collapse = locate || arm === 'collapse' || arm === 'head'
   const compact = arm !== 'raw'
   const pinned = arm === 'collapse' && !ambiguous && !visible
   const needsRead = compact && !pinned && !(collapse && visible)
@@ -75,7 +83,7 @@ async function run(arm: Arm) {
         const body = JSON.parse(wire)
         assert(bytes.length <= 4 && bytes.at(-1)! <= 96 * 1024 && body.max_tokens > 0 && body.max_tokens <= 768)
         if (bytes.length === 1) assert.equal(wire.includes(expected), !needsRead)
-        if (!live) return fixture(body.messages, bytes.length)
+        if (!live) return fixture(body.messages, bytes.length, arm)
         assert.equal(String(url), 'https://api.deepseek.com/chat/completions')
         return fetch(url, { ...init, redirect: 'error' })
       } })
@@ -94,6 +102,13 @@ async function run(arm: Arm) {
         authority: { scope: { kind: 'local', organizationId: null, projectId: null, userId: 'probe', sessionId: 'probe', localProjectId: 'project' }, runVersion: 1, policyVersion: 1, expiresAt: new Date(Date.now() + 300_000).toISOString(), allowCandidateEdits: true, commands: [] },
         assertAuthority: async () => {}, sources: [], testPlanDigest: 'b'.repeat(64) })
       tools.definitions = tools.definitions.filter(t => ['read_history', 'write_file'].includes(t.function.name))
+      if (arm === 'pages') {
+        // Preserve the former archive contract in the control arm. Use the
+        // same host, transcript, model, output limits and acceptance oracle.
+        const reader = tools.definitions.find(t => t.function.name === 'read_history')!.function
+        delete (reader.parameters.properties as Record<string, unknown>).needle
+        reader.description = '用 toolCallId 定位本会话折叠前的工具返回，按字符 offset、limit 分页，默认 6000 字，依 nextOffset 续读。省略 ID 时分页读会话历史。'
+      }
       return new NativeCodingLoop({ store, provider, tools, collapse: { enabled: collapse, includeSourceLines: arm !== 'head' }, ...(cold && compact ? { ttl: { cacheTtlMs: 0 } } : {}) })
     }
     const started = performance.now()
@@ -113,7 +128,9 @@ async function run(arm: Arm) {
     const receipt = manual ?? result.compactions.at(0)?.projection?.receipt
     const candidate = await workspace.read('queue.txt').catch(() => undefined)
     const correct = candidate?.bytes.toString().trim() === expected
-    const reads = result.toolReceipts.filter(t => t.name === 'read_history').length
+    const archived = result.toolReceipts.filter(t => t.name === 'read_history')
+    const reads = archived.length, searches = archived.filter(t => typeof t.input.needle === 'string').length
+    const hits = archived.filter(t => typeof (t.result as { matchOffset?:number } | undefined)?.matchOffset === 'number').length
     const cost = live ? {
       reported: result.attempts.filter(a => a.usage).length,
       retries: result.attempts.flatMap(attempt => attempt.retry ? [attempt.retry.reason] : []),
@@ -121,7 +138,7 @@ async function run(arm: Arm) {
       cacheReadTokens: result.attempts.reduce((n, a) => n + (a.usage?.cacheReadTokens ?? 0), 0),
       outputTokens: result.attempts.reduce((n, a) => n + (a.usage?.outputTokens ?? 0), 0),
     } : {}
-    console.log(JSON.stringify({ backend: live ? model : 'fixture', arm, visible, thinking, cold, record, ambiguous, pinned: receipt?.collapse?.pinnedSourceLines ?? 0,
+    console.log(JSON.stringify({ backend: live ? model : 'fixture', arm, searches, hits, visible, thinking, cold, record, ambiguous, pinned: receipt?.collapse?.pinnedSourceLines ?? 0,
       pointers: receipt?.compactedToolResults ?? 0, spans: receipt?.collapsedSpansCommitted ?? 0,
       rebuilt: receipt?.collapse?.rebuiltSpans ?? 0, reads, requestBytes: bytes, totalRequestBytes: bytes.reduce((a,b) => a+b,0),
       verdict: correct ? 'correct' : !candidate ? 'missing_file' : 'wrong_value',
@@ -129,6 +146,11 @@ async function run(arm: Arm) {
     assert(correct, 'Candidate did not pass the independent exact value check')
     assert.equal(receipt?.collapse?.pinnedSourceLines ?? 0, Number(pinned))
     if (needsRead) assert(reads > 0)
+    if (arm === 'pages') assert.equal(searches, 0)
+    if (!live && locate) {
+      assert.equal(reads, arm === 'pages' ? 3 : 1)
+      assert.equal(searches, Number(arm === 'locate'))
+    }
     if (compact) assert.equal(collapse ? receipt?.collapsedSpansCommitted : receipt?.compactedToolResults, cold ? 8 : 12)
     if (live) assert.equal(cost.reported, bytes.length, 'Missing provider usage')
     return bytes[0]!
@@ -137,7 +159,7 @@ async function run(arm: Arm) {
     await rm(root, { recursive: true, force: true })
   }
 }
-const arms: Arm[] = ['raw', 'pointers', 'head', 'collapse']
+const arms: Arm[] = locate ? ['pages', 'locate'] : ['raw', 'pointers', 'head', 'collapse']
 const sizes = new Map<Arm, number>()
 for (const arm of process.argv.includes('--reverse') ? arms.reverse() : arms) {
   try { sizes.set(arm, await run(arm)) }
@@ -147,6 +169,7 @@ for (const arm of process.argv.includes('--reverse') ? arms.reverse() : arms) {
     process.exitCode = 1
   }
 }
+if (!live && locate && sizes.size === 2) assert(sizes.get('locate')! - sizes.get('pages')! < 1024)
 if (sizes.size === 4) {
   for (const arm of ['pointers', 'head', 'collapse'] as const) {
     assert(sizes.get(arm)! < sizes.get('raw')!, 'Projected history did not shrink the serialized first request')

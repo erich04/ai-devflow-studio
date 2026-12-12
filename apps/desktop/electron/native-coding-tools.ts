@@ -1,3 +1,4 @@
+import { ARCHIVE_MATCH_WINDOW, ARCHIVE_NEEDLE_LIMIT } from '@ai-devflow/shared'
 import { archivedTextPage, archivedToolResult } from './archived-tool-result'
 import { isPersistedOutputPath, persistedOutputFile, persistedOutputTag } from './tool-result-offload'
 import { unfinishedPlanWork } from './native-coding-plan'
@@ -59,7 +60,7 @@ const builtinDefinitions = [
   definition('find_references', '按已读文件摘要及行列定位 TypeScript/JavaScript 符号引用。', { path: string(1000), expectedHash: string(64), line: integer(10000000), column: integer(10000000), offset: integer(200000), limit: integer(100) }, ['path', 'expectedHash', 'line', 'column']),
   definition('repo_status', '读取当前候选的真实内容身份和变化。', {}, []),
   definition('memory_search', '按需查询当前项目中与实现有关的历史决定，优先用文件中读到的准确名称或标识符查询。每次 1 到 8 条，默认 4 条，每个根任务最多 4 次。只传问题，勿传凭证或源文件。结果仅作背景。', { query: string(500), limit: { type:'integer', minimum:1, maximum:8 } }, ['query']),
-  definition('read_history', '用 toolCallId 定位本会话折叠前的工具返回，按字符 offset、limit 分页，默认 6000 字，依 nextOffset 续读。省略 ID 时分页读会话历史。', { toolCallId: string(160), offset: integer(100000000), limit: integer(16000) }, []),
+  definition('read_history', '按 toolCallId 查折叠前的原始返回。已知标识符、关键字或报错时优先传 needle（原始字面量，区分大小写），不要从头翻页。默认返回命中处附近 480 字，nextMatchOffset 非空时可作为 offset 查下一处。需要全文时省略 needle，默认 6000 字，按 nextOffset 续读。省略 ID 时仅分页读会话历史。', { toolCallId: string(160), needle: string(ARCHIVE_NEEDLE_LIMIT), offset: integer(100000000), limit: integer(16000) }, []),
   definition('write_file', '写入候选文本或明确 base64 字节。expectedHash 来自读取；创建时用空字符串；mode 可为 644/755。JS/TS 写入后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), content: string(120000), encoding: { type: 'string', enum: ['utf8', 'base64'] }, mode: { type: 'integer', minimum: 420, maximum: 493 }, expectedHash: string(64) }, ['path', 'content', 'expectedHash'], 'write'),
   definition('apply_patch', '在已读文件中精确替换唯一片段，要求读取时摘要。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), before: string(60000), after: string(60000) }, ['path', 'expectedHash', 'before', 'after'], 'write'),
   definition('delete_file', '按读取摘要删除候选文件。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash'], 'write'),
@@ -170,9 +171,10 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     }
     if (name === 'memory_search' && host.memorySearch && !host.child) return host.memorySearch(input, ctx)
     if (name === 'read_history') {
+      if (input.needle !== undefined && input.toolCallId === undefined) return { error:'needle_requires_tool_call_id' }
       const current = await host.store.getNativeCodingSession(host.sessionId)
       if (input.toolCallId !== undefined) {
-        return archivedToolResult(current!.transcript, input.toolCallId, offset, input.limit === undefined ? 6000 : limit)
+        return archivedToolResult(current!.transcript, input.toolCallId, offset, input.limit === undefined ? (input.needle === undefined ? 6000 : ARCHIVE_MATCH_WINDOW) : limit, input.needle)
           ?? { error: 'tool_result_unavailable' }
       }
       const originals = new Map(current!.toolReceipts.map(receipt => [receipt.id, receipt.result]))
@@ -441,7 +443,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   }
   const tools: CodingLoopTools = {
     offload: { storageDir },
-    definitions: definitions.map(item => ({ type: 'function', function: { name: item.id, description: item.description, parameters: item.inputSchema } })),
+    definitions: definitions.map(item => ({ type: 'function', function: { name: item.id, description: item.description, parameters: structuredClone(item.inputSchema) } })),
     effects: Object.fromEntries(definitions.map(item => [item.id, item.permissionClass === 'read' ? 'read' : item.permissionClass === 'edit' ? 'write' : 'command'])),
     // Declared reads may share a group, except those that can pause for a network permission.
     parallel: definitions.filter(item => item.permissionClass === 'read' && !['web_search', 'fetch_document', 'memory_search'].includes(item.id)).map(item => item.id),

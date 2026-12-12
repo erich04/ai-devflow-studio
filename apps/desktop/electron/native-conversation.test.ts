@@ -590,14 +590,14 @@ it('rejects a source change at the database publication boundary even after host
   expect((await store.listWorkbenchConversations(projectId))[0]!.messages.find(m => m.id === candidate.id)?.draft?.publishedArtifactId).toBeUndefined()
 })
 
-it('reopens the exact native tool result after a cold compact without an event index or another session', async () => {
+it.each([{offset:2600,limit:11}, {needle:'middle',limit:30}])('reopens the exact native tool result after a cold compact without an event index or another session %j', async locator => {
   const previous = contextEngineeringState.contextCollapseEnabled
   contextEngineeringState.setContextCollapseEnabled(true)
   try {
     let index = 0
     const { service, fn } = setup(async input => {
       if (++index === 1) return answer('done')
-      if (index === 2) return call('read-source', 'conversation_read', { toolCallId: 'archived', offset: 2600, limit: 11 })
+      if (index === 2) return call('read-source', 'conversation_read', { toolCallId: 'archived', ...locator })
       return answer('checked')
     })
     const id = await create(service)
@@ -613,6 +613,7 @@ it('reopens the exact native tool result after a cold compact without an event i
     expect(visible).not.toContain('middle fact')
     const recovered = fn.mock.calls[2]![0].messages.at(-1)?.content
     expect(recovered).toContain('middle fact')
+    if ('needle' in locator) expect(recovered).toContain('matchOffset')
     expect(recovered).not.toContain('thinking:archived')
   } finally { contextEngineeringState.setContextCollapseEnabled(previous) }
 })

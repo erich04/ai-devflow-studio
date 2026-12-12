@@ -183,6 +183,10 @@ it('reads only one archived result by call id with a stable digest and no unrela
     expect(JSON.stringify(page)).not.toContain('hidden')
     const last = await tools.execute('read_history', { toolCallId: 'archived', offset: 607 }, context('read-2'))
     expect(last).toMatchObject({ content: 'line verified', sourceDigest: codingDigest(body), nextOffset: null })
+    const match = await tools.execute('read_history', { toolCallId:'archived', needle:'third line' }, context('read-needle'))
+    expect(match).toMatchObject({ matchOffset:601, nextMatchOffset:null, sourceDigest:codingDigest(body) })
+    expect((match as {content:string}).content.length).toBeLessThanOrEqual(480)
+    expect(await tools.execute('read_history', { needle:'third line' }, context('read-unscoped'))).toEqual({ error:'needle_requires_tool_call_id' })
     const missing = await tools.execute('read_history', { toolCallId: 'other-session' }, context('read-3'))
     expect(missing).toEqual({ error: 'tool_result_unavailable' })
   } finally { await store.close() }

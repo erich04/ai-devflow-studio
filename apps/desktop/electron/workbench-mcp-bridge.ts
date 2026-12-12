@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type ServerResponse } from 'node:http'
-import { readOnlyToolFields, readOnlyToolLimitMax, redactSensitiveText, parseKnowledgeSearchArgs, validateKnowledgeReadArgs } from '@ai-devflow/shared'
+import { ARCHIVE_NEEDLE_LIMIT, validateConversationReadSource, readOnlyToolFields, readOnlyToolLimitMax, redactSensitiveText, parseKnowledgeSearchArgs, validateKnowledgeReadArgs } from '@ai-devflow/shared'
 import { normalizeInvestigationPolicy } from './investigation-policy.js'
 
 const fields = readOnlyToolFields
@@ -62,7 +62,7 @@ export async function createWorkbenchMcpBridge(input: {
           inputSchema: { type: 'object', additionalProperties: false, required: definition.required,
             ...(name === 'knowledge_read' ? { anyOf: [{ required: ['path'] }, { required: ['sourceRef', 'expectedDigest'] }] } : {}),
             properties: Object.fromEntries([...definition.required, ...definition.optional].map((key) => [key,
-              key === 'offset' ? { type: 'integer', minimum: 0 } : key === 'limit' ? { type: 'integer', minimum: 1, maximum: readOnlyToolLimitMax(name) } : { type: 'string', maxLength: name === 'knowledge_search' && key === 'query' ? 2048 : 500 }])) },
+              key === 'offset' ? { type: 'integer', minimum: 0 } : key === 'limit' ? { type: 'integer', minimum: 1, maximum: readOnlyToolLimitMax(name) } : { type: 'string', maxLength: key === 'needle' ? ARCHIVE_NEEDLE_LIMIT : name === 'knowledge_search' && key === 'query' ? 2048 : 500 }])) },
           annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: name === 'knowledge_search' || name === 'memory_search' },
         })) }); return
       }
@@ -80,6 +80,7 @@ export async function createWorkbenchMcpBridge(input: {
         error(-32602, 'Invalid tool arguments'); return
       }
       try {
+        if (name === 'conversation_read') validateConversationReadSource(args)
         if (name === 'knowledge_search') parseKnowledgeSearchArgs(args)
         if (name === 'knowledge_read') validateKnowledgeReadArgs(args)
       } catch { error(-32602, 'Invalid tool arguments'); return }

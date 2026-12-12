@@ -55,7 +55,12 @@ it('uses the same byte, stage and result bounds for semantic searches and accept
   }
   expect((await call('knowledge_read', { sourceRef: 'host-ref', expectedDigest: 'sha256:abc' })).result).toBeDefined()
   expect((await call('knowledge_read', { path: 'doc.md', sourceRef: 'host-ref' })).error.code).toBe(-32602)
-  expect(query).toHaveBeenCalledTimes(2)
+  expect((await call('conversation_read', { toolCallId:'tool-123', needle:'build.id' })).result).toBeDefined()
+  for (const args of [{ needle:'bad' }, {eventId:'a', toolCallId:'b'}, {toolCallId:'b', needle:'   '},
+    {toolCallId:'b', needle:'x'.repeat(129)}, {toolCallId:'b', needle:'literal', limit:2}]) {
+    expect((await call('conversation_read', args)).error.code).toBe(-32602)
+  }
+  expect(query).toHaveBeenCalledTimes(3)
 })
 
 it('keeps concurrent bridges independent, bounds queries and never returns raw internal errors', async () => {

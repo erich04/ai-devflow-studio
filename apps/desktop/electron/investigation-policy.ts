@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readOnlyToolFields, redactSensitiveText } from '@ai-devflow/shared'
+import { ARCHIVE_MATCH_WINDOW, readOnlyToolFields, redactSensitiveText } from '@ai-devflow/shared'
 
 /** User settings control one automatic batch. Cumulative safety limits are host-owned. */
 export type InvestigationConfiguration = { maxSteps?: number; maxDurationMs?: number }
@@ -149,7 +149,7 @@ export function investigationQueryKey(name: string, args: Record<string, unknown
   if (!fields || Object.keys(args).some(key => ![...fields.required, ...fields.optional].includes(key)) || fields.required.some(key => typeof args[key] !== 'string' || !String(args[key]).trim())) return undefined
   const normalized = { ...args }
   if (fields.optional.includes('offset')) normalized.offset ??= 0
-  if (['change_read', 'artifact', 'requirement', 'knowledge_read', 'conversation_read'].includes(name)) normalized.limit ??= 6000
+  if (['change_read', 'artifact', 'requirement', 'knowledge_read', 'conversation_read'].includes(name)) normalized.limit ??= name === 'conversation_read' && args.needle !== undefined ? ARCHIVE_MATCH_WINDOW : 6000
   if (['workspace_list', 'workspace_search', 'repo_list', 'repo_search'].includes(name)) normalized.path ??= '.'
   if (typeof normalized.path === 'string') {
     if (normalized.path.includes('\\') || normalized.path.startsWith('/') || normalized.path.split('/').includes('..')) return undefined

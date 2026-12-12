@@ -41,6 +41,7 @@ jobs:
         run: |
           corepack pnpm test:context-collapse --record --cold --thinking
           corepack pnpm test:context-collapse --record --reverse --ambiguous
+          corepack pnpm test:context-collapse --locate
       - name: V2.0 candidate-bound evaluator
         run: corepack pnpm test:v20-agent-runtime-evaluator -- --candidate-sha "${GITHUB_SHA}" --output "out/v20-evaluation/${GITHUB_SHA}.json"
       - name: V2.1 candidate-bound evaluator
@@ -230,6 +231,7 @@ jobs:
         run: |
           corepack pnpm test:context-collapse
           corepack pnpm test:context-collapse --cold --visible --thinking --reverse
+          corepack pnpm test:context-collapse --locate --cold --reverse
       - name: Verify delivery in fresh containers with local model fixtures
         timeout-minutes: 12
         env:
