@@ -50,8 +50,10 @@ describe('GitHub release workflow', () => {
     expect(workflow).toContain('corepack pnpm test:docker-lifecycle-smoke')
     expect(workflow).toContain('corepack pnpm build:desktop-pilot')
     expect(workflow).toContain('corepack pnpm test:desktop-pilot-smoke')
-    expect(workflow).toContain('windows-compatibility:')
-    expect(workflow).toContain('runs-on: windows-latest')
+    expect(workflow).not.toMatch(/windows-compatibility|windows-latest|test:cross-platform/)
+    expect(jobBlock(workflow, 'release-artifacts')).toContain(
+      'needs:\n      - postgres-integration\n      - docker-smoke\n      - docker-lifecycle-smoke',
+    )
     expect(workflow).toContain('--mode=pre-tag')
     expect(workflow).toContain('--mode=tagged')
     expect(workflow).toContain('actions/upload-artifact@v7')
@@ -63,12 +65,8 @@ describe('GitHub release workflow', () => {
 
   it('checks out full completion history and the exact annotated tag object', () => {
     const workflow = readWorkflow(releaseWorkflowPath)
-    const windowsJob = jobBlock(workflow, 'windows-compatibility')
     const artifactsJob = jobBlock(workflow, 'release-artifacts')
 
-    expect(windowsJob).toMatch(
-      /- uses: actions\/checkout@v5\n\s+with:\n\s+fetch-depth: 0[\s\S]*?corepack pnpm test/,
-    )
     expect(artifactsJob).toMatch(
       /- uses: actions\/checkout@v5\n\s+with:\n\s+ref: \$\{\{ github\.ref \}\}\n\s+fetch-depth: 0[\s\S]*?release:status/,
     )
@@ -151,7 +149,6 @@ describe('GitHub release workflow', () => {
   it('does not persist checkout credentials in repository-code jobs', () => {
     const workflow = readWorkflow(releaseWorkflowPath)
     for (const id of [
-      'windows-compatibility',
       'postgres-integration',
       'docker-smoke',
       'docker-lifecycle-smoke',
@@ -200,6 +197,26 @@ describe('GitHub release workflow', () => {
 })
 
 describe('GitHub verify workflow', () => {
+  it('runs Windows only when explicitly selected on a manual Verify dispatch', () => {
+    const workflow = readWorkflow(verifyWorkflowPath)
+    const windows = jobBlock(workflow, 'windows-compatibility')
+    expect(workflow).toMatch(/workflow_dispatch:\n    inputs:\n      run_windows:\n(?:        .*\n)*?        type: boolean\n        default: false\n/)
+    expect(windows).toContain("    if: github.event_name == 'workflow_dispatch' && inputs.run_windows\n")
+    expect(windows).toContain('runs-on: windows-latest')
+    expect(windows).toContain('corepack pnpm run test --maxWorkers=2')
+    expect(windows).toContain('corepack pnpm test:cross-platform')
+    expect(workflow.replace(windows, '')).not.toMatch(/windows-latest|windows-compatibility|test:cross-platform/)
+    expect(jobBlock(workflow, 'macos-verify')).toContain('runs-on: macos-latest')
+    expect(jobBlock(workflow, 'native-v3-linux')).toContain('runs-on: ubuntu-latest')
+  })
+
+  it('keeps local runner checks independent of optional Windows compatibility', () => {
+    const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'))
+    expect(scripts.verify).toBe('corepack pnpm typecheck && corepack pnpm test && corepack pnpm test:runner-scripts')
+    expect(scripts['test:runner-scripts']).toBe('node scripts/check-cross-platform.mjs')
+    expect(scripts['test:cross-platform']).toBe('node scripts/check-cross-platform.mjs --include-windows')
+  })
+
   it('checks out full history before validating immutable completion ancestry', () => {
     const workflow = readWorkflow(verifyWorkflowPath)
     const macosJob = jobBlock(workflow, 'macos-verify')

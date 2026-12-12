@@ -9,6 +9,7 @@ DevFlow Studio 是面向作品展示与实际验证的多运行时应用。每�
 ## 工作规则
 
 - 使用功能分支，不直接在 `main`/`master` 上开发。
+- 当前桌面开发与验收以 macOS 为主。保留已有 Windows 实现，日常改动暂不要求新增 Windows 适配或运行 Windows 专项测试。
 - 验收或加固补丁不混入新的产品范围。
 - API 与 Electron 共用的领域规则优先实现为共享纯函数。
 - 渲染进程不能直接访问文件系统、Shell、凭据或 SQLite。

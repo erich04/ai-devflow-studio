@@ -712,12 +712,11 @@ describe('opencode process manager', () => {
     await first
   })
 
-  it('fails when the opencode child remains alive after forced termination', async () => {
+  it('fails when a child without a PID remains alive after forced termination', async () => {
     const child = fakeChild()
 
     await expect(
       terminateProcessTree(child, {
-        platform: 'win32',
         timeoutMs: 1,
         forceTimeoutMs: 1,
       }),

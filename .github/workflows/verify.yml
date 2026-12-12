@@ -2,6 +2,11 @@ name: Verify
 
 on:
   workflow_dispatch:
+    inputs:
+      run_windows:
+        description: 'Run the optional Windows compatibility suite'
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -78,6 +83,7 @@ jobs:
 
   windows-compatibility:
     name: Windows compatibility
+    if: github.event_name == 'workflow_dispatch' && inputs.run_windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -133,7 +139,7 @@ jobs:
         env:
           DEVFLOW_REQUIRE_BUBBLEWRAP: '1'
       - name: Real files, recovery, child sessions and process cancellation
-        run: corepack pnpm exec vitest run apps/desktop/electron/native-coding apps/desktop/electron/coding-candidate-workspace.test.ts apps/desktop/electron/coding-command-runner.test.ts apps/desktop/electron/coding-command-environment.test.ts apps/desktop/electron/coding-child-merge.test.ts apps/desktop/electron/coding-runner.test.ts apps/desktop/electron/coding-atomic-file.test.ts scripts/native-smoke-process.test.ts
+        run: corepack pnpm exec vitest run apps/desktop/electron/native-coding apps/desktop/electron/coding-candidate-workspace.test.ts apps/desktop/electron/coding-command-runner.test.ts apps/desktop/electron/coding-command-environment.test.ts apps/desktop/electron/coding-child-merge.test.ts apps/desktop/electron/coding-runner.test.ts scripts/native-smoke-process.test.ts
       - run: node scripts/ensure-electron-install.mjs
       - run: sudo apt-get update && sudo apt-get install -y xvfb dbus-x11 gnome-keyring libsecret-1-0 bubblewrap
       - name: Isolated CI Electron session (local synthetic model only)

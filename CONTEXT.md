@@ -714,13 +714,13 @@ Coding Agent 运行的脱敏费用摘要，记录服务商、模型、估算或�
 
 ## 跨平台桌面（Cross-Platform Desktop）
 
-要求 Electron 客户端同时支持 macOS 和 Windows。Windows 11 是主要 Windows 目标；Windows 10 尽力兼容。
+桌面端当前优先在 macOS 上开发、运行和验收。保留已有 Windows 实现，暂不要求新功能同时适配 Windows。
 
 <a id="windows-compatibility"></a>
 
 ## Windows 兼容性（Windows Compatibility）
 
-产品约束：本地执行、SQLite 持久化、路径处理、命令安全和冒烟测试不能只假设 macOS 行为。
+Windows 兼容性暂时只在手动选择时验证。默认验证通过不代表当前版本可在 Windows 上运行。跨来源的路径解析、脱敏和命令安全仍适用于 macOS。
 
 <a id="platform-safe-local-execution"></a>
 

@@ -11,32 +11,6 @@ permissions:
   contents: read
 
 jobs:
-  windows-compatibility:
-    name: Windows compatibility
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: pnpm/action-setup@v5
-        with:
-          version: 9.15.0
-          run_install: false
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - run: corepack enable
-      - run: corepack pnpm install --frozen-lockfile
-      - run: corepack pnpm typecheck
-      # Keep the same bounded Git/SQLite fixture concurrency as Verify.
-      - run: corepack pnpm run test --maxWorkers=2
-      - run: corepack pnpm test:cross-platform
-
   postgres-integration:
     name: Postgres integration
     runs-on: ubuntu-latest
@@ -151,7 +125,6 @@ jobs:
     name: Build release artifacts
     runs-on: macos-latest
     needs:
-      - windows-compatibility
       - postgres-integration
       - docker-smoke
       - docker-lifecycle-smoke

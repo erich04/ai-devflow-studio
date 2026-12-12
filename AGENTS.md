@@ -6,7 +6,8 @@
 
 - 使用 Node.js 24 与 `corepack pnpm`；pnpm 版本由 `packageManager` 固定为 9.15.0，CI 配置见 [Verify](.github/workflows/verify.yml)。
 - 更新依赖使用 `corepack pnpm install --frozen-lockfile`。
-- `corepack pnpm verify` 执行类型检查、单元/组件测试与跨平台检查。其他验证入口和适用范围见 [README 的验证说明](README.md#verification)。
+- 当前桌面开发和验证以 macOS 为主。保留现有 Windows 实现，常规任务暂不要求 Windows 适配、运行或验证。只有明确要求时才运行 Windows 专项检查。
+- `corepack pnpm verify` 执行类型检查、单元/组件测试与通用脚本检查。Linux 沙箱、Postgres 和 Docker 仍按改动范围验证。其他入口见 [README 的验证说明](README.md#verification)。
 - 根据改动选择验证范围并记录实际结果。文档修改不能据此宣称真实模型、生产发布或签名安装包已经验证。
 
 ## 本地团队与 Electron

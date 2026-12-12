@@ -2,6 +2,8 @@
 
 # Windows ZIP 冒烟测试指南
 
+当前开发和验收以 macOS 为主，仅在明确需要验证 Windows 时使用本指南。PR、主干推送、发布任务和默认手动 Verify 都不启动 Windows 运行器。需要复测时，在 GitHub Actions 手动运行 Verify，勾选 `run_windows`。
+
 当 Windows 机器无法稳定从 GitHub 克隆仓库时，可以按本指南从源码 ZIP 进行验证。范围包括源码启动、ZIP 缺少 Git 元数据时的限制，以及选择另一个本地 Git 仓库进行验证。
 
 <a id="recommended-environment"></a>
@@ -23,6 +25,7 @@
 corepack enable
 corepack pnpm install --frozen-lockfile
 corepack pnpm verify
+corepack pnpm test:cross-platform
 corepack pnpm dev:electron
 ```
 
@@ -68,6 +71,6 @@ git commit -m "local windows smoke"
 
 ## 当前支持范围
 
-Windows 支持目前覆盖源码和开发验证。CI 在 Windows 上执行类型检查、单元测试和静态跨平台审计。
+手动启用 Windows 后，Verify 会在 Windows 上执行 Native V3 回归、Electron 冒烟、类型检查、单元测试和静态跨平台检查。单独执行 `corepack pnpm test:cross-platform` 只检查脚本。以前发布版本的签署记录继续按原有规则核对，跳过 Windows 不算通过该项验证。
 
 项目尚未宣称提供签名的 Windows 安装程序，也未完成 Windows Electron 全量冒烟验收。记录失败时，请包含精确命令、终端输出及源码取得方式：ZIP、克隆或打包产物。
