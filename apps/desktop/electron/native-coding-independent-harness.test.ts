@@ -267,3 +267,34 @@ it('excludes baseline credentials from the independent author request', async ()
   expect(author).toHaveBeenCalledTimes(1)
   expect((await fixture.get()).snapshot.status).toBe('review')
 })
+
+it('binds author tools to approved IDs even when a repository ships its own separate CLI acceptance plan', async () => {
+  const requests: NativeConversationRequest[] = []
+  const fixture = await codingHarnessFixture(async () => codingToolReply('review', 'propose_changeset', { summary:'Review' }),
+    undefined, {}, async request => {
+      requests.push(request)
+      return requests.length === 1
+        ? codingToolReply('wrong-id','submit_independent_checks',{ checks:[{ criterionId:'AC1',body:privateBody }] })
+        : planReply()
+    })
+  fixtures.push(fixture)
+  // A working-tree draft is visible to the source index but has no authority.
+  await mkdir(path.join(fixture.delivery, '.devflow'))
+  await writeFile(path.join(fixture.delivery, '.devflow/acceptance.json'), JSON.stringify({ version:1, entry:'cli.cjs',files:['cli.cjs'],
+    criteria:[{id:'AC1',requirement:'Repository example',examples:[{ argv:[], before:'old', after:'external-oracle-value' }]}] }))
+  const input = await inspectCodingInput(fixture.delivery, fixture.context.workspace.baseCommitSha)
+  await mutateNativeCodingSession(fixture.store, 'native-coding', draft => { draft.binding!.input = input })
+  await fixture.authorize()
+  await fixture.executor.settled('coding')
+  expect(requests).toHaveLength(2)
+  for (const request of requests) {
+    const input = JSON.parse(request.messages[0]!.content!)
+    expect(input.requiredCheckIds).toEqual(['objective'])
+    expect(JSON.stringify(input.files)).not.toContain('external-oracle-value')
+    expect(request.tools[0]!.function.parameters).toMatchObject({ properties:{ checks:{
+      minItems:1,maxItems:1,items:{ properties:{ criterionId:{ enum:['objective'] } } },
+    } } })
+  }
+  const { independentVerification } = (await fixture.store.getNativeCodingSession('native-coding'))!
+  expect(independentVerification?.plans[0]?.checks.map(row => row.criterionId)).toEqual(['objective'])
+})

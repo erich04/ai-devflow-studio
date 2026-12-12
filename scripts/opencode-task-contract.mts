@@ -154,7 +154,7 @@ try {
     assert.equal(evidence.status, 'passed', evidence.summary)
     assert.equal(acceptance?.status, 'passed')
     assert.deepEqual(acceptance?.cases.map(row => [row.id, row.baseline, row.candidate]),
-      [['AC1.1','matched','passed'], ['AC2.1','matched','passed']])
+      [['AC1.1','matched','passed'], ['AC2.1','matched','passed'], ['AC3.1','matched','passed']])
   }
   assert(requests.some((request) => request.child && request.tools.includes('write') && !request.tools.includes('task')))
   assert.equal(quotes.length, requests.length)

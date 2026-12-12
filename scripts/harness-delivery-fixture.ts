@@ -3,7 +3,7 @@ import path from 'node:path'
 import { acceptancePlanPath } from '../packages/shared/src/index.ts'
 import { runConfiguredTestCommand } from '../apps/desktop/electron/test-runner'
 
-export const instruction = 'Change the desktop color to Green in color.cjs. Keep the web default Blue.'
+export const instruction = 'Change the desktop color to Green in color.cjs. Keep the web and no-argument defaults Blue. Change only the value of the desktop constant.'
 export async function seed() {
   const original = await readFile(new URL('../docs/examples/acceptance/color.cjs', import.meta.url), 'utf8')
   const manifest = await readFile(new URL('../docs/examples/acceptance/.devflow/acceptance.json', import.meta.url), 'utf8')

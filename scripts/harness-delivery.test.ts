@@ -17,7 +17,7 @@ const check = async (evidence?: TestEvidence) => {
   const planDigest = await digestExecutionJson(JSON.parse(files[acceptancePlanPath]))
   expect(evidence?.status, evidence?.summary).toBe('passed')
   expect(evidence?.execution?.acceptance).toMatchObject({ planDigest, status:'passed',
-    cases: [{id:'AC1.1',baseline:'matched',candidate:'passed'}, {id:'AC2.1',baseline:'matched',candidate:'passed'}] })
+    cases: [{id:'AC1.1',baseline:'matched',candidate:'passed'}, {id:'AC2.1',baseline:'matched',candidate:'passed'}, {id:'AC3.1',baseline:'matched',candidate:'passed'}] })
   console.log(JSON.stringify(evidence!.execution!.acceptance))
 }
 
@@ -80,7 +80,7 @@ it.runIf(image).each([false, true])('Native V3 verifies reviewed criteria before
     return codingToolReply('submit-color-' + step,'propose_changeset',{summary:'Desktop uses Green.'})
   }, 'npm test', {}, async () => codingToolReply('check-color', 'submit_independent_checks', { checks:[{criterionId:'objective',
     body:"const fs = await import('node:fs/promises'); check((await fs.readFile('color.cjs','utf8')).includes(\"desktop = 'Green'\"));" }] }),
-  {containerImage:image!, userInstruction:instruction,baselineFiles:files})
+  {containerImage:image!, userInstruction:instruction,omitSampleSource:true, baselineFiles:files})
   try {
     await fixture.authorize({profile:'container'})
     await fixture.executor.settled('coding')
@@ -100,7 +100,7 @@ it.runIf(image).each([false, true])('Native V3 verifies reviewed criteria before
       const session = await fixture.store.getNativeCodingSession('native-coding')
       expect(session!.deliveryEvidence[0]).toMatchObject({ status:'test_failed', result: {
         publicVerification: { status:'passed' }, execution:{ acceptance:{status:'failed', cases:[
-          { id:'AC1.1',candidate:'passed' }, {id:'AC2.1',candidate:'failed'},
+          { id:'AC1.1',candidate:'passed' }, {id:'AC2.1',candidate:'failed'}, {id:'AC3.1',candidate:'failed'},
         ]} },
       } })
       expect(repairPrompt).toContain('AC2.1')
