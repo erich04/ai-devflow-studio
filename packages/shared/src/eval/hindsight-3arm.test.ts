@@ -11,7 +11,7 @@ import type { FrozenAblationSuite, TrialSpec } from './memory-ablation'
 const root = fileURLToPath(new URL('../../../../', import.meta.url))
 const cli = join(root, 'scripts/eval-hindsight-3arm.mjs')
 const { main, runThreeArm, collectVerifiedSources } = await import(cli)
-const fixture = join(root, 'docs/evaluation/fixtures/memory-ablation-suite.json')
+const fixture = join(root, 'docs/evaluation/fixtures/memory-ablation-live-v2.json')
 const frozen: FrozenAblationSuite = JSON.parse(await readFile(fixture, 'utf8'))
 const tasks = frozen.manifest.tasks
 const bankId = 'devflow-eval-3arm-offline'

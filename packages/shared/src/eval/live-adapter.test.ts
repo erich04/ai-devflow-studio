@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../../../../', import.meta.url))
 const script = (name: string) => join(root, 'scripts', name + '.mjs')
 const adapterPath = script('eval-deepseek-ablation-adapter')
 const benchmarkPath = script('bench-live-deepseek-cache')
-const frozen: FrozenAblationSuite = JSON.parse(await readFile(join(root, 'docs/evaluation/fixtures/memory-ablation-suite.json'), 'utf8'))
+const frozen: FrozenAblationSuite = JSON.parse(await readFile(join(root, 'docs/evaluation/fixtures/memory-ablation-live-v2.json'), 'utf8'))
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 let fixtureRoot = root
 beforeAll(async () => {
@@ -493,7 +493,7 @@ describe('live KV cache benchmark', () => {
     const result = await runBenchmark({ dryRun: true, env: {}, fetch: fetcher })
     expect(fetcher).not.toHaveBeenCalled()
     expect(result).toMatchObject({ providerCalls: 0, spentUsd: 0, pairedPromptTokens: { before: null, after: null, reduction: null },
-      compaction: { boundary: 'cold_ttl', collapsedSpansCommitted: 4, compactedToolResults: 1 } })
+      compaction: { boundary: 'cold_ttl', collapsedSpansCommitted: 5, compactedToolResults: 0, collapse: { rebuiltSpans: 1 } } })
     expect(result.rows).toHaveLength(8)
     const file = join(await scratch(), 'dry-report.json')
     const child = spawnSync(process.execPath, [benchmarkPath, '--dry-run', '--output-json', file], { cwd: root, encoding: 'utf8' })
@@ -531,12 +531,24 @@ describe('live KV cache benchmark', () => {
     expect(result.rows[5].offloaded).toBe(0)
     expect(JSON.stringify(cold.messages)).not.toContain('probe-only.ts')
     expect(JSON.stringify(cold.messages)).toContain('Historical tool evidence')
-    expect(JSON.stringify(cold.messages)).toContain('historyTool')
+    expect(cold.messages.filter(message => message.content?.includes('Historical tool evidence'))).toHaveLength(5)
+    expect(result.compaction.collapse).toMatchObject({ committedSpans: 5, rebuiltSpans: 1 })
+    expect(JSON.stringify(cold.messages)).toContain('read_history({toolCallId:id,offset:0})')
     expect(result.rows[6].cacheBreakAlerts).toEqual([])
     expect(result.compaction.tokensAfter).toBeLessThan(result.compaction.tokensBefore)
     expect(result.pairedPromptTokens.reduction).toBe(result.rows[5].prompt_tokens - result.rows[6].prompt_tokens)
     expect(result.pairedPromptTokens.reduction).toBeGreaterThan(0)
     expect(result.spentUsd).toBeGreaterThan(0)
+  })
+
+  it('compares TTL alone on the same five cold tool batches with pointers to persisted outputs', async () => {
+    const { fetcher, requests } = cacheServer([0, 4100, 4200, 4600, 5000, 5100, 150, 2000], false)
+    const result = await runBenchmark({ collapseEnabled: false, fetch: fetcher, env: { DEEPSEEK_API_KEY: 'test' } })
+    expect(result.compaction).toMatchObject({ collapsedSpansCommitted: 0, compactedToolResults: 5 })
+    const cold = requests[6]!.messages.filter(message => message.role === 'tool')
+    expect(cold).toHaveLength(5)
+    for (const tool of cold) expect(JSON.parse(tool.content!)).toMatchObject({ historyTool: 'read_file', persistedOutput: expect.any(String) })
+    expect(result.compaction.tokensAfter).toBeLessThan(result.compaction.tokensBefore)
   })
 
   it('respects the environment budget, the option override and the remaining pre-dispatch ceiling', async () => {

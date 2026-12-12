@@ -63,12 +63,12 @@ function dryReply(turn) {
 }
 
 export async function runBenchmark({ dryRun = false, env = process.env, model = env.DEEPSEEK_MODEL || 'deepseek-chat',
-  turns = 8, maxBudgetUsd = env.DEVFLOW_EVAL_MAX_BUDGET_USD ?? 0.50, workspaceRoot = root, outputJson,
+  turns = 8, collapseEnabled = true, maxBudgetUsd = env.DEVFLOW_EVAL_MAX_BUDGET_USD ?? 0.50, workspaceRoot = root, outputJson,
   proxyUrl = env.DEVFLOW_PROXY_URL, fetch: fetcher = globalThis.fetch, rates, onTurn = () => {} } = {}) {
   if (!Number.isSafeInteger(turns) || turns < 1) throw new RangeError('Expected a positive --turns')
   const guard = new LiveEvalBudgetGuard(maxBudgetUsd)
   const complete = createDeepSeekClient({ env: { ...env, DEVFLOW_PROXY_URL: proxyUrl }, fetch: fetcher, guard, rates })
-  const engine = new ContextCollapseEngine({ enabled: true })
+  const engine = new ContextCollapseEngine({ enabled: collapseEnabled })
   const detector = new PromptCacheBreakDetector({ cacheTtlMs })
   const directory = await mkdtemp(join(tmpdir(), 'devflow-live-cache-'))
   const rows = []
@@ -136,7 +136,7 @@ export async function runBenchmark({ dryRun = false, env = process.env, model = 
     }
   } finally {
     const before = rows[5]?.prompt_tokens ?? null, after = rows[6]?.prompt_tokens ?? null
-    report = { mode: dryRun ? 'dry-run' : 'live', model, providerCalls: guard.callCount, spentUsd: guard.spentUsd,
+    report = { mode: dryRun ? 'dry-run' : 'live', model, collapseEnabled, providerCalls: guard.callCount, spentUsd: guard.spentUsd,
       knownSpentUsd: guard.knownSpentUsd, stoppedReason, failedTurn, rows, simulatedTtlGapMs: receipt ? cacheTtlMs : null,
       compaction: receipt, pairedPromptTokens: { before, after, reduction: before === null || after === null ? null : before - after } }
     try {
@@ -150,14 +150,14 @@ export async function runBenchmark({ dryRun = false, env = process.env, model = 
 
 if (import.meta.main) {
   try {
-    const { values } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, model: { type: 'string' },
+    const { values } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, 'ttl-only': { type: 'boolean' }, model: { type: 'string' },
       turns: { type: 'string', default: '8' }, 'max-budget-usd': { type: 'string' },
       'proxy-url': { type: 'string' }, 'output-json': { type: 'string' } } })
     const display = n => n ?? '—'
     console.log('# DeepSeek cache benchmark (' + (values['dry-run'] ? 'dry-run' : 'live') + ')\n')
     console.log('| Turn | Phase | Prompt | Cache hit | Cache miss | Hit % | Hit delta | Cache break alerts |')
     console.log('|---:|:---:|---:|---:|---:|---:|---:|---|')
-    const report = await runBenchmark({ dryRun: values['dry-run'], model: values.model, turns: Number(values.turns),
+    const report = await runBenchmark({ dryRun: values['dry-run'], collapseEnabled: !values['ttl-only'], model: values.model, turns: Number(values.turns),
       maxBudgetUsd: values['max-budget-usd'], proxyUrl: values['proxy-url'], outputJson: values['output-json'], onTurn(r) {
         console.log('| ' + [r.turn, r.phase, r.prompt_tokens, r.prompt_cache_hit_tokens, r.prompt_cache_miss_tokens,
           r.cacheHitRatePct?.toFixed(2), r.cacheHitDelta, r.cacheBreakAlerts.map(e => e.cause).join(', ') || '0'].map(display).join(' | ') + ' |')
