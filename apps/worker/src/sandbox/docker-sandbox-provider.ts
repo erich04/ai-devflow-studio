@@ -7,6 +7,7 @@ import { boundedInteger, fileLimit, safeRelativePath, sandboxEnvironment, Sandbo
 
 export interface DockerSandboxOptions {
   image?: string
+  readOnlyWorkspace?: boolean
   tmpfsSize?: string
   pidsLimit?: number
   memory?: string
@@ -32,13 +33,15 @@ export function buildDockerRunArgs(options: DockerSandboxOptions, name: string, 
   if (!/^[a-z0-9][a-zA-Z0-9._:/@-]{0,254}$/.test(image)) throw new SandboxSecurityError('Invalid sandbox image')
   if (options.internalProxyNetwork !== undefined && (!validNetworkName(options.internalProxyNetwork) ||
       !verifiedNetworkId || !/^[a-f0-9]{64}$/.test(verifiedNetworkId))) throw new SandboxSecurityError('Unverified internal network')
+  if (options.readOnlyWorkspace && (options.internalProxyNetwork || Object.keys(env).length))
+    throw new SandboxSecurityError('Independent checks require an offline, credential-free sandbox')
   const cpus = options.cpus ?? 1
   if (!Number.isFinite(cpus) || cpus <= 0 || cpus > 128) throw new SandboxSecurityError('Invalid CPU limit')
-  return ['run', '--detach', '--rm', '--name', name, '--cap-drop=ALL', '--security-opt=no-new-privileges',
+  return ['run', '--detach', '--rm', '--init', '--name', name, '--cap-drop=ALL', '--security-opt=no-new-privileges',
     '--read-only', '--user=65534:65534', '--tmpfs', `/tmp:rw,noexec,nosuid,nodev,size=${size(options.tmpfsSize ?? '64m')}`,
     `--pids-limit=${boundedInteger(options.pidsLimit ?? 128, 65535, 'PID limit')}`, `--memory=${size(options.memory ?? '512m')}`,
     `--cpus=${cpus}`, `--network=${options.internalProxyNetwork ? verifiedNetworkId : 'none'}`,
-    '--mount', `type=bind,source=${root},target=/workspace,bind-recursive=disabled`, '--workdir', '/workspace',
+    '--mount', `type=bind,source=${root},target=/workspace${options.readOnlyWorkspace ? ',readonly' : ''},bind-recursive=disabled`, '--workdir', '/workspace',
     ...Object.entries(env).flatMap(([key, value]) => ['--env', key === 'DEVFLOW_RUN_TOKEN' ? key : key + '=' + value]), '--entrypoint', '/usr/local/bin/python3',
     image, '-I', '-S', '-c', 'import signal; signal.pause()']
 }
@@ -67,6 +70,9 @@ limit = int(size)
 fd = os.open('/workspace', os.O_DIRECTORY | os.O_NOFOLLOW)
 parts = name.split('/')
 for part in parts[:-1]:
+    if op == 'write':
+        try: os.mkdir(part, 0o700, dir_fd=fd)
+        except FileExistsError: pass
     child = os.open(part, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
     os.close(fd)
     fd = child
@@ -160,6 +166,7 @@ export class DockerSandboxProvider implements SandboxProvider {
     return options?.encoding === 'buffer' ? data : data.toString()
   }
   async writeFile(handle: SandboxHandle, input: string, content: string | Buffer, options?: SandboxFileOptions) {
+    if (this.options.readOnlyWorkspace) throw new SandboxSecurityError('Read-only workspace')
     const limit = fileLimit(options)
     const data = Buffer.from(content)
     if (data.length > limit) throw new SandboxSecurityError('File too large')

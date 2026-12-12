@@ -5,6 +5,7 @@ import { buffer } from 'node:stream/consumers'
 import { pathToFileURL } from 'node:url'
 import { executionIdentifier, type ExecutionJob } from '@ai-devflow/shared'
 import { EgressCredentialProxy, validateProviderOrigin, type CredentialStore, type EgressProxyOptions } from './proxy/egress-credential-proxy'
+import { dockerDelivery } from './runner/docker-delivery'
 import { createCloudNativeExecutor, type CloudNativeOptions } from './runner/cloud-native-executor'
 import { HttpExecutionJobQueue } from './runner/http-execution-job-queue'
 import { JobRunner, type JobRunnerOptions } from './runner/job-runner'
@@ -12,7 +13,9 @@ import { DockerSandboxProvider } from './sandbox/docker-sandbox-provider'
 import { LocalReadOnlySandboxProvider } from './sandbox/local-readonly-sandbox-provider'
 import type { SandboxProvider, SandboxHandle } from './sandbox/sandbox-provider'
 
-export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClient'> {
+export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClient' | 'delivery'> {
+  deliveryRoot?: string
+  sandboxImage?: string
   /** Enable only with an API configured with the worker budget routes. */
   budgetEnabled?: boolean
   apiBaseUrl: string
@@ -42,17 +45,26 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   const token = config.workerToken
   if (Buffer.byteLength(signingSecret) < 32 || (typeof token !== 'function' && !token?.trim()) ||
       !['docker', 'local_readonly'].includes(sandboxMode) || !path.isAbsolute(config.workspaceRoot)) throw new Error('Invalid worker configuration')
-  const native = createCloudNativeExecutor({ provider, model, ...(config.maxTurns !== undefined && { maxTurns: config.maxTurns }),
+  const root = await realpath(config.workspaceRoot)
+  if (config.sandboxImage && !/^[a-z0-9][a-zA-Z0-9._:/-]*@sha256:[0-9a-f]{64}$/.test(config.sandboxImage))
+    throw new Error('Pin the configured sandbox image by digest')
+  const catalog = config.deliveryRoot && await realpath(config.deliveryRoot)
+  if (catalog && (sandboxMode !== 'docker' || !config.sandboxImage || catalog === root ||
+      catalog.startsWith(root + path.sep) || root.startsWith(catalog + path.sep)))
+    throw new Error('Delivery requires a separate private catalog and pinned Docker image')
+  const native = createCloudNativeExecutor({ provider, model,
+    ...(catalog && { delivery: dockerDelivery(catalog, root, config.sandboxImage) }),
+    ...(config.maxTurns !== undefined && { maxTurns: config.maxTurns }),
     ...(config.maxToolOutputBytes !== undefined && { maxToolOutputBytes: config.maxToolOutputBytes }) })
   const queue = new HttpExecutionJobQueue(config.apiBaseUrl, typeof token === 'function' ? token : () => token)
   const providerSandbox = sandboxMode === 'docker' ? new DockerSandboxProvider({
+    ...(config.sandboxImage && { image: config.sandboxImage }),
     ...(config.internalProxyNetwork && { internalProxyNetwork: config.internalProxyNetwork }),
   }) : new LocalReadOnlySandboxProvider()
   const override = config.testUpstreamOverrides?.[provider]
   const origin = override ?? config.providerOrigins?.[provider] ?? 'https://api.' + provider + '.com'
   const { host } = validateProviderOrigin(origin, Boolean(override), config.allowTunFakeIp)
   const modelScope = `llm:${provider}` as const
-  const root = await realpath(config.workspaceRoot)
   const workspaceFor = (job: ExecutionJob) => path.join(root, executionIdentifier(job.id, 'jobId') + '-' + job.leaseEpoch, 'workspace')
   const workspaces = new Set<string>()
   const handles = new Map<SandboxHandle, string>()
@@ -178,6 +190,8 @@ export async function runCloudWorkerCli(env = process.env) {
     signingSecret: required('DEVFLOW_EGRESS_SIGNING_SECRET'), workspaceRoot: required('DEVFLOW_WORKSPACE_ROOT'),
     sandboxMode, provider, model: required('DEVFLOW_MODEL'), maxTurns: integer('DEVFLOW_MAX_TURNS', 12),
     budgetEnabled: budgetSetting === 'true',
+    ...(env.DEVFLOW_DELIVERY_ROOT && { deliveryRoot: env.DEVFLOW_DELIVERY_ROOT }),
+    ...(env.DEVFLOW_SANDBOX_IMAGE && { sandboxImage: env.DEVFLOW_SANDBOX_IMAGE }),
     credentialStore: { getCredential: (_org, requested) => requested === provider ? key ?? null : null },
     ...(upstream && { providerOrigins: { [provider]: upstream } }),
     ...(env.DEVFLOW_SANDBOX_NETWORK && { internalProxyNetwork: env.DEVFLOW_SANDBOX_NETWORK }),

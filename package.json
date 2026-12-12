@@ -42,6 +42,8 @@
     "test:cross-platform": "node scripts/check-cross-platform.mjs",
     "test:postgres-smoke": "node scripts/postgres-smoke.mjs",
     "test:local-auth-postgres-smoke": "node scripts/local-auth-postgres-smoke.mjs",
+    "delivery:catalog": "tsx scripts/delivery-catalog.mts",
+    "test:delivery-docker": "tsx scripts/delivery-docker-smoke.mts",
     "test:docker-smoke": "tsx scripts/docker-smoke.mjs",
     "test:docker-lifecycle-smoke": "node scripts/docker-lifecycle-smoke.mjs",
     "test:build-output-smoke": "node scripts/build-output-smoke.mjs",

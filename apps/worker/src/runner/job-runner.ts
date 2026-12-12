@@ -6,6 +6,7 @@ import {
 import { mintRunToken, maxTokenLifetimeSeconds, type EgressScope } from '../proxy/run-token'
 import { boundedInteger, type SandboxHandle, type SandboxProvider } from '../sandbox/sandbox-provider'
 import { CloudBudgetError, type CloudBudgetClient, type LeaseBudgetClient } from './cloud-budget'
+import { DeliveryError } from './verified-delivery'
 import { RunTrace } from './run-trace'
 import { untilAborted } from './abortable-operation'
 
@@ -102,6 +103,7 @@ export class JobRunner {
     let handle: SandboxHandle | undefined
     let summary: ExecutionObject | undefined
     let failureCode = 'TASK_FAILED'
+    let failureEvidence: ExecutionObject = {}
     let unsettledCall: CloudBudgetError['unsettledCall']
     try {
       signal.throwIfAborted()
@@ -122,6 +124,10 @@ export class JobRunner {
       if (error instanceof CloudBudgetError) unsettledCall = error.unsettledCall
       if (stop?.aborted) failureCode = 'WORKER_STOPPED'
       else if (signal.aborted) failureCode = 'TASK_TIMEOUT'
+      else if (error instanceof DeliveryError) {
+        failureCode = error.code
+        if (error.evidence) failureEvidence = executionObject(error.evidence)
+      }
       else if (error instanceof CloudBudgetError) failureCode = error.code
       else if (toolTimeoutDecisions.at(-1)?.retry === false) failureCode = 'TOOL_TIMEOUT_REQUIRES_VERIFICATION'
     } finally {
@@ -145,7 +151,7 @@ export class JobRunner {
         return this.emit('completed', job.id)
       }
       const failed = await queue.failExecutionJob({ ...fence, errorCode: failureCode, errorMessage: 'Worker execution did not complete',
-        resultSummary: { ...trace.summary('error'), toolTimeoutDecisions, ...(unsettledCall && { unsettledCall }) },
+        resultSummary: { ...failureEvidence, ...trace.summary('error'), toolTimeoutDecisions, ...(unsettledCall && { unsettledCall }) },
         retryable: failureCode === 'WORKER_STOPPED' && !unsettledCall && !toolTimeoutDecisions.some(d => d.action === 'probe_or_confirm') })
       return this.emit(failed.status === 'queued' ? 'requeued' : 'failed', job.id)
     } catch (error) {

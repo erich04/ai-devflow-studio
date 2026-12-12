@@ -410,3 +410,42 @@ describe('per-turn cloud accounting', () => {
     if (!excess) expect(quotes.at(-1)?.inputTokens).toBe(2_000_000)
   })
 })
+
+it('requires an operator plan for verified tasks even if the model would return success', async () => {
+  const ctx = await context(await proxy((_, res) => res.end(JSON.stringify(reply([])))), fixtureSandbox())
+  ctx.job.payload.deliveryDigest = 'b'.repeat(64)
+  await expect(createCloudNativeExecutor({provider:'openai',model:'mock'})(ctx)).rejects.toMatchObject({code:'PLAN_UNAVAILABLE'})
+})
+
+it('rechecks the frozen candidate after bounded repair and keeps private answers and code out of the receipt', async () => {
+  const { prepareDelivery, publishDeliveryPlan } = await import('./verified-delivery')
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'delivery-'))
+  close.push(() => rm(dir, { recursive:true, force:true }))
+  const deliveryDigest = await publishDeliveryPlan(dir, {
+    version:1, orgId:'o', projectId:'p', entry:'main.py', files:{'main.py':'old'},
+    criteria:[{ id:'AC', requirement:'normalize output', examples:[{argv:['example'],before:'old',after:'hidden-value'}] }],
+  })
+  const records: string[] = []
+  const responses = [reply([]), reply([tool('fix','write_file',{path:'main.py',content:'fixed-source'})]), reply([])]
+  const url = await proxy(async (req,res) => {
+    const parts = []
+    for await (const part of req) parts.push(part)
+    records.push(Buffer.concat(parts).toString())
+    res.end(JSON.stringify(responses.shift()))
+  })
+  const ctx = await context(url, fixtureSandbox())
+  ctx.job.payload.deliveryDigest = deliveryDigest
+  const executor = createCloudNativeExecutor({provider:'openai',model:'mock',
+    delivery: (ctx, digest) => prepareDelivery(dir, ctx.job, digest, async files => ({
+      stdout:files['main.py']==='old'?'old':'hidden-value',stderr:'',exitCode:0,timedOut:false,truncated:false,
+    }))})
+  const result = await executor(ctx)
+  expect(result.resultSummary).toMatchObject({ turns:3, changedFiles:['main.py'],
+    verification:{status:'passed',repairRounds:1,deliveryDigest,cases:[{id:'AC.1',passed:true}]} })
+  expect(records[1]).toContain('AC.1')
+  expect(records.join('')).not.toContain('hidden-value')
+  expect(JSON.stringify(result)).not.toMatch(/fixed-source|hidden-value|Verified the edit/)
+})

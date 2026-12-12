@@ -1,0 +1,15 @@
+# Overlay for the optional operator-managed, digest-bound CLI verification catalog.
+services:
+  worker:
+    environment:
+      DEVFLOW_DELIVERY_ROOT: /delivery
+      DEVFLOW_SANDBOX_IMAGE: ${DEVFLOW_SANDBOX_IMAGE:?Pin a Python sandbox image by digest}
+      DEVFLOW_WORKER_BUDGET_ENABLED: "true"
+      DEVFLOW_SANDBOX_MODE: docker
+      DEVFLOW_SANDBOX_NETWORK: ""
+    volumes:
+      - type: bind
+        source: ${DEVFLOW_DELIVERY_ROOT:?Set a dedicated absolute private catalog directory}
+        target: /delivery
+        bind:
+          create_host_path: false

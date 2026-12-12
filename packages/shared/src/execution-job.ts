@@ -90,6 +90,12 @@ export interface EnqueueExecutionJobInput {
 export function parseExecutionJobSubmission(value: unknown) {
   const data = executionRecord(value)
   const payload = executionObject(data.payload)
+  if (payload.deliveryDigest !== undefined) {
+    executionDigest(payload.deliveryDigest)
+    if (data.executorKind !== 'native' || data.sandboxMode !== 'docker' ||
+        typeof payload.prompt !== 'string' || !payload.prompt.trim() ||
+        new TextEncoder().encode(payload.prompt).length > 65_536) invalid('delivery task')
+  }
   return {
     orgId: executionIdentifier(data.orgId, 'orgId'), projectId: executionIdentifier(data.projectId, 'projectId'),
     workRequestId: data.workRequestId == null ? null : executionIdentifier(data.workRequestId, 'workRequestId'),
@@ -212,4 +218,23 @@ export async function parseExecutionJobRecord(value: unknown): Promise<Execution
   return { ...input, id: executionIdentifier(data.id, 'jobId'), status, attemptCount, leaseEpoch: attemptCount,
     leaseOwner, leaseExpiresAt, resultDigest, resultSummary: data.resultSummary === null ? null : executionObject(data.resultSummary),
     failureCode, failureMessage, createdAt: timestamp(data.createdAt), updatedAt: timestamp(data.updatedAt) }
+}
+
+/** A worker attests the outcome. Only the worker has the operator's private examples and source. */
+export function deliveryReceipt(value: unknown, deliveryDigest: string, leaseEpoch: number) {
+  const receipt = executionRecord(value)
+  if (receipt.status !== 'passed' || receipt.deliveryDigest !== executionDigest(deliveryDigest) ||
+      receipt.leaseEpoch !== leaseEpoch || !Array.isArray(receipt.cases) || receipt.cases.length > 24)
+    invalid('delivery receipt')
+  const ids = new Set<string>()
+  const cases = receipt.cases.map(item => {
+    const row = executionRecord(item)
+    const id = executionIdentifier(row.id, 'case')
+    if (ids.has(id) || row.passed !== true) invalid('delivery case')
+    ids.add(id)
+    return { id, criterionId: executionIdentifier(row.criterionId, 'criterion'),
+      kind: executionChoice(row.kind, ['change', 'regression'] as const, 'kind'), passed: true }
+  })
+  if (!cases.some(row => row.kind === 'change')) invalid('delivery witness')
+  return { cases, deliveryDigest, leaseEpoch, artifactDigest: executionDigest(receipt.artifactDigest) }
 }

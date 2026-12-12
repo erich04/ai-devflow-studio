@@ -1,7 +1,7 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { executionJobStatuses, type ExecutionJobStatus, type ExecutionObject } from '@ai-devflow/shared'
+import { deliveryReceipt, executionJobStatuses, type ExecutionJob, type ExecutionJobStatus, type ExecutionObject } from '@ai-devflow/shared'
 import { DevFlowApiError, enqueueExecutionJob, fetchExecutionJobEvents, fetchExecutionJobs } from './lib/devflow-api'
 import { usePanelQuery } from './lib/use-panel-query'
 
@@ -56,6 +56,23 @@ function Timeline({ orgId, jobId, revision }: { orgId: string; jobId: string; re
   </div>
 }
 
+function DeliveryOutcome({ job }: { job: ExecutionJob }) {
+  if (job.executorKind !== 'native') return null
+  const digest = job.payload?.deliveryDigest
+  if (typeof digest !== 'string') return <p>未执行独立验收。执行结束仅表示本次运行已停止。</p>
+  if (job.status !== 'completed') return <p>独立验收尚未通过。{job.failureCode ?? '等待任务完成。'}</p>
+  try {
+    const proof = deliveryReceipt(job.resultSummary?.verification, digest, job.leaseEpoch)
+    return <div className="control-history">
+      <h3>独立验收通过 · {proof.cases.length} 项</h3>
+      <ul>{proof.cases.map(item => <li key={item.id}><code>{item.id}</code>
+        <span>{item.kind === 'change' ? '已复现并修复' : '回归通过'}</span></li>)}</ul>
+      <p>交付物 SHA-256 <code style={{ overflowWrap: 'anywhere' }}>{proof.artifactDigest}</code></p>
+      <small>交付文件保存在 Worker 私有目录。业务验收仍需人工确认。</small>
+    </div>
+  } catch { return <p role="alert">验收记录与当前计划或执行代次不符，请核对任务。</p> }
+}
+
 function newKey() {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   return 'web-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
@@ -83,6 +100,7 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
   const commandHintId = useId()
   const [command, setCommand] = useState('')
   const [task, setTask] = useState('')
+  const [plan, setPlan] = useState('')
   const [attempts, setAttempts] = useState('')
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
@@ -110,7 +128,12 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
       } catch { setError('命令须为非空的 JSON 字符串数组，第一项是可执行程序。'); return }
     } else {
       if (!task.trim()) { setError('请输入任务说明。'); return }
-      payload = { prompt: task.trim() }
+      const deliveryDigest = plan.trim()
+      if (deliveryDigest && (sandbox !== 'docker' || !/^[a-f0-9]{64}$/.test(deliveryDigest))) {
+        setError('独立验收需要 Docker 和 64 位小写十六进制计划摘要。')
+        return
+      }
+      payload = { prompt: task.trim(), ...(deliveryDigest && { deliveryDigest }) }
     }
     if (attempts && (!/^\d+$/.test(attempts) || Number(attempts) < 1 || Number(attempts) > 2147483647)) {
       setError('最大尝试次数须为 1–2147483647 的整数。'); return
@@ -142,8 +165,12 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
             placeholder={sandbox === 'local_readonly' ? '["pwd"]' : '["node", "--version"]'} onChange={e => setCommand(e.target.value)} /></label>
           {sandbox === 'local_readonly' && <small id={commandHintId}>local_readonly 仅支持不带参数的 pwd 或 ls。</small>}
         </div> :
-          <label className="control-wide">任务说明<textarea required value={task} placeholder="描述交给 native 执行器的任务"
-            onChange={e => setTask(e.target.value)} /><small>需由支持 native 任务的 Worker 领取。</small></label>}
+          <><label className="control-wide">任务说明<textarea required value={task} placeholder="描述交给 native 执行器的任务"
+            onChange={e => setTask(e.target.value)} /><small>需由支持 native 任务的 Worker 领取。</small></label>
+          {(sandbox === 'docker' || plan) && <label className="control-wide">验收计划摘要（可选）
+            <input value={plan} onChange={e => setPlan(e.target.value)} placeholder="Worker 生成的 SHA-256" />
+            <small>填写后按预置的 Python 用例独立验证。留空时只运行任务，不保留交付文件。</small>
+          </label>}</>}
         <div className="control-wide control-key"><span>幂等键</span><code>{key || '生成中…'}</code>
           <button type="button" onClick={regenerate}>重新生成键</button></div>
         <button className="control-primary" type="submit">{busy ? '派发中…' : '派发任务'}</button>
@@ -188,7 +215,7 @@ function Queue({ orgId, projectId, projectName, onLiveEvent }: Props) {
             <td>{job.executorKind}</td><td>{job.sandboxMode}</td><td><span className="control-badge" data-status={job.status}>{job.status}</span></td>
             <td>{job.leaseEpoch}</td><td>{job.attemptCount} / {job.maxAttempts}</td><td>{job.leaseOwner ?? '—'}</td>
             <td><code title={job.inputDigest}>{job.inputDigest.slice(0, 12)}</code></td><td><time dateTime={job.updatedAt}>{new Date(job.updatedAt).toLocaleString()}</time></td>
-          </tr>{expanded === job.id && <tr><td colSpan={9}><Timeline jobId={job.id} orgId={orgId} revision={revision} /></td></tr>}</Fragment>)}</tbody>
+          </tr>{expanded === job.id && <tr><td colSpan={9}><DeliveryOutcome job={job} /><Timeline jobId={job.id} orgId={orgId} revision={revision} /></td></tr>}</Fragment>)}</tbody>
         </table></div> : <p>当前筛选条件下暂无任务。</p>}
       <div className="control-pages"><span>第 {offset / pageSize + 1} 页</span>
         <button disabled={!offset} onClick={() => { setExpanded(''); setOffset(offset - pageSize) }}>上一页</button>

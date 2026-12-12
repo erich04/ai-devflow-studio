@@ -148,3 +148,13 @@ describe('command bounds and read-only workspace',()=>{
     await expect(local.exec(handle,{argv:['ls']})).rejects.toThrow('Inactive')
   })
 })
+
+it('pins independent checks to a read-only offline snapshot and an init process', async () => {
+  const run = vi.fn<CommandRunner>().mockResolvedValue(success)
+  const verifier = new DockerSandboxProvider({ commandRunner: run, readOnlyWorkspace: true })
+  const handle = await verifier.acquire({workspacePath})
+  expect(run.mock.calls[0]![1]).toEqual(expect.arrayContaining(['--init', '--network=none', expect.stringContaining('target=/workspace,readonly')]))
+  await expect(verifier.writeFile(handle, 'untrusted', 'x')).rejects.toThrow()
+  await verifier.release(handle)
+  await expect(verifier.acquire({ workspacePath, env })).rejects.toThrow()
+})
