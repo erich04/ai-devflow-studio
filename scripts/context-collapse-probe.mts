@@ -20,7 +20,18 @@ delete process.env.DEEPSEEK_API_KEY
 const visible = process.argv.includes('--visible')
 const locate = process.argv.includes('--locate')
 if (locate && visible) throw new Error('--locate requires a hidden target')
-const record = locate || process.argv.includes('--record')
+const compareSummary = process.argv.includes('--summary')
+const omitValue = process.argv.includes('--omit-value')
+const stress = process.argv.includes('--stress-summary')
+const truncate = process.argv.includes('--truncate') || (stress && !live)
+const wide = process.argv.includes('--wide')
+const summaryOnly = process.argv.includes('--summary-only')
+if (stress && (!summaryOnly || wide)) throw new Error('--stress-summary requires --summary --summary-only and is incompatible with --wide')
+if (truncate && (live || !compareSummary || omitValue)) throw new Error('--truncate is a local summary fixture only')
+if ((wide || summaryOnly) && !compareSummary) throw new Error('--wide and --summary-only require --summary')
+if (omitValue && (live || !compareSummary)) throw new Error('--omit-value is a local summary fixture only')
+if (compareSummary && (locate || process.argv.includes('--cold'))) throw new Error('Measure the summary window separately')
+const record = compareSummary || locate || process.argv.includes('--record')
 const ambiguous = locate || process.argv.includes('--ambiguous')
 const cold = process.argv.includes('--cold')
 const thinking = process.argv.includes('--thinking')
@@ -45,17 +56,32 @@ for (let i = 0; i < 12; i++) {
 }
 history.push({ role: 'user', content: '按原要求继续完成 queue.txt。' })
 
-function fixture(messages: NativeToolMessage[], step: number, arm: Arm) {
+const summaryStressLimit = 64
+const failureLabels = new Set(['output_length', 'invalid_tool_batch', 'invalid_tool_finish', 'content_filter', 'insufficient_system_resource',
+  'invalid_reasoning', 'missing_content', 'incomplete_response', 'invalid_choices', 'invalid_response_json'])
+
+function fixture(messages: NativeToolMessage[], step: number, arm: Arm, summarizing: boolean) {
+  if (summarizing && truncate) {
+    return Response.json({ model, choices: [{ finish_reason:'length', message: {
+      role:'assistant', content:null, tool_calls: [{ type:'function', id:'partial', function:{ name:'compact_context', arguments:'{"summary":"unfinished' } }],
+    } }],
+      usage: { prompt_tokens: 100, completion_tokens: stress ? summaryStressLimit : 768, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 100 } })
+  }
   const text = messages.map(m => m.content).join('\n')
   const value = /ACTIVE_QUEUE=(q-[0-9a-f]+)/u.exec(text)?.[1]
   const id = /"id":"(history_\d+)","path":"archive\/routing.txt"/u.exec(text)?.[1]
     ?? messages.flatMap(m => m.role === 'assistant' ? m.tool_calls ?? [] : [])
       .find(c => JSON.parse(c.function.arguments).path === 'archive/routing.txt')?.id
-  const name = value ? 'write_file' : 'read_history'
+  const name = summarizing ? 'compact_context' : value ? 'write_file' : 'read_history'
   const previous = messages.slice().reverse().find(m => m.role === 'tool' && m.tool_call_id.startsWith('probe_'))
   const page = previous?.content && JSON.parse(previous.content)
-  const args = value ? { path: 'queue.txt', expectedHash: '', content: value } : {
-    toolCallId: id, ...(arm === 'locate' ? { needle:'ACTIVE_QUEUE=' } : {}),
+  const origin = summarizing ? JSON.parse(messages.find(m => m.role === 'user')!.content!).history
+    .find((row: { message: NativeToolMessage }) => row.message.role === 'tool' && row.message.content.includes('archive/routing.txt')) : undefined
+  const index = /messageIndex=(\d+)/u.exec(text)?.[1]
+  const args = summarizing ? { summary: 'archive/routing.txt messageIndex=' + origin.index +
+    (omitValue ? '' : ' ACTIVE_QUEUE=' + value) } : value ? { path: 'queue.txt', expectedHash: '', content: value } :
+    index ? { messageIndex: Number(index), needle:'ACTIVE_QUEUE=' } : {
+    toolCallId: id, ...(arm === 'locate' || arm === 'summary' ? { needle:'ACTIVE_QUEUE=' } : {}),
     ...(arm === 'pages' && page?.nextOffset && { offset:page.nextOffset }),
   }
   const call = { type: 'function', id: 'probe_' + step, function: { name, arguments: JSON.stringify(args) } }
@@ -63,11 +89,11 @@ function fixture(messages: NativeToolMessage[], step: number, arm: Arm) {
     usage: { prompt_tokens: 100, completion_tokens: 10, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 100 } })
 }
 
-type Arm = 'raw' | 'pointers' | 'head' | 'collapse' | 'pages' | 'locate'
+type Arm = 'raw' | 'summary' | 'pointers' | 'head' | 'collapse' | 'pages' | 'locate'
 
 async function run(arm: Arm) {
   const collapse = locate || arm === 'collapse' || arm === 'head'
-  const compact = arm !== 'raw'
+  const compact = arm !== 'raw' && arm !== 'summary'
   const pinned = arm === 'collapse' && !ambiguous && !visible
   const needsRead = compact && !pinned && !(collapse && visible)
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'devflow-collapse-')))
@@ -75,19 +101,45 @@ async function run(arm: Arm) {
   let store = await createLocalStore({ dbPath })
   try {
     const bytes: number[] = []
+    const summaryIndices: number[] = []
+    const outputLimit = arm === 'summary' && wide ? 4096 : 768
+    const summaryLimit = stress ? summaryStressLimit : outputLimit
+    const failures: Array<{ step: number; cause: string }> = []
+    let lengthStops = 0
     const raw = createOpenAiCompatibleAgentProvider({ id: 'deepseek', model, apiKey: apiKey!, baseUrl: 'https://api.deepseek.com',
-      thinking: thinking ? { mode: 'enabled', effort: 'high' } : { mode: 'disabled' }, reviewOutputLimit: 768, structuredRequestTimeoutMs: 45_000,
+      thinking: thinking ? { mode: 'enabled', effort: 'high' } : { mode: 'disabled' }, reviewOutputLimit: outputLimit, structuredRequestTimeoutMs: 45_000,
       fetcher: async (url, init) => {
         const wire = String(init?.body)
         bytes.push(Buffer.byteLength(wire))
         const body = JSON.parse(wire)
-        assert(bytes.length <= 4 && bytes.at(-1)! <= 96 * 1024 && body.max_tokens > 0 && body.max_tokens <= 768)
+        assert(bytes.length <= 4 && bytes.at(-1)! <= 96 * 1024 && body.max_tokens > 0 && body.max_tokens <= outputLimit)
         if (bytes.length === 1) assert.equal(wire.includes(expected), !needsRead)
-        if (!live) return fixture(body.messages, bytes.length, arm)
+        const summarizing = body.tools.some((tool: { function:{ name:string } }) => tool.function.name === 'compact_context')
+        if (summarizing) {
+          assert.equal(arm, 'summary')
+          assert.equal(body.max_tokens, summaryLimit)
+          assert(!wire.includes('Check the route archive.'))
+          summaryIndices.push(bytes.length - 1)
+        }
+        if (!live) return fixture(body.messages, bytes.length, arm, summarizing)
         assert.equal(String(url), 'https://api.deepseek.com/chat/completions')
         return fetch(url, { ...init, redirect: 'error' })
       } })
-    const provider: AgentProvider = { ...raw, resolveRequestPolicy: value => raw.resolveRequestPolicy!({ ...value, maxOutputTokens: 768 }) }
+    // Exercise the normal model-summary path on a small synthetic transcript:
+    // lower the proactive window only in that arm. Provider-side limits stay unchanged.
+    const provider: AgentProvider = { ...raw, resolveRequestPolicy: value => ({
+      ...raw.resolveRequestPolicy!({ ...value, maxOutputTokens: 'tools' in value && Array.isArray(value.tools) &&
+        value.tools.some(tool => tool.function.name === 'compact_context') ? summaryLimit : outputLimit }),
+      ...(arm === 'summary' && { maxInputBytes: 60 * 1024 }),
+    }), completeNativeConversation: async input => {
+      try { return await raw.completeNativeConversation!(input) }
+      catch (error) {
+        const cause = (error as { sanitizedCause?: string })?.sanitizedCause
+        failures.push({ step: bytes.length, cause: cause && failureLabels.has(cause) ? cause : 'other' })
+        if (cause === 'output_length') lengthStops++
+        throw error
+      }
+    } }
     const now = new Date().toISOString(), delivery = path.join(root, 'fixture')
     await mkdir(delivery)
     const workspace = await CodingCandidateWorkspace.create({ root: path.join(root, 'private'), delivery, baseCommitSha: 'a'.repeat(40), excludedPaths: [] })
@@ -107,6 +159,7 @@ async function run(arm: Arm) {
         // same host, transcript, model, output limits and acceptance oracle.
         const reader = tools.definitions.find(t => t.function.name === 'read_history')!.function
         delete (reader.parameters.properties as Record<string, unknown>).needle
+        delete (reader.parameters.properties as Record<string, unknown>).messageIndex
         reader.description = '用 toolCallId 定位本会话折叠前的工具返回，按字符 offset、limit 分页，默认 6000 字，依 nextOffset 续读。省略 ID 时分页读会话历史。'
       }
       return new NativeCodingLoop({ store, provider, tools, collapse: { enabled: collapse, includeSourceLines: arm !== 'head' && arm !== 'pages' }, ...(cold && compact ? { ttl: { cacheTtlMs: 0 } } : {}) })
@@ -119,10 +172,20 @@ async function run(arm: Arm) {
     assert.deepEqual(restored.transcript, session.transcript)
     assert.equal(JSON.stringify(codingHistory(restored)).includes(expected), !manual || !needsRead)
     let result = restored
-    const loop = open()
+    let loop = open()
+    let reopened = 0
     for (let i = 0; i < 4 && result.status === 'ready'; i++) {
       result = await loop.runBatch(session.id)
       if (result.toolReceipts.some(t => t.name === 'write_file')) break
+      if (summaryIndices.length > reopened && result.status === 'ready') {
+        await store.close()
+        store = await createLocalStore({ dbPath })
+        const recovered = (await store.getNativeCodingSession(session.id))!
+        assert.deepEqual(codingHistory(recovered), codingHistory(result))
+        result = recovered
+        loop = open()
+        reopened++
+      }
     }
     assert.deepEqual(result.transcript.slice(0, session.transcript.length), session.transcript)
     const receipt = manual ?? result.compactions.at(0)?.projection?.receipt
@@ -138,13 +201,36 @@ async function run(arm: Arm) {
       cacheReadTokens: result.attempts.reduce((n, a) => n + (a.usage?.cacheReadTokens ?? 0), 0),
       outputTokens: result.attempts.reduce((n, a) => n + (a.usage?.outputTokens ?? 0), 0),
     } : {}
-    console.log(JSON.stringify({ backend: live ? model : 'fixture', arm, searches, hits, visible, thinking, cold, record, ambiguous, pinned: receipt?.collapse?.pinnedSourceLines ?? 0,
+    const summaries = result.compactions.filter(c => !c.projection)
+    const fallbacks = result.compactions.filter(c => c.projection?.receipt.reason === 'summary_output_limit').length
+    console.log(JSON.stringify({ backend: live ? model : 'fixture', arm, searches, hits,
+      ...(failures.length && { failures }),
+      ...(compareSummary && { outputLimit, summaryLimit, lengthStops, fallbacks, summaries: summaries.length, reopened,
+        indexedReads: archived.filter(r => typeof r.input.messageIndex === 'number').length,
+        summariesWithValue: summaries.filter(c => c.summary.includes(expected)).length,
+        summaryThrough: summaries.map(c => c.through), summaryBytes: summaryIndices.reduce((n, i) => n + bytes[i]!, 0),
+        ...(live && { summaryInput: summaryIndices.reduce((n,i) => n + (result.attempts[i]?.usage?.inputTokens ?? 0),0),
+          summaryOutput: summaryIndices.reduce((n,i) => n + (result.attempts[i]?.usage?.outputTokens ?? 0),0) }) }),
+      visible, thinking, cold, record, ambiguous, pinned: receipt?.collapse?.pinnedSourceLines ?? 0,
       pointers: receipt?.compactedToolResults ?? 0, spans: receipt?.collapsedSpansCommitted ?? 0,
       rebuilt: receipt?.collapse?.rebuiltSpans ?? 0, reads, requestBytes: bytes, totalRequestBytes: bytes.reduce((a,b) => a+b,0),
       verdict: correct ? 'correct' : !candidate ? 'missing_file' : 'wrong_value',
       ...cost, elapsedMs: Math.round(performance.now() - started), correct, status: result.status, pauseReason: result.pauseReason }))
     assert(correct, 'Candidate did not pass the independent exact value check')
     assert.equal(receipt?.collapse?.pinnedSourceLines ?? 0, Number(pinned))
+    if (arm === 'summary') {
+      assert(summaryIndices.length && summaryIndices.length === summaries.length + fallbacks && reopened === summaryIndices.length)
+      if (truncate) {
+        assert.equal(fallbacks, 1)
+        assert.equal(lengthStops, 1)
+        assert.equal(receipt?.compactedToolResults, 8)
+        assert.equal(reads, 1)
+        assert.equal(hits, 1)
+        assert.equal(result.attempts[0]?.usage?.outputTokens, summaryLimit)
+        assert.equal(result.toolReceipts.filter(t => t.name === 'write_file').length, 1)
+      }
+      if (omitValue) assert.equal(archived.filter(r => r.input.messageIndex === 8).length, 1)
+    }
     if (needsRead) assert(reads > 0)
     if (arm === 'pages') assert.equal(searches, 0)
     if (!live && locate) {
@@ -159,7 +245,7 @@ async function run(arm: Arm) {
     await rm(root, { recursive: true, force: true })
   }
 }
-const arms: Arm[] = locate ? ['pages', 'locate'] : ['raw', 'pointers', 'head', 'collapse']
+const arms: Arm[] = summaryOnly ? ['summary'] : compareSummary ? ['raw', 'summary', 'collapse'] : locate ? ['pages', 'locate'] : ['raw', 'pointers', 'head', 'collapse']
 const sizes = new Map<Arm, number>()
 for (const arm of process.argv.includes('--reverse') ? arms.reverse() : arms) {
   try { sizes.set(arm, await run(arm)) }
