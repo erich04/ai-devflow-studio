@@ -1,5 +1,7 @@
+import type { ProjectCompute } from '@ai-devflow/shared'
+import type { UsageScope } from './execution-usage'
 import {
-  ExecutionJobError, executionChoice, executionDigest, executionIdentifier, executionInteger, executionObject,
+  ExecutionJobError, executionCompute, executionChoice, executionDigest, executionIdentifier, executionInteger, executionObject,
   executionJobStatuses, isTenantIdentifier, type ExecutionJobStatus,
   type ExecutionJobQueue, type ExecutionJob, type EnqueueExecutionJobInput, type ExecutionJobEvent,
   type FailExecutionJobInput, type CompleteExecutionJobInput, type ExecutionLeaseFence, parseExecutionJobInput,
@@ -8,7 +10,8 @@ import {
 export interface ExecutionJobRepository extends ExecutionJobQueue {
   // The API's legacy unavailable-queue sentinel has no listing capability.
   listExecutionJobs?(filter: ExecutionJobListFilter): Promise<ExecutionJob[]>
-  enqueueExecutionJob(input: EnqueueExecutionJobInput): Promise<{ job: ExecutionJob; created: boolean }>
+  executionUsage?(scope: UsageScope): Promise<ProjectCompute>
+  enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?: string): Promise<{ job: ExecutionJob; created: boolean }>
   getExecutionJob(jobId: string, orgId?: string): Promise<ExecutionJob | null>
   listExecutionJobEvents(jobId: string, orgId?: string): Promise<ExecutionJobEvent[]>
 }
@@ -66,6 +69,10 @@ export function validateFence(
   executionInteger(fence.leaseEpoch, 'leaseEpoch')
   if (operation === 'settlement') executionDigest(fence.inputDigest)
 }
+export function attemptDetail(summary: ExecutionJob['resultSummary']) {
+  return summary?.compute === undefined ? {} : { compute: executionCompute(summary.compute) }
+}
+
 export function completionFields(input: CompleteExecutionJobInput) {
   return { resultDigest: executionDigest(input.resultDigest), resultSummary: executionObject(input.resultSummary) }
 }

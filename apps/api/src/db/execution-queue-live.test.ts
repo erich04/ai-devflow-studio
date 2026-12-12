@@ -43,7 +43,7 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
         onAudit: () => {},
         body: { orgId, projectId: project.id, idempotencyKey, executorKind: 'native', sandboxMode: 'docker', payload: { task } },
       })
-    return { orgId, submit }
+    return { orgId, submit, session, projectId: project.id }
   }
 
   it('shares admission across replicas without billing replays, conflicts or another tenant', async () => {
@@ -93,6 +93,10 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
     await two.failExecutionJob({ jobId: recovered.id, workerId: recovered.leaseOwner!, leaseEpoch: 2,
       inputDigest: recovered.inputDigest, errorCode: 'REJECTED', errorMessage: 'stop' })
     expect((await a.submit(db, 'overflow'))?.status).toBe(201)
+    const usage = await resolveWorkerJobRoute('GET', '/api/worker/jobs/usage?projectId=' + a.projectId, one, {
+      principal: { session: a.session, authentication: { kind: 'session_cookie', tokenRecordId: null } },
+    })
+    expect(usage?.body).toMatchObject({ members: [{ userId:a.session.userId, attempts:2, incomplete:2, cpuUsec:null }] })
   })
 
   it('reports only claimable demand and rotates tenants even when one has older work', async () => {

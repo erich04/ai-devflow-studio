@@ -7,6 +7,17 @@ const cookie = 'other=private; devflow_session=abc'
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 describe('control plane browser session forwarding', () => {
+  it('forwards scoped usage and a bounded retry delay to the browser', async () => {
+    vi.stubEnv('DEVFLOW_INTERNAL_API_BASE_URL', 'https://api.internal')
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ members: [] }))
+      .mockResolvedValueOnce(Response.json({}, { status:429, headers:{'retry-after':'7'} }))
+    vi.stubGlobal('fetch', fetcher)
+    expect((await GET(new NextRequest(base + '/api/worker/jobs/usage?projectId=p',{ headers:{cookie} }))).status).toBe(200)
+    const response = await POST(new NextRequest(base + '/api/worker/jobs', {
+      method:'POST', body:'{}', headers:{cookie, 'content-type':'application/json', origin:base},
+    }))
+    expect(response.headers.get('retry-after')).toBe('7')
+  })
   it('normalizes the JSON media type and forwards the origin check with only the session cookie', async () => {
     vi.stubEnv('DEVFLOW_INTERNAL_API_BASE_URL', 'https://api.internal')
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ created: false }, { status: 200 }))

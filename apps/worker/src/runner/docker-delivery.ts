@@ -38,7 +38,10 @@ export function dockerDelivery(root: string, workspaceRoot: string, image?: stri
               entry, ...argv],
             signal, timeoutMs: Math.min(ctx.timeoutMs, 10_000), maxOutputBytes: 16_384,
           })
-        } finally { await verifier.release(handle) }
+        } finally {
+          try { ctx.recordContainer?.(await verifier.measure(handle)) }
+          finally { await verifier.release(handle) }
+        }
       } catch {
         signal.throwIfAborted()
         throw new DeliveryError('VERIFIER_ERROR', 'Isolated verification unavailable')

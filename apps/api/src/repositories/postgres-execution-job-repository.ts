@@ -1,3 +1,4 @@
+import { summarizeUsage, usageEvents, usageLimit, type UsageScope, type Attempt } from './execution-usage'
 import { randomUUID } from 'node:crypto'
 import {
   ExecutionJobError, isTenantIdentifier, type CompleteExecutionJobInput, type EnqueueExecutionJobInput,
@@ -9,7 +10,7 @@ import { admitExecution, claimableExecutionJobs, takeExecutionTurn } from './exe
 import { withTenantTransaction } from '../db/tenant-context'
 import { withTeamDbTransaction, type TeamDbTransactionClient } from '../db/transaction'
 import {
-  completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
+  attemptDetail, completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
   validateLeaseDuration, parseJobListFilter, type ExecutionJobListFilter, type ExecutionJobRepository,
 } from './execution-job-repository'
 
@@ -34,6 +35,19 @@ async function record(db: TeamDbTransactionClient, job: JobRow, event: Execution
 export class PostgresExecutionJobRepository implements ExecutionJobRepository {
   constructor(private readonly db: TeamDbRepositoryClient) {}
 
+  async executionUsage(scope: UsageScope) {
+    return withTenantTransaction(this.db, scope.orgId, async tx => {
+      const rows = await tx.query<Attempt>(`
+        SELECT origin.detail_json->>'submittedBy' AS actor, e.detail_json->'compute' AS compute
+        FROM execution_job_events e JOIN execution_jobs j ON j.id=e.job_id AND j.org_id=e.org_id
+        JOIN execution_job_events origin ON origin.job_id=j.id AND origin.org_id=j.org_id AND origin.event_type='enqueued'
+        WHERE e.org_id=$1 AND j.project_id=$2 AND e.event_type=ANY($3::text[])
+          AND ($4::text IS NULL OR origin.detail_json->>'submittedBy'=$4)
+        ORDER BY e.id DESC LIMIT $5`, [scope.orgId, scope.projectId, usageEvents, scope.userId ?? null, usageLimit + 1])
+      return summarizeUsage(scope, rows)
+    })
+  }
+
   async listExecutionJobs(input: ExecutionJobListFilter) {
     const f = parseJobListFilter(input)
     return withTenantTransaction(this.db, f.orgId, async tx => {
@@ -50,7 +64,7 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
     })
   }
 
-  async enqueueExecutionJob(input: EnqueueExecutionJobInput) {
+  async enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?: string) {
     const { parsed: p, digestMismatch } = await prepareEnqueue(input)
     if (!isTenantIdentifier(p.orgId)) throw new ExecutionJobError('FORBIDDEN')
     try {
@@ -70,7 +84,7 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
         }
         if (digestMismatch) throw new ExecutionJobError('INVALID_INPUT')
         await admitExecution(db, p.orgId)
-        await record(db, row, 'enqueued', null)
+        await record(db, row, 'enqueued', null, submittedBy ? { submittedBy } : {})
         return { job: fromRow(row), created: true }
       })
     } catch (error) {
@@ -113,7 +127,8 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
         await record(db, locked, 'fenced_rejection', worker, { submittedEpoch: epoch })
         return null
       }
-      await record(db, row, event === 'failed' && row.status === 'queued' ? 'requeued_failure' : event, worker)
+      await record(db, row, event === 'failed' && row.status === 'queued' ? 'requeued_failure' : event, worker,
+        checkDigest ? attemptDetail(row.resultSummary) : {})
       return fromRow(row)
     })
     if (!result) throw new ExecutionJobError('FENCED')

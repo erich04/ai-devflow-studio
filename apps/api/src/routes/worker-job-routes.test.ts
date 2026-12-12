@@ -24,6 +24,31 @@ function setup() {
   return {call,repo}
 }
 describe('worker job routes',()=>{
+  it('accounts each attempt to the authenticated submitter and omits fenced writes and unrelated members', async () => {
+    const { call } = setup()
+    const owner: RequestPrincipal = { ...user, session: { ...user.session, role:'owner', userId:'owner' } }
+    await call('', user, { ...input, submittedBy:'bad', payload:{ requestedByUserId:'bad' } })
+    const compute = { startMode:'cold', containers:2, measured:1, cpuUsec:12, elapsedMs:40, memoryPeakBytes:100, acquireMs:10 }
+    for (const epoch of [1, 2]) {
+      const { job } = (await call('/claim',worker,{leaseDurationMs:30000})).body as {job: ExecutionJob}
+      const path = '/' + job.id + '/fail'
+      const fail = { leaseEpoch:epoch, inputDigest:job.inputDigest, errorCode:'EXIT', errorMessage:'failed', retryable:epoch===1 }
+      expect((await call(path,worker,{...fail, resultSummary:{compute:{...compute, measured:3}}})).status).toBe(400)
+      expect((await call(path,worker,{...fail, resultSummary:{compute}})).status).toBe(200)
+      expect((await call(path,worker,{...fail, resultSummary:{compute}})).status).toBe(409)
+    }
+    const url = '/usage?projectId=p'
+    await call('',owner,{ ...input, idempotencyKey:'second' })
+    const { job } = (await call('/claim',worker,{leaseDurationMs:30000})).body as {job: ExecutionJob}
+    await call('/' + job.id + '/fail', worker,{leaseEpoch:1,inputDigest:job.inputDigest,errorCode:'EXIT',errorMessage:'old worker'})
+    const me = { userId:'u',attempts:2,cpuUsec:24,memoryPeakBytes:100,incomplete:2,elapsedMs:80 }
+    expect((await call(url,user,{},'GET')).body).toMatchObject({ members:[me], truncated:false })
+    expect((await call(url,owner,{},'GET')).body).toMatchObject({ members:[
+      { userId:'owner',attempts:1,cpuUsec:null,incomplete:1 }, me] })
+    expect((await call(url,worker,{},'GET')).status).toBe(403)
+    expect((await call('/usage?projectId=wrong',user,{},'GET')).status).toBe(403)
+    expect((await call(url + '&userId=owner',user,{},'GET')).status).toBe(400)
+  })
   it('authenticates before operating and bounds enqueue and inspection by tenant and project',async()=>{
     const {call,repo}=setup()
     expect(await resolveWorkerJobRoute('GET','/other',repo)).toBeNull()

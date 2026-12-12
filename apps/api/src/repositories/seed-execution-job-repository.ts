@@ -1,3 +1,4 @@
+import { summarizeUsage, usageEvents, usageLimit, type UsageScope, type Attempt } from './execution-usage'
 import { randomUUID } from 'node:crypto'
 import {
   ExecutionJobError, type ExecutionJob, type ExecutionJobEvent,
@@ -5,7 +6,7 @@ import {
   type CompleteExecutionJobInput, type FailExecutionJobInput, type LeaseReconciliation,
 } from '@ai-devflow/shared'
 import {
-  completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
+  attemptDetail, completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
   validateLeaseDuration, parseJobListFilter, type ExecutionJobListFilter, type ExecutionJobRepository,
 } from './execution-job-repository'
 
@@ -22,6 +23,22 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
   private readonly now: () => Date
   constructor(private readonly options: SeedOptions) { this.now = options.now ?? (() => new Date()) }
 
+  async executionUsage(scope: UsageScope) {
+    const actors = new Map<string, string | null>()
+    for (const e of this.events) {
+      if (e.eventType !== 'enqueued' || e.orgId !== scope.orgId || this.jobs.get(e.jobId)?.projectId !== scope.projectId) continue
+      const actor = typeof e.detail.submittedBy === 'string' ? e.detail.submittedBy : null
+      if (!scope.userId || scope.userId === actor) actors.set(e.jobId, actor)
+    }
+    const attempts: Attempt[] = []
+    for (let i = this.events.length - 1; i >= 0 && attempts.length <= usageLimit; i--) {
+      const event = this.events[i]!
+      if (actors.has(event.jobId) && usageEvents.includes(event.eventType))
+        attempts.push({ actor: actors.get(event.jobId)!, compute: event.detail.compute })
+    }
+    return summarizeUsage(scope, attempts)
+  }
+
   async listExecutionJobs(input: ExecutionJobListFilter) {
     const filter = parseJobListFilter(input)
     if (filter.projectId && !await this.options.projectExists(filter.orgId, filter.projectId)) throw new ExecutionJobError('FORBIDDEN')
@@ -37,7 +54,7 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
       leaseEpoch: job.leaseEpoch, workerId, detail, createdAt: now.toISOString() })
   }
 
-  async enqueueExecutionJob(input: EnqueueExecutionJobInput) {
+  async enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?: string) {
     const { parsed, digestMismatch } = await prepareEnqueue(input)
     if (!await this.options.projectExists(parsed.orgId, parsed.projectId) ||
         (parsed.workRequestId && !await this.options.workRequestExists?.(parsed.orgId, parsed.projectId, parsed.workRequestId))) {
@@ -53,7 +70,7 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
       failureMessage: null, createdAt: now.toISOString(), updatedAt: now.toISOString() }
     this.keys.set(key, job.id)
     this.jobs.set(job.id, job)
-    this.record(job, 'enqueued', null, now)
+    this.record(job, 'enqueued', null, now, submittedBy ? { submittedBy } : {})
     return { job: structuredClone(job), created: true }
   }
 
@@ -132,9 +149,10 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
     validateFence(input, 'settlement')
     const now = input.now ?? this.now()
     const fields = completionFields(input)
+    const detail = attemptDetail(fields.resultSummary)
     const job = this.leased(input.jobId, input.workerId, input.leaseEpoch, now, input.inputDigest)
     Object.assign(job, fields, { status: 'completed', leaseOwner: null, leaseExpiresAt: null, updatedAt: now.toISOString() })
-    this.record(job, 'completed', input.workerId, now)
+    this.record(job, 'completed', input.workerId, now, detail)
     return structuredClone(job)
   }
 
@@ -142,10 +160,11 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
     validateFence(input, 'settlement')
     const now = input.now ?? this.now()
     const fields = failureFields(input)
+    const detail = attemptDetail(fields.resultSummary)
     const job = this.leased(input.jobId, input.workerId, input.leaseEpoch, now, input.inputDigest)
     const retry = input.retryable && job.attemptCount < job.maxAttempts
     Object.assign(job, fields, { status: retry ? 'queued' : 'failed', leaseOwner: null, leaseExpiresAt: null, updatedAt: now.toISOString() })
-    this.record(job, retry ? 'requeued_failure' : 'failed', input.workerId, now)
+    this.record(job, retry ? 'requeued_failure' : 'failed', input.workerId, now, detail)
     return structuredClone(job)
   }
 

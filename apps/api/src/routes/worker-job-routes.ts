@@ -117,7 +117,7 @@ export async function resolveWorkerJobRoute(method: string, pathname: string, re
   const result = await handleWorkerJobRoute(method, match, query, repo, options, traceId)
   if (!result || !traceId) return result
   const principal = options.principal
-  const operation = match[2] ?? (match[1] === 'claim' || match[1] === 'reconcile' || match[1] === 'demand' ? match[1] :
+  const operation = match[2] ?? (match[1] === 'claim' || match[1] === 'reconcile' || match[1] === 'demand' || match[1] === 'usage' ? match[1] :
     match[1] ? 'read' : method === 'POST' ? 'enqueue' : 'list')
   options.onAudit?.({ traceId, method, operation, status: result.status,
     ...(principal && 'kind' in principal && { workerId: principal.workerId }) })
@@ -141,6 +141,16 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
     const user = 'session' in principal ? principal : null
     if (user && user.session.source !== 'authenticated') forbidden()
     const body = executionRecord(options.body ?? {})
+    if (segment === 'usage' && !verb) {
+      if (!user || user.authentication.kind === 'desktop_bearer') forbidden()
+      const params = options.searchParams ?? new URLSearchParams(query)
+      if (params.size !== 1) throw new ExecutionJobError('INVALID_INPUT')
+      const projectId = executionIdentifier(params.get('projectId'), 'projectId')
+      if (!canAccessProject(user.session, projectId)) forbidden()
+      if (!repo.executionUsage) return { status: 503, body: { error: 'service_unavailable' } }
+      const { role, organizationId: orgId, userId } = user.session
+      return { status: 200, body: await repo.executionUsage({ orgId, projectId, ...(role !== 'owner' && { userId }) }) }
+    }
     if (listing) {
       const params = options.searchParams ?? new URLSearchParams(query)
       for (const key of params.keys()) {
@@ -179,10 +189,10 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
         // also binds the server's authenticated actor, including on replay.
         const { inputDigest, ...submission } = input
         if (inputDigest !== undefined && inputDigest !== await digestExecutionJson(input.payload)) throw new ExecutionJobError('INVALID_INPUT')
-        const result = await repo.enqueueExecutionJob({ ...submission, requestedByUserId: user.session.userId })
+        const result = await repo.enqueueExecutionJob({ ...submission, requestedByUserId: user.session.userId }, user.session.userId)
         return { status: result.created ? 201 : 200, body: result }
       }
-      const result = await repo.enqueueExecutionJob(input)
+      const result = await repo.enqueueExecutionJob(input, user.session.userId)
       return { status: result.created ? 201 : 200, body: result }
     }
     const action = reading ? 'read' : globalAction === 'demand' ? 'claim' : globalAction ?? verb

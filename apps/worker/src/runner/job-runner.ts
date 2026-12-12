@@ -7,11 +7,13 @@ import { mintRunToken, maxTokenLifetimeSeconds, type EgressScope } from '../prox
 import { boundedInteger, type SandboxHandle, type SandboxProvider } from '../sandbox/sandbox-provider'
 import { CloudBudgetError, type CloudBudgetClient, type LeaseBudgetClient } from './cloud-budget'
 import { DeliveryError } from './verified-delivery'
+import { AttemptMeter } from './attempt-meter'
 import { RunTrace } from './run-trace'
 import { untilAborted } from './abortable-operation'
 
 export interface TaskExecutionContext {
   trace?: RunTrace
+  recordContainer?: AttemptMeter['record']
   budgetClient?: CloudBudgetClient
   /** Finish any in-flight accounting before releasing the lease on cancellation. */
   trackModelCall?(call: Promise<unknown>): void
@@ -93,6 +95,7 @@ export class JobRunner {
   }
   private async execute({ job, traceId }: { job: ExecutionJob; traceId: string }, stop?: AbortSignal): Promise<RunnerEvent> {
     const { queue, workerId, sandbox, proxyUrl } = this.options
+    const meter = new AttemptMeter()
     const trace = new RunTrace(job, traceId)
     const toolTimeoutDecisions: ExecutionObject[] = []
     const fence = { jobId: job.id, workerId, leaseEpoch: job.leaseEpoch, inputDigest: job.inputDigest, traceId }
@@ -124,9 +127,11 @@ export class JobRunner {
         runId: job.id, jti: randomUUID(), exp: Math.ceil((Date.now() + this.timeout) / 1000) + 1 }, this.options.signingSecret)
       // All native model calls are host-dispatched, including executors with their own budget client.
       const env = { DEVFLOW_PROXY_URL: proxyUrl, ...(job.executorKind !== 'native' && !budgetClient && { DEVFLOW_RUN_TOKEN: runToken }) }
+      meter.acquiring()
       handle = await sandbox.acquire({ workspacePath, env, signal })
+      meter.acquired()
       const context: TaskExecutionContext = { job, sandbox, handle, signal, timeoutMs: this.timeout, runToken, proxyUrl,
-        trace, toolTimeoutDecisions, ...(budgetClient && { budgetClient }),
+        trace, recordContainer: meter.record, toolTimeoutDecisions, ...(budgetClient && { budgetClient }),
         trackModelCall(call) { accounting = call } }
       const result = await untilAborted(signal, () => (this.options.taskExecutor ?? executeCommand)(context))
       const json = canonicalExecutionJson(result)
@@ -148,6 +153,9 @@ export class JobRunner {
           unsettledCall = error.unsettledCall
         }
       })
+      if (handle && sandbox.measure) {
+        try { meter.record(await sandbox.measure(handle)) } catch { meter.record(null) }
+      }
       try { if (handle) await sandbox.release(handle) }
       catch { summary = undefined; failureCode = 'SANDBOX_RELEASE_FAILED' }
       clearInterval(heartbeat)
@@ -155,14 +163,15 @@ export class JobRunner {
       await pending
     }
     if (lost) return this.emit(lost, job.id)
+    const compute = meter.finish(handle ? handle.startMode ?? 'local' : 'unavailable')
     try {
       if (summary) {
-        Object.assign(summary, trace.summary())
+        Object.assign(summary, trace.summary(), { compute })
         await queue.completeExecutionJob({ ...fence, resultSummary: summary, resultDigest: await digestExecutionJson(summary) })
         return this.emit('completed', job.id)
       }
       const failed = await queue.failExecutionJob({ ...fence, errorCode: failureCode, errorMessage: 'Worker execution did not complete',
-        resultSummary: { ...failureEvidence, ...trace.summary('error'), toolTimeoutDecisions, ...(unsettledCall && { unsettledCall }) },
+        resultSummary: { ...failureEvidence, ...trace.summary('error'), compute, toolTimeoutDecisions, ...(unsettledCall && { unsettledCall }) },
         retryable: failureCode === 'WORKER_STOPPED' && !unsettledCall && !toolTimeoutDecisions.some(d => d.action === 'probe_or_confirm') })
       return this.emit(failed.status === 'queued' ? 'requeued' : 'failed', job.id)
     } catch (error) {

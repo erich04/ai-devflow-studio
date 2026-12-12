@@ -37,6 +37,19 @@ function mockStreams() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('cloud execution queue', () => {
+  it('displays scoped measurements on demand and distinguishes missing samples from zero', async () => {
+    mockApi(url => url.pathname === '/api/worker/jobs/usage' && url.searchParams.get('projectId') === 'p'
+      ? Response.json({ orgId:'org', projectId:'p', scope:'self', truncated:true, limit:1000, members:[
+        {userId:'member-1', attempts:2, incomplete:1, cpuUsec:1250000, memoryPeakBytes:2097152, elapsedMs:4400, warmStarts:1},
+      ] }) : undefined)
+    render(<CloudExecutionJobsPanel {...props} />)
+    fireEvent.click(await screen.findByRole('button', { name:'查看资源用量' }))
+    expect(await screen.findByText('我的资源用量')).toBeVisible()
+    expect(screen.getByText(/仅显示最近 1000 次/)).toBeVisible()
+    expect(screen.getByText('1.250 s')).toBeVisible()
+    expect(screen.getByText('2.0 MiB')).toBeVisible()
+    expect(screen.getByText('1 次采样不完整')).toBeVisible()
+  })
   it('renders all lease fields, fetches events only on expansion and scopes the status filter', async () => {
     const fetcher = mockApi(url => url.searchParams.get('status') ? Response.json({ jobs: [] }) : undefined)
     render(<CloudExecutionJobsPanel {...props} />)

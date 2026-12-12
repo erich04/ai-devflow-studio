@@ -1,8 +1,8 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { deliveryReceipt, executionJobStatuses, type ExecutionJob, type ExecutionJobStatus, type ExecutionObject } from '@ai-devflow/shared'
-import { DevFlowApiError, enqueueExecutionJob, fetchExecutionJobEvents, fetchExecutionJobs } from './lib/devflow-api'
+import { executionCompute, deliveryReceipt, executionJobStatuses, type ExecutionJob, type ExecutionJobStatus, type ExecutionObject } from '@ai-devflow/shared'
+import { DevFlowApiError, enqueueExecutionJob, fetchExecutionJobEvents, fetchExecutionJobs, fetchProjectCompute } from './lib/devflow-api'
 import { usePanelQuery } from './lib/use-panel-query'
 
 const liveEvents = ['execution_job.updated', 'security_audit.recorded', 'work_request.created'] as const
@@ -58,6 +58,43 @@ function useQueueStream(projectId: string, receive: (type: LiveEvent) => void) {
   return { status, reconnect }
 }
 
+const cpu = (v: number | null) => v === null ? '未采集' : (v / 1e6).toFixed(3) + ' s'
+const memory = (v: number | null) => v === null ? '未采集' : (v / 1048576).toFixed(1) + ' MiB'
+
+function ResourceReport({ orgId, projectId, revision }: Scope & { revision: number }) {
+  const load = useCallback((signal: AbortSignal) => fetchProjectCompute({ orgId, projectId, signal }), [orgId, projectId])
+  const usage = usePanelQuery(load, revision)
+  if (usage.state === 'loading') return <p>正在汇总用量…</p>
+  if (usage.state === 'error') return <p role="alert">无法读取资源用量，请刷新队列后重试。</p>
+  const { members, scope, limit, truncated } = usage.data
+  return <div className="control-history">
+    <h3>{scope === 'self' ? '我的资源用量' : '项目资源用量'}</h3>
+    <p>{truncated && `仅显示最近 ${limit} 次。 `}按已结束的尝试统计，包含失败、重试和独立验收。缺失的读数未计入总量。</p>
+    {members.length ? <div className="control-table-wrap">
+      <table className="control-table" aria-label="执行资源用量">
+        <thead><tr>{['成员', '尝试', '耗时', 'CPU 时间', '单容器峰值', '预热命中', '采样'].map(title =>
+          <th key={title} scope="col">{title}</th>)}</tr></thead>
+        <tbody>{members.map(row => <tr key={row.userId ?? ''}>
+          <td>{row.userId ?? '未归属'}</td><td>{row.attempts}</td>
+          <td>{row.elapsedMs === null ? '未采集' : (row.elapsedMs / 1000).toFixed(2) + ' s'}</td>
+          <td>{cpu(row.cpuUsec)}</td><td>{memory(row.memoryPeakBytes)}</td><td>{row.warmStarts}</td>
+          <td>{row.incomplete ? row.incomplete + ' 次采样不完整' : '完整'}</td>
+        </tr>)}</tbody>
+      </table>
+    </div> : <p>暂无已结束的尝试。</p>}
+  </div>
+}
+
+function Measurement({ value }: { value: unknown }) {
+  if (!value) return null
+  try {
+    const data = executionCompute(value)
+    const mode = { warm:'预热', cold:'冷启动', local:'本地', unavailable:'未启动' }[data.startMode]
+    return <span>{mode}{data.acquireMs !== null && ` ${data.acquireMs} ms`} · 耗时 {data.elapsedMs} ms · CPU {cpu(data.cpuUsec)}
+      {' · 峰值 '}{memory(data.memoryPeakBytes)} · 已采样 {data.measured}/{data.containers} 个容器</span>
+  } catch { return <span>资源读数无效</span> }
+}
+
 function Timeline({ orgId, jobId, revision }: { orgId: string; jobId: string; revision: number }) {
   const load = useCallback((signal: AbortSignal) => fetchExecutionJobEvents({ orgId, jobId, signal }), [orgId, jobId])
   const events = usePanelQuery(load, revision)
@@ -66,6 +103,7 @@ function Timeline({ orgId, jobId, revision }: { orgId: string; jobId: string; re
       events.data.length ? <ol>{events.data.map(event => <li key={event.id}>
         <time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString()}</time>
         <strong>{event.eventType}</strong><span>Epoch {event.leaseEpoch}</span>{event.workerId && <code>{event.workerId}</code>}
+        <Measurement value={event.detail?.compute} />
       </li>)}</ol> : <p>暂无执行事件。</p>}
   </div>
 }
@@ -99,6 +137,7 @@ function enqueueErrorMessage(cause: unknown) {
       case 401: return '请重新登录后再派发任务。'
       case 403: return '当前账号无权向此项目派发任务。'
       case 409: return '幂等键与已有任务冲突，请核对输入或重新生成键。'
+      case 429: return cause.retryAfterSeconds ? `任务队列繁忙，请在 ${cause.retryAfterSeconds} 秒后用原幂等键重试。` : '任务队列繁忙，请稍后用原幂等键重试。'
       case 413: return '任务内容过大，请缩短命令参数或任务说明。'
       case 404:
       case 503: return '云端执行队列暂不可用，请检查 Worker 配置。'
@@ -198,6 +237,7 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
 function Queue({ orgId, projectId, projectName, onLiveEvent }: Props) {
   const [status, setStatus] = useState<ExecutionJobStatus | ''>('')
   const [offset, setOffset] = useState(0)
+  const [usageOpen, setUsageOpen] = useState(false)
   const [expanded, setExpanded] = useState('')
   const [revision, setRevision] = useState(0)
   const refresh = () => setRevision(n => n + 1)
@@ -217,7 +257,9 @@ function Queue({ orgId, projectId, projectName, onLiveEvent }: Props) {
       <div className="control-filters"><label>任务状态<select value={status} onChange={e => {
         setStatus(e.target.value as typeof status); setOffset(0); setExpanded('')
       }}><option value="">全部状态</option>{executionJobStatuses.map(value => <option key={value}>{value}</option>)}</select></label>
-        <button onClick={() => { refresh(); connection.reconnect() }}>刷新队列</button></div>
+        <button onClick={() => { refresh(); connection.reconnect() }}>刷新队列</button>
+        <button aria-expanded={usageOpen} onClick={() => setUsageOpen(v => !v)}>{usageOpen ? '收起资源用量' : '查看资源用量'}</button></div>
+      {usageOpen && <ResourceReport orgId={orgId} projectId={projectId} revision={revision} />}
       {jobs.state === 'loading' ? <p>正在查询任务…</p> : jobs.state === 'error' ?
         <p className="control-notice" role="alert">{unavailable ? '队列列表暂不可用。请检查部署是否已启用云端 Worker 和任务列表接口。' :
           jobs.error instanceof DevFlowApiError && jobs.error.status === 403 ? '当前账号没有读取项目队列的权限。' : '读取队列失败，请刷新重试。'}</p> :

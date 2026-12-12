@@ -6,6 +6,7 @@ import type {
   ExecutionJob,
   ExecutionJobEvent,
   ExecutionJobStatus,
+  ProjectCompute,
   OrgQuota,
   OrgQuotaUpdateInput,
   SecurityAuditEvent,
@@ -123,6 +124,7 @@ export class DevFlowApiError extends Error {
   constructor(
     readonly endpoint: string,
     readonly status: number,
+    readonly retryAfterSeconds?: number,
   ) {
     super(`DevFlow API ${endpoint} failed with ${status}`)
     this.name = 'DevFlowApiError'
@@ -1574,7 +1576,10 @@ async function controlPlaneRequest<T>(path: string, options: ControlPlaneOptions
     ...(options.signal ? { signal: options.signal } : {}),
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
-  if (!response.ok) throw new DevFlowApiError(path, response.status)
+  if (!response.ok) {
+    const delay = response.status === 429 && response.headers.get('retry-after')
+    throw new DevFlowApiError(path, response.status, delay && /^[1-9]\d{0,3}$/.test(delay) ? Number(delay) : undefined)
+  }
   return await response.json() as T
 }
 
@@ -1613,6 +1618,17 @@ export async function fetchProjectMemoryBank(options: ProjectOptions & { orgId: 
   if (bank.orgId !== options.orgId || bank.projectId !== options.projectId || bank.scope !== options.scope ||
       typeof bank.bankId !== 'string') throw new Error('Invalid memory bank response')
   return bank
+}
+
+export async function fetchProjectCompute(options: ProjectOptions & { orgId: string }) {
+  const query = new URLSearchParams({ projectId: options.projectId })
+  const result = await controlPlaneRequest<ProjectCompute>(`/api/worker/jobs/usage?${query}`, options)
+  if (result.orgId !== options.orgId || result.projectId !== options.projectId ||
+      !['self', 'project'].includes(result.scope) || !Array.isArray(result.members) ||
+      result.members.some(row => !(row.userId === null || typeof row.userId === 'string') ||
+        ![row.attempts, row.incomplete, row.warmStarts, row.cpuUsec ?? 0, row.memoryPeakBytes ?? 0, row.elapsedMs ?? 0]
+          .every(n => Number.isSafeInteger(n) && n >= 0))) throw new Error('Invalid project usage response')
+  return result
 }
 
 export async function fetchExecutionJobs(options: ProjectOptions & { orgId: string; status?: ExecutionJobStatus; limit?: number; offset?: number }) {

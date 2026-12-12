@@ -83,6 +83,7 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   const sandbox: SandboxProvider = {
     kind: providerSandbox.kind,
     supportsFileRead: providerSandbox.kind === 'docker' || providerSandbox.supportsFileRead,
+    ...(providerSandbox.kind === 'docker' && { measure: providerSandbox.measure.bind(providerSandbox) }),
     exec: providerSandbox.exec.bind(providerSandbox),
     readFile: providerSandbox.readFile.bind(providerSandbox),
     writeFile: providerSandbox.writeFile.bind(providerSandbox),
