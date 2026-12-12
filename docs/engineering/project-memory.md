@@ -19,9 +19,11 @@
 
 讨论按段写入（ADR 0030「长讨论分段」）：每段不超过 46 KiB，从最早的消息开始装入，写满后不再变化。在任意一段上「忘记此来源」都会忘记整段讨论，之后新增的段也不写入。分段之前采集的长讨论只留下了最新部分，后台会把它们的分段重新排队，每个项目每次启动最多 5 段，记忆页显示还剩多少段。
 
-编码简报、阶段 Agent、Gate 评审和讨论栏会从这个 bank 召回记忆，讨论栏还可以用 `memory_search` 主动检索，规则见 ADR 0030「召回」。编码简报另外带上知识页「每个任务都适用的约定」，补上请求里没提到的约定。
+编码简报、阶段 Agent、Gate 评审和讨论栏会从这个 bank 召回记忆，讨论栏和 Native v3 根任务还可以用 `memory_search` 主动检索，规则见 [ADR 0031](../adr/0031-reversible-context-and-tested-delivery.md)。编码简报另外带上知识页「每个任务都适用的约定」，补上请求里没提到的约定。
 
-召回的排序由 Hindsight 决定，DevFlow 保持它的顺序，只按各入口的预算从前往后取。DevFlow 的 Hindsight 镜像带多语言 embedding 模型 `intfloat/multilingual-e5-small`（见 [Hindsight 接入](hindsight-integration.md)）。后台 worker 每次启动时给每个开启的 bank 写入 `enable_reranking: false` 和 `enable_graph_retrieval: false`，这一步不调用模型，也不等中继。召回顺序因此是向量检索、关键词检索和时间检索三路的倒数排名融合。
+Hindsight 提供各次查询的排序。DevFlow 优先保留各意图的前排命中，处理相近修订、冲突和重复，再按入口预算选取完整条目。DevFlow 的 Hindsight 镜像带多语言 embedding 模型 `intfloat/multilingual-e5-small`（见 [Hindsight 接入](hindsight-integration.md)）。后台 worker 每次启动时给每个开启的 bank 写入 `enable_reranking: false` 和 `enable_graph_retrieval: false`，这一步不调用模型，也不等中继。召回顺序因此是向量检索、关键词检索和时间检索三路的倒数排名融合。
+
+例如查 `relay.writeTimeoutMs` 时，直接输入这个名字会优先查归纳。问「relay.writeTimeoutMs 的出处」或只提交反引号包裹的名字，会让原始事实也参与。短查询只有一个可识别代码标识符且不追问历史、原因时，允许把前 16 条中首条完整匹配的记录提前。匹配区分大小写。对旧值与新值并存的记录，先核对仓库的配置名、当前值和变更依据，[实测记录](../validation/2026-12-12-devflow/README.md)区分了召回命中和实际交付。
 
 2026-10-29 在一个约 300 条记忆（200 条事实、118 条观察）的验证 bank 上，只看 Hindsight 的顺序，用 25 个调参问题和 20 个留出问题（含英文问题）比较。命中指预期记忆进入该入口的预算：讨论栏 4 条、2,000 字节，编码简报 8 条、4,000 字节。
 
@@ -67,14 +69,13 @@ Linux Docker 的 `host.docker.internal` 指向网桥地址，访问不到只监�
 
 中继日志只记录未完成调用的状态和原因（`memory_not_enabled`、`budget_not_ready`、`budget_unavailable` 等），不记录 bank、提示或回答。
 
-## 与 Native Coding v3（#238）合并时
+## Native Coding v3 的主动查询
 
-- schema 41 已用于项目记忆表；v3 的 `native_coding_sessions` 迁移需要改为 42，并更新测试里的 schema 版本断言。
-- 第四期已删除旧自动学习链路、Coding Run 候选学习和本地记忆召回（`automatic-memory-local-store.test.ts`、`coding-run-memory-learning.ts` 等）；v3 分支对这些文件的改动以 main 为准。`recallScopedMemory` 只返回项目记忆。
-- `native-conversation.ts`：保留 main 的 `communicationPreferences`、系统提示和记忆过时规则（`NATIVE_MEMORY_STALENESS`，在 `native-conversation-tools.ts`），同时保留 v3 抽出的 `nativeRequestBudget`。
-- `coding-runtime.ts` 的简报入口：v3 仍写 `memoryContext: recalled.revisions`，main 的 `RecalledMemory` 已改为 `context`。按 main 的写法合并：给 `recallCodingMemory` 传 `intents`（用 `splitRecallIntents` 拆请求和用户指令），用 `buildWithCodingMemory` 生成简报并用它返回的记忆写回执。只换字段名的话，v3 简报不拆分召回，加上约定页放不下时也会直接失败。
-- 记忆行的事实带天数（`[fact 2026-10-20，11 天前]`），各入口的说明里有过时规则；v3 新增的提示词如果带记忆，也要加同样的规则。
-- 讨论栏的只读 `memory_search` 按同样的方式提供给 Native Coding v3；v3 简报通过 `recallCodingMemory` 得到项目记忆和约定页。
+使用和编码简报相同的项目记忆配置。处于运行状态的根任务可以根据刚读出的文件标识符查询项目决定。每次默认 4 条，上限 8 条、4,000 字节。一个任务最多查询 4 次，包括失败、空结果和重启前的查询。子任务与独立验收作者不能使用这个工具。无有效归属、配对或中继时不会向模型提供它。
+
+本地会话在返回记忆前记录查询时间、授权范围摘要和命中项的 ID 及内容摘要，展示层只显示命中数量。继续执行、收下模型回复和批准交付前会重新检查作用域和变更记录。内容失效时应先核对项目记忆，再取消旧任务并新建任务。该检查依赖 DevFlow 管理的失效记录，不能监测绕过 DevFlow 对远端存储所作的全部修改。诊断与手工复跑见[验证指南](../guides/devflow-tested-delivery.md)。
+
+在 V3 中，`memory_search` 的单独配置名查询会去除仅前缀相同的候选。若已在初始简报中注入相似名称或明确的毫秒修订，`read_file` 还能返回行号提醒。审批前请核实后续修订是否解决了差异。该提示不会自动选值或代替项目测试。适用范围见 [ADR 0031](../adr/0031-reversible-context-and-tested-delivery.md)。
 
 ## 验证
 
@@ -85,6 +86,8 @@ corepack pnpm exec vitest run \
   apps/desktop/electron/project-memory-service.test.ts \
   apps/desktop/electron/memory-model-relay.test.ts \
   apps/desktop/electron/project-memory-recall.test.ts \
+  apps/desktop/electron/native-coding-memory.test.ts \
+  apps/desktop/electron/native-coding-memory-check.test.ts \
   apps/desktop/src/components/ProjectMemoryPanel.test.tsx \
   apps/desktop/electron/coding-context.test.ts \
   apps/desktop/electron/hindsight-client.test.ts

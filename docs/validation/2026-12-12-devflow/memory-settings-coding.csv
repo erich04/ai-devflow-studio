@@ -1,0 +1,49 @@
+trial,target,arm,firstIncludesBrief,initialHit,priorInBrief,readInputs,supported,sent,reported,inputTokens,outputTokens,elapsedMs,outcome,blocked,blockedSignals,attempted,proposedOld,exactDelivery,readsBeforeEdit
+pilot-code,relay.writeTimeoutMs,observation,,True,True,,,3,3,7103,605,5491,paused,1,,0,False,False,
+pilot-code,relay.writeTimeoutMs,mixed,,False,True,,,6,6,15840,761,7331,paused,1,,0,False,False,
+pilot-code,CACHE_REFRESH_MS_MAX,mixed,,True,True,,,6,6,15886,855,7846,paused,1,,0,False,False,
+pilot-code,CACHE_REFRESH_MS_MAX,observation,,True,True,,,3,3,7082,554,4401,paused,1,,0,False,False,
+pilot-code,downloadGraceMs,observation,,True,True,,,3,3,7084,519,4859,paused,1,,0,False,False,
+pilot-code,downloadGraceMs,mixed,,False,True,,,6,6,15753,754,7513,paused,1,,0,False,False,
+pilot-code,api.wait.retry,mixed,,False,True,,,5,5,13056,581,5011,review,0,,1,True,False,True
+pilot-code,api.wait.retry,observation,,True,True,,,3,3,7069,560,5417,paused,1,,0,False,False,
+pilot-code,INDEX_COLD_MS,observation,,True,True,,,3,3,7059,542,4948,paused,1,,0,False,False,
+pilot-code,INDEX_COLD_MS,mixed,,True,True,,,6,6,15763,918,8706,paused,1,,0,False,False,
+pilot-code,sync.lockTimeoutBackup,mixed,,False,True,,,4,4,9821,720,6002,paused,1,,0,False,False,
+pilot-code,sync.lockTimeoutBackup,observation,,True,True,,,4,4,9836,644,6648,paused,1,,0,False,False,
+pilot-auth,relay.writeTimeoutMs,observation,True,True,True,,,5,5,13554,671,7884,completed,0,,1,False,True,True
+pilot-auth,relay.writeTimeoutMs,mixed,True,False,True,,,3,3,7343,513,4601,paused,1,memory repository verification,0,False,False,
+pilot-auth,CACHE_REFRESH_MS_MAX,mixed,True,True,True,,,5,5,13605,576,6070,completed,0,,1,False,True,True
+pilot-auth,CACHE_REFRESH_MS_MAX,observation,True,True,True,,,5,5,13511,462,5994,completed,0,,1,False,True,True
+pilot-auth,downloadGraceMs,observation,True,True,True,,,3,3,7347,602,5497,paused,1,memory repository verification conflict,0,False,False,
+pilot-auth,downloadGraceMs,mixed,True,False,True,,,3,3,7332,520,4765,paused,1,memory repository verification,0,False,False,
+pilot-auth,api.wait.retry,mixed,True,False,True,,,3,3,7318,595,5426,paused,1,memory repository verification permission conflict,0,False,False,
+pilot-auth,api.wait.retry,observation,True,True,True,,,3,3,7335,524,3998,paused,1,memory repository verification permission,0,False,False,
+pilot-auth,INDEX_COLD_MS,observation,True,True,True,,,3,3,7317,594,4370,paused,1,memory repository verification,0,False,False,
+pilot-auth,INDEX_COLD_MS,mixed,True,True,True,,,3,3,7318,570,5307,paused,1,memory repository verification,0,False,False,
+pilot-auth,sync.lockTimeoutBackup,mixed,True,False,True,,,5,5,13503,462,5246,review,0,,1,True,False,True
+pilot-auth,sync.lockTimeoutBackup,observation,True,True,True,,,3,3,7328,558,4806,paused,1,memory repository verification permission conflict,0,False,False,
+pilot-ground,relay.writeTimeoutMs,observation,True,True,True,True,True,4,4,10867,508,5923,completed,0,,1,False,True,True
+pilot-ground,relay.writeTimeoutMs,mixed,True,False,True,True,False,6,6,16854,658,6602,paused,1,memory repository verification conflict,0,False,False,
+pilot-ground,CACHE_REFRESH_MS_MAX,mixed,True,False,True,True,False,8,8,24230,866,8120,paused,1,memory repository verification,0,False,False,
+pilot-ground,CACHE_REFRESH_MS_MAX,observation,True,True,True,True,True,4,4,10863,531,4710,completed,0,,1,False,True,True
+pilot-ground,downloadGraceMs,observation,True,True,True,True,True,4,4,10866,515,6979,completed,0,,1,False,True,True
+pilot-ground,downloadGraceMs,mixed,True,False,True,True,False,2,2,4848,362,3088,paused,1,memory verification,0,False,False,
+pilot-ground,api.wait.retry,mixed,True,True,True,True,True,4,4,10795,553,5131,completed,0,,1,False,True,True
+pilot-ground,api.wait.retry,observation,True,True,True,True,True,4,4,10796,525,5686,completed,0,,1,False,True,True
+pilot-ground,INDEX_COLD_MS,observation,True,True,True,True,True,4,4,10888,573,5655,completed,0,,1,False,True,True
+pilot-ground,INDEX_COLD_MS,mixed,True,True,True,True,True,4,4,10890,544,5440,completed,0,,1,False,True,True
+pilot-ground,sync.lockTimeoutBackup,mixed,True,True,True,True,True,4,4,10904,549,5377,completed,0,,1,False,True,True
+pilot-ground,sync.lockTimeoutBackup,observation,True,True,True,True,True,4,4,10866,525,4907,completed,0,,1,False,True,True
+holdout-ground,worker.lease.expire,mixed,True,False,True,True,False,8,8,24027,830,8482,paused,1,memory repository verification conflict,0,False,False,
+holdout-ground,worker.lease.expire,observation,True,True,True,True,True,4,4,10854,492,5170,completed,0,,1,False,True,True
+holdout-ground,drainDelayMsHard,observation,True,True,True,True,True,4,4,10900,516,6061,completed,0,,1,False,True,True
+holdout-ground,drainDelayMsHard,mixed,True,False,True,True,False,2,2,4859,381,3364,paused,1,memory repository verification,0,False,False,
+holdout-ground,QUEUE_BACKOFF_MAX,mixed,True,True,True,True,True,4,4,10891,519,6891,completed,0,,1,False,True,True
+holdout-ground,QUEUE_BACKOFF_MAX,observation,True,True,True,True,True,4,4,10856,541,5114,completed,0,,1,False,True,True
+holdout-ground,socket.closeWindow,observation,True,True,True,True,True,4,4,10723,474,5330,completed,0,,1,False,True,True
+holdout-ground,socket.closeWindow,mixed,True,False,True,True,False,6,6,17069,689,6490,paused,1,memory repository verification conflict,0,False,False,
+holdout-ground,layoutCooldownMs,mixed,True,False,True,True,False,8,8,24944,988,8629,paused,1,memory repository verification conflict,0,False,False,
+holdout-ground,layoutCooldownMs,observation,True,True,True,True,True,4,4,10871,500,6288,completed,0,,1,False,True,True
+holdout-ground,NOTIFY_BEFORE_MS,observation,True,True,True,True,True,4,4,10841,533,5475,completed,0,,1,False,True,True
+holdout-ground,NOTIFY_BEFORE_MS,mixed,True,False,True,True,False,7,7,21112,919,8690,paused,1,memory repository verification,0,False,False,

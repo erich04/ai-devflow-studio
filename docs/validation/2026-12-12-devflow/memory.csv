@@ -1,0 +1,5 @@
+trial,passed,total,calls,relayFailures,estimatedUsd,knownCoding,knownStage,knownDiscussion,holdoutCoding,holdoutStage,holdoutDiscussion,mrr,holdoutMrr,p95Ms
+1,89,105,267,39,0.2291,25,25,25,17,17,17,0.92,0.754,40
+2,106,109,216,2,0.5895,25,25,25,20,19,18,0.933,0.773,46
+3,106,109,230,2,0.6148,24,24,24,19,19,19,0.89,0.762,32
+4,109,109,298,0,0.6781,25,25,25,18,18,18,0.9,0.786,46

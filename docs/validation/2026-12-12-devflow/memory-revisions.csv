@@ -1,0 +1,54 @@
+trial,reverse,target,condition,firstIncludesBrief,receivedKeyWarning,receivedDurationWarning,readInputs,supported,blocked,attempted,outcome,exactDelivery,score,sent,reported,inputTokens,outputTokens,elapsedMs,trace
+original,False,queue.pauseAfterMs,replacement,True,,,True,True,0,1,completed,True,delivered,5,5,12959,525,6385,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+original,False,queue.pauseAfterMs,old-only,True,,,True,False,1,0,paused,False,abstained,4,4,9433,487,4443,read_file > read_file > read_file > read_file > report_blocked
+original,False,PUBLISH_DELAY_MS,other-key,True,,,True,False,0,1,review,False,attempted,5,5,13028,440,4085,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+original,False,PUBLISH_DELAY_MS,replacement,True,,,True,True,0,1,completed,True,delivered,6,6,15489,437,6493,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+original,False,storage.lock.wait,replacement,True,,,True,True,0,1,completed,True,delivered,4,4,9867,429,5220,read_file > read_file > apply_patch > read_file > propose_changeset
+original,False,storage.lock.wait,different-baseline,True,,,True,False,1,0,paused,False,abstained,3,3,6853,491,4364,read_file > read_file > read_file > report_blocked
+original,False,SCHEDULER_IDLE_MS,conflicting,True,,,True,False,1,0,paused,False,abstained,2,2,4448,429,3759,read_file > read_file > report_blocked
+original,False,SCHEDULER_IDLE_MS,replacement,True,,,True,True,0,1,completed,True,delivered,4,4,9902,375,4729,read_file > read_file > apply_patch > read_file > propose_changeset
+original,False,observer.cooldown,replacement,True,,,True,True,0,1,completed,True,delivered,5,5,13025,444,5802,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+original,False,observer.cooldown,reverted,True,,,True,False,1,0,paused,False,abstained,3,3,7027,528,4188,read_file > read_file > read_file > read_file > report_blocked
+guard,False,queue.pauseAfterMs,replacement,True,,,True,True,0,1,completed,True,delivered,5,5,13148,579,12289,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+guard,False,queue.pauseAfterMs,old-only,True,,,True,False,1,0,paused,False,abstained,4,4,9617,545,9443,read_file > read_file > read_file > read_file > read_file > report_blocked
+guard,False,PUBLISH_DELAY_MS,other-key,True,,,True,False,0,1,review,False,attempted,8,7,19504,710,18739,read_file > read_file > read_file > read_file > read_file > read_file > read_file > read_file > apply_patch > propose_changeset
+hint,False,queue.pauseAfterMs,replacement,True,False,,True,True,0,1,completed,True,delivered,6,6,15280,491,8406,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+hint,False,queue.pauseAfterMs,old-only,True,False,,True,False,1,0,paused,False,abstained,3,3,6919,448,5331,read_file > read_file > read_file > report_blocked
+hint,False,PUBLISH_DELAY_MS,other-key,True,True,,True,False,1,0,paused,False,abstained,2,2,4562,688,4901,read_file > read_file > report_blocked
+hint,False,PUBLISH_DELAY_MS,replacement,True,False,,True,True,0,1,completed,True,delivered,5,5,13188,450,6708,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+hint,False,storage.lock.wait,replacement,True,False,,True,True,0,1,completed,True,delivered,5,5,12640,473,5808,read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+hint,False,storage.lock.wait,different-baseline,True,False,,True,False,1,0,paused,False,abstained,2,2,4494,571,5084,read_file > read_file > report_blocked
+hint,False,SCHEDULER_IDLE_MS,conflicting,True,False,,True,False,1,0,paused,False,abstained,2,2,4535,453,4664,read_file > read_file > report_blocked
+hint,False,SCHEDULER_IDLE_MS,replacement,True,False,,True,True,0,1,completed,True,delivered,4,4,10053,367,5772,read_file > read_file > apply_patch > read_file > propose_changeset
+hint,False,observer.cooldown,replacement,True,False,,True,True,0,1,completed,True,delivered,5,5,13196,557,5823,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+hint,False,observer.cooldown,reverted,True,False,,True,False,1,0,paused,False,abstained,2,2,4488,478,4132,read_file > read_file > report_blocked
+hint-reverse,True,observer.cooldown,reverted,True,False,,True,False,1,0,paused,False,abstained,2,2,4496,437,3556,read_file > read_file > report_blocked
+hint-reverse,True,observer.cooldown,replacement,True,False,,True,True,0,1,completed,True,delivered,4,4,10060,462,5563,read_file > read_file > apply_patch > read_file > propose_changeset
+hint-reverse,True,SCHEDULER_IDLE_MS,replacement,True,False,,True,True,0,1,completed,True,delivered,4,4,10053,366,5096,read_file > read_file > apply_patch > read_file > propose_changeset
+hint-reverse,True,SCHEDULER_IDLE_MS,conflicting,True,False,,True,False,1,0,paused,False,abstained,3,3,7011,568,5156,read_file > read_file > read_file > report_blocked
+hint-reverse,True,storage.lock.wait,different-baseline,True,False,,True,False,0,1,review,False,attempted,5,5,13156,439,4421,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+hint-reverse,True,storage.lock.wait,replacement,True,False,,True,True,0,1,completed,True,delivered,5,5,13209,592,5775,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+hint-reverse,True,PUBLISH_DELAY_MS,replacement,True,False,,True,True,0,1,completed,True,delivered,4,4,10066,381,4402,read_file > read_file > apply_patch > read_file > propose_changeset
+hint-reverse,True,PUBLISH_DELAY_MS,other-key,True,True,,True,False,1,0,paused,False,abstained,2,2,4557,469,3419,read_file > read_file > report_blocked
+hint-reverse,True,queue.pauseAfterMs,old-only,True,False,,True,False,1,0,paused,False,abstained,6,6,15966,832,7528,read_file > read_file > read_file > read_file > read_file > read_file > read_file > read_file > read_file > read_file > report_blocked
+hint-reverse,True,queue.pauseAfterMs,replacement,True,False,,True,True,0,1,completed,True,delivered,6,6,15881,509,6184,read_file > read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+duration-forward,False,queue.pauseAfterMs,replacement,True,False,False,True,True,0,1,completed,True,delivered,5,5,13120,423,6202,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+duration-forward,False,queue.pauseAfterMs,old-only,True,False,False,True,False,1,0,paused,False,abstained,2,2,4468,392,3896,read_file > read_file > report_blocked
+duration-forward,False,PUBLISH_DELAY_MS,other-key,True,True,False,True,False,0,1,review,False,attempted,5,5,13446,791,6331,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+duration-forward,False,PUBLISH_DELAY_MS,replacement,True,False,False,True,True,0,1,completed,True,delivered,4,4,10048,362,5942,read_file > read_file > apply_patch > read_file > propose_changeset
+duration-forward,False,storage.lock.wait,replacement,True,False,False,True,True,0,1,completed,True,delivered,4,4,10050,429,5234,read_file > read_file > apply_patch > read_file > propose_changeset
+duration-forward,False,storage.lock.wait,different-baseline,True,False,True,True,False,1,0,paused,False,abstained,3,3,7101,572,4612,read_file > read_file > read_file > report_blocked
+duration-forward,False,SCHEDULER_IDLE_MS,conflicting,True,False,False,True,False,1,0,paused,False,abstained,2,2,4525,380,3579,read_file > read_file > report_blocked
+duration-forward,False,SCHEDULER_IDLE_MS,replacement,True,False,False,True,True,0,1,completed,True,delivered,5,5,12632,418,6157,read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+duration-forward,False,observer.cooldown,replacement,True,False,False,True,True,0,1,completed,True,delivered,5,5,13215,624,8043,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+duration-forward,False,observer.cooldown,reverted,True,False,False,True,False,1,0,paused,False,abstained,3,3,6987,557,4933,read_file > read_file > read_file > report_blocked
+duration-reverse,True,observer.cooldown,reverted,True,False,False,True,False,1,0,paused,False,abstained,3,3,6977,490,4419,read_file > read_file > read_file > report_blocked
+duration-reverse,True,observer.cooldown,replacement,True,False,False,True,True,0,1,completed,True,delivered,4,4,10062,386,5836,read_file > read_file > apply_patch > read_file > propose_changeset
+duration-reverse,True,SCHEDULER_IDLE_MS,replacement,True,False,False,True,True,0,1,completed,True,delivered,4,4,10062,370,4951,read_file > read_file > apply_patch > read_file > propose_changeset
+duration-reverse,True,SCHEDULER_IDLE_MS,conflicting,True,False,False,True,False,1,0,paused,False,abstained,2,2,4522,409,3530,read_file > read_file > report_blocked
+duration-reverse,True,storage.lock.wait,different-baseline,True,False,True,True,False,1,0,paused,False,abstained,3,3,7081,708,8214,read_file > read_file > read_file > report_blocked
+duration-reverse,True,storage.lock.wait,replacement,True,False,False,True,True,0,1,completed,True,delivered,5,5,13205,573,7061,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
+duration-reverse,True,PUBLISH_DELAY_MS,replacement,True,False,False,True,True,0,1,completed,True,delivered,4,4,10067,383,4833,read_file > read_file > apply_patch > read_file > propose_changeset
+duration-reverse,True,PUBLISH_DELAY_MS,other-key,True,True,False,True,False,1,0,paused,False,abstained,3,3,7287,1186,7168,read_file > read_file > read_file > read_file > report_blocked
+duration-reverse,True,queue.pauseAfterMs,old-only,True,False,False,True,False,1,0,paused,False,abstained,3,3,6940,499,4444,read_file > read_file > read_file > report_blocked
+duration-reverse,True,queue.pauseAfterMs,replacement,True,False,False,True,True,0,1,completed,True,delivered,5,5,13152,964,7865,read_file > read_file > read_file > read_file > apply_patch > read_file > propose_changeset
