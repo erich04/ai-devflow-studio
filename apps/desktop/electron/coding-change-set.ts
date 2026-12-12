@@ -112,7 +112,7 @@ function applyExactReplacements(
     if (!replacement.oldText || countOccurrences(next, replacement.oldText) !== 1) {
       throw new Error('Coding Change Set replacement anchor must occur exactly once')
     }
-    next = next.replace(replacement.oldText, replacement.newText)
+    next = next.replace(replacement.oldText, () => replacement.newText)
   }
   return next
 }

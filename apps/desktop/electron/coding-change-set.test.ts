@@ -29,6 +29,19 @@ async function fixture() {
 }
 
 describe('Coding Change Set v2', () => {
+  it('keeps dollar patterns literal in the displayed proposal and after writer approval', async()=>{
+    const {worktreePath}=await fixture()
+    const newText='"$& $$ $\' $1"'
+    const changeSet=await prepareCodingChangeSet({
+      id:'literal',codingRunId:'coding',projectId:'project',workspaceId:'workspace',worktreePath,phase:'initial',
+      configVersion:1,providerId:'fixture',createdAt:'2026-10-31T00:00:00.000Z',expiresAt:'2026-10-31T00:15:00.000Z',
+      proposal:[{path:'alpha.ts',replacements:[{oldText:'"old"',newText}]}],
+    })
+    expect(verifyCodingChangeSetDisplay(changeSet)[0]?.after).toContain(newText)
+    await applyCodingChangeSetAtomically({worktreePath,changeSet,now:'2026-10-31T00:02:00.000Z'})
+    expect(await readFile(path.join(worktreePath,'alpha.ts'),'utf8')).toBe('export const alpha = '+newText+'\n')
+  })
+
   it('verifies the displayed old/new text and binds revision metadata into the approval digest', async () => {
     const { worktreePath } = await fixture()
     const input = { id: 'initial', codingRunId: 'coding', projectId: 'project', workspaceId: 'workspace', worktreePath, phase: 'initial' as const, configVersion: 1, providerId: 'fixture', createdAt: '2026-10-31T00:00:00.000Z', expiresAt: '2026-10-31T00:15:00.000Z', proposal: [{ path: 'alpha.ts', replacements: [{ oldText: '"old"', newText: '"new"' }] }] }
