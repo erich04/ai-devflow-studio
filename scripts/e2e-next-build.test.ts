@@ -33,3 +33,34 @@ it('isolates the Next project including routes and tsconfig, even if a second su
     expect(await readFile(path.join(web, 'tsconfig.json'), 'utf8')).toBe('{}')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+it('keeps a failed Next typecheck away from production output and propagates its exit status', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const { readdir } = await import('node:fs/promises')
+  const root = await mkdtemp(path.join(os.tmpdir(), 'next-typecheck-'))
+  const web = path.join(root, 'apps/web')
+  try {
+    await mkdir(path.join(web, '.next'), { recursive: true })
+    await mkdir(path.join(web, 'features'))
+    await mkdir(path.join(web, 'node_modules/next/dist/bin'), { recursive: true })
+    await writeFile(path.join(web, 'package.json'), '{}')
+    await writeFile(path.join(web, 'features/.env.local'), 'PRIVATE=local')
+    await writeFile(path.join(web, 'features/helper.ts'), 'export const answer = 42')
+    await writeFile(path.join(web, '.next/BUILD_ID'), 'production')
+    await writeFile(path.join(web, 'node_modules/next/dist/bin/next'), [
+      "const fs = require('node:fs')",
+      "if (process.argv[2] !== 'build' || process.env.DEVFLOW_NEXT_DIST_DIR !== '.next') process.exit(2)",
+      "if (!fs.existsSync('features/helper.ts') || fs.existsSync('.next/BUILD_ID')) process.exit(3)",
+      "if (fs.existsSync('features/.env.local')) process.exit(4)",
+      "fs.mkdirSync('.next')",
+      "fs.writeFileSync('.next/BUILD_ID','failed-check')",
+      'process.exit(7)',
+    ].join('\n'))
+    const check = spawnSync(process.execPath, [path.resolve('scripts/typecheck-web.mjs')], {
+      cwd: web, env: { ...process.env, DEVFLOW_NEXT_DIST_DIR: 'operator' }, encoding: 'utf8',
+    })
+    expect(check.status, check.stderr).toBe(7)
+    expect(await readFile(path.join(web, '.next/BUILD_ID'), 'utf8')).toBe('production')
+    expect(await readdir(path.join(root, '.tmp'))).toEqual([])
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
