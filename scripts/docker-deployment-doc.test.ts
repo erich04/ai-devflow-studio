@@ -1,7 +1,16 @@
 import { readFileSync } from 'node:fs'
+import { PILOT_API_ENV_ALLOWLIST } from '../apps/api/src/server-config'
 import { describe, expect, it } from 'vitest'
 
 describe('self-hosted Docker deployment files', () => {
+  it('can boot the pilot API with every application variable supplied by Compose', () => {
+    const service = readFileSync('docker-compose.yml', 'utf8').split('\n  api:\n')[1]!.split(/\n  \w[^\n]*:\n/u)[0]!
+    const names = [...service.matchAll(/^      ((?:DEVFLOW_|DEV_AUTH_)[A-Z0-9_]+):/gmu)].map(m => m[1])
+    expect(names).toContain('DEVFLOW_DEPLOYMENT_PROFILE')
+    expect(names).toContain('DEVFLOW_GATEWAY_METRICS')
+    expect(PILOT_API_ENV_ALLOWLIST).toEqual(expect.arrayContaining(names))
+  })
+
   it('pins the candidate Node and Postgres base images by manifest digest', () => {
     const dockerfile = readFileSync('Dockerfile', 'utf8')
     const compose = readFileSync('docker-compose.yml', 'utf8')
