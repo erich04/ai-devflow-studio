@@ -1,0 +1,73 @@
+// @vitest-environment node
+import { expect, it } from 'vitest'
+import { loadArchive, summarizeLifecycle } from './lifecycle-evidence.mjs'
+
+it('keeps all failures and separates targeted repeats from the paired matrix', () => {
+  const { trials, deliveries, controls, queue, workers, standby, memory, agreements, handoff } =
+    summarizeLifecycle(loadArchive())
+  expect(trials['initial:v2']).toMatchObject({ total: 8, passed: 2 })
+  expect(trials['initial:opencode'].passed).toBe(5)
+  expect(trials['feedback:v3']).toMatchObject({ total: 8, passed: 8 })
+  expect(trials['feedback:opencode']).toMatchObject({ passed: 5, repaired: 1 })
+  expect(trials['binding:v2']).toMatchObject({ total: 8, passed: 8, repaired: 1 })
+  expect(trials['repeat:v2']).toMatchObject({ total: 4, passed: 4 })
+  expect(deliveries.map((row) => [row.calls, row.cases, row.repairs])).toEqual([
+    [36, 17, 1],
+    [39, 17, 0],
+  ])
+  expect(controls.map((row) => [row.detected, row.total])).toEqual([
+    [4, 5],
+    [5, 5],
+  ])
+  expect(queue.queued).toBe(10000)
+  expect(workers.jobs).toBe(14)
+  expect(standby.map((row) => [row.hits, row.requested])).toEqual([
+    [8, 15],
+    [14, 15],
+  ])
+  expect(memory.long.lexical.hits).toBe(30)
+  expect(memory['held-discussion'].original.mrr).toBe(0.6792)
+  expect(memory['held-coding'].lexical.mrr).toBe(0.6613)
+  expect(agreements.final).toMatchObject({ passed: 16, total: 16 })
+  expect(handoff.sizes).toEqual([5733, 6262])
+})
+
+it('rejects missing, duplicate, relabeled or incomparable trials, including an altered baseline', () => {
+  const data = loadArchive()
+  const first = data.trials[0]
+  for (const trials of [
+    data.trials.slice(1),
+    [...data.trials, first],
+    [{ ...first, task: 'filter' }, ...data.trials.slice(1)],
+    [{ ...first, baseline: '0'.repeat(64) }, ...data.trials.slice(1)],
+  ]) {
+    expect(() => summarizeLifecycle({ ...data, trials })).toThrow()
+  }
+})
+
+it('rejects a green label without a passing judgment and does not impute missing meter data', () => {
+  const data = loadArchive()
+  data.trials[0].reported--
+  expect(summarizeLifecycle(data).trials['initial:v2'].input).toBeNull()
+  data.trials[0].ok = true
+  expect(() => summarizeLifecycle(data)).toThrow()
+})
+
+it('checks recall denominators, agreement phases, ledger reconciliation, case signals and pool misses', () => {
+  for (const mutate of [
+    (d: ReturnType<typeof loadArchive>) => d.conditions.callLimit++,
+    (d: ReturnType<typeof loadArchive>) => d.conditions.tasks.transport.controls.splice(1, 1),
+    (d: ReturnType<typeof loadArchive>) => d.memory.ranks.coding['decision-0'].pop(),
+    (d: ReturnType<typeof loadArchive>) => d.memory.agreements.pop(),
+    (d: ReturnType<typeof loadArchive>) => d.deliveries[0].ledger.cpuUsec++,
+    (d: ReturnType<typeof loadArchive>) => d.deliveries[1].runs[0].cases.pop(),
+    (d: ReturnType<typeof loadArchive>) => d.benchmarks.controls[0].mutations[4].signals.push('LABEL.1'),
+    (d: ReturnType<typeof loadArchive>) => d.benchmarks.sandbox[0].observations.pop(),
+    (d: ReturnType<typeof loadArchive>) => d.benchmarks.workers.claims[1]++,
+    (d: ReturnType<typeof loadArchive>) => (d.handoff.after.designBytes = 24001),
+  ]) {
+    const data = loadArchive()
+    mutate(data)
+    expect(() => summarizeLifecycle(data)).toThrow()
+  }
+})

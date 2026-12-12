@@ -1,0 +1,115 @@
+{
+  "provider": "deepseek",
+  "image": "node@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8",
+  "callLimit": 18,
+  "maxOutputTokens": 3072,
+  "tasks": {
+    "transport": {
+      "issue": 326,
+      "source": "b9411fdd68aa7e8ff7120ba4322d73bd2aa8d2ad",
+      "fileCount": 445,
+      "baseline": "a038b32e920696aa377d0aac2250cd64cb84c4e45e7f5efab44727d758535774",
+      "controls": [
+        "module-load",
+        "network",
+        "dns",
+        "tls",
+        "proxy",
+        "reset",
+        "capacity",
+        "budget",
+        "length",
+        "size",
+        "format"
+      ],
+      "baselineFailures": [
+        "network",
+        "dns",
+        "tls",
+        "proxy",
+        "reset"
+      ]
+    },
+    "filter": {
+      "issue": 314,
+      "source": "hindsight-todo/c2be68d6+reproduction",
+      "fileCount": 4,
+      "baseline": "fd15479387852d1903a2a47debf778a7dfaa9977f264b273b82e13b3021313bb",
+      "controls": [
+        "syntax",
+        "count",
+        "all-filter",
+        "active-filter",
+        "completed-filter",
+        "toggle",
+        "empty",
+        "project-tests",
+        "clean-control",
+        "detect-filter-mutation"
+      ],
+      "baselineFailures": [
+        "count",
+        "all-filter",
+        "completed-filter",
+        "toggle",
+        "project-tests",
+        "detect-filter-mutation"
+      ]
+    },
+    "filter-kit": {
+      "issue": 314,
+      "source": "hindsight-todo/c2be68d6+reproduction+dom-kit",
+      "fileCount": 5,
+      "baseline": "a229334215bb460c0a33de73d723c73894520c8dd8c7075776485e797bbea4bc",
+      "controls": [
+        "syntax",
+        "count",
+        "all-filter",
+        "active-filter",
+        "completed-filter",
+        "toggle",
+        "empty",
+        "project-tests",
+        "clean-control",
+        "detect-filter-mutation"
+      ],
+      "baselineFailures": [
+        "count",
+        "all-filter",
+        "completed-filter",
+        "toggle",
+        "project-tests",
+        "detect-filter-mutation"
+      ]
+    },
+    "syntax-kit": {
+      "issue": 327,
+      "source": "hindsight-todo/c2be68d6+reproduction+dom-kit",
+      "fileCount": 5,
+      "baseline": "147985af366662605c5ee109883719913f694717bc6bdd6d17735cb89a4542d6",
+      "controls": [
+        "syntax",
+        "count",
+        "all-filter",
+        "active-filter",
+        "completed-filter",
+        "toggle",
+        "empty",
+        "project-tests",
+        "clean-control",
+        "detect-filter-mutation"
+      ],
+      "baselineFailures": [
+        "syntax",
+        "count",
+        "all-filter",
+        "active-filter",
+        "completed-filter",
+        "toggle",
+        "empty",
+        "project-tests",
+        "detect-filter-mutation"
+      ]
+    }
+  }
+}

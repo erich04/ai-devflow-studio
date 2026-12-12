@@ -1,0 +1,976 @@
+[
+  {
+    "snapshot": "f38bab76",
+    "web": false,
+    "runs": [
+      {
+        "stage": "first",
+        "model": "deepseek-flash",
+        "deliveryDigest": "1233d4543655144fae48f4539c36ee8e82f1a5ec4a4bdc0c03c20ae11b50586c",
+        "workRequestBound": true,
+        "replayed": true,
+        "leaseEpoch": 1,
+        "artifact": "a6f2eee97ef403d616a4e7bf123d57447aa74db57d13203e0e7e5a538411c6b1",
+        "turns": 12,
+        "elapsedMs": 39860,
+        "tools": 16,
+        "usage": {
+          "cacheHitTokens": 26624,
+          "completionTokens": 5615,
+          "promptTokens": 39156
+        },
+        "compute": {
+          "acquireMs": 20,
+          "containers": 18,
+          "cpuUsec": 7057537,
+          "elapsedMs": 39083,
+          "measured": 18,
+          "memoryPeakBytes": 25100288,
+          "startMode": "warm"
+        },
+        "context": {
+          "boundaries": 4,
+          "bytesSaved": 28628,
+          "cacheDeferrals": 2,
+          "collapsedSpans": 9,
+          "evictions": 0,
+          "inputLimit": 6144,
+          "misses": 0,
+          "peakInputEstimate": 5103,
+          "reactiveRetries": 0,
+          "restoredPages": 1,
+          "usageCalibrations": 12,
+          "windowTokens": 14336
+        },
+        "plan": {
+          "source": "agent",
+          "steps": [
+            {
+              "criterionId": "LABEL",
+              "files": [
+                "domain.py",
+                "app.py"
+              ]
+            },
+            {
+              "criterionId": "EMPTY",
+              "files": [
+                "app.py"
+              ]
+            },
+            {
+              "criterionId": "KEEP",
+              "files": [
+                "domain.py",
+                "app.py"
+              ]
+            }
+          ]
+        },
+        "cases": [
+          {
+            "id": "LABEL.1",
+            "criterionId": "LABEL",
+            "layer": "unit",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "LABEL.2",
+            "criterionId": "LABEL",
+            "layer": "api",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "LABEL.3",
+            "criterionId": "LABEL",
+            "layer": "browser",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "EMPTY.1",
+            "criterionId": "EMPTY",
+            "layer": "api",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "KEEP.1",
+            "criterionId": "KEEP",
+            "layer": "unit",
+            "kind": "regression",
+            "passed": true
+          }
+        ],
+        "coverage": {
+          "criteria": 3,
+          "executed": 5,
+          "focused": [
+            "LABEL.1",
+            "LABEL.2",
+            "LABEL.3",
+            "EMPTY.1",
+            "KEEP.1"
+          ],
+          "lines": {
+            "executed": 31,
+            "maxGapsPerFile": 50,
+            "total": 37,
+            "uncovered": {
+              "app.py": [
+                32
+              ],
+              "audit.py": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "domain.py": [
+                13
+              ]
+            }
+          },
+          "skipped": [],
+          "total": 5,
+          "unmapped": [
+            "audit.py"
+          ]
+        },
+        "recall": {
+          "lessons": 0,
+          "quarantined": 0,
+          "ids": [
+            "routing"
+          ]
+        },
+        "failuresBeforeRepair": [
+          [
+            "LABEL.3"
+          ]
+        ]
+      },
+      {
+        "stage": "repeat",
+        "model": "deepseek-flash",
+        "deliveryDigest": "1233d4543655144fae48f4539c36ee8e82f1a5ec4a4bdc0c03c20ae11b50586c",
+        "workRequestBound": true,
+        "replayed": true,
+        "leaseEpoch": 1,
+        "artifact": "5be2d9aaab5ddde27a034059781c31e17975584fe9726b9434b593b5056b396b",
+        "turns": 10,
+        "elapsedMs": 28694,
+        "tools": 16,
+        "usage": {
+          "cacheHitTokens": 22144,
+          "completionTokens": 4450,
+          "promptTokens": 32539
+        },
+        "compute": {
+          "acquireMs": 33,
+          "containers": 13,
+          "cpuUsec": 4340133,
+          "elapsedMs": 28142,
+          "measured": 13,
+          "memoryPeakBytes": 25251840,
+          "startMode": "warm"
+        },
+        "context": {
+          "boundaries": 3,
+          "bytesSaved": 24189,
+          "cacheDeferrals": 1,
+          "collapsedSpans": 7,
+          "evictions": 0,
+          "inputLimit": 6144,
+          "misses": 0,
+          "peakInputEstimate": 5044,
+          "reactiveRetries": 0,
+          "restoredPages": 1,
+          "usageCalibrations": 10,
+          "windowTokens": 14336
+        },
+        "plan": {
+          "source": "agent",
+          "steps": [
+            {
+              "criterionId": "LABEL",
+              "files": [
+                "domain.py",
+                "app.py"
+              ]
+            },
+            {
+              "criterionId": "EMPTY",
+              "files": [
+                "app.py",
+                "domain.py"
+              ]
+            },
+            {
+              "criterionId": "KEEP",
+              "files": [
+                "domain.py",
+                "app.py"
+              ]
+            }
+          ]
+        },
+        "cases": [
+          {
+            "id": "LABEL.1",
+            "criterionId": "LABEL",
+            "layer": "unit",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "LABEL.2",
+            "criterionId": "LABEL",
+            "layer": "api",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "LABEL.3",
+            "criterionId": "LABEL",
+            "layer": "browser",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "EMPTY.1",
+            "criterionId": "EMPTY",
+            "layer": "api",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "KEEP.1",
+            "criterionId": "KEEP",
+            "layer": "unit",
+            "kind": "regression",
+            "passed": true
+          }
+        ],
+        "coverage": {
+          "criteria": 3,
+          "executed": 5,
+          "focused": [
+            "LABEL.1",
+            "LABEL.2",
+            "LABEL.3",
+            "EMPTY.1",
+            "KEEP.1"
+          ],
+          "lines": {
+            "executed": 25,
+            "maxGapsPerFile": 50,
+            "total": 31,
+            "uncovered": {
+              "app.py": [
+                24
+              ],
+              "audit.py": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "domain.py": [
+                4
+              ]
+            }
+          },
+          "skipped": [],
+          "total": 5,
+          "unmapped": [
+            "audit.py"
+          ]
+        },
+        "recall": {
+          "lessons": 2,
+          "quarantined": 0,
+          "ids": [
+            "routing"
+          ]
+        },
+        "failuresBeforeRepair": []
+      },
+      {
+        "stage": "incident",
+        "model": "deepseek-flash",
+        "deliveryDigest": "3c0aea8fa951aa009e462dd0b7bda02c16b3e614aa491c684fee072525cef511",
+        "workRequestBound": true,
+        "replayed": true,
+        "leaseEpoch": 1,
+        "artifact": "4419b1a0e7c3b5db18ae6be411c9da250b826fcc530340114a38f8b420a59039",
+        "turns": 14,
+        "elapsedMs": 39976,
+        "tools": 20,
+        "usage": {
+          "cacheHitTokens": 43136,
+          "completionTokens": 6043,
+          "promptTokens": 52242
+        },
+        "compute": {
+          "acquireMs": 37,
+          "containers": 17,
+          "cpuUsec": 5378957,
+          "elapsedMs": 39509,
+          "measured": 17,
+          "memoryPeakBytes": 25124864,
+          "startMode": "warm"
+        },
+        "context": {
+          "boundaries": 3,
+          "bytesSaved": 18995,
+          "cacheDeferrals": 4,
+          "collapsedSpans": 10,
+          "evictions": 0,
+          "inputLimit": 6144,
+          "misses": 0,
+          "peakInputEstimate": 5510,
+          "reactiveRetries": 0,
+          "restoredPages": 2,
+          "usageCalibrations": 14,
+          "windowTokens": 14336
+        },
+        "plan": {
+          "source": "agent",
+          "steps": [
+            {
+              "criterionId": "LABEL",
+              "files": [
+                "domain.py",
+                "app.py"
+              ]
+            },
+            {
+              "criterionId": "EMPTY",
+              "files": [
+                "app.py"
+              ]
+            },
+            {
+              "criterionId": "KEEP",
+              "files": [
+                "domain.py",
+                "app.py"
+              ]
+            },
+            {
+              "criterionId": "LENGTH",
+              "files": [
+                "app.py",
+                "domain.py"
+              ]
+            }
+          ]
+        },
+        "cases": [
+          {
+            "id": "LABEL.2",
+            "criterionId": "LABEL",
+            "layer": "api",
+            "kind": "regression",
+            "passed": true
+          },
+          {
+            "id": "LABEL.3",
+            "criterionId": "LABEL",
+            "layer": "browser",
+            "kind": "regression",
+            "passed": true
+          },
+          {
+            "id": "EMPTY.1",
+            "criterionId": "EMPTY",
+            "layer": "api",
+            "kind": "regression",
+            "passed": true
+          },
+          {
+            "id": "LENGTH.1",
+            "criterionId": "LENGTH",
+            "layer": "api",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "LENGTH.2",
+            "criterionId": "LENGTH",
+            "layer": "api",
+            "kind": "regression",
+            "passed": true
+          },
+          {
+            "id": "LABEL.1",
+            "criterionId": "LABEL",
+            "layer": "unit",
+            "kind": "regression",
+            "passed": true
+          },
+          {
+            "id": "KEEP.1",
+            "criterionId": "KEEP",
+            "layer": "unit",
+            "kind": "regression",
+            "passed": true
+          }
+        ],
+        "coverage": {
+          "criteria": 4,
+          "executed": 7,
+          "focused": [
+            "LABEL.2",
+            "LABEL.3",
+            "EMPTY.1",
+            "LENGTH.1",
+            "LENGTH.2"
+          ],
+          "lines": {
+            "executed": 35,
+            "maxGapsPerFile": 50,
+            "total": 41,
+            "uncovered": {
+              "app.py": [
+                36
+              ],
+              "audit.py": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "domain.py": [
+                13
+              ]
+            }
+          },
+          "skipped": [],
+          "total": 7,
+          "unmapped": [
+            "audit.py"
+          ]
+        },
+        "recall": {
+          "lessons": 2,
+          "quarantined": 0,
+          "ids": [
+            "routing",
+            "length"
+          ]
+        },
+        "failuresBeforeRepair": []
+      }
+    ],
+    "ledger": {
+      "backend": "deepseek",
+      "image": "python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5",
+      "attempts": 3,
+      "cpuUsec": 16776627,
+      "incomplete": 0,
+      "calls": 36,
+      "unpriced": 0,
+      "projectCostUsd": 0.029490924
+    }
+  },
+  {
+    "snapshot": "aba15b72",
+    "web": true,
+    "runs": [
+      {
+        "stage": "first",
+        "model": "deepseek-flash",
+        "deliveryDigest": "a06d597893bf8c1117f3662ea2a3f9f39f9a0d64384083e42d08276e79f4109e",
+        "workRequestBound": true,
+        "replayed": true,
+        "leaseEpoch": 1,
+        "artifact": "7fa36740bc2f8013a6096961f1dfc7603157272407c4e0e62eb961edf762e3ab",
+        "turns": 11,
+        "elapsedMs": 25552,
+        "tools": 16,
+        "usage": {
+          "cacheHitTokens": 27136,
+          "completionTokens": 3221,
+          "promptTokens": 35758
+        },
+        "compute": {
+          "acquireMs": 25,
+          "containers": 13,
+          "cpuUsec": 4238788,
+          "elapsedMs": 23929,
+          "measured": 13,
+          "memoryPeakBytes": 25141248,
+          "startMode": "warm"
+        },
+        "context": {
+          "boundaries": 2,
+          "bytesSaved": 17371,
+          "cacheDeferrals": 1,
+          "collapsedSpans": 7,
+          "evictions": 0,
+          "inputLimit": 6144,
+          "misses": 0,
+          "peakInputEstimate": 5331,
+          "reactiveRetries": 0,
+          "restoredPages": 2,
+          "usageCalibrations": 11,
+          "windowTokens": 14336
+        },
+        "plan": {
+          "source": "agent",
+          "steps": [
+            {
+              "criterionId": "LABEL",
+              "files": [
+                "domain.py",
+                "app.py"
+              ]
+            },
+            {
+              "criterionId": "EMPTY",
+              "files": [
+                "app.py"
+              ]
+            },
+            {
+              "criterionId": "KEEP",
+              "files": [
+                "domain.py"
+              ]
+            }
+          ]
+        },
+        "cases": [
+          {
+            "id": "LABEL.1",
+            "criterionId": "LABEL",
+            "layer": "unit",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "LABEL.2",
+            "criterionId": "LABEL",
+            "layer": "api",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "LABEL.3",
+            "criterionId": "LABEL",
+            "layer": "browser",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "EMPTY.1",
+            "criterionId": "EMPTY",
+            "layer": "api",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "KEEP.1",
+            "criterionId": "KEEP",
+            "layer": "unit",
+            "kind": "regression",
+            "passed": true
+          }
+        ],
+        "coverage": {
+          "criteria": 3,
+          "executed": 5,
+          "focused": [
+            "LABEL.1",
+            "LABEL.2",
+            "LABEL.3",
+            "EMPTY.1",
+            "KEEP.1"
+          ],
+          "lines": {
+            "executed": 26,
+            "maxGapsPerFile": 50,
+            "total": 32,
+            "uncovered": {
+              "app.py": [
+                25
+              ],
+              "audit.py": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "domain.py": [
+                9
+              ]
+            }
+          },
+          "skipped": [],
+          "total": 5,
+          "unmapped": [
+            "audit.py"
+          ]
+        },
+        "review": {
+          "manifestDigest": "b9af05093da0582cad40048d136ce01c045b3746553d75bddf3734417eafcf67",
+          "changed": [
+            "app.py",
+            "domain.py"
+          ]
+        },
+        "recall": {
+          "lessons": 0,
+          "quarantined": 0,
+          "ids": [
+            "routing"
+          ]
+        },
+        "failuresBeforeRepair": []
+      },
+      {
+        "stage": "repeat",
+        "model": "deepseek-flash",
+        "deliveryDigest": "a06d597893bf8c1117f3662ea2a3f9f39f9a0d64384083e42d08276e79f4109e",
+        "workRequestBound": true,
+        "replayed": true,
+        "leaseEpoch": 1,
+        "artifact": "5e0ac9757147b92e28a224c3d7ab610cb3780c2a2971cf5e1da714722c5fcd84",
+        "turns": 12,
+        "elapsedMs": 24343,
+        "tools": 17,
+        "usage": {
+          "cacheHitTokens": 24960,
+          "completionTokens": 3132,
+          "promptTokens": 33710
+        },
+        "compute": {
+          "acquireMs": 20,
+          "containers": 13,
+          "cpuUsec": 4025239,
+          "elapsedMs": 23330,
+          "measured": 13,
+          "memoryPeakBytes": 25112576,
+          "startMode": "warm"
+        },
+        "context": {
+          "boundaries": 2,
+          "bytesSaved": 18248,
+          "cacheDeferrals": 1,
+          "collapsedSpans": 9,
+          "evictions": 0,
+          "inputLimit": 6144,
+          "misses": 0,
+          "peakInputEstimate": 5677,
+          "reactiveRetries": 0,
+          "restoredPages": 1,
+          "usageCalibrations": 12,
+          "windowTokens": 14336
+        },
+        "plan": {
+          "source": "agent",
+          "steps": [
+            {
+              "criterionId": "LABEL",
+              "files": [
+                "domain.py",
+                "app.py"
+              ]
+            },
+            {
+              "criterionId": "EMPTY",
+              "files": [
+                "app.py",
+                "domain.py"
+              ]
+            },
+            {
+              "criterionId": "KEEP",
+              "files": [
+                "domain.py",
+                "app.py"
+              ]
+            }
+          ]
+        },
+        "cases": [
+          {
+            "id": "LABEL.1",
+            "criterionId": "LABEL",
+            "layer": "unit",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "LABEL.2",
+            "criterionId": "LABEL",
+            "layer": "api",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "LABEL.3",
+            "criterionId": "LABEL",
+            "layer": "browser",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "EMPTY.1",
+            "criterionId": "EMPTY",
+            "layer": "api",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "KEEP.1",
+            "criterionId": "KEEP",
+            "layer": "unit",
+            "kind": "regression",
+            "passed": true
+          }
+        ],
+        "coverage": {
+          "criteria": 3,
+          "executed": 5,
+          "focused": [
+            "LABEL.1",
+            "LABEL.2",
+            "LABEL.3",
+            "EMPTY.1",
+            "KEEP.1"
+          ],
+          "lines": {
+            "executed": 28,
+            "maxGapsPerFile": 50,
+            "total": 34,
+            "uncovered": {
+              "app.py": [
+                25
+              ],
+              "audit.py": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "domain.py": [
+                12
+              ]
+            }
+          },
+          "skipped": [],
+          "total": 5,
+          "unmapped": [
+            "audit.py"
+          ]
+        },
+        "review": {
+          "manifestDigest": "5aff1db7680355ee492df7f1f41fe5f1fb7395e9eceb119bbb82f03d921fffe2",
+          "changed": [
+            "app.py",
+            "domain.py"
+          ]
+        },
+        "recall": {
+          "lessons": 2,
+          "quarantined": 0,
+          "ids": [
+            "routing"
+          ]
+        },
+        "failuresBeforeRepair": []
+      },
+      {
+        "stage": "incident",
+        "model": "deepseek-flash",
+        "deliveryDigest": "3d6c165f1bfb3ac5c4460a32d7deb7bcd4d9457b41209dd10125443b63abf882",
+        "workRequestBound": true,
+        "replayed": true,
+        "leaseEpoch": 1,
+        "artifact": "df7955a656c30dc9e6530b5f5cbbe003cbae054e0a23f653562038dd703be5ee",
+        "turns": 16,
+        "elapsedMs": 40858,
+        "tools": 22,
+        "usage": {
+          "cacheHitTokens": 44032,
+          "completionTokens": 6398,
+          "promptTokens": 57812
+        },
+        "compute": {
+          "acquireMs": 19,
+          "containers": 17,
+          "cpuUsec": 5818639,
+          "elapsedMs": 39439,
+          "measured": 17,
+          "memoryPeakBytes": 25116672,
+          "startMode": "warm"
+        },
+        "context": {
+          "boundaries": 3,
+          "bytesSaved": 25504,
+          "cacheDeferrals": 3,
+          "collapsedSpans": 12,
+          "evictions": 0,
+          "inputLimit": 6144,
+          "misses": 0,
+          "peakInputEstimate": 5567,
+          "reactiveRetries": 0,
+          "restoredPages": 0,
+          "usageCalibrations": 16,
+          "windowTokens": 14336
+        },
+        "plan": {
+          "source": "agent",
+          "steps": [
+            {
+              "criterionId": "LABEL",
+              "files": [
+                "domain.py",
+                "app.py",
+                "audit.py"
+              ]
+            },
+            {
+              "criterionId": "EMPTY",
+              "files": [
+                "app.py",
+                "domain.py"
+              ]
+            },
+            {
+              "criterionId": "KEEP",
+              "files": [
+                "domain.py",
+                "audit.py"
+              ]
+            },
+            {
+              "criterionId": "LENGTH",
+              "files": [
+                "app.py",
+                "domain.py",
+                "audit.py"
+              ]
+            }
+          ]
+        },
+        "cases": [
+          {
+            "id": "LABEL.2",
+            "criterionId": "LABEL",
+            "layer": "api",
+            "kind": "regression",
+            "passed": true
+          },
+          {
+            "id": "LABEL.3",
+            "criterionId": "LABEL",
+            "layer": "browser",
+            "kind": "regression",
+            "passed": true
+          },
+          {
+            "id": "EMPTY.1",
+            "criterionId": "EMPTY",
+            "layer": "api",
+            "kind": "regression",
+            "passed": true
+          },
+          {
+            "id": "LENGTH.1",
+            "criterionId": "LENGTH",
+            "layer": "api",
+            "kind": "change",
+            "passed": true
+          },
+          {
+            "id": "LENGTH.2",
+            "criterionId": "LENGTH",
+            "layer": "api",
+            "kind": "regression",
+            "passed": true
+          },
+          {
+            "id": "LABEL.1",
+            "criterionId": "LABEL",
+            "layer": "unit",
+            "kind": "regression",
+            "passed": true
+          },
+          {
+            "id": "KEEP.1",
+            "criterionId": "KEEP",
+            "layer": "unit",
+            "kind": "regression",
+            "passed": true
+          }
+        ],
+        "coverage": {
+          "criteria": 4,
+          "executed": 7,
+          "focused": [
+            "LABEL.2",
+            "LABEL.3",
+            "EMPTY.1",
+            "LENGTH.1",
+            "LENGTH.2"
+          ],
+          "lines": {
+            "executed": 30,
+            "maxGapsPerFile": 50,
+            "total": 36,
+            "uncovered": {
+              "app.py": [
+                30
+              ],
+              "audit.py": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "domain.py": [
+                9
+              ]
+            }
+          },
+          "skipped": [],
+          "total": 7,
+          "unmapped": [
+            "audit.py"
+          ]
+        },
+        "review": {
+          "manifestDigest": "3210ad45ea5a82987c4123cc5ea801bcaaf4312b1949dfc10332918be4126586",
+          "changed": [
+            "app.py"
+          ]
+        },
+        "recall": {
+          "lessons": 2,
+          "quarantined": 1,
+          "ids": [
+            "routing",
+            "length"
+          ]
+        },
+        "failuresBeforeRepair": []
+      }
+    ],
+    "ledger": {
+      "backend": "deepseek",
+      "image": "python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5",
+      "attempts": 3,
+      "cpuUsec": 14082666,
+      "incomplete": 0,
+      "calls": 39,
+      "unpriced": 0,
+      "projectCostUsd": 0.025223568000000005
+    }
+  }
+]

@@ -48,6 +48,7 @@
     "delivery:catalog": "tsx scripts/delivery-catalog.mts",
     "test:recall-coding": "tsx scripts/recall-coding-pairs.mts",
     "report:delivery": "node scripts/delivery-evidence.mjs",
+    "report:lifecycle": "node scripts/lifecycle-evidence.mjs",
     "test:summary-window": "tsx scripts/context-window-probe.mts",
     "test:context-scheduling": "tsx scripts/context-collapse-scheduling.mts",
     "test:context-collapse": "tsx scripts/context-collapse-probe.mts",

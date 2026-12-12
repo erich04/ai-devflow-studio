@@ -1,0 +1,23 @@
+{
+  "model": "deepseek-flash",
+  "calls": 1,
+  "inputTokens": 6935,
+  "outputTokens": 904,
+  "cacheReadTokens": 0,
+  "before": {
+    "clarificationBytes": 889,
+    "designBytes": 27177,
+    "minimumBytes": 29520
+  },
+  "after": {
+    "clarificationBytes": 889,
+    "designBytes": 2408,
+    "minimumBytes": 5022
+  },
+  "sizes": [
+    5733,
+    6262
+  ],
+  "signatures": 2,
+  "ok": true
+}

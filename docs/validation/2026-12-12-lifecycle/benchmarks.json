@@ -1,0 +1,612 @@
+{
+  "queue": {
+    "apiProcesses": 2,
+    "clients": 24,
+    "sharedBurst": {
+      "admitted": 2,
+      "denied": 22,
+      "replay": 200
+    },
+    "takeover": {
+      "leaseMs": 750,
+      "takeoverMs": 785,
+      "requeues": 1,
+      "epoch": 2,
+      "staleHeartbeat": "FENCED"
+    },
+    "tenants": 20,
+    "queued": 10000,
+    "elapsedMs": 20408,
+    "acceptedPerSecond": 490,
+    "enqueue": {
+      "samples": 10000,
+      "p50Ms": 35.9,
+      "p95Ms": 126.9,
+      "p99Ms": 240.9
+    },
+    "claim": {
+      "samples": 80,
+      "p50Ms": 13,
+      "p95Ms": 18.8,
+      "p99Ms": 24.3
+    },
+    "firstRotationOrgs": 20,
+    "concurrentLeases": 80,
+    "leasesPerTenant": 4,
+    "duplicateClaims": 0,
+    "saturatedDemand": 0,
+    "modelsCalled": 0
+  },
+  "workers": {
+    "processes": {
+      "api": 2,
+      "worker": 2
+    },
+    "slots": 3,
+    "perTenant": 2,
+    "sampleMs": 25,
+    "first": {
+      "count": 1,
+      "peak": 1,
+      "peakTenant": 1,
+      "peakWorker": 1,
+      "drained": true,
+      "elapsedMs": 888
+    },
+    "burst": {
+      "count": 12,
+      "peak": 4,
+      "peakTenant": 2,
+      "peakWorker": 3,
+      "drained": true,
+      "elapsedMs": 2635
+    },
+    "last": {
+      "count": 1,
+      "peak": 1,
+      "peakTenant": 1,
+      "peakWorker": 1,
+      "drained": true,
+      "elapsedMs": 721
+    },
+    "claims": [
+      8,
+      6
+    ],
+    "totals": [
+      {
+        "attempts": 7,
+        "incomplete": 0,
+        "cpuUsec": 641119,
+        "elapsedMs": 5356,
+        "memoryPeakBytes": 10346496
+      },
+      {
+        "attempts": 7,
+        "incomplete": 0,
+        "cpuUsec": 647698,
+        "elapsedMs": 5245,
+        "memoryPeakBytes": 9953280
+      }
+    ],
+    "modelsCalled": 0
+  },
+  "sandbox": [
+    {
+      "image": "python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5",
+      "initialFillMs": 349.3,
+      "observations": [
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 313,
+          "firstCommandMs": 403
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 59.3,
+          "firstCommandMs": 162.7
+        },
+        {
+          "requested": "warm",
+          "actual": "cold",
+          "acquireMs": 293.6,
+          "firstCommandMs": 384.4
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 354,
+          "firstCommandMs": 468.3
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 291.4,
+          "firstCommandMs": 409.2
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 65,
+          "firstCommandMs": 170.8
+        },
+        {
+          "requested": "warm",
+          "actual": "cold",
+          "acquireMs": 302.3,
+          "firstCommandMs": 381.1
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 242.2,
+          "firstCommandMs": 337.5
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 504.2,
+          "firstCommandMs": 577.7
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 39.8,
+          "firstCommandMs": 137
+        },
+        {
+          "requested": "warm",
+          "actual": "cold",
+          "acquireMs": 274.1,
+          "firstCommandMs": 380.7
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 343.3,
+          "firstCommandMs": 450.9
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 238.5,
+          "firstCommandMs": 343.4
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 36,
+          "firstCommandMs": 141.2
+        },
+        {
+          "requested": "warm",
+          "actual": "cold",
+          "acquireMs": 313.8,
+          "firstCommandMs": 399.1
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 270,
+          "firstCommandMs": 390.9
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 286.8,
+          "firstCommandMs": 378.4
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 30.5,
+          "firstCommandMs": 176.5
+        },
+        {
+          "requested": "warm",
+          "actual": "cold",
+          "acquireMs": 281.9,
+          "firstCommandMs": 358.5
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 251.2,
+          "firstCommandMs": 367.7
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 280.2,
+          "firstCommandMs": 364.3
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 42.2,
+          "firstCommandMs": 142.7
+        },
+        {
+          "requested": "warm",
+          "actual": "cold",
+          "acquireMs": 331.9,
+          "firstCommandMs": 395.6
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 260.3,
+          "firstCommandMs": 385.8
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 287.3,
+          "firstCommandMs": 385.2
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 33.2,
+          "firstCommandMs": 131.1
+        },
+        {
+          "requested": "warm",
+          "actual": "cold",
+          "acquireMs": 289.2,
+          "firstCommandMs": 379.7
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 279.6,
+          "firstCommandMs": 377
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 248.8,
+          "firstCommandMs": 337.1
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 42,
+          "firstCommandMs": 152.5
+        }
+      ],
+      "capacity": 1
+    },
+    {
+      "image": "python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5",
+      "capacity": 2,
+      "initialFillMs": 592.5,
+      "observations": [
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 445.5,
+          "firstCommandMs": 557.9
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 52.6,
+          "firstCommandMs": 204.6
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 53.5,
+          "firstCommandMs": 130.8
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 255.9,
+          "firstCommandMs": 337.5
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 237.8,
+          "firstCommandMs": 343.5
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 65.6,
+          "firstCommandMs": 150.6
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 37.6,
+          "firstCommandMs": 116.2
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 243.3,
+          "firstCommandMs": 340.3
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 235.8,
+          "firstCommandMs": 304.7
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 31.5,
+          "firstCommandMs": 109.4
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 35.3,
+          "firstCommandMs": 128.5
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 246.4,
+          "firstCommandMs": 313.8
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 313.4,
+          "firstCommandMs": 408.6
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 31.3,
+          "firstCommandMs": 119.2
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 51.3,
+          "firstCommandMs": 158.9
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 345.5,
+          "firstCommandMs": 420.1
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 203.2,
+          "firstCommandMs": 327.7
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 75.5,
+          "firstCommandMs": 165.3
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 43.5,
+          "firstCommandMs": 129.1
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 290.7,
+          "firstCommandMs": 370.3
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 275.3,
+          "firstCommandMs": 381.9
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 66.1,
+          "firstCommandMs": 148.2
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 31.1,
+          "firstCommandMs": 105.1
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 214,
+          "firstCommandMs": 290.7
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 227.9,
+          "firstCommandMs": 311.9
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 32.7,
+          "firstCommandMs": 131.6
+        },
+        {
+          "requested": "warm",
+          "actual": "cold",
+          "acquireMs": 280.2,
+          "firstCommandMs": 356.2
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 268.5,
+          "firstCommandMs": 367.6
+        },
+        {
+          "requested": "cold",
+          "actual": "cold",
+          "acquireMs": 228.7,
+          "firstCommandMs": 309.2
+        },
+        {
+          "requested": "warm",
+          "actual": "warm",
+          "acquireMs": 31.3,
+          "firstCommandMs": 116.4
+        }
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "passed": false,
+      "planDigest": "4f08de686b9679793dda75babbadb5746f97a02764eb987b5d4da1ef26e22077",
+      "candidateDigest": "8dde136638044b61724bacc5474b87dd053f353b8e48331788a91a15a7cbe739",
+      "controlsDigest": "c1a9cc2f401dffa141ef73f37302b77a5fb7a072b072aba3c57b10dde383f0da",
+      "detected": 4,
+      "total": 5,
+      "checks": 5,
+      "mutations": [
+        {
+          "id": "ignore-case",
+          "detectBy": [
+            "LABEL.1",
+            "LABEL.2",
+            "LABEL.3"
+          ],
+          "signals": [
+            "LABEL.1",
+            "LABEL.2",
+            "LABEL.3"
+          ],
+          "outcome": "detected",
+          "executed": 5
+        },
+        {
+          "id": "wrong-status",
+          "detectBy": [
+            "EMPTY.1"
+          ],
+          "signals": [
+            "EMPTY.1"
+          ],
+          "outcome": "detected",
+          "executed": 5
+        },
+        {
+          "id": "raw-preview",
+          "detectBy": [
+            "LABEL.3"
+          ],
+          "signals": [
+            "LABEL.3"
+          ],
+          "outcome": "detected",
+          "executed": 5
+        },
+        {
+          "id": "lose-punctuation",
+          "detectBy": [
+            "KEEP.1"
+          ],
+          "signals": [
+            "KEEP.1"
+          ],
+          "outcome": "detected",
+          "executed": 5
+        },
+        {
+          "id": "only-ascii-spaces",
+          "detectBy": [
+            "LABEL.1"
+          ],
+          "signals": [],
+          "outcome": "survived",
+          "executed": 5
+        }
+      ],
+      "image": "python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5"
+    },
+    {
+      "passed": true,
+      "planDigest": "b57e6fa08777f6e0bb973274d748f1de79715fb61578cf1f66c0e07091bb06be",
+      "candidateDigest": "8dde136638044b61724bacc5474b87dd053f353b8e48331788a91a15a7cbe739",
+      "controlsDigest": "95e1e9eab27ce921403664c572516db023e2b9d3474eb54d57d46c6306eb2ca8",
+      "detected": 5,
+      "total": 5,
+      "checks": 6,
+      "mutations": [
+        {
+          "id": "ignore-case",
+          "detectBy": [
+            "LABEL.1",
+            "LABEL.2",
+            "LABEL.3"
+          ],
+          "signals": [
+            "LABEL.1",
+            "LABEL.2",
+            "LABEL.3"
+          ],
+          "outcome": "detected",
+          "executed": 6
+        },
+        {
+          "id": "wrong-status",
+          "detectBy": [
+            "EMPTY.1"
+          ],
+          "signals": [
+            "EMPTY.1"
+          ],
+          "outcome": "detected",
+          "executed": 6
+        },
+        {
+          "id": "raw-preview",
+          "detectBy": [
+            "LABEL.3"
+          ],
+          "signals": [
+            "LABEL.3"
+          ],
+          "outcome": "detected",
+          "executed": 6
+        },
+        {
+          "id": "lose-punctuation",
+          "detectBy": [
+            "KEEP.1"
+          ],
+          "signals": [
+            "KEEP.1"
+          ],
+          "outcome": "detected",
+          "executed": 6
+        },
+        {
+          "id": "only-ascii-spaces",
+          "detectBy": [
+            "TABS.1"
+          ],
+          "signals": [
+            "TABS.1"
+          ],
+          "outcome": "detected",
+          "executed": 6
+        }
+      ],
+      "image": "python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5"
+    }
+  ]
+}
