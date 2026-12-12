@@ -59,7 +59,11 @@ describe('opencode process manager', () => {
       }
       expect(config.plugin).toHaveLength(1)
       expect(fileURLToPath(config.plugin[0])).toBe(join(env.XDG_CONFIG_HOME!, 'opencode', 'devflow-task-guard.mjs'))
-      expect(await readFile(fileURLToPath(config.plugin[0]), 'utf8')).toContain('devflow_task_')
+      const source = await readFile(fileURLToPath(config.plugin[0]), 'utf8')
+      expect(source).toContain('devflow_task_')
+      expect(source).toContain('client.session.create')
+      expect(source).not.toContain(env.OPENCODE_SERVER_PASSWORD!)
+      expect(source).not.toContain('process.env')
       expect(await manager.ensure(input)).toBe(server)
       expect(await manager.ensure({ ...input, taskPolicy: { ...policy, maxTasks: 2, maxToolTurns: 12 } })).not.toBe(server)
       const boundedConfig = JSON.parse(spawnProcess.mock.calls[1]![2]!.env!.OPENCODE_CONFIG_CONTENT!)
@@ -87,6 +91,46 @@ describe('opencode process manager', () => {
     await manager.stopProject(input.projectId)
     expect(coding.child.kill).toHaveBeenCalled()
     expect(readOnly.child.kill).toHaveBeenCalled()
+  })
+
+  it('stops an incompatible local binary when it accepts anonymous control requests', async () => {
+    const child = fakeChild({ exitOnKill: true })
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json([]))
+    const manager = createOpencodeProcessManager({ spawnProcess: () => child, fetcher, findPort: async () => 4101 })
+    await expect(manager.ensure({ projectId: 'public', binaryPath: 'opencode', env: {} }))
+      .rejects.toThrow('did not require authentication')
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('authorization')).toMatch(/^Basic /)
+    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).has('authorization')).toBe(false)
+    expect(child.kill).toHaveBeenCalled()
+    await manager.stopAll()
+  })
+
+  it('issues an origin-bound transport for each process, overriding inherited passwords and expiring on stop', async () => {
+    const child = fakeChild({ exitOnKill: true })
+    const spawnProcess = vi.fn<SpawnOpencodeProcess>(() => child)
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json([]))
+    const manager = createOpencodeProcessManager({
+      spawnProcess, fetcher, findPort: async () => 4100, waitUntilReady: async () => undefined,
+    })
+    const inherited = { OPENCODE_PASSWORD: 'ignore', OPENCODE_SERVER_PASSWORD: 'replace', OPENCODE_SERVER_USERNAME: 'other' }
+    const server = await manager.ensure({ projectId: 'test', binaryPath: 'opencode', env: inherited })
+    const env = spawnProcess.mock.calls[0]![2]!.env!
+    expect(env.OPENCODE_PASSWORD).toBeUndefined()
+    expect(env.OPENCODE_SERVER_USERNAME).toBe('opencode')
+    expect(env.OPENCODE_SERVER_PASSWORD).not.toBe('replace')
+    expect(inherited.OPENCODE_PASSWORD).toBe('ignore')
+    expect(JSON.stringify(server)).not.toContain(env.OPENCODE_SERVER_PASSWORD)
+    const url = server.baseUrl + '/permission'
+    await server.fetcher!(url, { headers: { 'X-Test': 'yes', Authorization: 'stale' }, redirect: 'follow' })
+    const options = fetcher.mock.calls[0]![1]!
+    expect(options.redirect).toBe('error')
+    const headers = new Headers(options.headers)
+    expect(headers.get('x-test')).toBe('yes')
+    expect(headers.get('authorization')).toBe('Basic ' + Buffer.from('opencode:' + env.OPENCODE_SERVER_PASSWORD).toString('base64'))
+    await expect(server.fetcher!('http://127.0.0.1:4101/permission')).rejects.toThrow()
+    await manager.stopAll()
+    await expect(server.fetcher!(url)).rejects.toThrow()
+    expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
   it('spawns opencode serve on localhost without unsafe flags', async () => {
@@ -123,6 +167,8 @@ describe('opencode process manager', () => {
         env: {
           OPENAI_API_KEY: 'secret',
           OPENCODE_CLIENT: 'server',
+          OPENCODE_SERVER_USERNAME: 'opencode',
+          OPENCODE_SERVER_PASSWORD: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
           OPENCODE_ENABLE_QUESTION_TOOL: 'false',
         },
         stdio: ['ignore', 'ignore', 'ignore'],

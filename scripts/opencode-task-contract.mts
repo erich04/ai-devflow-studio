@@ -84,17 +84,17 @@ try {
     ...opencodeProviderBindingEnv(proxy.binding) }
   const server = await manager.ensure({ projectId: 'fixture', binaryPath, env, profile: 'coding', taskPolicy: policy })
   const call = async (pathname: string, body?: unknown) => {
-    const response = await fetch(`${server.baseUrl}${pathname}?directory=${encodeURIComponent(directory)}`, { signal: AbortSignal.timeout(5000),
+    const response = await server.fetcher!(`${server.baseUrl}${pathname}?directory=${encodeURIComponent(directory)}`, { signal: AbortSignal.timeout(5000),
       ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
     assert(response.ok, `${pathname}: ${response.status}`)
     return response.json()
   }
-  const session = await createOpencodeSession({ baseUrl: server.baseUrl, directory, title: 'Task fixture', agent: 'devflow-coding',
+  const session = await createOpencodeSession({ baseUrl: server.baseUrl, fetcher: server.fetcher!, directory, title: 'Task fixture', agent: 'devflow-coding',
     model: { providerID: policy.providerID, id: policy.modelID }, permissionRules: policy.parentRules,
     metadata: { devflow: { owner: policy.owner, codingRunId: 'run-fixture', workspaceId: 'workspace-fixture' } } })
-  const scope = new OpencodeTaskScope({ baseUrl: server.baseUrl, directory, sessionId: session.id, codingRunId: 'run-fixture', workspaceId: 'workspace-fixture', policy })
+  const scope = new OpencodeTaskScope({ baseUrl: server.baseUrl, fetcher: server.fetcher!, directory, sessionId: session.id, codingRunId: 'run-fixture', workspaceId: 'workspace-fixture', policy })
   let settled = false
-  const result = sendOpencodeMessage({ baseUrl: server.baseUrl, directory, sessionId: session.id, agent: 'devflow-coding',
+  const result = sendOpencodeMessage({ baseUrl: server.baseUrl, fetcher: server.fetcher!, directory, sessionId: session.id, agent: 'devflow-coding',
     model: { providerID: policy.providerID, modelID: policy.modelID }, text: 'PARENT_fixture: delegate the fixture.', signal: AbortSignal.timeout(45000) }).finally(() => { settled = true })
   void result.catch(() => undefined)
   let taskApproved = false, questionAnswered = false
@@ -137,11 +137,11 @@ try {
   assert.equal(proxy.usageAfter(0)?.inputTokens, requests.length * 50)
   const successfulCalls = requests.length
   operationId = 'coding-budget-blocked'
-  const blocked = await createOpencodeSession({ baseUrl: server.baseUrl, directory, title: 'Budget fixture', agent: 'devflow-coding',
+  const blocked = await createOpencodeSession({ baseUrl: server.baseUrl, fetcher: server.fetcher!, directory, title: 'Budget fixture', agent: 'devflow-coding',
     model: { providerID: policy.providerID, id: policy.modelID }, permissionRules: policy.parentRules,
     metadata: { devflow: { owner: policy.owner, codingRunId: 'run-blocked', workspaceId: 'workspace-fixture' } } })
-  const blockedScope = new OpencodeTaskScope({ baseUrl: server.baseUrl, directory, sessionId: blocked.id, codingRunId: 'run-blocked', workspaceId: 'workspace-fixture', policy })
-  const blockedResult = sendOpencodeMessage({ baseUrl: server.baseUrl, directory, sessionId: blocked.id, agent: 'devflow-coding',
+  const blockedScope = new OpencodeTaskScope({ baseUrl: server.baseUrl, fetcher: server.fetcher!, directory, sessionId: blocked.id, codingRunId: 'run-blocked', workspaceId: 'workspace-fixture', policy })
+  const blockedResult = sendOpencodeMessage({ baseUrl: server.baseUrl, fetcher: server.fetcher!, directory, sessionId: blocked.id, agent: 'devflow-coding',
     model: { providerID: policy.providerID, modelID: policy.modelID }, text: 'PARENT_fixture: delegate the fixture.', signal: AbortSignal.timeout(45000) }).catch(() => undefined)
   const admissionDeadline = Date.now() + 30000
   let blockedChild = false
@@ -166,11 +166,11 @@ try {
   allowBudget = true
   operationId = 'coding-cancelled'
   await writeFile(path.join(directory, 'message.txt'), 'Before cancellation\n')
-  const cancelled = await createOpencodeSession({ baseUrl: server.baseUrl, directory, title: 'Cancellation fixture', agent: 'devflow-coding',
+  const cancelled = await createOpencodeSession({ baseUrl: server.baseUrl, fetcher: server.fetcher!, directory, title: 'Cancellation fixture', agent: 'devflow-coding',
     model: { providerID: policy.providerID, id: policy.modelID }, permissionRules: policy.parentRules,
     metadata: { devflow: { owner: policy.owner, codingRunId: 'run-cancelled', workspaceId: 'workspace-fixture' } } })
-  const cancelledScope = new OpencodeTaskScope({ baseUrl: server.baseUrl, directory, sessionId: cancelled.id, codingRunId: 'run-cancelled', workspaceId: 'workspace-fixture', policy })
-  const cancelledResult = sendOpencodeMessage({ baseUrl: server.baseUrl, directory, sessionId: cancelled.id, agent: 'devflow-coding',
+  const cancelledScope = new OpencodeTaskScope({ baseUrl: server.baseUrl, fetcher: server.fetcher!, directory, sessionId: cancelled.id, codingRunId: 'run-cancelled', workspaceId: 'workspace-fixture', policy })
+  const cancelledResult = sendOpencodeMessage({ baseUrl: server.baseUrl, fetcher: server.fetcher!, directory, sessionId: cancelled.id, agent: 'devflow-coding',
     model: { providerID: policy.providerID, modelID: policy.modelID }, text: 'PARENT_fixture: delegate the fixture.', signal: AbortSignal.timeout(45000) }).catch(() => undefined)
   let cancelledQuestionId: string | undefined
   const cancellationDeadline = Date.now() + 30000
@@ -188,7 +188,7 @@ try {
   await cancelledScope.stop(5000)
   await cancelledResult
   assert(await cancelledScope.idle())
-  const staleReply = await fetch(`${server.baseUrl}/question/${cancelledQuestionId}/reply?directory=${encodeURIComponent(directory)}`, {
+  const staleReply = await server.fetcher!(`${server.baseUrl}/question/${cancelledQuestionId}/reply?directory=${encodeURIComponent(directory)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers: [['Green'], ['Web']] }), signal: AbortSignal.timeout(5000),
   })
   assert.equal(staleReply.status, 404)
@@ -196,11 +196,11 @@ try {
   assert.equal(await readFile(path.join(directory, 'message.txt'), 'utf8'), 'Before cancellation\n')
   // A tool error must not fund another model round after the local attempt
   // budget is exhausted. Exercise the real plugin without host polling aborts.
-  const limited = await createOpencodeSession({ baseUrl: server.baseUrl, directory, title: 'Tool limit fixture', agent: 'devflow-coding',
+  const limited = await createOpencodeSession({ baseUrl: server.baseUrl, fetcher: server.fetcher!, directory, title: 'Tool limit fixture', agent: 'devflow-coding',
     model: { providerID: policy.providerID, id: policy.modelID }, permissionRules: policy.parentRules,
     metadata: { devflow: { owner: policy.owner, codingRunId: 'run-limited', workspaceId: 'workspace-fixture' } } })
-  const limitedScope = new OpencodeTaskScope({ baseUrl: server.baseUrl, directory, sessionId: limited.id, codingRunId: 'run-limited', workspaceId: 'workspace-fixture', policy })
-  await sendOpencodeMessage({ baseUrl: server.baseUrl, directory, sessionId: limited.id, agent: 'devflow-coding',
+  const limitedScope = new OpencodeTaskScope({ baseUrl: server.baseUrl, fetcher: server.fetcher!, directory, sessionId: limited.id, codingRunId: 'run-limited', workspaceId: 'workspace-fixture', policy })
+  await sendOpencodeMessage({ baseUrl: server.baseUrl, fetcher: server.fetcher!, directory, sessionId: limited.id, agent: 'devflow-coding',
     model: { providerID: policy.providerID, modelID: policy.modelID }, text: 'LIMIT_fixture: read message.txt repeatedly.', signal: AbortSignal.timeout(45000) }).catch(() => undefined)
   assert.equal(limitModelCalls, policy.maxToolTurns + 1, 'The denied tool attempt must not trigger another model request')
   await assert.rejects(limitedScope.refresh(), /opencode_tool_turn_limit_exceeded/u)

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -16,6 +16,8 @@ import {
 export type ManagedOpencodeServer = {
   projectId: string
   baseUrl: string
+  /** Only test doubles may omit the process-scoped client. */
+  fetcher?: typeof fetch
   child: ManagedOpencodeChild
 }
 
@@ -37,7 +39,8 @@ export type SpawnOpencodeProcess = (
 export type OpencodeProcessManagerDeps = {
   spawnProcess?: SpawnOpencodeProcess
   findPort?: () => Promise<number>
-  waitUntilReady?: (baseUrl: string) => Promise<void>
+  fetcher?: typeof fetch
+  waitUntilReady?: (baseUrl: string, fetcher: typeof fetch) => Promise<void>
   createRuntimeRoot?: () => Promise<string>
   removeRuntimeRoot?: (runtimeRoot: string) => Promise<void>
   stopTimeoutMs?: number
@@ -68,6 +71,7 @@ export function createOpencodeProcessManager(deps: OpencodeProcessManagerDeps = 
     ready: boolean
     runtimeRoot: string
     runtimeRootCleanup?: Promise<void>
+    revoke: () => void
     shutdown?: Promise<void>
   }
 
@@ -185,11 +189,20 @@ export function createOpencodeProcessManager(deps: OpencodeProcessManagerDeps = 
       await removeRuntimeRoot(runtimeRoot)
       throw stoppingError
     }
+    const password = randomBytes(32).toString('base64url')
+    const transport = processTransport(baseUrl, password, deps.fetcher ?? fetch)
     let child: ManagedOpencodeChild
     try {
       const env = input.taskPolicy
-        ? await taskEnvironment(input, runtimeRoot, baseUrl)
+        ? await taskEnvironment(input, runtimeRoot)
         : effectiveEnvironment(input)
+      // Newer OpenCode releases read OPENCODE_PASSWORD first. Do not
+      // inherit either alias or a username from a shell or user profile.
+      for (const key of Object.keys(env)) {
+        if (/^OPENCODE_(?:SERVER_)?(?:PASSWORD|USERNAME)$/iu.test(key)) delete env[key]
+      }
+      env.OPENCODE_SERVER_USERNAME = 'opencode'
+      env.OPENCODE_SERVER_PASSWORD = password
       child = spawnProcess(
         input.binaryPath,
         buildOpencodeServeArgs({ hostname: '127.0.0.1', port }),
@@ -215,6 +228,7 @@ export function createOpencodeProcessManager(deps: OpencodeProcessManagerDeps = 
       projectId: input.projectId,
       key: processKey(input),
       baseUrl,
+      ...transport,
       child,
       fingerprint,
       ready: false,
@@ -238,6 +252,7 @@ export function createOpencodeProcessManager(deps: OpencodeProcessManagerDeps = 
         return
       }
       terminal = true
+      server.revoke()
       if (!startupComplete) {
         rejectStartup(startupError ?? new Error('opencode serve exited before becoming ready'))
         return
@@ -260,7 +275,8 @@ export function createOpencodeProcessManager(deps: OpencodeProcessManagerDeps = 
       // plugin is configured. A fresh private task profile needs a bounded
       // initialization window; other profiles keep their existing 30 seconds.
       await Promise.race([
-        deps.waitUntilReady ? deps.waitUntilReady(baseUrl) : waitForOpencodeReady(baseUrl, input.taskPolicy ? 60_000 : 30_000),
+        deps.waitUntilReady ? deps.waitUntilReady(baseUrl, transport.fetcher) :
+          waitForOpencodeReady(baseUrl, input.taskPolicy ? 60_000 : 30_000, transport.fetcher, deps.fetcher ?? fetch),
         startupFailure,
       ])
       if (stopping) {
@@ -339,6 +355,7 @@ export function createOpencodeProcessManager(deps: OpencodeProcessManagerDeps = 
       return server.shutdown
     }
     server.ready = false
+    server.revoke()
     processTeardownFailures.delete(server)
     const shutdown = Promise.resolve().then(async () => {
       try {
@@ -467,7 +484,7 @@ function createOpencodeProcessFingerprint(input: EnsureManagedOpencodeServerInpu
     .digest('hex')
 }
 
-async function taskEnvironment(input: EnsureManagedOpencodeServerInput, runtimeRoot: string, baseUrl: string): Promise<NodeJS.ProcessEnv> {
+async function taskEnvironment(input: EnsureManagedOpencodeServerInput, runtimeRoot: string): Promise<NodeJS.ProcessEnv> {
   const policy = input.taskPolicy!
   if (input.profile !== 'coding') throw new Error('Bounded tasks require the coding process profile')
   const config = JSON.parse(input.env.OPENCODE_CONFIG_CONTENT ?? '{}') as Record<string, unknown>
@@ -479,7 +496,7 @@ async function taskEnvironment(input: EnsureManagedOpencodeServerInput, runtimeR
   const pluginDirectory = join(runtimeRoot, 'config', 'opencode')
   await mkdir(pluginDirectory, { recursive: true, mode: 0o700 })
   const pluginPath = join(pluginDirectory, 'devflow-task-guard.mjs')
-  await writeFile(pluginPath, opencodeTaskPluginSource(policy, baseUrl), { mode: 0o600, flag: 'wx' })
+  await writeFile(pluginPath, opencodeTaskPluginSource(policy), { mode: 0o600, flag: 'wx' })
   const model = `${policy.providerID}/${policy.modelID}`
   const toolDiscipline = [
     'Each assistant response may contain at most one tool_call. Never call tools in parallel, including read-only tools; wait for its result before choosing the next call.',
@@ -489,6 +506,10 @@ async function taskEnvironment(input: EnsureManagedOpencodeServerInput, runtimeR
     'DevFlow independently runs the configured final test after your edits. Report the changes and any uncompleted work accurately; do not claim tests passed without evidence or spend the remaining budget repeating the same check.',
   ].join('\n')
   const env: NodeJS.ProcessEnv = { ...effectiveEnvironment(input), ...isolatedOpencodeProfileEnv(runtimeRoot, { isolateHome: true }),
+    // OpenCode installs the plugin SDK in the disposable config directory
+    // before loading any plugin. Keep its registry retries within readiness.
+    npm_config_fetch_retries: '1', npm_config_fetch_retry_mintimeout: '1000',
+    npm_config_fetch_timeout: '15000', npm_config_audit: 'false', npm_config_fund: 'false',
     OPENCODE_DISABLE_PROJECT_CONFIG: 'true', OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'false',
     OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...config, plugin: [pathToFileURL(pluginPath).href],
       model, small_model: model, default_agent: 'devflow-coding', subagent_depth: 1,
@@ -631,18 +652,42 @@ async function randomLocalPort(): Promise<number> {
   })
 }
 
-async function waitForOpencodeReady(baseUrl: string, timeoutMs: number) {
+function processTransport(baseUrl: string, password: string, request: typeof fetch) {
+  let authorization = 'Basic ' + Buffer.from('opencode:' + password).toString('base64')
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (!authorization || url.origin !== baseUrl || url.username || url.password)
+      throw new Error('OpenCode transport is closed or points outside its process')
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+    headers.set('Authorization', authorization)
+    return request(input, { ...init, headers, redirect: 'error', credentials: 'omit' })
+  }
+  return { fetcher, revoke: () => { authorization = '' } }
+}
+
+/** An incompatible local binary that ignores its password must not accept a project. */
+export async function assertOpencodeRequiresAuth(baseUrl: string, request: typeof fetch = fetch) {
+  const response = await request(baseUrl + '/permission', {
+    redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(2000),
+  })
+  await response.body?.cancel()
+  if (response.status !== 401 && response.status !== 403) throw new Error('OpenCode did not require authentication')
+}
+
+async function waitForOpencodeReady(baseUrl: string, timeoutMs: number, fetcher: typeof fetch, request: typeof fetch) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     try {
       // A connected request may initialize OpenCode's isolated profile/plugins.
       // Give it the remaining startup window; a one-second per-poll timeout
       // repeatedly cancels that initialization and can prevent readiness forever.
-      await listOpencodePermissions({ baseUrl, signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) })
-      return
+      await listOpencodePermissions({ baseUrl, fetcher, signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) })
     } catch {
       await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(500, deadline - Date.now()))))
+      continue
     }
+    await assertOpencodeRequiresAuth(baseUrl, request)
+    return
   }
 
   throw new Error(`Timed out waiting for opencode serve at ${baseUrl}`)

@@ -205,8 +205,9 @@ export function createManagedOpencodeRunner(input: {
         env: input.runtimeEnv,
         configurationFingerprint: readOnlyStageAgentConfigurationFingerprint(input),
       }).catch(() => { throw new StageAgentExecutionError('cli_unavailable', 'OpenCode 运行时未能启动。请检查本机安装和运行时配置。') })
+      const target = { baseUrl: server.baseUrl, ...(server.fetcher ? { fetcher: server.fetcher } : {}) }
       const session = await createOpencodeSession({
-        baseUrl: server.baseUrl,
+        ...target,
         directory,
         title: input.sessionTitle ?? 'DevFlow read-only workflow analysis',
         model: { providerID: input.providerId, id: input.modelId },
@@ -215,7 +216,7 @@ export function createManagedOpencodeRunner(input: {
       })
       sessionId = session.id
       const response = await sendOpencodeMessage({
-        baseUrl: server.baseUrl,
+        ...target,
         sessionId,
         directory,
         model: { providerID: input.providerId, modelID: input.modelId },
@@ -223,9 +224,9 @@ export function createManagedOpencodeRunner(input: {
         signal,
       })
       const [permissions, diffs, messages] = await Promise.all([
-        listOpencodePermissions({ baseUrl: server.baseUrl, directory, signal }),
-        listOpencodeDiff({ baseUrl: server.baseUrl, sessionId, directory, signal }),
-        listOpencodeMessages({ baseUrl: server.baseUrl, sessionId, directory, signal }),
+        listOpencodePermissions({ ...target, directory, signal }),
+        listOpencodeDiff({ ...target, sessionId, directory, signal }),
+        listOpencodeMessages({ ...target, sessionId, directory, signal }),
       ])
       // These policy failures must remain primary even if process shutdown also fails.
       const pendingPermissionCount = permissions.filter((permission) => permission.sessionID === sessionId).length
@@ -243,7 +244,7 @@ export function createManagedOpencodeRunner(input: {
     } catch (error) {
       if (signal.aborted && sessionId && server) {
         try {
-          await abortOpencodeSession({ baseUrl: server.baseUrl, sessionId, directory, signal: AbortSignal.timeout(2_000) })
+          await abortOpencodeSession({ baseUrl: server.baseUrl, ...(server.fetcher ? { fetcher: server.fetcher } : {}), sessionId, directory, signal: AbortSignal.timeout(2_000) })
         } catch {
           throw withCleanupFailure(error, 'session_abort')
         }

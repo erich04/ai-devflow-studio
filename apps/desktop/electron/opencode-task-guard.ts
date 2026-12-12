@@ -202,7 +202,7 @@ export function createOpencodeTaskGuard(policy: OpencodeTaskPolicy, input: Guard
   }
 }
 
-export function opencodeTaskPluginSource(policy: OpencodeTaskPolicy, baseUrl: string): string {
+export function opencodeTaskPluginSource(policy: OpencodeTaskPolicy): string {
   // SDK imports resolve from the private OpenCode config directory; only built-in
   // node modules and OpenCode's own matched plugin SDK are loaded, never a repo plugin.
   const documentSource = policy.publicDocuments ? `
@@ -217,17 +217,24 @@ const readDocument = createReader({ lookup: (hostname) => lookup(hostname, { all
   return `const __name = (value) => value;
 ${documentSource}
 const createGuard = ${createOpencodeTaskGuard.toString()};
-export default async ({ directory }) => {
+export default async ({ directory, client }) => {
   const { readDocument: read, ...hooks } = createGuard(${JSON.stringify(policy)}, {
     directory, ${policy.publicDocuments ? 'readDocument,' : ''}
     async api(path, body, method) {
-      const response = await fetch(${JSON.stringify(baseUrl)} + path + '?directory=' + encodeURIComponent(directory), {
-        method: method || (body === undefined ? 'GET' : 'POST'),
-        headers: { 'Content-Type': 'application/json' },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(5000)
-      });
-      if (!response.ok) throw new Error('devflow_task_protocol_error');
-      return response.json();
+      // The plugin SDK supplies an authenticated session client. OpenCode can
+      // remove its server password from the environment before loading plugins.
+      const [prefix, resource, id, suffix, extra] = path.split('/');
+      if (prefix || resource !== 'session' || extra !== undefined) throw new Error('devflow_task_protocol_error');
+      const options = { query: { directory }, signal: AbortSignal.timeout(5000), throwOnError: true };
+      const scoped = { ...options, path: { id } };
+      let result;
+      if (path === '/session/status' && body === undefined) result = await client.session.status(options);
+      else if (path === '/session' && body) result = await client.session.create({ ...options, body });
+      else if (id && suffix === 'abort') result = await client.session.abort(scoped);
+      else if (id && !suffix && method === 'PATCH') result = await client.session.update({ ...scoped, body });
+      else if (id && !suffix && body === undefined) result = await client.session.get(scoped);
+      if (result?.data === undefined || result.error) throw new Error('devflow_task_protocol_error');
+      return result.data;
     }
   });
   return { ...hooks, ${policy.publicDocuments ? `tool: { devflow_document: tool({
