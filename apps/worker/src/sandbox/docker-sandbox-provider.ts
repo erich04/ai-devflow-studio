@@ -8,6 +8,8 @@ import { boundedInteger, fileLimit, safeRelativePath, sandboxEnvironment, Sandbo
 export interface DockerSandboxOptions {
   image?: string
   readOnlyWorkspace?: boolean
+  /** Start with an empty, private workspace and destroy it with the attempt. */
+  ephemeralWorkspace?: boolean
   tmpfsSize?: string
   pidsLimit?: number
   memory?: string
@@ -35,24 +37,30 @@ export function buildDockerRunArgs(options: DockerSandboxOptions, name: string, 
       !verifiedNetworkId || !/^[a-f0-9]{64}$/.test(verifiedNetworkId))) throw new SandboxSecurityError('Unverified internal network')
   if (options.readOnlyWorkspace && (options.internalProxyNetwork || Object.keys(env).length))
     throw new SandboxSecurityError('Independent checks require an offline, credential-free sandbox')
+  if (options.ephemeralWorkspace && options.readOnlyWorkspace)
+    throw new SandboxSecurityError('Read-only workspace inputs cannot be discarded')
+  const workspace = options.ephemeralWorkspace
+    ? ['--tmpfs', '/workspace:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700']
+    : ['--mount', `type=bind,source=${root},target=/workspace${options.readOnlyWorkspace ? ',readonly' : ''},bind-recursive=disabled`]
   const cpus = options.cpus ?? 1
   if (!Number.isFinite(cpus) || cpus <= 0 || cpus > 128) throw new SandboxSecurityError('Invalid CPU limit')
   return ['run', '--detach', '--rm', '--init', '--name', name, '--cap-drop=ALL', '--security-opt=no-new-privileges',
     '--read-only', '--user=65534:65534', '--tmpfs', `/tmp:rw,noexec,nosuid,nodev,size=${size(options.tmpfsSize ?? '64m')}`,
     `--pids-limit=${boundedInteger(options.pidsLimit ?? 128, 65535, 'PID limit')}`, `--memory=${size(options.memory ?? '512m')}`,
     `--cpus=${cpus}`, `--network=${options.internalProxyNetwork ? verifiedNetworkId : 'none'}`,
-    '--mount', `type=bind,source=${root},target=/workspace${options.readOnlyWorkspace ? ',readonly' : ''},bind-recursive=disabled`, '--workdir', '/workspace',
+    ...workspace, '--workdir', '/workspace',
     ...Object.entries(env).flatMap(([key, value]) => ['--env', key === 'DEVFLOW_RUN_TOKEN' ? key : key + '=' + value]), '--entrypoint', '/usr/local/bin/python3',
     image, '-I', '-S', '-c', 'import signal; signal.pause()']
 }
 function validNetworkName(name: string) {
   return /^[a-z0-9][a-z0-9_-]{0,62}$/.test(name) && !['host','bridge','default','none'].includes(name)
 }
-async function inspectWorkspace(root: string) {
+async function inspectWorkspace(root: string, requireEmpty = false) {
   const pending = [root]
   while (pending.length) {
     const directory = await opendir(pending.pop()!)
     for await (const entry of directory) {
+      if (requireEmpty) throw new SandboxSecurityError('An ephemeral workspace must start empty')
       if (/docker\.sock/i.test(entry.name) || entry.isSocket() || entry.isBlockDevice() || entry.isCharacterDevice()) {
         throw new SandboxSecurityError('Workspace contains a privileged mount source')
       }
@@ -108,7 +116,7 @@ export class DockerSandboxProvider implements SandboxProvider {
     const root = await realpath(options.workspacePath)
     checkWorkspace(root)
     if (!(await lstat(root)).isDirectory()) throw new SandboxSecurityError('Workspace directory required')
-    await inspectWorkspace(root)
+    await inspectWorkspace(root, this.options.ephemeralWorkspace)
     let network: string | undefined
     const name = this.options.internalProxyNetwork
     if (name !== undefined) {

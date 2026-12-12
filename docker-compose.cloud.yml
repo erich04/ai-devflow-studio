@@ -24,6 +24,7 @@ x-cloud-image: &cloud-image
       COPY packages/shared ./packages/shared
       COPY apps/api ./apps/api
       COPY apps/worker ./apps/worker
+      COPY scripts/delivery-catalog.mts scripts/read-plan.ts ./scripts/
       ENV PATH="/app/node_modules/.bin:$$PATH"
 
 x-db-env: &db-env
@@ -156,7 +157,8 @@ services:
       DEVFLOW_DEEPSEEK_ORIGIN: ${DEVFLOW_DEEPSEEK_ORIGIN:-}
     volumes:
       - tls-public:/tls/public:ro
-      # Only the trusted worker controls Docker. Job containers mount their own lease directory.
+      # Only the trusted worker controls Docker. Jobs write to private tmpfs.
+      # Verifiers mount their own read-only snapshots from the workspace root.
       - /var/run/docker.sock:/var/run/docker.sock
       - ${DEVFLOW_WORKSPACE_ROOT}:${DEVFLOW_WORKSPACE_ROOT}
     networks: [api-egress, devflow-sandbox-internal]

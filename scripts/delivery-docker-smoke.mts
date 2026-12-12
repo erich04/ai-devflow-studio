@@ -80,6 +80,7 @@ let daemon: Awaited<ReturnType<typeof startCloudWorkerDaemon>> | undefined
 try {
   await mkdir(workspace)
   await mkdir(catalog, { mode: 0o700 })
+  if (inCompose) await mkdir(path.join(catalog, 'artifacts'), { mode: 0o700 })
   const sessionSecret = random(), workerSigningSecret = random()
   if (inCompose) compose = await startDeliveryCompose({ browser, root, workspace, catalog, image, sessionSecret, workerSigningSecret, credential })
   const { repository, owner, session, projectId, queue } = await fixture()
@@ -147,7 +148,7 @@ try {
     assert.equal(record.status, 'completed', 'Execution failed: ' + record.failureCode)
     assert.equal(await digestExecutionJson(record.resultSummary), record.resultDigest)
     const receipt = deliveryReceipt(record.resultSummary!.verification, deliveryDigest, record.leaseEpoch)
-    const artifact = await readDeliveryArtifact(catalog, receipt.artifactDigest)
+    const artifact = compose ? compose.inspectArtifact(receipt.artifactDigest) : await readDeliveryArtifact(catalog, receipt.artifactDigest)
     assert.equal(artifact.inputDigest, record.inputDigest)
     assert.equal(artifact.id, job.id)
     assert.equal(artifact.leaseEpoch, record.leaseEpoch)

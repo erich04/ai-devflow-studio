@@ -239,6 +239,7 @@ jobs:
         run: |
           docker pull "$DEVFLOW_ACCEPTANCE_IMAGE"
           docker pull "$DEVFLOW_SANDBOX_IMAGE"
+          DEVFLOW_TEST_CLOUD_SANDBOX_IMAGE="$DEVFLOW_SANDBOX_IMAGE" corepack pnpm exec vitest run apps/worker/src/sandbox/sandbox-provider.test.ts
           corepack pnpm test:delivery-docker
           # No install hooks or global CLI. Check the archive before extraction.
           cli_dir="$(mktemp -d "$RUNNER_TEMP/devflow-cli.XXXXXXXX")"
@@ -249,6 +250,13 @@ jobs:
           test "$("$DEVFLOW_OPENCODE_BIN" --version)" = "1.18.15"
           corepack pnpm test:harness-delivery
           corepack pnpm test:recall-coding --top-one
+      - name: Dispatch a reviewed task through Web, TLS API, Postgres and a disposable Worker
+        timeout-minutes: 20
+        env:
+          DEVFLOW_SANDBOX_IMAGE: python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5
+        run: |
+          corepack pnpm exec playwright install chromium
+          corepack pnpm test:delivery-docker --compose --browser
       - name: Native v3 actual pinned container execution and cancellation
         run: |
           docker pull ubuntu@sha256:561618e2c15bf2397621dd04f96926663a3b5616c189cf7e38db7e82f5c538ea

@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { chmod, chown, mkdir, open, realpath, rm, stat } from 'node:fs/promises'
+import { mkdir, open, realpath, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { buffer } from 'node:stream/consumers'
 import { pathToFileURL } from 'node:url'
@@ -59,6 +59,8 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
     ...(config.maxToolOutputBytes !== undefined && { maxToolOutputBytes: config.maxToolOutputBytes }) })
   const queue = new HttpExecutionJobQueue(config.apiBaseUrl, typeof token === 'function' ? token : () => token)
   const providerSandbox = sandboxMode === 'docker' ? new DockerSandboxProvider({
+    // Worker leases start empty. Only verifier inputs use read-only bind mounts.
+    ephemeralWorkspace: true,
     ...(config.sandboxImage && { image: config.sandboxImage }),
     ...(config.internalProxyNetwork && { internalProxyNetwork: config.internalProxyNetwork }),
   }) : new LocalReadOnlySandboxProvider()
@@ -90,13 +92,6 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
       workspaces.add(lease)
       try {
         await mkdir(dir, { mode: 0o700 })
-        if (sandboxMode === 'docker') {
-          if (process.getuid?.() === 0) await chown(dir, 65534, 65534)
-          else {
-            if (((await stat(lease)).mode & 0o077) !== 0) throw new Error('Private lease directory required')
-            await chmod(dir, 0o707)
-          }
-        }
         const handle = await providerSandbox.acquire(options)
         handles.set(handle, lease)
         return handle

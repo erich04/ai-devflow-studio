@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +15,20 @@ afterEach(async()=>{await rm(base,{recursive:true,force:true})})
 const success={stdout:'',stderr:'',truncated:false,timedOut:false,exitCode:0}
 const env={DEVFLOW_PROXY_URL:'http://proxy:8080',DEVFLOW_RUN_TOKEN:'payload.' + 'A'.repeat(43)}
 describe('Docker isolation',()=>{
+  it('allows empty cloud attempts to work entirely on bounded tmpfs without mounting their lease directory', async () => {
+    const args = buildDockerRunArgs({ ephemeralWorkspace: true }, 'devflow-name', workspacePath, {})
+    expect(args).toContain('/workspace:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700')
+    expect(args).not.toContain('--mount')
+    expect(args.join(' ')).not.toContain(workspacePath)
+    expect(() => buildDockerRunArgs({ ephemeralWorkspace:true, readOnlyWorkspace:true }, 'devflow-name', workspacePath, {}))
+      .toThrow(/workspace/i)
+    const run = vi.fn(async () => success)
+    const provider = new DockerSandboxProvider({ ephemeralWorkspace:true, commandRunner:run })
+    await writeFile(path.join(workspacePath,'input.txt'), 'do not drop my input')
+    await expect(provider.acquire({workspacePath})).rejects.toThrow(/empty/i)
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it('accepts signed run tokens with secret-like substrings and rejects raw credential prefixes', () => {
     const now = 1_800_000_000
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now * 1000)
@@ -158,3 +172,24 @@ it('pins independent checks to a read-only offline snapshot and an init process'
   await verifier.release(handle)
   await expect(verifier.acquire({ workspacePath, env })).rejects.toThrow()
 })
+
+const cloudImage = process.env.DEVFLOW_TEST_CLOUD_SANDBOX_IMAGE
+it.runIf(cloudImage)('discards nested files with each real Docker attempt and keeps the host lease empty', async () => {
+  expect(cloudImage).toMatch(/@sha256:[a-f0-9]{64}$/u)
+  const provider = new DockerSandboxProvider({ image: cloudImage!, ephemeralWorkspace: true })
+  const first = await provider.acquire({ workspacePath })
+  try {
+    await provider.writeFile(first, 'src/nested/test.txt', 'first')
+    expect(await provider.readFile(first, 'src/nested/test.txt')).toBe('first')
+    expect(await readdir(workspacePath)).toEqual([])
+    const probe = await provider.exec(first, { argv: ['python3', '-I', '-S', '-c',
+      'import os;s=os.statvfs(".");print(os.getuid(),s.f_blocks*s.f_bsize,oct(os.stat(".").st_mode&0o777))'] })
+    expect(probe.stdout.trim()).toBe('65534 67108864 0o700')
+  } finally { await provider.release(first) }
+  const next = await provider.acquire({ workspacePath })
+  try {
+    const probe = await provider.exec(next, { argv: ['ls', '-A'] })
+    expect(probe).toMatchObject({ exitCode:0, stdout:'' })
+    expect(await readdir(workspacePath)).toEqual([])
+  } finally { await provider.release(next) }
+}, 30_000)

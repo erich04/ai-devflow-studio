@@ -93,6 +93,12 @@ export async function startDeliveryCompose(input: {
       webUrl: webPort ? 'http://' + address('web', 4311) : undefined,
       apiUrl: 'https://' + address('api', 4310),
       dbUrl: 'postgresql://devflow_cloud:' + password + '@' + address('postgres', 5432) + '/devflow',
+      inspectArtifact(digest: string) {
+        // Run as the owner. Linux keeps Worker-created catalog files private to
+        // the container UID even when the checkouts are bind-mounted.
+        assert.match(digest, /^[a-f0-9]{64}$/u)
+        return JSON.parse(compose(['run','--no-deps','--rm','-T','worker','tsx','scripts/delivery-catalog.mts','inspect','/delivery',digest]))
+      },
       runWorker(workerToken: string) {
         env.DEVFLOW_WORKER_TOKEN = workerToken
         compose(['run','--no-deps','--rm','-T','worker','tsx','scripts/delivery-test-model.mts'], 230_000)
