@@ -62,6 +62,22 @@ function clipQuery(query: string): string {
   const { written } = new TextEncoder().encodeInto(redactSensitiveText(query.trim()).value, bytes)
   return new TextDecoder().decode(bytes.subarray(0, written)).trim()
 }
+// Observation consolidation can omit the literal or reason someone is
+// looking up. For source lookups let matching facts compete at the same cost.
+// Keep the server's deduplication for broad natural-language questions.
+export function preferObservationsFor(query: string) {
+  const source = /原始记录|原始事实|原文|出处|来源|证据|依据|溯源|\b(?:provenance|sources?|evidence|verbatim|citations?)\b/iu
+  const identifier = /\b[a-zA-Z]*[a-z][A-Z][a-zA-Z\d_]*\b|\b[A-Z]+_[A-Z\d_]+\b|`[^`\n]{2,128}`|\b[\w-]{2,}\.[a-zA-Z]{1,8}\b/gu
+  const literals = new Set(query.match(identifier))
+  const rationale = /为什么|为何|原因|取舍|理由|动机|\b(?:why|reason|rationale|because)\b/iu
+  return !(source.test(query) || literals.size > 1 ||
+    (literals.size === 1 && (literals.has(query.trim()) || rationale.test(query))))
+}
+
+function recallRequest(query: string, maxTokens: number) {
+  return { query, maxTokens, ...(!preferObservationsFor(query) && { preferObservations: false }) }
+}
+
 export function planMemoryRecall(query: string, intents: readonly string[], budget: MemoryRecallBudget) {
   const original = clipQuery(query)
   if (!original) return []
@@ -72,9 +88,8 @@ export function planMemoryRecall(query: string, intents: readonly string[], budg
     if (asks.size >= RECALL_INTENTS_MAX) break
   }
   const tokens = recallTokens(budget)
-  return [{ query: original, maxTokens: tokens }, ...[...asks].map((text, index) => ({
-    query: text, maxTokens: Math.floor(tokens / asks.size) + (index < tokens % asks.size ? 1 : 0),
-  }))]
+  return [recallRequest(original, tokens), ...[...asks].map((text, index) =>
+    recallRequest(text, Math.floor(tokens / asks.size) + (index < tokens % asks.size ? 1 : 0)))]
 }
 const DAY_MS = 86_400_000
 /** How long ago a recorded day was, in whole days by UTC calendar: "今天" or "N 天前". */
@@ -106,26 +121,44 @@ function quantityKinds(text: string): Set<string> {
   }
   return kinds
 }
+function revisionAnchors(value: string) {
+  const anchors = value.match(/\b[a-z]+(?:[-_.][a-z]+){1,5}\b|\d+(?:\.\d+)?\s{0,5}(?:次|秒|行|条|个|像素|毫秒|ms\b|s\b|px\b|jobs?\b|seconds?\b|times\b)/gu) ?? []
+  return new Set(anchors.map(anchor => anchor.replace(/\s+/gu, '')))
+}
 /**
- * Only break a close tie at the head of a lane. An isolated, week-old fact can
- * outrank the observation describing its replacement. Keep the fact immediately
- * after it as evidence. This is a relevance hint, never a validity judgement.
+ * Prefer a close explicit correction, but preserve every earlier version.
+ * A previous observation (or a match below #2) requires stronger evidence:
+ * a later timestamp, two shared topic terms and a shared quantity or literal.
+ * Never infer a timeline for a history or rationale query.
  */
 export function preferNearbyRevision(query: string, hits: readonly HindsightMemory[], now = Date.now()) {
-  const [fact, revision] = hits
-  if (!fact?.occurredAt || fact.type === 'observation' || revision?.type !== 'observation' ||
-      !(now - Date.parse(fact.occurredAt) >= 7 * DAY_MS) ||
-      /原来|之前|曾经|最初|历史|当时|以前|上次|为什么|\b(?:history|historical|before|previous(?:ly)?|original(?:ly)?|why|when|used to)\b/iu.test(query)) return hits
-  if (revision.occurredAt && Date.parse(revision.occurredAt) < Date.parse(fact.occurredAt)) return hits
-  const text = redactSensitiveText(revision.text).value.toLowerCase()
-  if (!/取代|替代|推翻|改为|改成|调整为|变更为|不再|现行|\b(?:replac(?:es?|ed|ing)|supersed(?:es?|ed|ing)|changed to|now uses?|no longer)\b/iu.test(text)) return hits
-  const priorKinds = quantityKinds(fact.text)
-  const nextKinds = quantityKinds(text)
-  if (priorKinds.size && nextKinds.size && ![...priorKinds].some(unit => nextKinds.has(unit))) return hits
-  const terms = query.toLowerCase().matchAll(/(?=([\p{Script=Han}]{2}))|\b([a-z][a-z0-9_-]{3,})\b/gu)
-  for (const [, pair, word] of terms) {
-    if (word && /^(?:this|that|with|what|does|many|from|have|current|should|which|will)$/u.test(word)) continue
-    if (text.includes((pair ?? word)!)) return [revision, fact, ...hits.slice(2)]
+  const fact = hits[0]
+  if (hits.length < 2 || !fact?.occurredAt || !(now - Date.parse(fact.occurredAt) >= 7 * DAY_MS) ||
+      /原来|之前|曾经|最初|历史|当时|以前|上次|为什么|为何|原因|\b(?:history|historical|before|previous(?:ly)?|original(?:ly)?|why|when|used to)\b/iu.test(query)) return hits
+  const previous = redactSensitiveText(fact.text).value.toLowerCase()
+  const terms = new Set<string>()
+  for (const [, pair, word] of query.toLowerCase().matchAll(/(?=([\p{Script=Han}]{2}))|\b([a-z][a-z0-9_-]{3,})\b/gu)) {
+    const term = (pair ?? word)!
+    if (/^(?:this|that|with|what|does|many|from|have|current|should|which|will|现在|当前|多少|什么)$/u.test(term)) continue
+    terms.add(term)
+  }
+  if (!terms.size) return hits
+  const priorKinds = quantityKinds(previous)
+  for (let i = 1; i < Math.min(6, hits.length); i++) {
+    const revision = hits[i]!
+    if (revision.type !== 'observation' || (revision.occurredAt && Date.parse(revision.occurredAt) < Date.parse(fact.occurredAt))) continue
+    const text = redactSensitiveText(revision.text).value.toLowerCase()
+    if (!/取代|替代|推翻|改为|改成|调整为|变更为|不再|现行|最终定为|\b(?:replac(?:es?|ed|ing)|supersed(?:es?|ed|ing)|changed to|now uses?|no longer|final decision)\b/iu.test(text)) continue
+    const matches = [...terms].filter(term => text.includes(term))
+    if (!matches.length) continue
+    const nextKinds = quantityKinds(text)
+    if (priorKinds.size && nextKinds.size && ![...priorKinds].some(unit => nextKinds.has(unit))) continue
+    if (i > 1 || fact.type === 'observation') {
+      if (matches.filter(term => previous.includes(term)).length < 2 || !revision.occurredAt || !(Date.parse(revision.occurredAt) > Date.parse(fact.occurredAt))) continue
+      const updated = revisionAnchors(text)
+      if (![...revisionAnchors(previous)].some(anchor => updated.has(anchor))) continue
+    }
+    return [revision, ...hits.slice(0, i), ...hits.slice(i + 1)]
   }
   return hits
 }
@@ -197,10 +230,10 @@ export function createProjectMemoryRecall(deps: {
       JSON.stringify(current.pairingBinding) === JSON.stringify(previous.pairingBinding) &&
       ids.every(id => current.changedMemories?.[id] === previous.changedMemories?.[id])
   }
-  async function query(configuration: ProjectMemoryConfiguration, text: string, maxTokens: number, signal?: AbortSignal) {
+  async function query(configuration: ProjectMemoryConfiguration, ask: ReturnType<typeof recallRequest>, signal?: AbortSignal) {
     try {
       const client = await deps.client(configuration)
-      const memories = await client.recallMemories(configuration.bankId, { query: text, maxTokens, ...(signal ? { signal } : {}) })
+      const memories = await client.recallMemories(configuration.bankId, { ...ask, ...(signal ? { signal } : {}) })
       return { memories, degraded: false }
     } catch (error) {
       signal?.throwIfAborted()
@@ -221,7 +254,7 @@ export function createProjectMemoryRecall(deps: {
       if (!plan.length) return { degraded: false, items: [] }
       input.signal?.throwIfAborted()
       const start = performance.now()
-      const results = await Promise.all(plan.map(item => query(configuration, item.query, item.maxTokens, input.signal)))
+      const results = await Promise.all(plan.map(item => query(configuration, item, input.signal)))
       const all = results.flatMap(item => item.memories)
       const primaryFailed = results[0]!.degraded
       const lanes = results.map((item, index) => preferNearbyRevision(plan[index]!.query, item.memories))
@@ -272,11 +305,12 @@ export function createProjectMemoryRecall(deps: {
     async search(input: { projectId: string; query: string; limit: number; signal?: AbortSignal }) {
       const configuration = await active(input.projectId)
       if (!configuration) return null
-      const { memories, degraded } = await query(configuration, clipQuery(input.query), SEARCH_MAX_TOKENS, input.signal)
+      const text = clipQuery(input.query)
+      const { memories, degraded } = await query(configuration, recallRequest(text, SEARCH_MAX_TOKENS), input.signal)
       if (!await stillCurrent(configuration, memories.map(memory => memory.id))) return { degraded: true as const, items: [] }
       input.signal?.throwIfAborted()
       return {
-        items: mergeRecalledMemories([preferNearbyRevision(clipQuery(input.query), memories)]).slice(0, Math.min(PROJECT_MEMORY_SEARCH_MAX_ITEMS, input.limit)).map((memory) => ({
+        items: mergeRecalledMemories([preferNearbyRevision(text, memories)]).slice(0, Math.min(PROJECT_MEMORY_SEARCH_MAX_ITEMS, input.limit)).map((memory) => ({
           id: `${PROJECT_MEMORY_IDENTITY_PREFIX}${memory.id}`, kind: memory.type === 'observation' ? 'observation' : 'fact',
           text: redactSensitiveText(memory.text).value, ...(memory.occurredAt ? { date: memory.occurredAt.slice(0, 10) } : {}),
         })),

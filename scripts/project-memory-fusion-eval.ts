@@ -2,7 +2,7 @@
 // policy. A small projection changes the output budget, not the candidate pool.
 import { CODING_MEMORY_RECALL_BUDGET, CONVERSATION_MEMORY_RECALL_BUDGET, selectMemoryWithinBudget, type MemoryRecallBudget } from '../packages/shared/src/index.ts'
 import type { HindsightMemory } from '../apps/desktop/electron/hindsight-client.js'
-import { mergeRecalledMemories, planMemoryRecall, preferNearbyRevision, projectMemoryStatement } from '../apps/desktop/electron/project-memory-recall.js'
+import { mergeRecalledMemories, planMemoryRecall, preferNearbyRevision, preferObservationsFor, projectMemoryStatement } from '../apps/desktop/electron/project-memory-recall.js'
 
 type Suite = ReadonlyArray<{ query: string; expect: Array<string | RegExp> }>
 type Plan = ReturnType<typeof planMemoryRecall>
@@ -44,12 +44,40 @@ function reference(lanes: readonly (readonly HindsightMemory[])[], rotation: boo
   return mergeRecalledMemories([ordered.map(row => row.item)])
 }
 
+function covers(items: readonly HindsightMemory[], terms: Suite[number]['expect'], now: Date, budget: MemoryRecallBudget) {
+  const selected = selectMemoryWithinBudget(items.map(item => projectMemoryStatement(item, now)), text => text, budget)
+  return terms.every(term => selected.some(text => typeof term === 'string' ? text.includes(term) : term.test(text)))
+}
+
+// One observation-preferred and one mixed recall per question. Evaluate the
+// chosen route by reusing one of those candidate sets, not another fetch.
+export async function measureSourceSelection(suite: Suite, fetch: (ask: Plan[number]) => Promise<HindsightMemory[]>, now = new Date()) {
+  const score = () => ({ observations: 0, mixed: 0, selected: 0 })
+  const result = { questions: suite.length, mixedSelected: [] as number[], coding: score(), small: score() }
+  for (const [i, { query, expect }] of suite.entries()) {
+    const [ask] = planMemoryRecall(query, [], CODING_MEMORY_RECALL_BUDGET)
+    if (!ask) throw new Error('Empty recall probe')
+    const [observations, mixed] = await Promise.all([true, false].map(async preferObservations =>
+      mergeRecalledMemories([preferNearbyRevision(query, await fetch({ ...ask, preferObservations }), now.valueOf())])))
+    const first = preferObservationsFor(query)
+    if (!first) result.mixedSelected.push(i)
+    for (const [key, budget] of [['coding', CODING_MEMORY_RECALL_BUDGET], ['small', CONVERSATION_MEMORY_RECALL_BUDGET]] as const) {
+      const a = covers(observations!, expect, now, budget)
+      const b = covers(mixed!, expect, now, budget)
+      if (a) result[key].observations++
+      if (b) result[key].mixed++
+      if (first ? a : b) result[key].selected++
+    }
+  }
+  return result
+}
+
 export function measureFusionPairs(suite: Suite, pairs: Pair[], now = new Date()) {
   if (!suite.length || pairs.length !== suite.length) throw new Error('Expected a complete set of recall pairs')
   const rows = pairs.map(({ i, plan, lanes }, index) => {
     const expected = planPair(suite, i)
     if (index !== i || plan.length !== 3 || lanes.length !== plan.length || expected.length !== plan.length ||
-        plan.some((p, j) => p.query !== expected[j]!.query || p.maxTokens !== expected[j]!.maxTokens))
+        plan.some((p, j) => p.query !== expected[j]!.query || p.maxTokens !== expected[j]!.maxTokens || p.preferObservations !== expected[j]!.preferObservations))
       throw new Error('Recall candidates do not match the paired queries')
     const revised = lanes.map((lane, j) => preferNearbyRevision(plan[j]!.query, lane, now.valueOf()))
     return {
@@ -64,8 +92,7 @@ export function measureFusionPairs(suite: Suite, pairs: Pair[], now = new Date()
     const score = { primary: 0, rrf60: 0, rotation: 0, ranked: 0, gained: [] as number[], lost: [] as number[] }
     for (const [i, row] of rows.entries()) {
       function complete(items: HindsightMemory[]) {
-        const selected = selectMemoryWithinBudget(items.map(item => projectMemoryStatement(item, now)), text => text, budget)
-        return row.terms.every(term => selected.some(text => typeof term === 'string' ? text.includes(term) : term.test(text)))
+        return covers(items, row.terms, now, budget)
       }
       const old = complete(row.rrf60)
       const next = complete(row.ranked)

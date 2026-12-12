@@ -28,7 +28,7 @@ import {
 import { assertCodingContextCurrent, buildCodingMemoryQuery, recallCodingMemory, recallScopedMemory, registerProjectMemoryRecall } from '../apps/desktop/electron/coding-context.js'
 import { createCodingRuntime } from '../apps/desktop/electron/coding-runtime.js'
 import { CODING_BRIEF_MAX_BYTES } from '../apps/desktop/electron/coding-runtime-configuration.js'
-import { captureFusionPairs, measureFusionPairs } from './project-memory-fusion-eval.js'
+import { captureFusionPairs, measureFusionPairs, measureSourceSelection } from './project-memory-fusion-eval.js'
 import { createHindsightClient } from '../apps/desktop/electron/hindsight-client.js'
 import { createKnowledgeReviewRuntime } from '../apps/desktop/electron/knowledge-review-runtime.js'
 import { createLocalStore } from '../apps/desktop/electron/local-store.js'
@@ -532,6 +532,10 @@ async function recallPhase() {
   const fusion = {
     known: measureFusionPairs(RECALL_QUERIES, await captureFusionPairs(RECALL_QUERIES, fetch)),
     holdout: measureFusionPairs(RECALL_HOLDOUT_QUERIES, await captureFusionPairs(RECALL_HOLDOUT_QUERIES, fetch)),
+  }
+  section('recall').sourceSelection = {
+    known: await measureSourceSelection(RECALL_QUERIES, fetch),
+    holdout: await measureSourceSelection(RECALL_HOLDOUT_QUERIES, fetch),
   }
   section('recall').fusion = fusion
   observe('paired recall coverage on identical candidates', fusion)

@@ -26,3 +26,16 @@ it('replays each pair against the same candidates, exposing deep consensus that 
 it('does not score skipped or mismatched candidate sets as a successful run', () => {
   expect(() => measureFusionPairs([{ query: 'one', expect: ['test'] }], [])).toThrow()
 })
+
+it('evaluates the source policy from two real retrievals per question, across both output limits', async () => {
+  const { measureSourceSelection } = await import('./project-memory-fusion-eval')
+  const suite = [{ query: 'Why move away from DiskStore?', expect: ['blocking'] }, { query: 'Default now?', expect: [/current/u] }]
+  const calls: boolean[] = []
+  const result = await measureSourceSelection(suite, async ask => {
+    calls.push(ask.preferObservations!)
+    return [hit(ask.preferObservations ? 'current' : 'blocking')]
+  })
+  expect(calls).toEqual([true, false, true, false])
+  expect(result).toMatchObject({ questions: 2, mixedSelected: [0],
+    coding: { observations: 1, mixed: 1, selected: 2 }, small: { observations: 1, mixed: 1, selected: 2 } })
+})

@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { CODING_MEMORY_RECALL_BUDGET, CONVERSATION_MEMORY_RECALL_BUDGET } from '@ai-devflow/shared'
 import { HindsightError, type HindsightClient, type HindsightMemory } from './hindsight-client'
 import { createLocalStore, type LocalStore } from './local-store'
-import { createProjectMemoryRecall, fuseRecalledMemories, PROJECT_MEMORY_ESSENTIALS_ID, projectMemoryStatement } from './project-memory-recall'
+import { createProjectMemoryRecall, fuseRecalledMemories, preferNearbyRevision, PROJECT_MEMORY_ESSENTIALS_ID, projectMemoryStatement } from './project-memory-recall'
 
 const directories: string[] = []
 const stores: LocalStore[] = []
@@ -287,4 +287,36 @@ it('lets a nearby explicit revision precede an old single fact without hiding th
   expect(await result(query, old, { ...changed, text: 'Worker timeout changed to 2 seconds.' })).toEqual(['pm-then', 'pm-now'])
   expect(await result('新超时是多少？', { ...old, text: '超时为 1200 ms' },
     { ...changed, text:'超时改为 3 秒。' })).toEqual(['pm-now','pm-then'])
+})
+
+it('keeps source details for literal identifiers and provenance requests within each existing allowance', async () => {
+  const { recall, client, owner } = await fixture()
+  await recall.recall({ projectId: 'project', userId: owner, query: '为什么不用 localStorage？',
+    intents: ['当前约定是什么？', '请找出最初的证据'], budget: CODING_MEMORY_RECALL_BUDGET })
+  await recall.search({ projectId: 'project', query: 'IndexedDB localStorage', limit: 8 })
+  await recall.search({ projectId: 'project', query: 'Why did we change the policy?', limit: 8 })
+  expect(client.recallMemories.mock.calls.map(([, args]) => ('preferObservations' in args ? args.preferObservations : true)))
+    .toEqual([false, true, false, false, true])
+  expect(client.recallMemories.mock.calls.slice(0, 3).map(([, args]) => args.maxTokens)).toEqual([4000, 2000, 2000])
+})
+
+it('uses a newer explicit replacement naming the old value even when the stale hit is an observation', () => {
+  const old: HindsightMemory = { id: 'prior', type: 'observation', occurredAt: '2025-10-02', text: '重试超过 3 次后，界面提示同步失败。' }
+  const revision: HindsightMemory = { id: 'new', type: 'observation', occurredAt: '2025-11-02', text: '同步重试策略改为 5 次，取代此前 3 次。' }
+  const ask = '同步失败会重试几次？'
+  expect(preferNearbyRevision(ask, [old, revision])).toEqual([revision, old])
+  for (const other of [
+    { ...revision, occurredAt: '2025-09-01' }, { ...revision, text: '同步延迟改为 3 毫秒。' },
+    { ...revision, text: '同步重试方案改为 7 次。' }, { ...revision, text: '同步上传改为 5 次，取代此前 3 次。' },
+  ]) expect(preferNearbyRevision(ask, [old, other])).toEqual([old, other])
+  expect(preferNearbyRevision('为什么当时同步失败后只重试 3 次？', [old, revision])).toEqual([old, revision])
+})
+
+it('can promote a dated final decision referencing the same literal, without losing intervening candidates', () => {
+  const old: HindsightMemory = { id: 'prior', type: 'world', occurredAt: '2025-10-02', text: '任务日期显示 YYYY-MM-DD' }
+  const current: HindsightMemory = { id: 'new', type: 'observation', occurredAt: '2025-11-02', text: '日期显示规则最终定为 7 天内用相对时间，其余显示 YYYY-MM-DD。' }
+  const noise: HindsightMemory = { id: 'another', type: 'world', text: '任务时间按 UTC 存储。' }
+  const ask = '任务的日期怎么显示？'
+  expect(preferNearbyRevision(ask, [old, noise, current])).toEqual([current, old, noise])
+  expect(preferNearbyRevision(ask, [old, ...Array(6).fill(noise), current])[0]).toEqual(old)
 })
