@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { acceptancePlanPath } from '@ai-devflow/shared'
 import { generatePublicNodeTests, loadBaseAcceptance, prepareAcceptance } from './acceptance-verification'
+import { inspectTestEnvironment } from './test-environment'
 import { runConfiguredTestCommand } from './test-runner'
 import { draftNodeAcceptance, proposeNodeExamples } from './acceptance-drafting'
 
@@ -69,6 +70,9 @@ const image = process.env.DEVFLOW_ACCEPTANCE_IMAGE
 it.runIf(image)('requires the saved test plus verified baseline, change and regression cases in fresh containers', async () => {
   const profile = path.join(cwd, 'profile.json')
   await writeFile(profile, JSON.stringify({ version: 1, testExecution:'container', container:{ kind:'container', network:'none', image } }))
+  expect((await inspectTestEnvironment(cwd, profile)).execution).toEqual({
+    mode: 'container', available: true, imageDigest: image!.slice(-64),
+  })
   const run = () => runConfiguredTestCommand({ cwd, command:'echo passed', timeoutMs: 40_000, baseCommitSha: base }, profile)
   await source("console.log('guest')")
   const broken = await run()
@@ -154,3 +158,33 @@ it.runIf(image)('records the committed baseline in offline containers and refuse
   manual.criteria[1]!.examples![0]!.after = 'wrong'
   await expect(draftNodeAcceptance(manual, options)).rejects.toThrow('AC2.1')
 }, 40000)
+
+it('previews the current commit and counts without executing the project or returning files, examples or profile data', async () => {
+  const profile = path.join(cwd, 'not-configured')
+  await source("require('node:fs').writeFileSync('unexpected', 'executed')")
+  const summary = await inspectTestEnvironment(cwd, profile)
+  expect(summary).toEqual({ execution: { mode: 'trusted_local' }, plan: {
+    status: 'committed', baseCommitSha: base, planDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    changes: 1, regressions: 1, criteria: 2,
+  } })
+  await expect(readFile(path.join(cwd, 'unexpected'))).rejects.toMatchObject({ code:'ENOENT' })
+  await save({ ...plan, criteria: [plan.criteria[0]] })
+  expect((await inspectTestEnvironment(cwd, profile)).plan.status).toBe('changed')
+  await writeFile(profile, JSON.stringify({ version: 1, testExecution:'container',
+    container:{ kind:'container', image:'sensitive-repo:tag', network:'bridge' } }))
+  expect((await inspectTestEnvironment(cwd, profile)).execution).toEqual({ mode: 'invalid' })
+})
+
+it('distinguishes a plan waiting for review, no plan, and an unusable committed plan', async () => {
+  const inspect = () => inspectTestEnvironment(cwd, path.join(cwd, 'none'))
+  await call('git', ['rm', '--cached', '-q', acceptancePlanPath])
+  const commit = () => call('git', ['-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'change plan'])
+  await commit()
+  expect((await inspect()).plan.status).toBe('uncommitted')
+  await rm(path.join(cwd, acceptancePlanPath))
+  expect((await inspect()).plan.status).toBe('absent')
+  await save({})
+  await call('git', ['add', '-f', acceptancePlanPath])
+  await commit()
+  expect((await inspect()).plan.status).toBe('invalid')
+})

@@ -77,6 +77,17 @@ export function nodeAcceptanceTarget(plan: Record<string, unknown>) {
   return { entry, files }
 }
 
+/** Read-only settings projection. No source text, arguments, registry paths or tool outputs. */
+export type TestEnvironmentPreview = {
+  execution:
+    | { mode: 'trusted_local' | 'invalid' }
+    | { mode: 'os_sandbox'; available: boolean }
+    | { mode: 'container'; available: boolean; imageDigest: string }
+  plan:
+    | { status: 'absent' | 'git_unavailable' | 'uncommitted' | 'changed' | 'invalid' }
+    | { status: 'committed'; baseCommitSha: string; planDigest: string; changes: number; regressions: number; criteria: number }
+}
+
 export type AcceptanceReceipt = {
   baseCommitSha: string
   planDigest: string

@@ -3,6 +3,7 @@ import { NATIVE_CODING_EXECUTOR_UNAVAILABLE } from '@ai-devflow/shared'
 import { createNativeCodingExecutorV3, shutdownNativeCodingHarnesses } from './native-coding-harness.js'
 import { codingHarnessSnapshot } from './native-coding-projection.js'
 import { cleanupNativeCodingSession } from './native-coding-retention.js'
+import { inspectTestEnvironment } from './test-environment.js'
 import { loadNativeCodingProfile } from './native-coding-profile.js'
 import { parseCodingHarnessCommand } from '@ai-devflow/shared'
 import { parseSingleId, parseReviseCodingChangeSet, parseChangeReviewStart, parseChangeReviewCancel, parseConfirmTestEvidence } from './build-test-contract.js'
@@ -149,6 +150,7 @@ import {
   parseProviderThinkingInput,
   parsePairDesktopInput,
   parseProjectGitStatusInput,
+  parseTestEnvironmentInput,
   parseTestEvidenceFreshnessInput,
   parseCreateAcceptanceBundleInput,
   parseCreatePrDraftInput,
@@ -3144,6 +3146,17 @@ function registerIpcHandlers() {
 
     await store.upsertProject(updated)
     return updated
+  })
+
+  const testPreviews = new Map<string, ReturnType<typeof inspectTestEnvironment>>()
+  ipcMain.handle(ipcChannels.inspectTestEnvironment, async (_, payload: unknown) => {
+    const project = await findProject(parseTestEnvironmentInput(payload).projectId)
+    const pending = testPreviews.get(project.path)
+    if (pending) return pending
+    const preview = inspectTestEnvironment(project.path, path.join(app.getPath('userData'), 'native-coding-profile.json'))
+      .finally(() => testPreviews.delete(project.path))
+    testPreviews.set(project.path, preview)
+    return preview
   })
 
   ipcMain.handle(ipcChannels.validateTestCommand, async (_, payload: unknown) => {

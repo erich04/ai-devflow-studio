@@ -27,6 +27,12 @@ export type CodingCommandReceipt = {
   sandbox?: { backend: 'seatbelt' | 'bubblewrap' | 'landlock'; policyDigest: string }
 }
 const exec = promisify(execFile)
+
+/** Inspect an already configured image. Never pull an image or execute its entry point. */
+export async function inspectPinnedTestImage(image: string, signal?: AbortSignal) {
+  if (!/^[^\s-]\S*@sha256:[a-f0-9]{64}$/u.test(image)) throw new Error('Container image must be pinned by digest')
+  await exec('docker', ['image', 'inspect', '--format', '{{.Id}}', image], { timeout: 10_000, maxBuffer: 4096, windowsHide: true, signal })
+}
 // Socket-based tools (including tsx) cannot use the arbitrarily deep receipt
 // directory as TEMP. Keep a private, short directory outside any project Git tree.
 const temporaryBase = () => process.platform === 'win32' ? os.tmpdir() : '/tmp'
@@ -187,9 +193,8 @@ export class CodingCommandRunner {
     let commands = [...(plan.preparation ? [plan.preparation] : []), { executable: plan.executable, args: plan.args }].map(({ executable, args }) => ({ executable, args }))
     const containerName = `devflow-${codingDigest(id).slice(0, 24)}`
     if (plan.profile.kind === 'container') {
-      if (!/^\S+@sha256:[a-f0-9]{64}$/u.test(plan.profile.image)) throw new Error('Container image must be pinned by digest')
-      if (cwd.includes(',') || plan.profile.image.startsWith('-')) throw new Error('Unsupported container bind path or image')
-      await exec('docker', ['image', 'inspect', '--format', '{{.Id}}', plan.profile.image], { timeout: 10_000, ...(signal ? { signal } : {}) })
+      if (cwd.includes(',')) throw new Error('Unsupported container bind path or image')
+      await inspectPinnedTestImage(plan.profile.image, signal)
       const uid = process.getuid?.() || 65534, gid = process.getgid?.() || 65534
       const profile = plan.profile
       commands = commands.map(command => ({ executable: 'docker', args: ['run', '--rm', '--init', '--pull=never', '--name', containerName, '--network', profile.network,

@@ -57,6 +57,7 @@ const desktopApi: DevFlowDesktopApi = {
   unwatchProjectGitStatus: (input) => ipcRenderer.invoke(ipcChannels.unwatchProjectGitStatus, input),
   saveProjectTestCommand: (input) =>
     ipcRenderer.invoke(ipcChannels.saveProjectTestCommand, input),
+  inspectTestEnvironment: (input) => ipcRenderer.invoke(ipcChannels.inspectTestEnvironment, input),
   validateTestCommand: (input) => ipcRenderer.invoke(ipcChannels.validateTestCommand, input),
   runProjectTests: (input) => ipcRenderer.invoke(ipcChannels.runProjectTests, input),
   loadEnforcementPolicy: (input) => ipcRenderer.invoke(ipcChannels.loadEnforcementPolicy, input),

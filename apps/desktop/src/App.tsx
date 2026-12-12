@@ -1889,6 +1889,7 @@ export function App() {
           >
             {settingsSection === 'project' ? (
               <LocalProjectSettings
+                inspectTestEnvironment={desktopApi?.inspectTestEnvironment}
                 project={selectedLocalProject}
                 gitStatus={projectGitStatus}
                 evidence={scopedTestEvidence}

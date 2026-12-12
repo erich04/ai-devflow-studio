@@ -1133,6 +1133,31 @@ try {
   // The test command is edited in 设置／本地项目 (plan Y4).
   const projectSettings = await openSettingsSection(first.page, '本地项目')
   await expect(projectSettings.getByLabel('测试命令')).toHaveValue('npm test')
+  const environment = projectSettings.getByRole('region', { name: '测试环境预览' })
+  await expect(environment).toContainText('本机可信执行')
+  await expect(environment).toContainText('当前提交未配置验收计划')
+  const refreshEnvironment = environment.getByRole('button', { name: '刷新测试环境' })
+  const previewProfile = path.join(userDataDir, 'native-coding-profile.json')
+  const previewPlan = path.join(repoDir, '.devflow', 'acceptance.json')
+  const previewImage = process.env.DEVFLOW_ACCEPTANCE_IMAGE
+  // The temporary fixture is never a source of execution authority. Inspect the
+  // image if requested and show that an uncommitted plan is not in the Git base.
+  await mkdir(path.dirname(previewPlan), { recursive: true })
+  await writeFile(previewPlan, '{}', { flag: 'wx' })
+  if (previewImage) await writeFile(previewProfile, JSON.stringify({ version:1, testExecution:'container',
+    container:{ kind:'container', network:'none', image:previewImage } }), { flag:'wx', mode:0o600 })
+  try {
+    await refreshEnvironment.click()
+    await expect(environment).toContainText('发现尚未提交的 .devflow/acceptance.json')
+    if (previewImage) await expect(environment).toContainText('已找到本地镜像')
+    await environment.screenshot({ path: path.join(rootDir, 'out', 'electron-smoke', 'test-environment.png') })
+  } finally {
+    await rm(previewPlan)
+    if (previewImage) await rm(previewProfile)
+  }
+  await refreshEnvironment.click()
+  await expect(environment).toContainText('本机可信执行')
+  await expect(environment).toContainText('当前提交未配置验收计划')
   await expect(projectSettings.getByText(/safe/i)).toBeVisible()
 
   await clickPrimaryNav(first.page, '知识')

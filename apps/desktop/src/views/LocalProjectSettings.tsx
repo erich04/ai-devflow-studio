@@ -1,3 +1,5 @@
+import { TestEnvironmentPanel, type InspectTestEnvironment } from '../components/TestEnvironmentPanel'
+import { TestExecutionDetails } from '../components/TestExecutionDetails'
 import { Play, Save } from 'lucide-react'
 import type {
   CommandSafetyResult,
@@ -18,6 +20,7 @@ import { formatStatusState } from '../app/node-inspector-view-model'
  */
 export function LocalProjectSettings({
   project,
+  inspectTestEnvironment,
   gitStatus,
   evidence,
   evidenceFreshness = {},
@@ -33,6 +36,7 @@ export function LocalProjectSettings({
   selectedNode,
 }: {
   project: LocalProject | undefined
+  inspectTestEnvironment?: InspectTestEnvironment | undefined
   gitStatus: ProjectGitStatus | null
   evidence: TestEvidence[]
   /** Whether each passed result still applies to the current code (hardening H3). */
@@ -123,10 +127,14 @@ export function LocalProjectSettings({
         <p className="meta">切换本地项目请使用顶栏的项目菜单。</p>
       </article>
 
+      {project && inspectTestEnvironment && (
+        <TestEnvironmentPanel key={project.id} projectId={project.id} inspect={inspectTestEnvironment} />
+      )}
+
       <article className="test-report">
         <div className="row">
           <strong>测试命令</strong>
-          <span className="pill soft">本机执行</span>
+          <span className="pill soft">在任务中运行</span>
         </div>
         <p>在测试步骤点击「运行检查」时执行这条命令，记录命令、结果、退出码、耗时以及脱敏后的输出摘要。失败、超时和跳过都会作为测试证据供 Gate 读取。</p>
         <label className="field">
@@ -197,11 +205,12 @@ export function LocalProjectSettings({
               <strong title={item.status}>{formatStatusState(item.status)}</strong>
               <p>{item.summary}</p>
               <div className="evidence-meta">
-                <span>退出码 {item.exitCode ?? '超时'}</span>
+                <span>退出码 {item.exitCode ?? (item.status === 'timed_out' ? '超时' : '无')}</span>
                 <span>耗时 {item.durationMs}ms</span>
                 <span>执行于 {formatLocalTime(item.createdAt)}</span>
                 <span>{item.redacted ? '输出已脱敏' : '输出未脱敏'}</span>
               </div>
+              <TestExecutionDetails execution={item.execution} />
               <pre>{item.stdout || item.stderr || '（没有输出）'}</pre>
             </div>
             <code>{item.command}</code>
