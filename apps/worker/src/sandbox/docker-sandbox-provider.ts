@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { lstat, opendir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { runCommand, type CommandOptions, type CommandRunner } from './command-runner'
-import { boundedInteger, fileLimit, safeRelativePath, sandboxEnvironment, SandboxSecurityError,
+import { boundedInteger, fileLimit, safeRelativePath, sandboxEnvironment, SandboxSecurityError, SandboxDeliveryError,
   type SandboxAcquireOptions, type SandboxExecRequest, type SandboxFileOptions, type SandboxHandle, type SandboxProvider } from './sandbox-provider'
 
 export interface DockerSandboxOptions {
@@ -127,13 +127,14 @@ export class DockerSandboxProvider implements SandboxProvider {
     }
   }
 
-  private async execute(handle: SandboxHandle, argv: readonly string[], options: CommandOptions) {
+  private async execute(handle: SandboxHandle, argv: readonly string[], options: CommandOptions, readOnly = false) {
     const name = this.sessions.get(handle)
     if (!name || this.closing.has(handle)) throw new SandboxSecurityError('Inactive sandbox')
     if (!argv.length || argv.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw new SandboxSecurityError('Invalid command')
     try {
       const result = await this.invoke(['exec', ...(options.stdin ? ['-i'] : []), name, ...argv], options)
-      if (result.timedOut) await this.release(handle)
+      // Keep the lease's workspace available for one bounded read retry.
+      if (result.timedOut && !readOnly) await this.release(handle)
       return result
     } catch (error) {
       await this.release(handle)
@@ -145,12 +146,13 @@ export class DockerSandboxProvider implements SandboxProvider {
       ...(request.timeoutMs !== undefined && { timeoutMs: request.timeoutMs }),
       ...(request.maxOutputBytes !== undefined && { maxOutputBytes: request.maxOutputBytes }),
       ...(request.signal && { signal: request.signal }),
-    })
+    }, request.readOnlyListing === true && request.argv.length === 1 && request.argv[0] === 'ls')
   }
   private async file(handle: SandboxHandle, op: string, input: string, limit: number, data?: Buffer) {
     const result = await this.execute(handle, ['/usr/local/bin/python3', '-I', '-S', '-c', fileProgram, op,
-      safeRelativePath(input), String(limit)], { maxOutputBytes: Math.ceil(limit / 3) * 4 + 1024, ...(data && { stdin: data }) })
-    if (result.exitCode !== 0 || result.timedOut || result.truncated) throw new SandboxSecurityError('Sandbox file operation failed')
+      safeRelativePath(input), String(limit)], { maxOutputBytes: Math.ceil(limit / 3) * 4 + 1024, ...(data && { stdin: data }) }, op === 'read')
+    if (result.timedOut || result.exitCode === null) throw new SandboxDeliveryError(result.timedOut ? 'timed_out' : 'unknown_delivery')
+    if (result.exitCode !== 0 || result.truncated) throw new SandboxSecurityError('Sandbox file operation failed')
     return Buffer.from(result.stdout, 'base64')
   }
   async readFile(handle: SandboxHandle, input: string, options?: SandboxFileOptions) {

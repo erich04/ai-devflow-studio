@@ -38,6 +38,15 @@ async function serve(options: Partial<EgressProxyOptions>={}) {
 const endpoint='/v1/llm/openai/v1/responses'
 const post=(url:string,token:string)=>fetch(url,{method:'POST',headers:{'x-devflow-run-token':token}})
 describe('egress credential boundary',()=>{
+  it('records only single safe trace IDs, including on rejected requests', async () => {
+    const {url,proxy} = await serve()
+    for (const header of ['trace.good_1', 'bad,second', 'x'.repeat(65), upstreamKey, 'invalid_token']) {
+      const response = await fetch(url+endpoint,{headers:{'x-devflow-trace-id':header,'x-devflow-run-token':'invalid_token'}})
+      expect(response.status).toBe(401)
+      expect(response.headers.get('x-devflow-egress-delivery')).toBe('not_sent')
+    }
+    expect(proxy.getAuditRecords().map(row=>row.traceId)).toEqual(['trace.good_1',null,null,null,null])
+  })
   it('authenticates scoped calls to every provider and injects only the host credential on the upstream hop',async()=>{
     const calls: {headers:http.IncomingHttpHeaders;path:string|undefined;body:string}[]=[]
     const origin=await upstream(async(req,res)=>{

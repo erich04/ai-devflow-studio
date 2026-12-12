@@ -1,11 +1,15 @@
+import { createHash } from 'node:crypto'
 import {
   ExecutionJobError, executionChoice, executionDigest, executionExecutorKinds, executionIdentifier, executionInteger,
   executionObject, executionRecord, parseExecutionJobSubmission, sandboxProviderKinds, executionJobStatuses, type ExecutionJobFilter,
-  type ExecutionRejectionCode,
+  DEVFLOW_TRACE_HEADER, resolveOrCreateTraceId, digestExecutionJson, executionJobBudgetActor,
+  parseModelCallQuote, parseModelCallSettlement, type ExecutionJob, type ExecutionRejectionCode,
 } from '@ai-devflow/shared'
 import type { RequestPrincipal } from '../auth/request-auth'
+import { TenantAccessError } from '../auth/authorize-project-action'
 import { canAccessProject } from '../auth/session'
 import type { ExecutionJobRepository } from '../repositories/execution-job-repository'
+import type { TeamRepository, TeamRepositorySyncContext } from '../repositories/team-repository'
 
 export const workerActions = ['claim', 'heartbeat', 'complete', 'fail', 'reconcile', 'read'] as const
 type WorkerAction = typeof workerActions[number]
@@ -20,6 +24,12 @@ export interface WorkerJobRouteOptions {
   body?: unknown
   searchParams?: URLSearchParams
   principal?: RequestPrincipal | WorkerPrincipal | null
+  budget?: Pick<TeamRepository, 'reserveModelCall' | 'settleModelCall'> & {
+    authorizeReserve?(orgId: string, projectId: string, userId: string): boolean | Promise<boolean>
+  }
+  headers?: Readonly<Record<string, string | readonly string[] | undefined>>
+  traceId?: string | readonly string[]
+  onAudit?(event: { traceId: string; method: string; operation: string; status: number; workerId?: string }): void
 }
 const statuses: Record<ExecutionRejectionCode, number> = {
   FENCED: 409, FORBIDDEN: 403, IDEMPOTENCY_CONFLICT: 409, NOT_FOUND: 404, INVALID_INPUT: 400, INVALID_STATE: 409,
@@ -50,11 +60,27 @@ function filterFromBody(body: Record<string, unknown>, worker: WorkerPrincipal):
  * All suffixes are relative to /api/worker/jobs. Client clocks never determine lease validity.
  */
 export async function resolveWorkerJobRoute(method: string, pathname: string, repo: ExecutionJobRepository,
-  options: WorkerJobRouteOptions = {}): Promise<{ status: number; body: unknown } | null> {
+  options: WorkerJobRouteOptions = {}): Promise<{ status: number; body: unknown; headers?: Record<string, string> } | null> {
   const [path, query] = pathname.split(/\?(.*)/s, 2)
-  const match = /^\/api\/worker\/jobs(?:\/([^/]+)(?:\/(heartbeat|complete|fail|events))?)?$/.exec(path!)
+  const match = /^\/api\/worker\/jobs(?:\/([^/]+)(?:\/(heartbeat|complete|fail|events|budget\/reserve|budget\/settle))?)?$/.exec(path!)
   if (!match) return null
+  const header = options.traceId ?? options.headers?.[DEVFLOW_TRACE_HEADER]
+  const traceId = header !== undefined || options.onAudit ? resolveOrCreateTraceId(header) : undefined
+  const result = await handleWorkerJobRoute(method, match, query, repo, options, traceId)
+  if (!result || !traceId) return result
+  const principal = options.principal
+  const operation = match[2] ?? (match[1] === 'claim' || match[1] === 'reconcile' ? match[1] :
+    match[1] ? 'read' : method === 'POST' ? 'enqueue' : 'list')
+  options.onAudit?.({ traceId, method, operation, status: result.status,
+    ...(principal && 'kind' in principal && { workerId: principal.workerId }) })
+  return { status: result.status, body: { ...result.body, traceId }, headers: { [DEVFLOW_TRACE_HEADER]: traceId } }
+}
+
+async function handleWorkerJobRoute(method: string, match: RegExpExecArray, query: string | undefined, repo: ExecutionJobRepository,
+  options: WorkerJobRouteOptions, traceId?: string) {
   const [, segment, verb] = match
+  const budgetAction = verb === 'budget/reserve' || verb === 'budget/settle'
+  if (budgetAction && !options.budget) return null
   const collection = !segment
   const globalAction = !verb && (segment === 'claim' || segment === 'reconcile') ? segment : null
   const reading = !collection && !globalAction && (!verb || verb === 'events')
@@ -100,11 +126,21 @@ export async function resolveWorkerJobRoute(method: string, pathname: string, re
       const projectId = executionIdentifier(body.projectId, 'projectId')
       if (!canAccessProject(user.session, projectId)) forbidden()
       const input = parseExecutionJobSubmission(body)
+      if (options.budget && input.executorKind === 'native') {
+        // The client's receipt covers the submitted payload. The stored digest
+        // also binds the server's authenticated actor, including on replay.
+        const { inputDigest, ...submission } = input
+        if (inputDigest !== undefined && inputDigest !== await digestExecutionJson(input.payload)) throw new ExecutionJobError('INVALID_INPUT')
+        const result = await repo.enqueueExecutionJob({ ...submission, requestedByUserId: user.session.userId })
+        return { status: result.created ? 201 : 200, body: result }
+      }
       const result = await repo.enqueueExecutionJob(input)
       return { status: result.created ? 201 : 200, body: result }
     }
     const action = reading ? 'read' : globalAction ?? verb
-    if (worker && (!worker.orgIds.length || !worker.permissions.includes(action as WorkerAction) ||
+    const permitted = budgetAction ? worker?.permissions.some(p => p === 'heartbeat' || p === 'complete')
+      : worker?.permissions.includes(action as WorkerAction)
+    if (worker && (!worker.orgIds.length || !permitted ||
         (body.workerId !== undefined && body.workerId !== worker.workerId))) forbidden()
     if (!worker && !reading) forbidden()
     if (worker && globalAction) {
@@ -123,6 +159,8 @@ export async function resolveWorkerJobRoute(method: string, pathname: string, re
     if (reading) return { status: 200, body: verb === 'events' ? { events: await repo.listExecutionJobEvents(jobId, job.orgId) } : { job } }
     if (!worker) forbidden()
     const workerId = worker.workerId
+    if (budgetAction && options.budget)
+      return await handleBudget(verb, repo, job, workerId, body, options.budget, traceId)
     const leaseEpoch = executionInteger(body.leaseEpoch, 'leaseEpoch')
     if (verb === 'heartbeat') {
       return { status: 200, body: { job: await repo.heartbeatExecutionJob(jobId, workerId, leaseEpoch,
@@ -143,4 +181,59 @@ export async function resolveWorkerJobRoute(method: string, pathname: string, re
     if (!(error instanceof ExecutionJobError)) throw error
     return { status: statuses[error.code], body: { error: error.code.toLowerCase(), code: error.code } }
   }
+}
+
+function requireBudgetLease(job: ExecutionJob | null, workerId: string, leaseEpoch: unknown) {
+  if (job?.status !== 'leased' || job.leaseOwner !== workerId || job.leaseEpoch !== leaseEpoch ||
+      !job.leaseExpiresAt || !(Date.parse(job.leaseExpiresAt) > Date.now())) throw new ExecutionJobError('FENCED')
+}
+async function handleBudget(verb: 'budget/reserve' | 'budget/settle', repo: ExecutionJobRepository, job: ExecutionJob, workerId: string,
+  body: Record<string, unknown>, budget: NonNullable<WorkerJobRouteOptions['budget']>, traceId?: string) {
+  const userId = await executionJobBudgetActor(job)
+  requireBudgetLease(job, workerId, body.leaseEpoch)
+  if (!userId) throw new ExecutionJobError('INVALID_STATE', 'Missing authenticated budget actor')
+  const context = { organizationId: job.orgId, userId, ...(traceId && { traceId }) } satisfies TeamRepositorySyncContext & { traceId?: string }
+  // A lease may only settle its own calls, even when jobs share a project and user.
+  const data = executionRecord(verb === 'budget/reserve' ? body.quote : body.settlement)
+  const callId = executionIdentifier(data.id, 'call id')
+  const id = createHash('sha256').update(JSON.stringify([job.id, job.leaseEpoch, callId])).digest('hex')
+  const scoped = { ...data, id, projectId: job.projectId }
+  if (verb === 'budget/reserve') {
+    let quote
+    try { quote = parseModelCallQuote({ ...scoped, createdAt: new Date().toISOString() }) }
+    catch { throw new ExecutionJobError('INVALID_INPUT') }
+    if (budget.authorizeReserve) {
+      let allowed
+      try { allowed = await budget.authorizeReserve(job.orgId, job.projectId, userId) }
+      catch (error) {
+        if (error instanceof TenantAccessError && (error.status === 401 || error.status === 403)) forbidden()
+        throw error
+      }
+      if (allowed !== true) forbidden()
+      requireBudgetLease(await repo.getExecutionJob(job.id, job.orgId), workerId, body.leaseEpoch)
+    }
+    let admission
+    try { admission = await budget.reserveModelCall(quote, context) }
+    catch (error) {
+      if (error instanceof Error && error.message === '这次模型调用已登记，不能重复发送；请核对调用记录。')
+        throw new ExecutionJobError('INVALID_STATE')
+      throw error
+    }
+    return { status: admission.accepted ? 200 : 402, body: admission }
+  }
+  let settlement
+  try { settlement = parseModelCallSettlement(scoped) }
+  catch { throw new ExecutionJobError('INVALID_INPUT') }
+  if (settlement.state === 'cancelled' || (settlement.state === 'not_sent' && settlement.usage !== undefined))
+    throw new ExecutionJobError('INVALID_INPUT')
+  let receipt
+  try { receipt = await budget.settleModelCall(settlement, context) }
+  catch (error) {
+    // Missing and out-of-scope attempts share the repository's lookup error.
+    if (error instanceof Error && error.message === 'Model call accounting scope mismatch') throw new ExecutionJobError('NOT_FOUND')
+    if (error instanceof Error && error.message === 'Model call settlement is immutable') throw new ExecutionJobError('INVALID_STATE')
+    throw error
+  }
+  if (receipt?.status === 'conflict_recorded') throw new ExecutionJobError('INVALID_STATE')
+  return { status: 200, body: { ok: true } }
 }

@@ -75,6 +75,8 @@ export function executionObject(value: unknown): ExecutionObject {
 }
 
 export interface EnqueueExecutionJobInput {
+  /** Set by an authenticated enqueue handler after parsing the untrusted submission. */
+  requestedByUserId?: string
   orgId: string
   projectId: string
   workRequestId?: string | null
@@ -98,11 +100,32 @@ export function parseExecutionJobSubmission(value: unknown) {
     payload, ...(data.inputDigest === undefined ? {} : { inputDigest: executionDigest(data.inputDigest) }),
   }
 }
+// Old payloads could contain arbitrary actor-looking fields. A domain-separated
+// digest identifies records attributed by the trusted enqueue path in both stores.
+function attributedDigest(payload: ExecutionObject) {
+  return sha256Text('devflow:attributed-execution-job:v1\n' + canonicalExecutionJson(payload))
+}
+export async function executionJobBudgetActor(job: { payload: ExecutionObject; inputDigest: string }) {
+  const actor = job.payload.requestedByUserId
+  return typeof actor === 'string' && await attributedDigest(job.payload) === job.inputDigest ? actor : null
+}
+export async function verifyExecutionJobPayload(job: { payload: ExecutionObject; inputDigest: string }) {
+  return await digestExecutionJson(job.payload) === job.inputDigest || (await executionJobBudgetActor(job)) !== null
+}
 export async function parseExecutionJobInput(value: unknown) {
   const input = parseExecutionJobSubmission(value)
-  const inputDigest = await digestExecutionJson(input.payload)
-  if (input.inputDigest !== undefined && input.inputDigest !== inputDigest) invalid('payload digest')
-  return { ...input, inputDigest }
+  const actor = executionRecord(value).requestedByUserId
+  if (actor !== undefined) {
+    const payload: ExecutionObject = { ...input.payload, requestedByUserId: executionIdentifier(actor, 'requestedByUserId') }
+    const inputDigest = await attributedDigest(payload)
+    if (input.inputDigest !== undefined && input.inputDigest !== inputDigest) invalid('payload digest')
+    return { ...input, payload, inputDigest }
+  }
+  if (input.inputDigest !== undefined) {
+    if (!await verifyExecutionJobPayload({ payload: input.payload, inputDigest: input.inputDigest })) invalid('payload digest')
+    return { ...input, inputDigest: input.inputDigest }
+  }
+  return { ...input, inputDigest: await digestExecutionJson(input.payload) }
 }
 export type ExecutionJob = Awaited<ReturnType<typeof parseExecutionJobInput>> & {
   id: string
@@ -141,6 +164,7 @@ export interface ExecutionLeaseFence {
   leaseEpoch: number
   inputDigest: string
   now?: Date
+  traceId?: string
 }
 export interface CompleteExecutionJobInput extends ExecutionLeaseFence {
   resultDigest: string
@@ -158,8 +182,8 @@ export interface LeaseReconciliation {
   processedCount: number
 }
 export interface ExecutionJobQueue {
-  claimNextExecutionJob(workerId: string, leaseDurationMs: number, filter?: ExecutionJobFilter): Promise<ExecutionJob | null>
-  heartbeatExecutionJob(jobId: string, workerId: string, leaseEpoch: number, leaseDurationMs: number, now?: Date): Promise<ExecutionJob>
+  claimNextExecutionJob(workerId: string, leaseDurationMs: number, filter?: ExecutionJobFilter, traceId?: string): Promise<ExecutionJob | null>
+  heartbeatExecutionJob(jobId: string, workerId: string, leaseEpoch: number, leaseDurationMs: number, now?: Date, traceId?: string): Promise<ExecutionJob>
   reconcileExpiredLeases(now: Date, allowedOrgIds?: readonly string[]): Promise<LeaseReconciliation>
   completeExecutionJob(input: CompleteExecutionJobInput): Promise<ExecutionJob>
   failExecutionJob(input: FailExecutionJobInput): Promise<ExecutionJob>
@@ -169,7 +193,7 @@ export interface ExecutionJobQueue {
 export async function parseExecutionJobRecord(value: unknown): Promise<ExecutionJob> {
   const data = executionRecord(value)
   executionDigest(data.inputDigest)
-  const input = await parseExecutionJobInput(data)
+  const input = await parseExecutionJobInput(parseExecutionJobSubmission(data))
   const status = executionChoice(data.status, executionJobStatuses, 'status')
   const attemptCount = data.attemptCount === 0 ? 0 : executionInteger(data.attemptCount, 'attemptCount', input.maxAttempts)
   if (data.leaseEpoch !== attemptCount) invalid('leaseEpoch')

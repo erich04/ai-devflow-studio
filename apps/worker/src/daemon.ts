@@ -12,7 +12,9 @@ import { DockerSandboxProvider } from './sandbox/docker-sandbox-provider'
 import { LocalReadOnlySandboxProvider } from './sandbox/local-readonly-sandbox-provider'
 import type { SandboxProvider, SandboxHandle } from './sandbox/sandbox-provider'
 
-export interface CloudWorkerConfig extends CloudNativeOptions {
+export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClient'> {
+  /** Enable only with an API configured with the worker budget routes. */
+  budgetEnabled?: boolean
   apiBaseUrl: string
   workerToken: string | (() => string | Promise<string>)
   workerId: string
@@ -112,6 +114,7 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
     const runners = [
       new JobRunner({ ...common, filter: { executorKind: 'command' }, egressFor: () => ({ allowedHosts: [], allowedScopes: [] }) }),
       new JobRunner({ ...common, filter: { executorKind: 'native' },
+        ...(config.budgetEnabled && { budgetClient: queue.budgetClient }),
         egressFor: () => ({ allowedHosts: [host], allowedScopes: [modelScope] }),
         taskExecutor: async context => (await native(context)).resultSummary }),
     ]
@@ -147,6 +150,8 @@ export async function runCloudWorkerCli(env = process.env) {
     return Number(raw)
   }
   const sandboxMode = env.DEVFLOW_SANDBOX_MODE ?? 'docker'
+  const budgetSetting = env.DEVFLOW_WORKER_BUDGET_ENABLED
+  if (budgetSetting !== undefined && !['true', 'false'].includes(budgetSetting)) throw new Error('Invalid DEVFLOW_WORKER_BUDGET_ENABLED')
   if (sandboxMode !== 'docker' && sandboxMode !== 'local_readonly') throw new Error('Invalid sandbox mode')
   const provider = env.DEVFLOW_MODEL_PROVIDER ?? 'openai'
   if (provider !== 'openai' && provider !== 'deepseek') throw new Error('Cloud native execution supports only openai and deepseek')
@@ -172,6 +177,7 @@ export async function runCloudWorkerCli(env = process.env) {
     apiBaseUrl: required('DEVFLOW_API_BASE_URL'), workerToken, workerId: required('DEVFLOW_WORKER_ID'),
     signingSecret: required('DEVFLOW_EGRESS_SIGNING_SECRET'), workspaceRoot: required('DEVFLOW_WORKSPACE_ROOT'),
     sandboxMode, provider, model: required('DEVFLOW_MODEL'), maxTurns: integer('DEVFLOW_MAX_TURNS', 12),
+    budgetEnabled: budgetSetting === 'true',
     credentialStore: { getCredential: (_org, requested) => requested === provider ? key ?? null : null },
     ...(upstream && { providerOrigins: { [provider]: upstream } }),
     ...(env.DEVFLOW_SANDBOX_NETWORK && { internalProxyNetwork: env.DEVFLOW_SANDBOX_NETWORK }),

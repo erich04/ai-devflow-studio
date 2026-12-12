@@ -87,6 +87,18 @@ describe('Docker isolation',()=>{
     expect(run.mock.calls.at(-1)?.[1]).toContain('--network='+id)
     await provider.release(handle)
   })
+  it('preserves a Docker lease for a read retry and tears it down on an uncertain write', async () => {
+    const run = vi.fn<CommandRunner>().mockResolvedValue(success)
+    const provider = new DockerSandboxProvider({commandRunner:run})
+    const handle = await provider.acquire({workspacePath})
+    run.mockResolvedValueOnce({...success,exitCode:null,timedOut:true})
+    await expect(provider.readFile(handle,'a.txt')).rejects.toMatchObject({deliveryState:'timed_out'})
+    run.mockResolvedValueOnce({...success,stdout:Buffer.from('ok').toString('base64')})
+    await expect(provider.readFile(handle,'a.txt')).resolves.toBe('ok')
+    run.mockResolvedValueOnce({...success,exitCode:null,timedOut:true})
+    await expect(provider.writeFile(handle,'a.txt','new')).rejects.toMatchObject({deliveryState:'timed_out'})
+    expect(run.mock.calls.at(-1)?.[1]).toEqual(['rm','-f',handle.id])
+  })
   it('removes the container after timeouts and failed acquisition, and can retry failed cleanup',async()=>{
     const run=vi.fn<CommandRunner>().mockResolvedValue(success)
     const provider=new DockerSandboxProvider({commandRunner:run})
