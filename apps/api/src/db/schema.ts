@@ -1,4 +1,4 @@
-export const TEAM_SCHEMA_VERSION = 32
+export const TEAM_SCHEMA_VERSION = 35
 
 export const requiredTeamTableNames = [
   'team_schema_migrations',
@@ -54,6 +54,14 @@ export const requiredTeamTableNames = [
   'github_delivery_credential_grants',
   'github_branch_publications',
   'github_pull_request_outcomes',
+  'org_quotas',
+  'model_budget_locks',
+  'security_audit_events',
+  'tenant_auth_routes',
+  'tenant_registry_count',
+  'execution_jobs',
+  'execution_job_events',
+  'github_webhook_deliveries',
 ] as const
 
 export type TeamTableName = (typeof requiredTeamTableNames)[number]
@@ -747,6 +755,7 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('claimed_at', 'timestamptz', { nullable: true }),
       column('materialized_at', 'timestamptz', { nullable: true }),
       column('expires_at', 'timestamptz', { nullable: true }),
+      column('source', 'text', { nullable: true }),
       column('created_at', 'timestamptz'),
       column('updated_at', 'timestamptz'),
     ],
@@ -830,6 +839,7 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
     columns: [
       column('id', 'text', { primaryKey: true }),
       column('command_id', 'text', { references: 'gate_commands.id' }),
+      column('organization_id', 'text'),
       column('attempt', 'integer'),
       column('leased_to_token_id', 'text', { references: 'desktop_tokens.id' }),
       column('leased_at', 'timestamptz'),
@@ -1022,6 +1032,111 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('provider_retry_not_before', 'timestamptz', { nullable: true }),
       column('recorded_at', 'timestamptz'),
       column('outcome_code', 'text', { nullable: true }),
+    ],
+  },
+  {
+    name: 'org_quotas',
+    columns: [
+      column('organization_id', 'text', { primaryKey: true, references: 'organizations.id' }),
+      column('monthly_budget_micro_usd', 'bigint'),
+      column('monthly_budget_usd', 'numeric'),
+      column('max_concurrent_runs', 'integer'),
+      column('warn_threshold_pct', 'integer'),
+      column('updated_at', 'timestamptz'),
+      column('updated_by', 'text', { nullable: true }),
+    ],
+  },
+  {
+    name: 'model_budget_locks',
+    columns: [
+      column('organization_id', 'text', { primaryKey: true, references: 'organizations.id' }),
+      column('project_id', 'text', { primaryKey: true, references: 'projects.id' }),
+      column('scope', 'text', { primaryKey: true }),
+      column('lock_key', 'text', { primaryKey: true }),
+    ],
+  },
+  {
+    name: 'security_audit_events',
+    columns: [
+      column('id', 'text', { primaryKey: true }),
+      column('organization_id', 'text'),
+      column('event_type', 'text'),
+      column('actor_id', 'text', { nullable: true }),
+      column('actor_kind', 'text'),
+      column('project_id', 'text', { nullable: true }),
+      column('trace_id', 'text'),
+      column('action', 'text'),
+      column('result', 'text'),
+      column('reason', 'text'),
+      column('metadata_json', 'jsonb'),
+      column('created_at', 'timestamptz'),
+    ],
+  },
+  {
+    name: 'tenant_auth_routes',
+    columns: [
+      column('route_key', 'text', { primaryKey: true }),
+      column('organization_id', 'text', { primaryKey: true }),
+    ],
+  },
+  {
+    name: 'tenant_registry_count',
+    columns: [
+      column('singleton', 'boolean', { primaryKey: true }),
+      column('total', 'bigint'),
+    ],
+  },
+  {
+    name: 'execution_jobs',
+    columns: [
+      column('id', 'text', { primaryKey: true }),
+      column('org_id', 'text', { references: 'organizations.id' }),
+      column('project_id', 'text', { references: 'projects.id' }),
+      column('work_request_id', 'text', { nullable: true, references: 'work_requests.id' }),
+      column('idempotency_key', 'text'),
+      column('executor_kind', 'text'),
+      column('sandbox_mode', 'text'),
+      column('status', 'text'),
+      column('lease_epoch', 'integer'),
+      column('lease_owner', 'text', { nullable: true }),
+      column('lease_expires_at', 'timestamptz', { nullable: true }),
+      column('input_digest', 'text'),
+      column('payload_json', 'jsonb'),
+      column('result_digest', 'text', { nullable: true }),
+      column('result_summary_json', 'jsonb', { nullable: true }),
+      column('failure_code', 'text', { nullable: true }),
+      column('failure_message', 'text', { nullable: true }),
+      column('attempt_count', 'integer'),
+      column('max_attempts', 'integer'),
+      column('created_at', 'timestamptz'),
+      column('updated_at', 'timestamptz'),
+    ],
+  },
+  {
+    name: 'execution_job_events',
+    columns: [
+      column('id', 'bigint', { primaryKey: true }),
+      column('job_id', 'text', { references: 'execution_jobs.id' }),
+      column('org_id', 'text'),
+      column('event_type', 'text'),
+      column('lease_epoch', 'integer'),
+      column('worker_id', 'text', { nullable: true }),
+      column('detail_json', 'jsonb'),
+      column('created_at', 'timestamptz'),
+    ],
+  },
+  {
+    name: 'github_webhook_deliveries',
+    columns: [
+      column('delivery_id', 'text', { primaryKey: true }),
+      column('organization_id', 'text', { references: 'organizations.id' }),
+      column('project_id', 'text', { references: 'projects.id' }),
+      column('event_type', 'text'),
+      column('installation_id', 'text', { nullable: true }),
+      column('repository', 'text'),
+      column('payload_sha256', 'text'),
+      column('work_request_id', 'text', { nullable: true, references: 'work_requests.id' }),
+      column('received_at', 'timestamptz'),
     ],
   },
 ]

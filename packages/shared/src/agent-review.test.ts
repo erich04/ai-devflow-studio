@@ -2098,3 +2098,49 @@ describe('gate review instructions for open questions and finding importance', (
     expect(prompt).not.toContain(FINDING_IMPORTANCE_INSTRUCTION)
   })
 })
+
+describe('opt-in provider cache wire formats', () => {
+  const input: import('./agent-review').NativeConversationRequest = {
+    systemPrompt: 'Stable instructions', messages: [{ role: 'user', content: 'first' },
+      { role: 'assistant', content: null, tool_calls: [{ type: 'function', id: 'r1', function: { name: 'read', arguments: '{"page":2}' } }] },
+      { role: 'tool', content: 'result', tool_call_id: 'r1' }, { role: 'user', content: 'dynamic tail' }],
+    tools: ['read', 'search'].map(name => ({ type: 'function', function: { name, description: name, parameters: { type: 'object' } } })),
+  }
+  it.each(['{incomplete', 'null', '[1,2]', '"text"', '7', 'true', '{"page":2}'])('replays historical Anthropic tool arguments %s with their paired result', raw => {
+    const serialize = createOpenAiCompatibleAgentProvider({ model: 'm', apiKey: 'unused', wireProtocol: 'anthropic_messages' }).serializeNativeRequest!
+    const result = 'Tool arguments rejected by host'
+    const request = { ...input, messages: [
+      { role: 'assistant' as const, content: null, tool_calls: [{ type: 'function' as const, id: 'bad', function: { name: 'read', arguments: raw } }] },
+      { role: 'tool' as const, tool_call_id: 'bad', content: result },
+    ] }
+    const expected = raw === '{"page":2}' ? { page: 2 } : { _rawArguments: raw }
+    expect(JSON.parse(serialize(request)).messages).toEqual([
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'bad', name: 'read', input: expected }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'bad', content: result }] },
+    ])
+  })
+  it('marks the system, last tool and exact tool-result block, leaving the following user text unmarked', () => {
+    const serial = createOpenAiCompatibleAgentProvider({ model: 'm', apiKey: 'unused', wireProtocol: 'anthropic_messages' }).serializeNativeRequest!
+    const without = serial(input)
+    expect(JSON.parse(without).system).toBe(input.systemPrompt)
+    expect(without).not.toContain('cache_control')
+    const body = JSON.parse(serial({ ...input, cacheWire: { anthropicBreakpoints: true, prefixBoundaryIndex: 2 } }))
+    const control = { type: 'ephemeral' }
+    expect(body.system).toEqual([{ type: 'text', text: input.systemPrompt, cache_control: control }])
+    expect(body.tools.map((t: { cache_control?: unknown }) => t.cache_control)).toEqual([undefined, control])
+    expect(body.messages.at(-1)).toEqual({ role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'r1', content: 'result', cache_control: control }, { type: 'text', text: 'dynamic tail' },
+    ] })
+    expect(serial(input)).toBe(without)
+  })
+  it.each(['chat_completions', 'openai_responses'] as const)('serializes a supplied key only for %s', wireProtocol => {
+    const serialize = createOpenAiCompatibleAgentProvider({ model: 'm', apiKey: 'unused', wireProtocol }).serializeNativeRequest!
+    const original = serialize(input)
+    const body = JSON.parse(serialize({ ...input, promptCacheKey: 'stable-tenant' }))
+    expect(body.prompt_cache_key).toBe('stable-tenant')
+    delete body.prompt_cache_key
+    expect(body).toEqual(JSON.parse(original))
+    expect(original).not.toContain('prompt_cache_key')
+    if (wireProtocol === 'openai_responses') expect(body.input[2]).toEqual({ type: 'function_call_output', call_id: 'r1', output: 'result' })
+  })
+})

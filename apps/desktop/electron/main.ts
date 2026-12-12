@@ -1,3 +1,10 @@
+import { contextEngineeringState, triggerManualCompact } from './context-engineering-state.js'
+import { NATIVE_CODING_EXECUTOR_UNAVAILABLE } from '@ai-devflow/shared'
+import { createNativeCodingExecutorV3, shutdownNativeCodingHarnesses } from './native-coding-harness.js'
+import { codingHarnessSnapshot } from './native-coding-projection.js'
+import { cleanupNativeCodingSession } from './native-coding-retention.js'
+import { loadNativeCodingProfile } from './native-coding-profile.js'
+import { parseCodingHarnessCommand } from '@ai-devflow/shared'
 import { parseSingleId, parseReviseCodingChangeSet, parseChangeReviewStart, parseChangeReviewCancel, parseConfirmTestEvidence } from './build-test-contract.js'
 import { createCodingChangeHistoryReader } from './coding-change-history.js'
 import { getCodingActionCosts } from './coding-action-costs.js'
@@ -42,7 +49,7 @@ import { chmod, readFile, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   assessAgentReviewFreshness,
   buildKnowledgeGovernanceChecks,
@@ -119,6 +126,8 @@ import {
 } from './local-mcp-runtime.js'
 import {
   ipcChannels,
+  parseContextCollapseEnabled,
+  parseManualCompactInput,
   parseCancelCodingAgentRunInput,
   parseCancelAgentRuntimeInput,
   parseDeleteRunInput,
@@ -273,7 +282,7 @@ import {
   isSupportedOpencodeVersion,
 } from './opencode-discovery.js'
 import { stopOpencodeWithRetry } from './opencode-shutdown.js'
-import { resolveTrustedCodingPermissionReply } from './coding-permission-authority.js'
+import { resolveSessionAuthority, resolveTrustedCodingPermissionReply } from './coding-permission-authority.js'
 import { resolveTrustedCodingRequest } from './coding-request-authority.js'
 import { runDependencyBootstrap } from './dependency-bootstrap-runner.js'
 import {
@@ -891,6 +900,14 @@ async function resolveCodingExecutorForProject(projectId: string): Promise<{
           decisionProvider: createDeterministicNativeCodingDecisionProvider(),
           runSavedTest: runLocalTestCommand,
         })
+      }
+      if (selection.source === 'project' && selection.configuration.executor === 'native-model' && selection.configuration.nativeVersion === 3) {
+        const profile = await loadNativeCodingProfile(path.join(app.getPath('userData'), 'native-coding-profile.json'))
+        return createNativeCodingExecutorV3({ store, provider: await resolveAgentProvider(store, selection.providerId, projectId),
+          root: path.join(app.getPath('userData'), 'native-coding-harness'), configVersion: selection.configVersion,
+          ...(profile.container ? { containerProfile: profile.container } : {}), ...(profile.network ? { network: profile.network } : {}), ...(profile.commandRules ? { commandRules: profile.commandRules } : {}),
+          changed: codingRunId => broadcastToRenderers(ipcChannels.codingHarnessUpdated, codingRunId),
+          costRecords: localProjectId => nativeCodingCostRecords(store, localProjectId) })
       }
       return createNativeCodingExecutorV2({
         store,
@@ -1878,6 +1895,10 @@ function scheduleCodingRunTimeout(codingRunId: string, expire: () => Promise<voi
   codingRunTimeouts.set(codingRunId, timer)
 }
 
+async function sessionAuthority(localProjectId: string) {
+  return resolveSessionAuthority(localProjectId, await (await getStore()).getDesktopPairingCredential())
+}
+
 async function createCodingRuntimeForRequest(
   knowledgeSnapshot?: RepositoryKnowledgeSnapshot,
   projectId?: string,
@@ -1890,19 +1911,12 @@ async function createCodingRuntimeForRequest(
   return createCodingRuntime({
     autoChangeReview: true,
     store,
+    ...(projectId ? { projectId } : {}),
     executor: selected.executor,
     ...(selected.configVersion === undefined ? {} : { executorConfigVersion: selected.configVersion }),
     prepareRetrievedKnowledge,
     assertRetrievedKnowledgeCurrent,
-    sessionAuthority: async (localProjectId) => {
-      const pairing = await store.getDesktopPairingCredential()
-      const trusted = resolveTrustedCodingPermissionReply({
-        input: { requestId: 'session', codingRunId: 'session', decidedBy: '', decision: 'approved', comment: '' },
-        projectId: localProjectId, pairing,
-      })
-      if (pairing?.expiresAt && Date.parse(pairing.expiresAt) <= Date.now()) throw new Error('Project pairing expired.')
-      return { actorId: trusted.decidedBy, key: JSON.stringify([pairing?.organizationId, pairing?.projectId, pairing?.tokenId, localProjectId, trusted.decidedBy]) }
-    },
+    sessionAuthority,
     // Managed worktrees survive approval waits and restarts within the selected data profile.
     worktreeRoot: path.join(app.getPath('userData'), 'coding-worktrees'),
     ...(knowledgeSnapshot
@@ -2222,6 +2236,22 @@ async function desktopModelCostRecovery(store: LocalStore) {
   const remote = await getRemoteSyncClient()
   if (canonicalFinancialValue(scope) !== canonicalFinancialValue(await modelCallAccountingScope(store))) throw new Error('团队绑定已更新，请重试。')
   return { scope, remote, recovery: createDesktopModelCostRecovery({ store, scope, remote, getScope: () => modelCallAccountingScope(store) }) }
+}
+// UI projections share a short-lived, scope-bound read. This cache never admits a model call.
+const nativeCodingLedgers = new WeakMap<LocalStore, Map<string, { expires: number; pending: Promise<import('@ai-devflow/shared').ModelCostRecord[]> }>>()
+async function nativeCodingCostRecords(store: LocalStore, projectId: string) {
+  const scope = await modelCallAccountingScope(store)
+  if (scope.localProjectId !== projectId) throw new Error('Project accounting scope changed')
+  const key = canonicalFinancialValue(scope)
+  let cache = nativeCodingLedgers.get(store)
+  if (!cache) { cache = new Map(); nativeCodingLedgers.set(store, cache) }
+  const previous = cache.get(key)
+  if (previous && previous.expires > Date.now()) return previous.pending
+  const pending = desktopModelCostRecovery(store).then(({ recovery }) => recovery.load(projectId)).then(result => result.overview.records)
+  const entry = { expires: Date.now() + 5000, pending }
+  cache.set(key, entry)
+  void pending.catch(() => { if (cache.get(key) === entry) cache.delete(key) })
+  return pending
 }
 let budgetPromptPublication = 0
 const budgetContinuationPrompts = createBudgetContinuationPrompts(cards => {
@@ -2761,7 +2791,38 @@ async function getWorkbenchConversationService() {
 const stageAgentOperations = new StageAgentOperations()
 const reviewOperations = new StageAgentOperations()
 
+const rendererUrls = new WeakMap<Electron.WebContents, string>()
+function assertContextEngineeringSender(event: Electron.IpcMainInvokeEvent) {
+  const frame = event.senderFrame
+  if (!frame || frame !== event.sender.mainFrame || frame.url.split('#')[0] !== rendererUrls.get(event.sender))
+    throw new Error('Untrusted desktop sender')
+}
+
 function registerIpcHandlers() {
+  ipcMain.handle(ipcChannels.getContextEngineeringTelemetry, event => {
+    assertContextEngineeringSender(event)
+    return contextEngineeringState.snapshot()
+  })
+  ipcMain.handle(ipcChannels.setContextCollapseEnabled, (event, payload: unknown) => {
+    assertContextEngineeringSender(event)
+    return contextEngineeringState.setContextCollapseEnabled(parseContextCollapseEnabled(payload))
+  })
+  ipcMain.handle(ipcChannels.triggerManualCompact, (event, payload: unknown) => {
+    assertContextEngineeringSender(event)
+    return triggerManualCompact(parseManualCompactInput(payload), {
+      async getSessionProjectId(target, id) { return (await getStore()).getCompactionSessionProjectId(target, id) },
+      authorizeProject: sessionAuthority,
+      async coding(id, projectId) {
+        const session = await (await getStore()).getNativeCodingSession(id)
+        if (!session || session.localProjectId !== projectId) throw new Error('Coding session unavailable')
+        const runtime = await createCodingRuntimeForRequest(undefined, projectId)
+        return runtime.compactCodingSession(session)
+      },
+      async conversation(id, projectId) {
+        return (await getWorkbenchConversationService()).compact(projectId, id, sessionAuthority)
+      },
+    })
+  })
   ipcMain.handle(ipcChannels.modelBudgetContinuation, async (_event, payload: unknown) => {
     const store = await getStore()
     if (!payload || typeof payload !== 'object') throw new Error('无效的预算确认请求。')
@@ -4264,7 +4325,7 @@ function registerIpcHandlers() {
       }
       const configuration = await store.saveCodingRuntimeConfiguration(
         input.executor === 'native-model'
-          ? { ...commonConfiguration, executor: 'native-model' }
+          ? { ...commonConfiguration, executor: 'native-model', ...(input.nativeVersion ? { nativeVersion: input.nativeVersion } : {}) }
           : {
               ...commonConfiguration,
               executor: 'opencode-http',
@@ -4502,6 +4563,26 @@ function registerIpcHandlers() {
     return runtime.cancelCodingAgentRun(input)
   })
 
+  ipcMain.handle(ipcChannels.codingHarness, async (_, payload: unknown) => {
+    const command = parseCodingHarnessCommand(payload)
+    const store = await getStore()
+    const session = await store.getNativeCodingSession(`native-${command.codingRunId}`)
+    const codingRun = (await store.listCodingAgentRuns()).find(run => run.id === (session?.parent?.codingRunId ?? command.codingRunId))
+    if (!codingRun?.harness) throw new Error('Native v3 run not found')
+    if (command.type === 'cleanup_scratch' && session) {
+      const updated = await cleanupNativeCodingSession(store, command, async projectId => (await (await desktopModelCostRecovery(store)).recovery.load(projectId)).overview.records)
+      return codingHarnessSnapshot(updated, { store, costRecords: projectId => nativeCodingCostRecords(store, projectId) })
+    }
+    if (command.type === 'get' && session) {
+      const profile = await loadNativeCodingProfile(path.join(app.getPath('userData'), 'native-coding-profile.json'))
+      const selection = await resolveCodingRuntimeSelection({ store, projectId: codingRun.projectId })
+      const available = selection.source === 'project' && selection.configuration.executor === 'native-model' && selection.configuration.nativeVersion === 3
+      return codingHarnessSnapshot(session, { store, ...(profile.container ? { containerProfile: profile.container } : {}), ...(!available ? { runtimeUnavailableReason: NATIVE_CODING_EXECUTOR_UNAVAILABLE } : {}), costRecords: projectId => nativeCodingCostRecords(store, projectId) }, command)
+    }
+    const runtime = await createCodingRuntimeForRequest(undefined, codingRun.projectId)
+    return runtime.codingHarnessCommand(command)
+  })
+
   ipcMain.handle(ipcChannels.replyCodingQuestion, async (_, payload: unknown) => {
     const input = parseReplyCodingQuestionInput(payload)
     const store = await getStore()
@@ -4655,9 +4736,12 @@ function createWindow() {
   })
 
   if (rendererEntry.kind === 'development_url') {
+    rendererUrls.set(window.webContents, new URL(rendererEntry.url).href.split('#')[0]!)
     void window.loadURL(rendererEntry.url)
   } else {
-    void window.loadFile(path.join(__dirname, '../dist/index.html'))
+    const file = path.join(__dirname, '../dist/index.html')
+    rendererUrls.set(window.webContents, pathToFileURL(file).href)
+    void window.loadFile(file)
   }
 }
 
@@ -4784,6 +4868,7 @@ app.on('before-quit', (event) => {
   githubDeliveryScheduler?.stop()
   githubDeliveryOperationAbortController?.abort()
   quitCleanupPromise ??= Promise.all([
+    getStore().then(store => shutdownNativeCodingHarnesses(store)),
     hindsightCycle ?? Promise.resolve(),
     (projectMemoryService?.then((service) => service.shutdown()) ?? Promise.resolve()).catch(() => {
       console.warn('[project-memory] Unable to stop the memory worker before quit.')

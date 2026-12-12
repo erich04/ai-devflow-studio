@@ -1,6 +1,7 @@
+import type { ContextEngineeringApi, ManualCompactInput } from './context-engineering-state.js'
 import type { BuildTestDesktopApi, CodingRetryContext } from './build-test-contract.js'
 import { parseCodingRetryContext } from './build-test-contract.js'
-import { boundedText, optionalBoolean, parsePermissionExpected, type PermissionExpected } from './build-test-contract.js'
+import { boundedId, strictFields, boundedText, optionalBoolean, parsePermissionExpected, type PermissionExpected } from './build-test-contract.js'
 import type { CodingQuestionReceipt, CodingQuestionReply } from '@ai-devflow/shared'
 import type { WorkbenchConversationApi } from './workbench-conversation-contract.js'
 import type { CredentialAccessRecord } from './credential-access.js'
@@ -218,6 +219,9 @@ export type DesktopDataProfileDiagnostics = {
 }
 
 export const ipcChannels = {
+  getContextEngineeringTelemetry: 'devflow:context-engineering:telemetry',
+  setContextCollapseEnabled: 'devflow:context-engineering:set-collapse',
+  triggerManualCompact: 'devflow:context-engineering:compact',
   listDiagnosticRecords: 'devflow:diagnostics:list',
   listCredentialAccess: 'devflow:credential-access:list',
   cancelCredentialAccess: 'devflow:credential-access:cancel',
@@ -226,6 +230,8 @@ export const ipcChannels = {
   modelBudgetContinuationUpdated: 'devflow:model-budget:continuation-updated',
   modelBudgetUpdated: 'devflow:model-budget:updated',
   workbenchConversation: 'devflow:workbench-conversation',
+  codingHarness: 'devflow:coding-harness',
+  codingHarnessUpdated: 'devflow:coding-harness:updated',
   workbenchConversationUpdated: 'devflow:workbench-conversation:updated',
   loadState: 'devflow:local-state:load',
   loadDataProfileDiagnostics: 'devflow:data-profile:diagnostics:load',
@@ -578,6 +584,7 @@ export type SaveCodingRuntimeConfigurationInput =
   | {
       projectId: string
       executor: 'native-model'
+      nativeVersion?: 2 | 3
       providerId: string
     }
   | {
@@ -709,7 +716,9 @@ export type PairDesktopResult = {
   credential: DesktopPairingCredential
 }
 
-export type DevFlowDesktopApi = BuildTestDesktopApi & {
+export type DevFlowDesktopApi = BuildTestDesktopApi & ContextEngineeringApi & {
+  codingHarness?: (command: import('@ai-devflow/shared').CodingHarnessCommand) => Promise<import('@ai-devflow/shared').CodingHarnessSnapshot>
+  onCodingHarnessUpdated?: (listener: (codingRunId: string) => void) => () => void
   getModelCostRecovery: (input: GetCodingRuntimeConfigurationInput) => Promise<import('@ai-devflow/shared').DesktopModelCostRecovery>
   retryModelCostSettlements: (input: GetCodingRuntimeConfigurationInput) => Promise<import('@ai-devflow/shared').DesktopModelCostRecovery>
   listDiagnosticRecords?: () => Promise<import('@ai-devflow/shared').DiagnosticRecord[]>
@@ -996,6 +1005,19 @@ function isMcpServer(value: unknown): value is McpServerDefinition {
     typeof value['enabledLocally'] === 'boolean' &&
     typeof value['lastAuditEvent'] === 'string'
   )
+}
+
+export function parseContextCollapseEnabled(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new Error('[invalid_input] enabled')
+  return value
+}
+
+export function parseManualCompactInput(value: unknown): ManualCompactInput {
+  const input = strictFields(value, ['sessionId', 'target'])
+  const sessionId = boundedId(input.sessionId, 'sessionId')
+  if (!Object.hasOwn(input, 'target')) return { sessionId }
+  if (input.target !== 'coding' && input.target !== 'conversation') throw new Error('[invalid_input] target')
+  return { sessionId, target: input.target }
 }
 
 export function parseSaveProjectTestCommandInput(value: unknown): SaveProjectTestCommandInput {
@@ -2062,14 +2084,15 @@ export function parseSaveCodingRuntimeConfigurationInput(
   rejectUnexpectedFields(
     value,
     executor === 'native-model'
-      ? ['projectId', 'executor', 'providerId']
+      ? ['projectId', 'executor', 'providerId', 'nativeVersion']
       : ['projectId', 'executor', 'providerId', 'binaryPath', 'modelId', 'detectedVersion'],
     'Coding Runtime configuration payload',
   )
   const projectId = readRequiredString(value, 'projectId')
   const providerId = readRequiredString(value, 'providerId')
+  if (executor === 'native-model' && value['nativeVersion'] !== undefined && value['nativeVersion'] !== 2 && value['nativeVersion'] !== 3) throw new Error('Invalid Native executor version')
   return executor === 'native-model'
-    ? { projectId, executor, providerId }
+    ? { projectId, executor, providerId, ...(value['nativeVersion'] ? { nativeVersion: value['nativeVersion'] as 2 | 3 } : {}) }
     : {
         projectId,
         executor,

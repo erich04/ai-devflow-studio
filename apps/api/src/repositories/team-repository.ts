@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import { parseOrgQuotaUpdate, type OrgQuota, type SecurityAuditEvent } from '@ai-devflow/shared'
+import type { TenantSecurityRepository } from '../auth/authorize-project-action'
 import { prepareModelBudgetContinuation, confirmModelBudgetContinuation } from './model-budget-continuation'
 import type { ModelBudgetContinuation, ConfirmModelBudgetContinuation } from '@ai-devflow/shared'
 import { isFinalModelCallSettlement } from '@ai-devflow/shared'
@@ -144,6 +147,7 @@ export type TeamRepositoryReadContext = Pick<TeamSession, 'organizationId'>
 export type TeamRepositorySyncContext = TeamRepositoryReadContext &
   Pick<TeamSession, 'userId'> & {
     tokenRecordId?: string | null
+    traceId?: string
   }
 
 export type ResolvedDesktopTokenSession = {
@@ -229,6 +233,7 @@ export type TeamRepository = WorkRequestRepository &
   persistModelCallSettlement(input: ModelCallSettlement, context: TeamRepositorySyncContext, isFinal?: boolean): Promise<void>
   reconcileModelCost(input: ModelCostReconciliationInput, context: TeamSession): Promise<ModelCostRecord>
   listPendingModelCallSettlements(projectId: string, context: TeamRepositorySyncContext): Promise<ModelCallSettlement[]>
+  security: TenantSecurityRepository
   organizations?: OrganizationRepository
   getAuthenticatedIdentity(input: {
     provider: AuthProvider
@@ -406,12 +411,28 @@ export function findCurrentGateCommandOverride(input: {
   )
 }
 
-export function createSeedTeamRepository(): TeamRepository {
+export function createSeedTeamRepository(options: { onBudgetLock?: (scope: 'org' | 'project' | 'task', id: string) => void } = {}): TeamRepository {
   const modelContinuations = new Map<string, ModelBudgetContinuation>()
   const modelCalls = new Map<string, { organizationId:string; value:ModelCallAttempt }>()
   const modelCostEvents: { organizationId: string; value: ModelCostEvent }[] = []
-  let budgetTail: Promise<unknown> = Promise.resolve()
-  async function budgetLock<T>(action:()=>Promise<T>):Promise<T> { const next=budgetTail.catch(()=>undefined).then(action); budgetTail=next; return next }
+  const budgetTails = new Map<string, Promise<unknown>>()
+  async function budgetLock<T>(orgId: string, action: () => Promise<T>, quote?: ModelCallQuote): Promise<T> {
+    const resources: Array<['org' | 'project' | 'task', string]> = [['org', orgId]]
+    if (quote) resources.push(['project', quote.projectId], ['task', quote.task?.rootId ?? '$project'])
+    async function acquire(index: number): Promise<T> {
+      const resource = resources[index]
+      if (!resource) return action()
+      const key = JSON.stringify([orgId, ...resource])
+      const previous = budgetTails.get(key) ?? Promise.resolve()
+      const next = previous.catch(() => undefined).then(() => {
+        options.onBudgetLock?.(...resource)
+        return acquire(index + 1)
+      })
+      budgetTails.set(key, next)
+      try { return await next } finally { if (budgetTails.get(key) === next) budgetTails.delete(key) }
+    }
+    return acquire(0)
+  }
   const teamProjects = [...projects]
   const projectOrganizationIds = new Map(
     teamProjects.map((project) => [project.id, DEMO_ORGANIZATION_ID]),
@@ -732,9 +753,65 @@ export function createSeedTeamRepository(): TeamRepository {
     },
   })
 
+  const quotas = new Map<string, OrgQuota>([[DEMO_ORGANIZATION_ID, {
+    orgId: DEMO_ORGANIZATION_ID, monthlyBudgetMicroUsd: 1000000000, maxConcurrentRuns: 32,
+    warnThresholdPct: 80, updatedAt: new Date().toISOString(), updatedBy: null,
+  }]])
+  const gateScopes = new Map<string, { orgId: string; projectId: string }>()
+  const receiptScopes = new Map<string, { orgId: string; projectId: string }>()
+  const securityEvents: SecurityAuditEvent[] = []
+  const security: TenantSecurityRepository = {
+    async activeMember({ session }) {
+      const member = members.find(m => m.id === session.userId)
+      if (!member || session.organizationId !== DEMO_ORGANIZATION_ID) return null
+      const account = session.source === 'authenticated' ? session.authAccountId : `acct-demo-${member.id}`
+      return repository.resolveBrowserSession(account, DEMO_ORGANIZATION_ID)
+    },
+    async projectOrganization(_orgId, projectId) { return projectOrganizationIds.get(projectId) ?? null },
+    async desktopCredential(orgId, actorId, id) {
+      const record = [...desktopTokenSessions.values()].find(r => r.tokenRecordId === id && r.session.userId === actorId && r.session.organizationId === orgId)
+      const projectId = record?.session.projectMemberships[0]?.projectId
+      return record && projectId && Date.parse(record.expiresAt) > Date.now() ? { projectId, role: record.issuedRole } : null
+    },
+    async resourceScope(orgId, kind, id) {
+      const run = kind === 'run' ? syncedRuns.find(row => row.id === id) : undefined
+      const owner = runOrganizationIds.get(id)
+      const scope = kind === 'work' ? workRequestRepository.workRequestScope(id) :
+        kind === 'gate' ? gateScopes.get(id) : kind === 'receipt' ? receiptScopes.get(id) :
+        run && owner ? { orgId: owner, projectId: run.projectId } : null
+      return scope ? { orgId: scope.orgId, projectId: scope.orgId === orgId ? scope.projectId : null } : null
+    },
+    async recordSecurityEvent(input) {
+      securityEvents.push(structuredClone({ ...input, id: randomUUID(), traceId: input.traceId ?? randomUUID(), createdAt: new Date().toISOString() }))
+    },
+    async listSecurityEvents(orgId, filter) {
+      const rows = securityEvents.filter(e => e.orgId === orgId && (!filter.projectId || e.projectId === filter.projectId) &&
+        (!filter.eventType || e.eventType === filter.eventType) && (!filter.result || e.result === filter.result))
+      rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      return structuredClone(rows.slice(filter.offset, filter.offset + filter.limit))
+    },
+    async getQuota(orgId) {
+      const row = quotas.get(orgId)
+      if (!row) throw new Error('Organization quota unavailable')
+      parseOrgQuotaUpdate(row)
+      return { ...row }
+    },
+    async updateQuota(orgId, actorId, input) {
+      const changes = parseOrgQuotaUpdate(input)
+      return budgetLock(orgId, async () => {
+        if (!quotas.has(orgId)) throw new Error('Organization quota unavailable')
+        const row = { ...changes, orgId, updatedBy: actorId, updatedAt: new Date().toISOString() }
+        await security.recordSecurityEvent({ eventType: 'org_quota_updated', orgId, actorId, actorKind: 'session_cookie',
+          action: 'org_admin', result: 'allowed', reason: 'Organization quota updated', metadata: changes })
+        quotas.set(orgId, row)
+        return { ...row }
+      })
+    },
+  }
   repository = {
+    security,
     async importHistoricalModelCall(input,context) {
-      return budgetLock(async()=>{
+      return budgetLock(context.organizationId, async()=>{
         const existing = modelCalls.get(input.quote.id)
         if (existing) {
           if (existing.organizationId !== context.organizationId || existing.value.projectId !== input.quote.projectId) throw new Error('Model call accounting scope mismatch')
@@ -751,25 +828,25 @@ export function createSeedTeamRepository(): TeamRepository {
       })
     },
     async prepareModelBudgetContinuation(input, context) {
-      return budgetLock(() => prepareModelBudgetContinuation(this, input, context,
+      return budgetLock(context.organizationId, () => prepareModelBudgetContinuation(this, input, context,
         async id => modelContinuations.get(id) ?? null, async card => { modelContinuations.set(card.id, card) }))
     },
     async confirmModelBudgetContinuation(input, context) {
-      return budgetLock(() => confirmModelBudgetContinuation(this, input, context,
+      return budgetLock(context.organizationId, () => confirmModelBudgetContinuation(this, input, context,
         async id => modelContinuations.get(id) ?? null, async card => { modelContinuations.set(card.id, card) }))
     },
     async reserveModelCall(input, context) {
-      return budgetLock(() => admitModelCall(this,input,context, async()=>modelCalls.get(input.id)?.value??null, async(value)=>{modelCalls.set(value.id,{organizationId:context.organizationId,value})}, [...modelCalls.values()].filter((row)=>row.organizationId===context.organizationId).map((row)=>row.value), [...modelContinuations.values()]))
+      return budgetLock(context.organizationId, () => admitModelCall(this,input,context, async()=>modelCalls.get(input.id)?.value??null, async(value)=>{modelCalls.set(value.id,{organizationId:context.organizationId,value})}, [...modelCalls.values()].filter((row)=>row.organizationId===context.organizationId).map((row)=>row.value), [...modelContinuations.values()]), input)
     },
     async settleModelCall(input, context) {
-      return budgetLock(() => settleModelCallWithRecovery({ settlement: input, context,
+      return budgetLock(context.organizationId, () => settleModelCallWithRecovery({ settlement: input, context,
         previous: modelCalls.get(input.id)?.organizationId === context.organizationId ? modelCalls.get(input.id)!.value : null,
         events: modelCostEvents.filter(row => row.organizationId === context.organizationId).map(row => row.value),
         write: async value => { modelCalls.set(value.id, { organizationId: context.organizationId, value }) },
         append: async value => { modelCostEvents.push({ organizationId: context.organizationId, value }) } }))
     },
     async reconcileModelCost(input, context) {
-      return budgetLock(async () => {
+      return budgetLock(context.organizationId, async () => {
         const overview = await this.getTeamOverview(context)
         const record = overview.modelCostRecovery?.find(row => row.projectId === input.projectId)?.records
           .find(row => row.sourceKind === input.sourceKind && row.sourceId === input.sourceId)
@@ -783,7 +860,7 @@ export function createSeedTeamRepository(): TeamRepository {
       })
     },
     async persistModelCallSettlement(input, context, isFinal) {
-      await budgetLock(() => queueModelCallSettlement(input, context,
+      await budgetLock(context.organizationId, () => queueModelCallSettlement(input, context,
         async () => modelCalls.get(input.id)?.organizationId === context.organizationId ? modelCalls.get(input.id)!.value : null,
         async (value) => { modelCalls.set(value.id, { organizationId: context.organizationId, value }) }, isFinal))
     },
@@ -793,6 +870,19 @@ export function createSeedTeamRepository(): TeamRepository {
     },
     ...workRequestRepository,
     ...gateCommandRepository,
+    async createGateCommand(input, principal) {
+      const result = await gateCommandRepository.createGateCommand(input, principal)
+      if (result.ok && !result.replayed) await security.recordSecurityEvent({ eventType: 'gate_decision', orgId: result.command.organizationId,
+        projectId: result.command.projectId, actorId: principal.session.userId, actorKind: principal.authentication.kind, action: input.action,
+        result: 'allowed', reason: 'Gate command created', metadata: { commandId: result.command.id } })
+      if (result.ok) gateScopes.set(result.command.id, { orgId: result.command.organizationId, projectId: result.command.projectId })
+      return result
+    },
+    async createGateCommandReceipt(commandId, principal) {
+      const result = await gateCommandRepository.createGateCommandReceipt(commandId, principal)
+      if (result.ok) receiptScopes.set(result.receipt.id, { orgId: result.command.organizationId, projectId: result.command.projectId })
+      return result
+    },
     ...githubDeliveryRepository,
     async getAuthenticatedIdentity(input) {
       if (input.provider !== 'github' || !input.providerAccountId.startsWith('demo:')) {
@@ -833,7 +923,8 @@ export function createSeedTeamRepository(): TeamRepository {
       }
     },
 
-    async resolveBrowserSession(authAccountId) {
+    async resolveBrowserSession(authAccountId, organizationId) {
+      if (organizationId && organizationId !== DEMO_ORGANIZATION_ID) return null
       if (!authAccountId.startsWith('acct-demo-')) {
         return null
       }
@@ -909,6 +1000,7 @@ export function createSeedTeamRepository(): TeamRepository {
         knowledgeBasePath: input.knowledgeBasePath ?? `docs/${input.slug}/`,
         testCommand: input.testCommand ?? '',
       }
+      if (projectOrganizationIds.has(project.id)) throw new Error('Project ID already exists')
       upsertById(teamProjects, project)
       projectOrganizationIds.set(project.id, context.organizationId)
       return project
@@ -1774,7 +1866,9 @@ export function createSeedTeamRepository(): TeamRepository {
       return organizationPolicy
     },
 
-    async saveGateOverride(decision) {
+    async saveGateOverride(decision, context) {
+      await security.recordSecurityEvent({ eventType: 'gate_decision', orgId: context.organizationId, projectId: decision.projectId,
+        actorId: context.userId, actorKind: 'user', action: 'override', result: 'allowed', reason: 'Gate override saved', metadata: { decisionId: decision.id } })
       upsertById(gateOverrides, decision)
       return decision
     },

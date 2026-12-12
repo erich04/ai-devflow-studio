@@ -352,3 +352,14 @@
   .node-status-summary { padding-bottom: 6px; gap: 3px 10px; }
   .node-action-footer { padding-top: 6px; }
 }
+
+.context-disclosure { overflow: auto; max-height: 50%; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+.context-disclosure > summary { cursor: pointer; color: var(--text); }
+.context-engineering { display: grid; gap: 8px; padding-block: 8px; color: var(--text); }
+.context-engineering .agent-evidence-card { min-width: 0; }
+.context-engineering ul { margin: 0; padding-inline-start: 1.3em; }
+.context-engineering li + li { margin-top: 6px; }
+.context-engineering time { font-size: var(--font-size-xs); }
+.context-receipts { overflow-x: auto; }
+.context-receipts table { border-collapse: collapse; width: 100%; font-size: var(--font-size-xs); }
+.context-receipts td, .context-receipts th { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }

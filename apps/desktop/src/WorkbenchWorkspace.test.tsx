@@ -54,6 +54,60 @@ function expectExecutor(name: string, executor: string) {
 }
 
 describe('split document reader', () => {
+  async function openContext(nativeChat: boolean) {
+    const f = fixture()
+    await f.api.workbenchConversation({ type: 'create', projectId: run.projectId, title: '当前讨论' })
+    if (nativeChat) f.sessions[0]!.nativeProtocolVersion = 2
+    const api = { ...f.api, getContextEngineeringTelemetry: vi.fn(async () => ({ contextCollapseEnabled: false, recentReceipts: [], recentCacheBreaks: [] })),
+      triggerManualCompact: vi.fn(async () => ({ ok: false as const, error: '没有可压缩记录。' })) }
+    render(<WorkbenchWorkspace {...f.props} api={api} codingSessionId="native-coding" splitDetails><DiscussionToggle /></WorkbenchWorkspace>)
+    const tab = await screen.findByRole('tab', { name: '当前讨论' })
+    await waitFor(() => expect(tab).toHaveAttribute('aria-selected', 'true'))
+    fireEvent.click(screen.getByText('上下文诊断'))
+    await screen.findByText('热缓存稳定（0 告警）')
+    return api
+  }
+
+  it('targets coding from the split reader when a non-native chat is open', async () => {
+    const api = await openContext(false)
+    expect(screen.queryByRole('combobox', { name: '压缩目标' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /手动 \/compact/ }))
+    expect(api.triggerManualCompact).toHaveBeenCalledWith({ target: 'coding', sessionId: 'native-coding' })
+    await screen.findByText('没有可压缩记录。')
+  })
+
+  it('lets the split reader compact either the active native conversation or the coding session', async () => {
+    const api = await openContext(true)
+    const selector = screen.getByRole('combobox', { name: '压缩目标' })
+    expect(selector).toHaveValue('conversation')
+    fireEvent.click(screen.getByRole('button', { name: /手动 \/compact/ }))
+    await screen.findByText('没有可压缩记录。')
+    fireEvent.change(selector, { target: { value: 'coding' } })
+    fireEvent.click(await screen.findByRole('button', { name: /手动 \/compact/ }))
+    await screen.findByText('没有可压缩记录。')
+    expect(api.triggerManualCompact.mock.calls).toEqual([
+      [{ target: 'conversation', sessionId: 'chat-1' }], [{ target: 'coding', sessionId: 'native-coding' }],
+    ])
+  })
+
+  it('unmounts diagnostics and suspends its timer while discussion is collapsed', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const api = await openContext(false)
+      const advance = () => act(async () => { vi.advanceTimersByTime(10_000) })
+      await advance()
+      expect(api.getContextEngineeringTelemetry).toHaveBeenCalledTimes(2)
+      const inspector = within(screen.getByRole('region', { name: '当前查看的节点详情' }))
+      fireEvent.click(inspector.getByRole('button', { name: '收起答疑' }))
+      expect(screen.queryByText('热缓存稳定（0 告警）')).not.toBeInTheDocument()
+      await advance()
+      expect(api.getContextEngineeringTelemetry).toHaveBeenCalledTimes(2)
+      fireEvent.click(inspector.getByRole('button', { name: '答疑' }))
+      expect(await screen.findByText('热缓存稳定（0 告警）')).toBeVisible()
+      expect(api.getContextEngineeringTelemetry).toHaveBeenCalledTimes(3)
+    } finally { vi.useRealTimers() }
+  })
+
   it('keeps the active conversation, draft and scroll while browsing nodes, Runs and source links', async () => {
     const f = fixture()
     await f.api.workbenchConversation({ type: 'create', projectId: run.projectId, title: '保留的会话' })
@@ -141,6 +195,22 @@ describe('discussion pane (plan L3, §5.4)', () => {
 })
 
 describe('workbench tabs and independent conversation interaction', () => {
+  it('routes the context control to the selected native session when switching between details and a chat', async () => {
+    const f = fixture()
+    await f.api.workbenchConversation({ type: 'create', projectId: run.projectId, title: 'Native chat' })
+    f.sessions[0]!.nativeProtocolVersion = 2
+    const api = { ...f.api, getContextEngineeringTelemetry: async () => ({ contextCollapseEnabled: false, recentReceipts: [], recentCacheBreaks: [] }),
+      triggerManualCompact: vi.fn(async () => ({ ok: false as const, error: '没有可压缩记录。' })) }
+    render(<WorkbenchWorkspace {...f.props} api={api} codingSessionId="native-coding" />)
+    await screen.findByRole('tab', { name: 'Native chat' })
+    fireEvent.click(screen.getByText('上下文诊断'))
+    fireEvent.click(await screen.findByRole('button', { name: /手动 \/compact/ }))
+    expect(api.triggerManualCompact).toHaveBeenLastCalledWith({ sessionId: 'native-coding', target: 'coding' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Native chat' }))
+    fireEvent.click(await screen.findByRole('button', { name: /手动 \/compact/ }))
+    expect(api.triggerManualCompact).toHaveBeenLastCalledWith({ sessionId: 'chat-1', target: 'conversation' })
+  })
+
   it('opens an inactive tab’s details without remounting the active chat or changing its draft, scroll or calls', async () => {
     const f = fixture()
     await f.api.workbenchConversation({ type: 'create', projectId: run.projectId, title: '第一段对话' })

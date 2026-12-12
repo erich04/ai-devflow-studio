@@ -1,11 +1,13 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { tenantDatabase, setTenantContext, lookupTenantRoutes, withTenantTransaction, insertSecurityEvent } from '../db/tenant-context'
 import { prepareModelBudgetContinuation, confirmModelBudgetContinuation } from './model-budget-continuation'
 import type { ModelBudgetContinuation, ConfirmModelBudgetContinuation } from '@ai-devflow/shared'
 import { isFinalModelCallSettlement } from '@ai-devflow/shared'
 import { modelCallActualUsage, modelBudgetUsageWithRuntime, modelCallBudgetRollup, type HistoricalModelCall, type ModelCallAttempt } from '@ai-devflow/shared'
-import { admitModelCall, finishModelCall, queueModelCallSettlement } from './model-call-budget'
+import { OrgQuotaUnavailable, blockOrgQuota, lockReservationBudget, admitModelCall, finishModelCall, queueModelCallSettlement } from './model-call-budget'
 import { modelCostRecoveryOverview, type ModelCostEvent } from '@ai-devflow/shared'
 import { reconcileModelCostRecord, settleModelCallWithRecovery } from './model-cost-recovery'
-import { createOrganizationRepository } from './organization-repository'
+import { createOrganizationRepository, createTenantSecurityRepository } from './organization-repository'
 import { DesktopPairingExchangeError } from '@ai-devflow/shared'
 import { assertPolicyRevision, EnforcementPolicyConflictError } from './enforcement-policy-write'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
@@ -76,7 +78,7 @@ import {
   type ProjectEnforcementPolicyOverride,
 } from '@ai-devflow/shared'
 import type { TeamDbClient, TeamDbRepositoryClient } from '../db/client'
-import { withTeamDbTransaction } from '../db/transaction'
+import { withTeamDbTransaction, type TeamDbTransactionClient } from '../db/transaction'
 
 async function appendModelCostEvent(db: Pick<TeamDbClient, 'query'>, organizationId: string, event: ModelCostEvent): Promise<void> {
   await db.query('INSERT INTO model_cost_events (id,organization_id,project_id,source_kind,source_id,kind,idempotency_key,json,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)',
@@ -1354,9 +1356,39 @@ export function createPostgresTeamRepository(
   db: TeamDbRepositoryClient,
   options: PostgresTeamRepositoryOptions = {},
 ): TeamRepository {
+  return buildPostgresTeamRepository(db, options)
+}
+function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: PostgresTeamRepositoryOptions, boundOrgId?: string): TeamRepository {
+  function scoped(orgId: string) {
+    if (!boundOrgId) return tenantDatabase(pool, orgId)
+    if (boundOrgId !== orgId) throw new TeamProjectScopeError()
+    return pool
+  }
+  function inTenant<T>(orgId: string, work: (tx: TeamDbTransactionClient) => Promise<T>) {
+    return boundOrgId ? work(scoped(orgId)) : withTenantTransaction(pool, orgId, work)
+  }
+  // These repository methods all take their authenticated context last. Keep all
+  // of their reads/writes on one scoped connection, including nested budget reads.
+  function transactional<Args extends [...unknown[], TeamRepositoryReadContext], Result>(
+    work: (tx: TeamDbTransactionClient, ...args: Args) => Promise<Result>,
+  ): (...args: Args) => Promise<Result> {
+    return (...args) => inTenant((args[args.length - 1] as TeamRepositoryReadContext).organizationId, tx => work(tx, ...args))
+  }
+  const db = pool
+  // Gate and GitHub delivery adapters keep capability state between calls. Bind their
+  // shared client to each asynchronous invocation, including provider finalization.
+  const deliveryTenant = new AsyncLocalStorage<string>()
+  function deliveryDb() {
+    const orgId = deliveryTenant.getStore()
+    if (!orgId) throw new TeamProjectScopeError()
+    return scoped(orgId)
+  }
+  const deliveryClient: TeamDbRepositoryClient = {
+    query: (sql, params) => deliveryDb().query(sql, params), checkout: () => deliveryDb().checkout(), close: async () => {},
+  }
   const workRequestRepository = createPostgresWorkRequestRepository(db)
-  const githubDeliveryRepository = createPostgresGitHubDeliveryRepository(db)
-  const gateCommandRepository = createPostgresGateCommandRepository(db, {
+  const githubDeliveryRepository = createPostgresGitHubDeliveryRepository(deliveryClient)
+  const gateCommandRepository = createPostgresGateCommandRepository(deliveryClient, {
     async resolvePreflight({ tx, command, principal, identity }) {
       if (principal.session.source !== 'authenticated') return null
       const verifiedSession: AuthenticatedSession = {
@@ -1391,9 +1423,9 @@ export function createPostgresTeamRepository(
             throw new Error('Nested transactions are unavailable during Gate preflight.')
           },
         }
-        const transactionRepository = createPostgresTeamRepository(
+        const transactionRepository = buildPostgresTeamRepository(
           transactionDb,
-          options,
+          options, identity.organizationId,
         )
         const context = await evaluateTeamGateEnforcement(
           transactionRepository,
@@ -1554,8 +1586,19 @@ export function createPostgresTeamRepository(
     }
   }
 
+  async function scopedIdentity(accountId: string, orgId?: string) {
+    if (orgId) return withTenantTransaction(pool, orgId, tx => loadAuthenticatedIdentityByAuthAccountId(accountId, tx, orgId))
+    return withTeamDbTransaction(pool, async tx => {
+      const [account] = await tx.query<{ user_id: string }>('SELECT user_id FROM auth_accounts WHERE id=$1', [accountId])
+      const [home] = account ? await lookupTenantRoutes(tx, 'user', account.user_id) : []
+      if (!home) return null
+      await setTenantContext(tx, home.organization_id)
+      return loadAuthenticatedIdentityByAuthAccountId(accountId, tx)
+    })
+  }
+
   async function loadBrowserSession(authAccountId: string, organizationId?: string): Promise<AuthenticatedSession | null> {
-    const identity = await loadAuthenticatedIdentityByAuthAccountId(authAccountId, db, organizationId)
+    const identity = await scopedIdentity(authAccountId, organizationId)
     if (!identity) return null
 
     return {
@@ -1593,30 +1636,23 @@ export function createPostgresTeamRepository(
         ['auth:first-owner'],
       )
 
-      const existing = await loadAuthenticatedIdentity(
-        {
-          provider: input.provider,
-          providerAccountId: input.providerAccountId,
-        },
-        tx,
-      )
-      if (existing) {
-        return { status: 'existing', identity: existing }
-      }
-
-      // A disabled home membership must never turn a known account into a new
-      // owner. OAuth may choose another active membership; a v1 cookie cannot.
-      const [registered] = await tx.query<{ id: string }>('SELECT id FROM auth_accounts WHERE provider = $1 AND provider_account_id = $2', [input.provider, input.providerAccountId])
+      const [registered] = await tx.query<{ id: string; user_id: string }>(
+        'SELECT id, user_id FROM auth_accounts WHERE provider = $1 AND provider_account_id = $2', [input.provider, input.providerAccountId])
       if (registered) {
-        const [membership] = await tx.query<{ organization_id: string }>(`SELECT organization_id FROM organization_memberships
-          WHERE auth_account_id = $1 AND status = 'active' ORDER BY created_at, organization_id LIMIT 1`, [registered.id])
-        const identity = membership ? await loadAuthenticatedIdentityByAuthAccountId(registered.id, tx, membership.organization_id) : null
-        return identity ? { status: 'existing', identity } : { status: 'blocked', reason: 'organization_exists' }
+        const [home] = await lookupTenantRoutes(tx, 'user', registered.user_id)
+        const routes = await lookupTenantRoutes(tx, 'account', registered.id)
+        let archived: AuthenticatedIdentity | null = null
+        for (const route of [...(home ? [home] : []), ...routes]) {
+          await setTenantContext(tx, route.organization_id)
+          const identity = await loadAuthenticatedIdentityByAuthAccountId(registered.id, tx, route.organization_id)
+          if (identity && identity.organizationStatus !== 'archived') return { status: 'existing', identity }
+          archived ??= identity
+        }
+        if (archived) return { status: 'existing', identity: archived }
+        return { status: 'blocked', reason: 'organization_exists' }
       }
-
-      const [existingOrganization] = await tx.query<OrganizationRow>(
-        'SELECT id, name, slug FROM organizations ORDER BY created_at ASC LIMIT 1',
-      )
+      await setTenantContext(tx, input.organizationId)
+      const [existingOrganization] = await tx.query('SELECT 1 FROM tenant_registry_count WHERE total > 0')
       if (existingOrganization && !(options.multiOrganizationEnabled && input.provider === 'github')) {
         return {
           status: 'blocked',
@@ -1755,7 +1791,7 @@ export function createPostgresTeamRepository(
     })
   }
 
-  async function loadRunsBundle(context: TeamRepositoryReadContext): Promise<RunsBundle> {
+  async function loadRunsBundle(db: TeamDbTransactionClient, context: TeamRepositoryReadContext): Promise<RunsBundle> {
     const [runRows, nodeRows, edgeRows, artifactRows, eventRows] = await Promise.all([
       db.query<WorkflowRunRow>(
         'SELECT * FROM workflow_runs WHERE organization_id = $1 ORDER BY updated_at DESC',
@@ -1925,8 +1961,12 @@ export function createPostgresTeamRepository(
 
   return {
     organizations: createOrganizationRepository(db),
+    security: createTenantSecurityRepository(db, principal => principal.session.source === 'authenticated'
+      ? loadBrowserSession(principal.session.authAccountId, principal.session.organizationId) : Promise.resolve(null)),
     async importHistoricalModelCall(input,context) {
+      const db = scoped(context.organizationId)
       return withTeamDbTransaction(db,async(tx)=>{
+        await tx.query('SELECT organization_id FROM org_quotas WHERE organization_id=$1 FOR UPDATE', [context.organizationId])
         await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`model-budget:${context.organizationId}:${input.quote.projectId}`])
         const existing = (await tx.query<{ organization_id: string; json: ModelCallAttempt }>('SELECT organization_id,json FROM model_call_attempts WHERE id=$1',[input.quote.id]))[0]
         if (existing) {
@@ -1943,34 +1983,41 @@ export function createPostgresTeamRepository(
       })
     },
     async prepareModelBudgetContinuation(input, context) {
+      const db = scoped(context.organizationId)
       return withTeamDbTransaction(db, async tx => {
         await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`model-budget:${context.organizationId}:${input.projectId}`])
         const scopedDb: TeamDbRepositoryClient = { ...tx, async close() {}, async checkout() { throw new Error('Nested budget transaction') } }
-        return prepareModelBudgetContinuation(createPostgresTeamRepository(scopedDb, options), input, context,
+        return prepareModelBudgetContinuation(buildPostgresTeamRepository(scopedDb, options, context.organizationId), input, context,
           async id => (await tx.query<{ json: ModelBudgetContinuation }>('SELECT json FROM model_budget_continuations WHERE id=$1 AND organization_id=$2', [id, context.organizationId]))[0]?.json ?? null,
           async card => { await tx.query('INSERT INTO model_budget_continuations (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT (id) DO UPDATE SET json=EXCLUDED.json WHERE model_budget_continuations.organization_id=EXCLUDED.organization_id', [card.id, context.organizationId, card.projectId, context.userId, JSON.stringify(card), card.createdAt]) })
       })
     },
     async confirmModelBudgetContinuation(input, context) {
+      const db = scoped(context.organizationId)
       return withTeamDbTransaction(db, async tx => {
         await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`model-budget:${context.organizationId}:${input.projectId}`])
         const scopedDb: TeamDbRepositoryClient = { ...tx, async close() {}, async checkout() { throw new Error('Nested budget transaction') } }
-        return confirmModelBudgetContinuation(createPostgresTeamRepository(scopedDb, options), input, context,
+        return confirmModelBudgetContinuation(buildPostgresTeamRepository(scopedDb, options, context.organizationId), input, context,
           async id => (await tx.query<{ json: ModelBudgetContinuation }>('SELECT json FROM model_budget_continuations WHERE id=$1 AND organization_id=$2', [id, context.organizationId]))[0]?.json ?? null,
           async card => { await tx.query('INSERT INTO model_budget_continuations (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT (id) DO UPDATE SET json=EXCLUDED.json WHERE model_budget_continuations.organization_id=EXCLUDED.organization_id', [card.id, context.organizationId, card.projectId, context.userId, JSON.stringify(card), card.createdAt]) })
       })
     },
     async reserveModelCall(input, context) {
-      return withTeamDbTransaction(db, async(tx)=>{
-        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`model-budget:${context.organizationId}:${input.projectId}`])
+      return withTenantTransaction(pool, context.organizationId, async tx => {
+        const quota = await lockReservationBudget(tx, context.organizationId, input)
         const scopedDb:TeamDbRepositoryClient={...tx,async close(){},async checkout(){throw new Error('Nested budget transaction')}}
-        const repo=createPostgresTeamRepository(scopedDb,options)
-        return admitModelCall(repo,input,context,async()=> (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE id=$1',[input.id]))[0]?.json??null,
-          async(value)=>{await tx.query('INSERT INTO model_call_attempts (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6)',[value.id,context.organizationId,value.projectId,context.userId,JSON.stringify(value),value.createdAt])}, (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE organization_id=$1 AND project_id=$2',[context.organizationId,input.projectId])).map((row)=>row.json), (await tx.query<{json:ModelBudgetContinuation}>('SELECT json FROM model_budget_continuations WHERE organization_id=$1 AND project_id=$2', [context.organizationId, input.projectId])).map(row => row.json))
+        const repo=buildPostgresTeamRepository(scopedDb,options,context.organizationId)
+        return admitModelCall({ ...repo, security: { ...repo.security, recordSecurityEvent: event => insertSecurityEvent(tx, event) } },input,context,async()=> (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE id=$1',[input.id]))[0]?.json??null,
+          async(value)=>{await tx.query('INSERT INTO model_call_attempts (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6)',[value.id,context.organizationId,value.projectId,context.userId,JSON.stringify(value),value.createdAt])}, (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE organization_id=$1',[context.organizationId])).map((row)=>row.json), (await tx.query<{json:ModelBudgetContinuation}>('SELECT json FROM model_budget_continuations WHERE organization_id=$1 AND project_id=$2', [context.organizationId, input.projectId])).map(row => row.json), quota)
+      }).catch(error => {
+        if (!(error instanceof OrgQuotaUnavailable)) throw error
+        return blockOrgQuota(this.security, context, input.projectId, { reason: 'quota_unavailable', warning: false })
       })
     },
     async settleModelCall(input, context) {
+      const db = scoped(context.organizationId)
       return withTeamDbTransaction(db,async(tx)=>{
+        await tx.query('SELECT organization_id FROM org_quotas WHERE organization_id=$1 FOR UPDATE', [context.organizationId])
         await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`model-budget:${context.organizationId}:${input.projectId}`])
         return settleModelCallWithRecovery({ settlement: input, context,
           previous: (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE id=$1 AND organization_id=$2 FOR UPDATE',[input.id,context.organizationId]))[0]?.json ?? null,
@@ -1980,10 +2027,12 @@ export function createPostgresTeamRepository(
       })
     },
     async reconcileModelCost(input, context) {
+      const db = scoped(context.organizationId)
       return withTeamDbTransaction(db, async tx => {
+        await tx.query('SELECT organization_id FROM org_quotas WHERE organization_id=$1 FOR UPDATE', [context.organizationId])
         await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`model-budget:${context.organizationId}:${input.projectId}`])
         const scopedDb: TeamDbRepositoryClient = { ...tx, async close() {}, async checkout() { throw new Error('Nested budget transaction') } }
-        const repo = createPostgresTeamRepository(scopedDb, options)
+        const repo = buildPostgresTeamRepository(scopedDb, options, context.organizationId)
         const overview = await repo.getTeamOverview(context)
         const record = overview.modelCostRecovery?.find(row => row.projectId === input.projectId)?.records.find(row => row.sourceKind === input.sourceKind && row.sourceId === input.sourceId)
         const events = (await tx.query<{json:ModelCostEvent}>('SELECT json FROM model_cost_events WHERE organization_id=$1 AND project_id=$2 ORDER BY sequence', [context.organizationId, input.projectId])).map(row => row.json)
@@ -1994,6 +2043,7 @@ export function createPostgresTeamRepository(
       })
     },
     async persistModelCallSettlement(input, context, isFinal) {
+      const db = scoped(context.organizationId)
       return withTeamDbTransaction(db, async (tx) => {
         await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`model-budget:${context.organizationId}:${input.projectId}`])
         return queueModelCallSettlement(input, context,
@@ -2002,14 +2052,84 @@ export function createPostgresTeamRepository(
       })
     },
     async listPendingModelCallSettlements(projectId, context) {
+      const db = scoped(context.organizationId)
       const rows = await db.query<{json: ModelCallAttempt}>("SELECT json FROM model_call_attempts WHERE organization_id=$1 AND project_id=$2 AND user_id=$3 AND json->>'state'='reserved' AND json ? 'pendingSettlement'", [context.organizationId, projectId, context.userId])
       return rows.flatMap((row) => isFinalModelCallSettlement(row.json.pendingSettlement, row.json.pendingSettlementFinal) ? [row.json.pendingSettlement] : [])
     },
     ...workRequestRepository,
-    ...gateCommandRepository,
-    ...githubDeliveryRepository,
+    listGateCommands(projectId, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => gateCommandRepository.listGateCommands(projectId, principal))
+    },
+    createGateCommand(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => gateCommandRepository.createGateCommand(input, principal))
+    },
+    listGateCommandInbox(projectId, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => gateCommandRepository.listGateCommandInbox(projectId, principal))
+    },
+    createGateCommandReceipt(commandId, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => gateCommandRepository.createGateCommandReceipt(commandId, principal))
+    },
+    acknowledgeGateCommand(receiptId, input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => gateCommandRepository.acknowledgeGateCommand(receiptId, input, principal))
+    },
+    getGitHubRepositoryBinding(projectId, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.getGitHubRepositoryBinding(projectId, principal))
+    },
+    upsertGitHubRepositoryBinding(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.upsertGitHubRepositoryBinding(input, principal))
+    },
+    revokeGitHubRepositoryBinding(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.revokeGitHubRepositoryBinding(input, principal))
+    },
+    createOrReviseGitHubDeliveryRequest(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.createOrReviseGitHubDeliveryRequest(input, principal))
+    },
+    listGitHubDeliveryInbox(projectId, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.listGitHubDeliveryInbox(projectId, principal))
+    },
+    getGitHubDeliveryRecoverySnapshot(projectId, requestId, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.getGitHubDeliveryRecoverySnapshot(projectId, requestId, principal))
+    },
+    authorizeGitHubDeliveryRecoveryLookup(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.authorizeGitHubDeliveryRecoveryLookup(input, principal))
+    },
+    listGitHubDeliveryRequests(projectId, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.listGitHubDeliveryRequests(projectId, principal))
+    },
+    decideGitHubDeliveryRequest(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.decideGitHubDeliveryRequest(input, principal))
+    },
+    reserveGitHubCredentialGrant(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.reserveGitHubCredentialGrant(input, principal))
+    },
+    finalizeGitHubCredentialGrant(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.finalizeGitHubCredentialGrant(input, principal))
+    },
+    confirmGitHubCredentialClearance(input, authority) {
+      return deliveryTenant.run(input.organizationId, () => githubDeliveryRepository.confirmGitHubCredentialClearance(input, authority))
+    },
+    confirmGitHubCredentialProviderExpiry(input, authority) {
+      return deliveryTenant.run(input.organizationId, () => githubDeliveryRepository.confirmGitHubCredentialProviderExpiry(input, authority))
+    },
+    recordGitHubBranchPublicationReport(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.recordGitHubBranchPublicationReport(input, principal))
+    },
+    finalizeGitHubBranchPublication(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.finalizeGitHubBranchPublication(input, principal))
+    },
+    adoptGitHubVerifiedBranchPublication(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.adoptGitHubVerifiedBranchPublication(input, principal))
+    },
+    reserveGitHubDraftPullRequest(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.reserveGitHubDraftPullRequest(input, principal))
+    },
+    finalizeGitHubDraftPullRequest(input, principal) {
+      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.finalizeGitHubDraftPullRequest(input, principal))
+    },
+
     async authorizeGitHubRepository(input, principal) {
       const organizationId = principal.session.organizationId
+      const db = scoped(organizationId)
       const projects = await db.query<{ id: string }>(`SELECT projects.id FROM projects JOIN organizations ON organizations.id = projects.organization_id
         WHERE projects.id = $1 AND projects.organization_id = $2 AND organizations.status = 'active'`, [input.projectId, organizationId])
       if (!projects.length) return false
@@ -2017,17 +2137,23 @@ export function createPostgresTeamRepository(
       // Turning onboarding off cannot restore the old global App authority after
       // independent organizations have been created (including archived ones).
       if (!options.multiOrganizationEnabled && assignments.length === 0) {
-        const others = await db.query('SELECT id FROM organizations WHERE id <> $1 LIMIT 1', [organizationId])
+        const others = await db.query('SELECT 1 FROM tenant_registry_count WHERE total > 1 AND $1::text IS NOT NULL', [organizationId])
         if (!others.length) return true
       }
       return assignments.some(a => a.organizationId === organizationId && a.installationId === input.installationId && a.repositoryId === input.repositoryId)
     },
     async getAuthenticatedIdentity(input) {
-      return loadAuthenticatedIdentity(input)
+      return withTeamDbTransaction(pool, async tx => {
+        const [account] = await tx.query<{ user_id: string }>('SELECT user_id FROM auth_accounts WHERE provider=$1 AND provider_account_id=$2', [input.provider, input.providerAccountId])
+        const [home] = account ? await lookupTenantRoutes(tx, 'user', account.user_id) : []
+        if (!home) return null
+        await setTenantContext(tx, home.organization_id)
+        return loadAuthenticatedIdentity(input, tx)
+      })
     },
 
     async getAuthenticatedIdentityByAuthAccountId(authAccountId, organizationId) {
-      return loadAuthenticatedIdentityByAuthAccountId(authAccountId, db, organizationId)
+      return scopedIdentity(authAccountId, organizationId)
     },
 
     async resolveBrowserSession(authAccountId, organizationId) {
@@ -2042,13 +2168,13 @@ export function createPostgresTeamRepository(
       return createFirstLocalDevelopmentOwner()
     },
 
-    async createProject(input, context) {
+    createProject: transactional(async (db, input, context) => {
       const slug = safeIdSegment(input.slug)
       const now = new Date().toISOString()
       // Closing onboarding must not restore globally colliding p-{slug} IDs
       // after a deployment has already admitted multiple organizations.
       const otherOrganizations = options.multiOrganizationEnabled ? [] : await db.query<{ id: string }>(
-        'SELECT id FROM organizations WHERE id <> $1 LIMIT 1', [context.organizationId],
+        'SELECT 1 FROM tenant_registry_count WHERE total > 1 AND $1::text IS NOT NULL', [context.organizationId],
       )
       const project: Project = {
         id: options.multiOrganizationEnabled || otherOrganizations.length ? `p-${randomUUID()}` : `p-${slug}`,
@@ -2103,9 +2229,10 @@ export function createPostgresTeamRepository(
       )
 
       return project
-    },
+    }),
 
     async createDesktopPairingCode(input, context): Promise<DesktopPairingCode> {
+      const db = scoped(context.organizationId)
       const id = `desktop-pairing-${randomUUID()}`
       const secret = randomSecret()
       const createdAt = new Date().toISOString()
@@ -2180,6 +2307,9 @@ export function createPostgresTeamRepository(
       }
 
       const exchange = await withTeamDbTransaction(db, async (tx) => {
+        const [destination] = await lookupTenantRoutes(tx, 'pair', parsed.id)
+        if (!destination) throw new DesktopPairingExchangeError('pairing_code_invalid')
+        await setTenantContext(tx, destination.organization_id)
         const [pairing] = await tx.query<DesktopPairingCodeRow>(
           `
             SELECT *
@@ -2292,10 +2422,18 @@ export function createPostgresTeamRepository(
     },
 
     async resolveDesktopTokenSession(token): Promise<ResolvedDesktopTokenSession | null> {
-      return resolveDesktopTokenSessionFromToken(token)
+      const parsed = parseCopyOnceSecret(token)
+      if (!parsed) return null
+      return withTeamDbTransaction(pool, async tx => {
+        const [destination] = await lookupTenantRoutes(tx, 'desktop', parsed.id)
+        if (!destination) return null
+        await setTenantContext(tx, destination.organization_id)
+        return resolveDesktopTokenSessionFromToken(token, tx)
+      })
     },
 
     async revokeDesktopPairingCode(input, context) {
+      const db = scoped(context.organizationId)
       const revokedAt = new Date().toISOString()
       const [revoked] = await db.query<{ id: string }>(
         `
@@ -2321,6 +2459,7 @@ export function createPostgresTeamRepository(
     },
 
     async revokeDesktopToken(input, context) {
+      const db = scoped(context.organizationId)
       const revokedAt = new Date().toISOString()
       const [revoked] = await db.query<{ id: string }>(
         `
@@ -2339,10 +2478,10 @@ export function createPostgresTeamRepository(
     },
 
     async getRunsBundle(context) {
-      return loadRunsBundle(context)
+      return inTenant(context.organizationId, tx => loadRunsBundle(tx, context))
     },
 
-    async getTeamOverview(context): Promise<TeamOverviewPayload> {
+    getTeamOverview: transactional(async (db, context): Promise<TeamOverviewPayload> => {
       const [
         projectRows,
         memberRows,
@@ -2370,7 +2509,7 @@ export function createPostgresTeamRepository(
           'SELECT * FROM users WHERE organization_id = $1 ORDER BY name ASC',
           [context.organizationId],
         ),
-        loadRunsBundle(context),
+        loadRunsBundle(db, context),
         db.query<TokenUsageRow>(
           `
             SELECT token_usage.*
@@ -2570,9 +2709,10 @@ export function createPostgresTeamRepository(
           ...providerRows.map(mapProviderConfig),
         ],
       }
-    },
+    }),
 
     async getSkills(context) {
+      const db = scoped(context.organizationId)
       const rows = await db.query<SkillRow>(
         'SELECT * FROM skills WHERE organization_id = $1 ORDER BY name ASC',
         [context.organizationId],
@@ -2581,6 +2721,7 @@ export function createPostgresTeamRepository(
     },
 
     async getMcpServers(context) {
+      const db = scoped(context.organizationId)
       const rows = await db.query<McpServerRow>(
         'SELECT * FROM mcp_server_definitions WHERE organization_id = $1 ORDER BY name ASC',
         [context.organizationId],
@@ -2589,6 +2730,7 @@ export function createPostgresTeamRepository(
     },
 
     async deleteRun(runId, context: TeamRepositorySyncContext) {
+      const db = scoped(context.organizationId)
       const [run] = await db.query<{ id: string; data_origin: string }>(
         `
           SELECT id, data_origin
@@ -2633,6 +2775,7 @@ export function createPostgresTeamRepository(
     },
 
     async uploadRunSummary(summary, context: TeamRepositorySyncContext) {
+      const db = scoped(context.organizationId)
       summary = redactRemoteRunSummaryForSync(summary)
       return withTeamDbTransaction(db, async (tx) => {
         const persistReviewSubject = async () => {
@@ -2888,7 +3031,7 @@ export function createPostgresTeamRepository(
       })
     },
 
-    async uploadTestEvidenceSummary(summary, context: TeamRepositorySyncContext) {
+    uploadTestEvidenceSummary: transactional(async (db, summary, context: TeamRepositorySyncContext) => {
       summary = redactRemoteTestEvidenceSummaryForSync(summary)
       const syncedNodeId = remoteNodeId(summary.runId, summary.nodeId)
 
@@ -2996,9 +3139,9 @@ export function createPostgresTeamRepository(
         syncedAt: new Date().toISOString(),
         message: 'test evidence summary written to Postgres repository',
       }
-    },
+    }),
 
-    async uploadAgentReviewSummary(summary, context) {
+    uploadAgentReviewSummary: transactional(async (db, summary, context) => {
       summary = redactRemoteAgentReviewSummaryForSync(summary)
       const syncedNodeId = remoteNodeId(summary.runId, summary.nodeId)
       const policyFindings = (summary.policyFindings ?? []).map((finding) => ({
@@ -3138,9 +3281,9 @@ export function createPostgresTeamRepository(
         syncedAt: new Date().toISOString(),
         message: 'agent review summary written to Postgres repository',
       }
-    },
+    }),
 
-    async uploadCodingAgentSummary(summary: RemoteCodingAgentSummary, context) {
+    uploadCodingAgentSummary: transactional(async (db, summary: RemoteCodingAgentSummary, context) => {
       summary = redactRemoteCodingAgentSummaryForSync(summary)
       const syncedNodeId = remoteNodeId(summary.runId, summary.nodeId)
 
@@ -3241,9 +3384,10 @@ export function createPostgresTeamRepository(
         syncedAt: new Date().toISOString(),
         message: 'coding agent summary written to Postgres repository',
       }
-    },
+    }),
 
     async uploadAgentRuntimeSummary(summary: RemoteAgentRuntimeSummary, context) {
+      const db = scoped(context.organizationId)
       summary = parseRemoteAgentRuntimeSummary(summary)
       const syncedNodeId = remoteNodeId(summary.runId, summary.nodeId)
       const summaryDigest = createHash('sha256')
@@ -3371,6 +3515,7 @@ export function createPostgresTeamRepository(
       summary: RemoteAgentCoordinationSummary,
       context,
     ) {
+      const db = scoped(context.organizationId)
       summary = parseRemoteAgentCoordinationSummary(summary)
       const syncedNodeId = toTeamStoredNodeId(summary.runId, summary.nodeId)
       const summaryDigest = createHash('sha256')
@@ -3569,6 +3714,7 @@ export function createPostgresTeamRepository(
     },
 
     async uploadAgentMemorySummary(summary: RemoteAgentMemorySummary, context) {
+      const db = scoped(context.organizationId)
       summary = parseRemoteAgentMemorySummary(summary)
       if (summary.qualityVersion === 0) {
         throw new RemoteChildSummaryConflictError(
@@ -3781,6 +3927,7 @@ export function createPostgresTeamRepository(
     },
 
     async listAgentProviders(context) {
+      const db = scoped(context.organizationId)
       const rows = await db.query<AgentProviderCredentialRow>(
         `
           SELECT *
@@ -3797,7 +3944,7 @@ export function createPostgresTeamRepository(
       ]
     },
 
-    async saveAgentProviderCredential(metadata, encryptedSecret, context) {
+    saveAgentProviderCredential: transactional(async (db, metadata, encryptedSecret, context) => {
       await db.query(
         `
           INSERT INTO agent_provider_credentials (
@@ -3832,9 +3979,10 @@ export function createPostgresTeamRepository(
       )
 
       return metadata
-    },
+    }),
 
     async getAgentProviderCredential(providerId, context) {
+      const db = scoped(context.organizationId)
       const rows = await db.query<AgentProviderCredentialRow>(
         `
           SELECT *
@@ -3848,7 +3996,7 @@ export function createPostgresTeamRepository(
       return rows[0] ? mapProviderCredential(rows[0]) : null
     },
 
-    async saveAgentAttemptUsage(usage: AgentTokenUsage, context: TeamRepositorySyncContext) {
+    saveAgentAttemptUsage: transactional(async (db, usage: AgentTokenUsage, context: TeamRepositorySyncContext) => {
       const owned = await db.query<{ id: string }>('SELECT id FROM workflow_runs WHERE id = $1 AND project_id = $2 AND organization_id = $3', [usage.runId, usage.projectId, context.organizationId])
       if (!owned.length) throw new CanonicalRunRequiredError(usage.runId, 'unknown')
       await db.query(
@@ -3935,10 +4083,9 @@ export function createPostgresTeamRepository(
         ],
       )
       if (usage.budgetAttemptIds) await db.query('UPDATE token_usage SET budget_attempt_ids=$1::jsonb WHERE id=$2 AND project_id=$3', [JSON.stringify(usage.budgetAttemptIds),usage.id,usage.projectId])
+    }),
 
-    },
-
-    async saveAgentReviewBundle(bundle: AgentReviewBundle, context: TeamRepositorySyncContext) {
+    saveAgentReviewBundle: transactional(async (db, bundle: AgentReviewBundle, context: TeamRepositorySyncContext) => {
       await db.query(
         `
           INSERT INTO artifacts (
@@ -4222,13 +4369,13 @@ export function createPostgresTeamRepository(
         trace: bundle.trace,
         tokenUsage: bundle.tokenUsage,
       }
-
-    },
+    }),
 
     async saveAgentEvent(
       event: AgentEvent,
       context: TeamRepositorySyncContext,
     ) {
+      const db = scoped(context.organizationId)
       const redactedEvent = redactAgentEventForPersistence(event)
       const acceptedEvent = await db.query<{ id: string }>(
         `
@@ -4274,6 +4421,7 @@ export function createPostgresTeamRepository(
     },
 
     async listAgentReviews(input, context) {
+      const db = scoped(context.organizationId)
       const rows = await db.query<AgentReviewRow>(
         `
           SELECT *
@@ -4288,7 +4436,7 @@ export function createPostgresTeamRepository(
       return rows.map(mapAgentReview)
     },
 
-    async getEnforcementPolicy(projectId, context) {
+    getEnforcementPolicy: transactional(async (db, projectId, context) => {
       const rows = await db.query<EnforcementPolicyRow>(
         `
           SELECT *
@@ -4313,9 +4461,10 @@ export function createPostgresTeamRepository(
           projectId,
         },
       }
-    },
+    }),
 
     async saveEnforcementPolicy(policy, context, expected) {
+      const db = scoped(context.organizationId)
       return withTeamDbTransaction(db, async (tx) => {
         await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`enforcement-policy:${context.organizationId}`])
         const rows = await tx.query<EnforcementPolicyRow>(
@@ -4360,6 +4509,7 @@ export function createPostgresTeamRepository(
     },
 
     async saveGateOverride(decision, context) {
+      const db = scoped(context.organizationId)
       await db.query(
         `
           INSERT INTO gate_override_decisions (
@@ -4407,6 +4557,7 @@ export function createPostgresTeamRepository(
     },
 
     async listGateOverrides(input, context) {
+      const db = scoped(context.organizationId)
       const rows = await db.query<GateOverrideDecisionRow>(
         `
           SELECT *
@@ -4422,6 +4573,7 @@ export function createPostgresTeamRepository(
     },
 
     async getRuntimeBudgetPolicy(projectId, context) {
+      const db = scoped(context.organizationId)
       const rows = await db.query<RuntimeBudgetPolicyRow>(
         `
           SELECT *
@@ -4437,6 +4589,7 @@ export function createPostgresTeamRepository(
     },
 
     async saveRuntimeBudgetPolicy(policy, context) {
+      const db = scoped(context.organizationId)
       const accepted = await db.query(
         `
           INSERT INTO runtime_budget_policies (
@@ -4475,6 +4628,7 @@ export function createPostgresTeamRepository(
     },
 
     async saveRuntimeBudgetApproval(approval, context) {
+      const db = scoped(context.organizationId)
       const accepted = await db.query(
         `
           INSERT INTO runtime_budget_approvals (
@@ -4525,6 +4679,7 @@ export function createPostgresTeamRepository(
     },
 
     async listRuntimeBudgetApprovals(input, context) {
+      const db = scoped(context.organizationId)
       const rows = await db.query<RuntimeBudgetApprovalRow>(
         `
           SELECT *

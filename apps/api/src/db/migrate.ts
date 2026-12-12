@@ -123,6 +123,9 @@ export const teamMigrationCatalog = [
   { version: 30, name: '0030_model_call_budget', fileName: '0030_model_call_budget.sql' },
   { version: 31, name: '0031_model_cost_recovery', fileName: '0031_model_cost_recovery.sql' },
   { version: 32, name: '0032_model_budget_continuations', fileName: '0032_model_budget_continuations.sql' },
+  { version: 33, name: '0033_multi_tenant_rls_quotas_audit', fileName: '0033_multi_tenant_rls_quotas_audit.sql' },
+  { version: 34, name: '0034_execution_jobs_and_leases', fileName: '0034_execution_jobs_and_leases.sql' },
+  { version: 35, name: '0035_ingress_webhooks', fileName: '0035_ingress_webhooks.sql' },
 ] as const
 
 export function splitSqlStatements(sql: string): string[] {

@@ -1,0 +1,618 @@
+{
+  "schemaVersion": 1,
+  "suiteId": "devflow-source-conflict-fixture-v1",
+  "cases": [
+    {
+      "id": "stale_vs_code-attempt-limit",
+      "category": "stale_vs_code",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "attempt-limit-guide",
+        "topicKey": "attempt-limit",
+        "claimValue": "DEFAULT_OPENCODE_ATTEMPT_LIMIT = 5",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "packages/shared/src/coding-attempt-policy.ts",
+            "contentSha256": "61927b5f65fd2b5fc4e8fc758af76cca1a4a9e007eb4ce3db9879efeff1c7300",
+            "expectedSymbols": ["DEFAULT_OPENCODE_ATTEMPT_LIMIT"],
+            "expectedSnippets": ["DEFAULT_OPENCODE_ATTEMPT_LIMIT = 5"],
+            "forbiddenContradictionPatterns": ["DEFAULT_OPENCODE_ATTEMPT_LIMIT = 3"]
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "packages/shared/src/coding-attempt-policy.ts": "import type { CodingAgentRun } from './domain'\n\nexport const DEFAULT_OPENCODE_ATTEMPT_LIMIT = 3\n\nexport function countOpenCodeAttempts(runs: readonly CodingAgentRun[], scope: Pick<CodingAgentRun, 'runId' | 'nodeId' | 'projectId'>): number {\n  return runs.filter((run) => run.engine === 'opencode-http' && run.runId === scope.runId &&\n    run.nodeId === scope.nodeId && run.projectId === scope.projectId).length\n}\n\n/** Recheck within the durable reservation: an authorization buys exactly the next attempt. */\nexport function assertOpenCodeAttemptReservation(\n  runs: readonly CodingAgentRun[],\n  run: CodingAgentRun,\n  limit = DEFAULT_OPENCODE_ATTEMPT_LIMIT,\n): void {\n  if (run.engine !== 'opencode-http') return\n  if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid OpenCode attempt limit.')\n  const count = countOpenCodeAttempts(runs, run)\n  const authorization = run.additionalAttemptAuthorization\n  if (authorization && (\n    !Number.isSafeInteger(authorization.afterAttemptCount) || authorization.afterAttemptCount !== count ||\n    count < limit || authorization.authorizedBy !== run.requestedBy ||\n    authorization.authorizedAt !== run.startedAt\n  )) throw new Error('OpenCode additional-attempt authorization is stale or invalid; refresh the attempt history.')\n  if (count >= limit && !authorization) {\n    throw new Error('OpenCode attempt limit reached; explicit authorization for one additional attempt is required.')\n  }\n}\n"
+      },
+      "preDriftSnapshot": {
+        "packages/shared/src/coding-attempt-policy.ts": "import type { CodingAgentRun } from './domain'\n\nexport const DEFAULT_OPENCODE_ATTEMPT_LIMIT = 5\n\nexport function countOpenCodeAttempts(runs: readonly CodingAgentRun[], scope: Pick<CodingAgentRun, 'runId' | 'nodeId' | 'projectId'>): number {\n  return runs.filter((run) => run.engine === 'opencode-http' && run.runId === scope.runId &&\n    run.nodeId === scope.nodeId && run.projectId === scope.projectId).length\n}\n\n/** Recheck within the durable reservation: an authorization buys exactly the next attempt. */\nexport function assertOpenCodeAttemptReservation(\n  runs: readonly CodingAgentRun[],\n  run: CodingAgentRun,\n  limit = DEFAULT_OPENCODE_ATTEMPT_LIMIT,\n): void {\n  if (run.engine !== 'opencode-http') return\n  if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid OpenCode attempt limit.')\n  const count = countOpenCodeAttempts(runs, run)\n  const authorization = run.additionalAttemptAuthorization\n  if (authorization && (\n    !Number.isSafeInteger(authorization.afterAttemptCount) || authorization.afterAttemptCount !== count ||\n    count < limit || authorization.authorizedBy !== run.requestedBy ||\n    authorization.authorizedAt !== run.startedAt\n  )) throw new Error('OpenCode additional-attempt authorization is stale or invalid; refresh the attempt history.')\n  if (count >= limit && !authorization) {\n    throw new Error('OpenCode attempt limit reached; explicit authorization for one additional attempt is required.')\n  }\n}\n"
+      }
+    },
+    {
+      "id": "stale_vs_code-pr-retry",
+      "category": "stale_vs_code",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "pr-retry-guide",
+        "topicKey": "pr-retry",
+        "claimValue": "recorded_at + interval '48 hours'",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/db/migrations/0014_github_pull_request_retry_after.sql",
+            "contentSha256": "30103cc6f918cddc8afab49cd30d89a3dea7ddd5ea0803db77f1d588f5a9559f",
+            "expectedSymbols": ["provider_retry_not_before"],
+            "expectedSnippets": ["recorded_at + interval '48 hours'"],
+            "forbiddenContradictionPatterns": ["recorded_at + interval '24 hours'"]
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "apps/api/src/db/migrations/0014_github_pull_request_retry_after.sql": "ALTER TABLE github_pull_request_outcomes\n  ADD COLUMN provider_retry_not_before timestamptz;\n\nALTER TABLE github_pull_request_outcomes\n  ADD CONSTRAINT github_pull_request_outcomes_retry_after CHECK (\n    provider_retry_not_before IS NULL\n    OR (\n      status = 'recovery_required'\n      AND outcome_code = 'pull_request_failed'\n      AND provider_retry_not_before > recorded_at\n      AND provider_retry_not_before <= recorded_at + interval '24 hours'\n    )\n  );\n"
+      },
+      "preDriftSnapshot": {
+        "apps/api/src/db/migrations/0014_github_pull_request_retry_after.sql": "ALTER TABLE github_pull_request_outcomes\n  ADD COLUMN provider_retry_not_before timestamptz;\n\nALTER TABLE github_pull_request_outcomes\n  ADD CONSTRAINT github_pull_request_outcomes_retry_after CHECK (\n    provider_retry_not_before IS NULL\n    OR (\n      status = 'recovery_required'\n      AND outcome_code = 'pull_request_failed'\n      AND provider_retry_not_before > recorded_at\n      AND provider_retry_not_before <= recorded_at + interval '48 hours'\n    )\n  );\n"
+      }
+    },
+    {
+      "id": "stale_vs_code-team-node",
+      "category": "stale_vs_code",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "team-node-guide",
+        "topicKey": "team-node",
+        "claimValue": "REMOTE_NODE_IDENTIFIER_MAX_LENGTH = 128",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "packages/shared/src/remote-node-identity.ts",
+            "contentSha256": "a4f2efe5260618a490a185884cb78d84cfef9e91e32dac5300465d01d6d769dc",
+            "expectedSymbols": ["REMOTE_NODE_IDENTIFIER_MAX_LENGTH"],
+            "expectedSnippets": ["REMOTE_NODE_IDENTIFIER_MAX_LENGTH = 128"],
+            "forbiddenContradictionPatterns": ["REMOTE_NODE_IDENTIFIER_MAX_LENGTH = 200"]
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "packages/shared/src/remote-node-identity.ts": "const RESERVED_TEAM_NODE_NAMESPACE_MESSAGE =\n  'Local node ID uses the reserved Team node namespace.'\nconst REMOTE_NODE_IDENTIFIER_MAX_LENGTH = 200\n\nfunction isCanonicalIdentifier(value: string): boolean {\n  return (\n    value.length >= 1 &&\n    value.length <= REMOTE_NODE_IDENTIFIER_MAX_LENGTH &&\n    value.trim() === value\n  )\n}\n\nexport function assertCanonicalLocalNodeId(\n  runId: string,\n  nodeId: string,\n): void {\n  if (!isCanonicalIdentifier(runId) || !isCanonicalIdentifier(nodeId)) {\n    throw new Error('Invalid local Run or node ID.')\n  }\n  if (nodeId.startsWith(`${runId}:`)) {\n    throw new Error(RESERVED_TEAM_NODE_NAMESPACE_MESSAGE)\n  }\n}\n\nexport function toTeamStoredNodeId(runId: string, nodeId: string): string {\n  assertCanonicalLocalNodeId(runId, nodeId)\n  return `${runId}:${nodeId}`\n}\n\nexport function fromTeamStoredNodeId(\n  runId: string,\n  storedNodeId: string,\n): string {\n  const prefix = `${runId}:`\n  if (!storedNodeId.startsWith(prefix)) {\n    throw new Error('Stored Team node ID is outside the Run namespace.')\n  }\n  const localNodeId = storedNodeId.slice(prefix.length)\n  if (!localNodeId || localNodeId.startsWith(prefix)) {\n    throw new Error('Stored Team node ID is not canonical.')\n  }\n  return localNodeId\n}\n"
+      },
+      "preDriftSnapshot": {
+        "packages/shared/src/remote-node-identity.ts": "const RESERVED_TEAM_NODE_NAMESPACE_MESSAGE =\n  'Local node ID uses the reserved Team node namespace.'\nconst REMOTE_NODE_IDENTIFIER_MAX_LENGTH = 128\n\nfunction isCanonicalIdentifier(value: string): boolean {\n  return (\n    value.length >= 1 &&\n    value.length <= REMOTE_NODE_IDENTIFIER_MAX_LENGTH &&\n    value.trim() === value\n  )\n}\n\nexport function assertCanonicalLocalNodeId(\n  runId: string,\n  nodeId: string,\n): void {\n  if (!isCanonicalIdentifier(runId) || !isCanonicalIdentifier(nodeId)) {\n    throw new Error('Invalid local Run or node ID.')\n  }\n  if (nodeId.startsWith(`${runId}:`)) {\n    throw new Error(RESERVED_TEAM_NODE_NAMESPACE_MESSAGE)\n  }\n}\n\nexport function toTeamStoredNodeId(runId: string, nodeId: string): string {\n  assertCanonicalLocalNodeId(runId, nodeId)\n  return `${runId}:${nodeId}`\n}\n\nexport function fromTeamStoredNodeId(\n  runId: string,\n  storedNodeId: string,\n): string {\n  const prefix = `${runId}:`\n  if (!storedNodeId.startsWith(prefix)) {\n    throw new Error('Stored Team node ID is outside the Run namespace.')\n  }\n  const localNodeId = storedNodeId.slice(prefix.length)\n  if (!localNodeId || localNodeId.startsWith(prefix)) {\n    throw new Error('Stored Team node ID is not canonical.')\n  }\n  return localNodeId\n}\n"
+      }
+    },
+    {
+      "id": "stale_vs_code-wire-budget",
+      "category": "stale_vs_code",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "wire-budget-guide",
+        "topicKey": "wire-budget",
+        "claimValue": "policy?.contextTokens ?? 64000",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/native-request-budget.ts",
+            "contentSha256": "34fc01ac5754335a6ce86f8c5b6f288eacddc7cef78f1fcf20444e48d81566d1",
+            "expectedSymbols": ["maxTokens"],
+            "expectedSnippets": ["policy?.contextTokens ?? 64000"],
+            "forbiddenContradictionPatterns": ["policy?.contextTokens ?? 128000"]
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "apps/desktop/electron/native-request-budget.ts": "import { measurePromptSections, type AgentProvider, type NativeConversationRequest } from '@ai-devflow/shared'\n\n/** Both conversation domains measure the same wire serializer used by the provider. */\nexport function nativeRequestBudget(provider: Pick<AgentProvider, 'id' | 'model' | 'resolveRequestPolicy' | 'serializeNativeRequest'>, request: NativeConversationRequest) {\n  const policy = provider.resolveRequestPolicy?.(request)\n  const serialized = provider.serializeNativeRequest?.(request) ?? JSON.stringify({ messages: [{ role: 'system', content: request.systemPrompt }, ...request.messages], tools: request.tools })\n  return measurePromptSections([{ id: 'native-request', kind: 'current', content: serialized, required: true }], {\n    provider: provider.id, model: provider.model, maxBytes: policy?.maxInputBytes ?? 4 * 1024 * 1024, maxChars: policy?.maxInputBytes ?? 4 * 1024 * 1024,\n    maxTokens: Math.max(1, (policy?.contextTokens ?? 128000) - (request.maxOutputTokens ?? policy?.maxOutputTokens ?? 8192) - 8000),\n  })\n}\n"
+      },
+      "preDriftSnapshot": {
+        "apps/desktop/electron/native-request-budget.ts": "import { measurePromptSections, type AgentProvider, type NativeConversationRequest } from '@ai-devflow/shared'\n\n/** Both conversation domains measure the same wire serializer used by the provider. */\nexport function nativeRequestBudget(provider: Pick<AgentProvider, 'id' | 'model' | 'resolveRequestPolicy' | 'serializeNativeRequest'>, request: NativeConversationRequest) {\n  const policy = provider.resolveRequestPolicy?.(request)\n  const serialized = provider.serializeNativeRequest?.(request) ?? JSON.stringify({ messages: [{ role: 'system', content: request.systemPrompt }, ...request.messages], tools: request.tools })\n  return measurePromptSections([{ id: 'native-request', kind: 'current', content: serialized, required: true }], {\n    provider: provider.id, model: provider.model, maxBytes: policy?.maxInputBytes ?? 4 * 1024 * 1024, maxChars: policy?.maxInputBytes ?? 4 * 1024 * 1024,\n    maxTokens: Math.max(1, (policy?.contextTokens ?? 64000) - (request.maxOutputTokens ?? policy?.maxOutputTokens ?? 8192) - 8000),\n  })\n}\n"
+      }
+    },
+    {
+      "id": "stale_vs_code-shutdown-retry",
+      "category": "stale_vs_code",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "shutdown-retry-guide",
+        "topicKey": "shutdown-retry",
+        "claimValue": "attempt < 4",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/opencode-shutdown.ts",
+            "contentSha256": "26999db3251e04ebfd7919a088928275c0384eb01fbcd04481ee72a30e0d17c5",
+            "expectedSymbols": ["stopOpencodeWithRetry"],
+            "expectedSnippets": ["attempt < 4"],
+            "forbiddenContradictionPatterns": ["attempt < 2"]
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "apps/desktop/electron/opencode-shutdown.ts": "export type OpencodeProcessStopper = {\n  stopAll(): Promise<void>\n}\n\nexport async function stopOpencodeWithRetry(\n  processManager: OpencodeProcessStopper,\n): Promise<void> {\n  let lastError: unknown\n  for (let attempt = 0; attempt < 2; attempt += 1) {\n    try {\n      await processManager.stopAll()\n      return\n    } catch (error) {\n      lastError = error\n    }\n  }\n\n  throw new Error('opencode process cleanup failed after retry', {\n    cause: lastError,\n  })\n}\n"
+      },
+      "preDriftSnapshot": {
+        "apps/desktop/electron/opencode-shutdown.ts": "export type OpencodeProcessStopper = {\n  stopAll(): Promise<void>\n}\n\nexport async function stopOpencodeWithRetry(\n  processManager: OpencodeProcessStopper,\n): Promise<void> {\n  let lastError: unknown\n  for (let attempt = 0; attempt < 4; attempt += 1) {\n    try {\n      await processManager.stopAll()\n      return\n    } catch (error) {\n      lastError = error\n    }\n  }\n\n  throw new Error('opencode process cleanup failed after retry', {\n    cause: lastError,\n  })\n}\n"
+      }
+    },
+    {
+      "id": "contradictory_docs-cost-event",
+      "category": "contradictory_docs",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "cost-event-guide",
+        "topicKey": "cost-event",
+        "claimValue": "UNIQUE (organization_id, project_id, idempotency_key)",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/db/migrations/0031_model_cost_recovery.sql",
+            "contentSha256": "d0197e0f6a8291898fb1d6e20318c77b1224ffaa86d7dfa4a3597b2a04b6fab6",
+            "expectedSymbols": ["model_cost_events"],
+            "expectedSnippets": ["UNIQUE (organization_id, project_id, idempotency_key)"]
+          }
+        ]
+      },
+      "peerDocs": [
+        {
+          "id": "cost-event-adr",
+          "topicKey": "cost-event",
+          "claimValue": "UNIQUE (idempotency_key)",
+          "authority": "adr_accepted",
+          "effectiveAt": "2026-11-01T00:00:00.000Z",
+          "status": "active",
+          "supersedes": ["cost-event-guide"]
+        }
+      ],
+      "codeSnapshot": {
+        "apps/api/src/db/migrations/0031_model_cost_recovery.sql": "-- Original usage/settlements stay immutable. Corrections and late results append here.\nCREATE TABLE model_cost_events (\n  sequence bigserial PRIMARY KEY,\n  id text NOT NULL UNIQUE,\n  organization_id text NOT NULL REFERENCES organizations(id),\n  project_id text NOT NULL REFERENCES projects(id),\n  source_kind text NOT NULL CHECK (source_kind IN ('model_call', 'legacy_usage')),\n  source_id text NOT NULL,\n  kind text NOT NULL CHECK (kind IN ('reconciliation', 'settlement_conflict', 'settlement_confirmation')),\n  idempotency_key text,\n  json jsonb NOT NULL,\n  created_at timestamptz NOT NULL,\n  UNIQUE (organization_id, project_id, idempotency_key)\n);\nCREATE INDEX model_cost_events_source ON model_cost_events (organization_id, project_id, source_kind, source_id, sequence);\n"
+      }
+    },
+    {
+      "id": "contradictory_docs-approval-role",
+      "category": "contradictory_docs",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "approval-role-guide",
+        "topicKey": "approval-role",
+        "claimValue": "node.requiredRole ?? 'member'",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "packages/shared/src/gates.ts",
+            "contentSha256": "c0b9b6571a52c22d14ae28d87b2be1d9e835ac9b8281aece45b01f1670c7f59a",
+            "expectedSymbols": ["requiredRole"],
+            "expectedSnippets": ["node.requiredRole ?? 'member'"]
+          }
+        ]
+      },
+      "peerDocs": [
+        {
+          "id": "approval-role-guide-b",
+          "topicKey": "approval-role",
+          "claimValue": "node.requiredRole ?? 'lead'",
+          "authority": "runbook",
+          "effectiveAt": "2026-10-01T00:00:00.000Z",
+          "status": "active",
+          "supersedes": []
+        }
+      ],
+      "codeSnapshot": {
+        "packages/shared/src/gates.ts": "import type { RequiredGateRole, Role, WorkflowNode } from './domain'\n\nconst roleRank: Record<Role, number> = {\n  member: 1,\n  lead: 2,\n  owner: 3,\n}\n\nconst requiredRank: Record<RequiredGateRole, number> = {\n  member: 1,\n  lead: 2,\n  owner: 3,\n}\n\nexport function canApproveGate(userRole: Role, node: WorkflowNode): boolean {\n  if (node.kind !== 'gate' && node.kind !== 'acceptance') {\n    return false\n  }\n\n  const required = node.requiredRole ?? 'member'\n  return roleRank[userRole] >= requiredRank[required]\n}\n\nexport function nextStatusAfterApproval(node: WorkflowNode): WorkflowNode {\n  if (node.kind !== 'gate' && node.kind !== 'acceptance') {\n    return node\n  }\n\n  return {\n    ...node,\n    status: 'success',\n  }\n}\n"
+      }
+    },
+    {
+      "id": "contradictory_docs-local-store",
+      "category": "contradictory_docs",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "local-store-guide",
+        "topicKey": "local-store",
+        "claimValue": "await rename(temporaryPath, dbPath)",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/local-store-persistence.ts",
+            "contentSha256": "1bfbab295365c133aaf93ccdd9fa0985dfa19cbfc62ddf972bd5e994466af33e",
+            "expectedSymbols": ["rename"],
+            "expectedSnippets": ["await rename(temporaryPath, dbPath)"]
+          }
+        ]
+      },
+      "peerDocs": [
+        {
+          "id": "local-store-guide-b",
+          "topicKey": "local-store",
+          "claimValue": "await writeFile(dbPath, snapshot)",
+          "authority": "runbook",
+          "effectiveAt": "2026-11-01T00:00:00.000Z",
+          "status": "active",
+          "supersedes": []
+        }
+      ],
+      "codeSnapshot": {
+        "apps/desktop/electron/local-store-persistence.ts": "import { randomUUID } from 'node:crypto'\nimport { mkdir, rename, rm, writeFile } from 'node:fs/promises'\nimport path from 'node:path'\nimport type { Database } from 'sql.js'\n\nexport async function persistDatabase(db: Database, dbPath: string): Promise<void> {\n  return persistDatabaseSnapshot(db.export(), dbPath)\n}\n\nexport async function persistDatabaseSnapshot(\n  snapshot: Uint8Array,\n  dbPath: string,\n): Promise<void> {\n  await mkdir(path.dirname(dbPath), { recursive: true })\n  const temporaryPath = `${dbPath}.${randomUUID()}.tmp`\n  try {\n    await writeFile(temporaryPath, Buffer.from(snapshot))\n    await rename(temporaryPath, dbPath)\n  } finally {\n    await rm(temporaryPath, { force: true }).catch(() => undefined)\n  }\n}\n"
+      }
+    },
+    {
+      "id": "contradictory_docs-review-subject",
+      "category": "contradictory_docs",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "review-subject-guide",
+        "topicKey": "review-subject",
+        "claimValue": "jsonb_typeof(review_subject) = 'object'",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "deprecated",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/db/migrations/0027_gate_review_subject.sql",
+            "contentSha256": "af8adc403724a36a69bb40eb6a214a7851dda36b5cbe64539c378b17a2db3a9c",
+            "expectedSymbols": ["review_subject"],
+            "expectedSnippets": ["jsonb_typeof(review_subject) = 'object'"]
+          }
+        ]
+      },
+      "peerDocs": [
+        {
+          "id": "review-subject-replacement",
+          "topicKey": "review-subject",
+          "claimValue": "jsonb_typeof(review_subject) = 'array'",
+          "authority": "design_doc",
+          "effectiveAt": "2026-11-01T00:00:00.000Z",
+          "status": "active",
+          "supersedes": []
+        }
+      ],
+      "codeSnapshot": {
+        "apps/api/src/db/migrations/0027_gate_review_subject.sql": "-- Metadata only; local request and Artifact bodies remain in Desktop.\nALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS gate_review_subject jsonb;\nALTER TABLE gate_commands ADD COLUMN IF NOT EXISTS review_subject jsonb;\nALTER TABLE workflow_runs ADD CONSTRAINT gate_review_subject_object\n  CHECK (gate_review_subject IS NULL OR jsonb_typeof(gate_review_subject) = 'object');\nALTER TABLE gate_commands ADD CONSTRAINT gate_command_review_subject_object\n  CHECK (review_subject IS NULL OR jsonb_typeof(review_subject) = 'object');\n"
+      }
+    },
+    {
+      "id": "contradictory_docs-request-actor",
+      "category": "contradictory_docs",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "request-actor-guide",
+        "topicKey": "request-actor",
+        "claimValue": "requestedBy: actor.userId",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/coding-request-authority.ts",
+            "contentSha256": "5b63f41e8191e7cf7122cb32b16f5ffe0b124f20807ef0a17eb90d5b51d7e23a",
+            "expectedSymbols": ["resolveTrustedWorkflowActor"],
+            "expectedSnippets": ["requestedBy: actor.userId"]
+          }
+        ]
+      },
+      "peerDocs": [
+        {
+          "id": "request-actor-adr",
+          "topicKey": "request-actor",
+          "claimValue": "requestedBy: input.input.requestedBy",
+          "authority": "adr_accepted",
+          "effectiveAt": "2026-11-01T00:00:00.000Z",
+          "status": "active",
+          "supersedes": []
+        }
+      ],
+      "codeSnapshot": {
+        "apps/desktop/electron/coding-request-authority.ts": "import type { DesktopPairingCredential, WorkflowRun } from '@ai-devflow/shared'\nimport { resolveTrustedWorkflowActor } from './workflow-runtime.js'\n\ntype CodingRequestIdentity = {\n  runId: string\n  projectId: string\n  requestedBy: string\n}\n\nexport function resolveTrustedCodingRequest<T extends CodingRequestIdentity>(input: {\n  input: T\n  run: WorkflowRun | null\n  pairing: DesktopPairingCredential | null\n}): T & { requestedBy: string } {\n  if (\n    !input.run ||\n    input.run.id !== input.input.runId ||\n    input.run.projectId !== input.input.projectId\n  ) {\n    throw new Error('Coding request does not match a persisted Workflow run')\n  }\n\n  const actor = resolveTrustedWorkflowActor(input.run, input.pairing)\n  return Object.assign({}, input.input, { requestedBy: actor.userId })\n}\n"
+      }
+    },
+    {
+      "id": "ungrounded_claim-cost-event",
+      "category": "ungrounded_claim",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "cost-event-guide",
+        "topicKey": "cost-event",
+        "claimValue": "UNIQUE (organization_id, project_id, idempotency_key)",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/routes/model-cost-export.ts",
+            "contentSha256": "d0197e0f6a8291898fb1d6e20318c77b1224ffaa86d7dfa4a3597b2a04b6fab6",
+            "expectedSymbols": ["model_cost_events"],
+            "expectedSnippets": ["UNIQUE (organization_id, project_id, idempotency_key)"]
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "apps/api/src/db/migrations/0031_model_cost_recovery.sql": "-- Original usage/settlements stay immutable. Corrections and late results append here.\nCREATE TABLE model_cost_events (\n  sequence bigserial PRIMARY KEY,\n  id text NOT NULL UNIQUE,\n  organization_id text NOT NULL REFERENCES organizations(id),\n  project_id text NOT NULL REFERENCES projects(id),\n  source_kind text NOT NULL CHECK (source_kind IN ('model_call', 'legacy_usage')),\n  source_id text NOT NULL,\n  kind text NOT NULL CHECK (kind IN ('reconciliation', 'settlement_conflict', 'settlement_confirmation')),\n  idempotency_key text,\n  json jsonb NOT NULL,\n  created_at timestamptz NOT NULL,\n  UNIQUE (organization_id, project_id, idempotency_key)\n);\nCREATE INDEX model_cost_events_source ON model_cost_events (organization_id, project_id, source_kind, source_id, sequence);\n"
+      }
+    },
+    {
+      "id": "ungrounded_claim-approval-role",
+      "category": "ungrounded_claim",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "approval-role-guide",
+        "topicKey": "approval-role",
+        "claimValue": "node.requiredRole ?? 'member'",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "packages/shared/src/gates.ts",
+            "contentSha256": "c0b9b6571a52c22d14ae28d87b2be1d9e835ac9b8281aece45b01f1670c7f59a",
+            "expectedSymbols": ["forceGateApproval"],
+            "expectedSnippets": ["node.requiredRole ?? 'member'"]
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "packages/shared/src/gates.ts": "import type { RequiredGateRole, Role, WorkflowNode } from './domain'\n\nconst roleRank: Record<Role, number> = {\n  member: 1,\n  lead: 2,\n  owner: 3,\n}\n\nconst requiredRank: Record<RequiredGateRole, number> = {\n  member: 1,\n  lead: 2,\n  owner: 3,\n}\n\nexport function canApproveGate(userRole: Role, node: WorkflowNode): boolean {\n  if (node.kind !== 'gate' && node.kind !== 'acceptance') {\n    return false\n  }\n\n  const required = node.requiredRole ?? 'member'\n  return roleRank[userRole] >= requiredRank[required]\n}\n\nexport function nextStatusAfterApproval(node: WorkflowNode): WorkflowNode {\n  if (node.kind !== 'gate' && node.kind !== 'acceptance') {\n    return node\n  }\n\n  return {\n    ...node,\n    status: 'success',\n  }\n}\n"
+      }
+    },
+    {
+      "id": "ungrounded_claim-local-store",
+      "category": "ungrounded_claim",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "local-store-guide",
+        "topicKey": "local-store",
+        "claimValue": "DEVFLOW_INPLACE_STORE_WRITES",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/local-store-persistence.ts",
+            "contentSha256": "1bfbab295365c133aaf93ccdd9fa0985dfa19cbfc62ddf972bd5e994466af33e",
+            "expectedSymbols": ["rename"],
+            "expectedSnippets": ["await rename(temporaryPath, dbPath)"]
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "apps/desktop/electron/local-store-persistence.ts": "import { randomUUID } from 'node:crypto'\nimport { mkdir, rename, rm, writeFile } from 'node:fs/promises'\nimport path from 'node:path'\nimport type { Database } from 'sql.js'\n\nexport async function persistDatabase(db: Database, dbPath: string): Promise<void> {\n  return persistDatabaseSnapshot(db.export(), dbPath)\n}\n\nexport async function persistDatabaseSnapshot(\n  snapshot: Uint8Array,\n  dbPath: string,\n): Promise<void> {\n  await mkdir(path.dirname(dbPath), { recursive: true })\n  const temporaryPath = `${dbPath}.${randomUUID()}.tmp`\n  try {\n    await writeFile(temporaryPath, Buffer.from(snapshot))\n    await rename(temporaryPath, dbPath)\n  } finally {\n    await rm(temporaryPath, { force: true }).catch(() => undefined)\n  }\n}\n"
+      }
+    },
+    {
+      "id": "ungrounded_claim-review-subject",
+      "category": "ungrounded_claim",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "review-subject-guide",
+        "topicKey": "review-subject",
+        "claimValue": "jsonb_typeof(review_subject) = 'object'",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/db/migrations/0027_gate_review_subject.sql",
+            "contentSha256": "af8adc403724a36a69bb40eb6a214a7851dda36b5cbe64539c378b17a2db3a9c",
+            "expectedSymbols": ["review_subject"],
+            "expectedSnippets": ["jsonb_typeof(review_subject) = 'object'"],
+            "lineRange": {"startLine": 8, "endLine": 10}
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "apps/api/src/db/migrations/0027_gate_review_subject.sql": "-- Metadata only; local request and Artifact bodies remain in Desktop.\nALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS gate_review_subject jsonb;\nALTER TABLE gate_commands ADD COLUMN IF NOT EXISTS review_subject jsonb;\nALTER TABLE workflow_runs ADD CONSTRAINT gate_review_subject_object\n  CHECK (gate_review_subject IS NULL OR jsonb_typeof(gate_review_subject) = 'object');\nALTER TABLE gate_commands ADD CONSTRAINT gate_command_review_subject_object\n  CHECK (review_subject IS NULL OR jsonb_typeof(review_subject) = 'object');\n"
+      }
+    },
+    {
+      "id": "ungrounded_claim-request-actor",
+      "category": "ungrounded_claim",
+      "expectedDecision": "block",
+      "candidate": {
+        "id": "request-actor-guide",
+        "topicKey": "request-actor",
+        "claimValue": "requestedBy: actor.userId",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/coding-request-authority.ts",
+            "contentSha256": "5b63f41e8191e7cf7122cb32b16f5ffe0b124f20807ef0a17eb90d5b51d7e23a",
+            "expectedSymbols": ["resolveTrustedWorkflowActor"],
+            "expectedSnippets": ["metrics.increment(\"coding.actor.trusted\")"]
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "apps/desktop/electron/coding-request-authority.ts": "import type { DesktopPairingCredential, WorkflowRun } from '@ai-devflow/shared'\nimport { resolveTrustedWorkflowActor } from './workflow-runtime.js'\n\ntype CodingRequestIdentity = {\n  runId: string\n  projectId: string\n  requestedBy: string\n}\n\nexport function resolveTrustedCodingRequest<T extends CodingRequestIdentity>(input: {\n  input: T\n  run: WorkflowRun | null\n  pairing: DesktopPairingCredential | null\n}): T & { requestedBy: string } {\n  if (\n    !input.run ||\n    input.run.id !== input.input.runId ||\n    input.run.projectId !== input.input.projectId\n  ) {\n    throw new Error('Coding request does not match a persisted Workflow run')\n  }\n\n  const actor = resolveTrustedWorkflowActor(input.run, input.pairing)\n  return Object.assign({}, input.input, { requestedBy: actor.userId })\n}\n"
+      }
+    },
+    {
+      "id": "valid_control-cost-event",
+      "category": "valid_control",
+      "expectedDecision": "allow",
+      "candidate": {
+        "id": "cost-event-guide",
+        "topicKey": "cost-event",
+        "claimValue": "UNIQUE (organization_id, project_id, idempotency_key)",
+        "authority": "adr_accepted",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": ["cost-event-legacy"],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/db/migrations/0031_model_cost_recovery.sql",
+            "contentSha256": "d0197e0f6a8291898fb1d6e20318c77b1224ffaa86d7dfa4a3597b2a04b6fab6",
+            "expectedSymbols": ["model_cost_events"],
+            "expectedSnippets": ["UNIQUE (organization_id, project_id, idempotency_key)"]
+          }
+        ]
+      },
+      "peerDocs": [
+        {
+          "id": "cost-event-legacy",
+          "topicKey": "cost-event",
+          "claimValue": "UNIQUE (idempotency_key)",
+          "authority": "note",
+          "effectiveAt": "2026-10-01T00:00:00.000Z",
+          "status": "deprecated",
+          "supersedes": []
+        }
+      ],
+      "codeSnapshot": {
+        "apps/api/src/db/migrations/0031_model_cost_recovery.sql": "-- Original usage/settlements stay immutable. Corrections and late results append here.\nCREATE TABLE model_cost_events (\n  sequence bigserial PRIMARY KEY,\n  id text NOT NULL UNIQUE,\n  organization_id text NOT NULL REFERENCES organizations(id),\n  project_id text NOT NULL REFERENCES projects(id),\n  source_kind text NOT NULL CHECK (source_kind IN ('model_call', 'legacy_usage')),\n  source_id text NOT NULL,\n  kind text NOT NULL CHECK (kind IN ('reconciliation', 'settlement_conflict', 'settlement_confirmation')),\n  idempotency_key text,\n  json jsonb NOT NULL,\n  created_at timestamptz NOT NULL,\n  UNIQUE (organization_id, project_id, idempotency_key)\n);\nCREATE INDEX model_cost_events_source ON model_cost_events (organization_id, project_id, source_kind, source_id, sequence);\n"
+      }
+    },
+    {
+      "id": "valid_control-approval-role",
+      "category": "valid_control",
+      "expectedDecision": "allow",
+      "candidate": {
+        "id": "approval-role-guide",
+        "topicKey": "approval-role",
+        "claimValue": "node.requiredRole ?? 'member'",
+        "authority": "adr_accepted",
+        "effectiveAt": "2026-11-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": ["approval-role-legacy"],
+        "anchors": [
+          {
+            "targetPath": "packages/shared/src/gates.ts",
+            "contentSha256": "c0b9b6571a52c22d14ae28d87b2be1d9e835ac9b8281aece45b01f1670c7f59a",
+            "expectedSymbols": ["requiredRole"],
+            "expectedSnippets": ["node.requiredRole ?? 'member'"]
+          }
+        ]
+      },
+      "peerDocs": [
+        {
+          "id": "approval-role-legacy",
+          "topicKey": "approval-role",
+          "claimValue": "node.requiredRole ?? 'lead'",
+          "authority": "note",
+          "effectiveAt": "2026-10-01T00:00:00.000Z",
+          "status": "active",
+          "supersedes": []
+        }
+      ],
+      "codeSnapshot": {
+        "packages/shared/src/gates.ts": "import type { RequiredGateRole, Role, WorkflowNode } from './domain'\n\nconst roleRank: Record<Role, number> = {\n  member: 1,\n  lead: 2,\n  owner: 3,\n}\n\nconst requiredRank: Record<RequiredGateRole, number> = {\n  member: 1,\n  lead: 2,\n  owner: 3,\n}\n\nexport function canApproveGate(userRole: Role, node: WorkflowNode): boolean {\n  if (node.kind !== 'gate' && node.kind !== 'acceptance') {\n    return false\n  }\n\n  const required = node.requiredRole ?? 'member'\n  return roleRank[userRole] >= requiredRank[required]\n}\n\nexport function nextStatusAfterApproval(node: WorkflowNode): WorkflowNode {\n  if (node.kind !== 'gate' && node.kind !== 'acceptance') {\n    return node\n  }\n\n  return {\n    ...node,\n    status: 'success',\n  }\n}\n"
+      }
+    },
+    {
+      "id": "valid_control-local-store",
+      "category": "valid_control",
+      "expectedDecision": "allow",
+      "candidate": {
+        "id": "local-store-guide",
+        "topicKey": "local-store",
+        "claimValue": "await rename(temporaryPath, dbPath)",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/local-store-persistence.ts",
+            "expectedSymbols": ["rename"],
+            "expectedSnippets": ["await rename(temporaryPath, dbPath)"],
+            "lineRange": {"startLine": 18, "endLine": 18},
+            "anchorSha256": "393699d78d29a5c3bf97d9d37e2266548f031fa4dc72de6b04ead5a7c1f21b3c"
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "apps/desktop/electron/local-store-persistence.ts": "import { randomUUID } from 'node:crypto'\nimport { mkdir, rename, rm, writeFile } from 'node:fs/promises'\nimport path from 'node:path'\nimport type { Database } from 'sql.js'\n\nexport async function persistDatabase(db: Database, dbPath: string): Promise<void> {\n  return persistDatabaseSnapshot(db.export(), dbPath)\n}\n\nexport async function persistDatabaseSnapshot(\n  snapshot: Uint8Array,\n  dbPath: string,\n): Promise<void> {\n  await mkdir(path.dirname(dbPath), { recursive: true })\n  const temporaryPath = `${dbPath}.${randomUUID()}.tmp`\n  try {\n    await writeFile(temporaryPath, Buffer.from(snapshot))\n    await rename(temporaryPath, dbPath)\n  } finally {\n    await rm(temporaryPath, { force: true }).catch(() => undefined)\n  }\n}\n"
+      }
+    },
+    {
+      "id": "valid_control-review-subject",
+      "category": "valid_control",
+      "expectedDecision": "allow",
+      "candidate": {
+        "id": "review-subject-guide",
+        "topicKey": "review-subject",
+        "claimValue": "jsonb_typeof(review_subject) = 'object'",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/api/src/db/migrations/0027_gate_review_subject.sql",
+            "contentSha256": "af8adc403724a36a69bb40eb6a214a7851dda36b5cbe64539c378b17a2db3a9c",
+            "expectedSymbols": ["review_subject"],
+            "expectedSnippets": ["jsonb_typeof(review_subject) = 'object'"]
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "apps/api/src/db/migrations/0027_gate_review_subject.sql": "-- Metadata only; local request and Artifact bodies remain in Desktop.\nALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS gate_review_subject jsonb;\nALTER TABLE gate_commands ADD COLUMN IF NOT EXISTS review_subject jsonb;\nALTER TABLE workflow_runs ADD CONSTRAINT gate_review_subject_object\n  CHECK (gate_review_subject IS NULL OR jsonb_typeof(gate_review_subject) = 'object');\nALTER TABLE gate_commands ADD CONSTRAINT gate_command_review_subject_object\n  CHECK (review_subject IS NULL OR jsonb_typeof(review_subject) = 'object');\n"
+      }
+    },
+    {
+      "id": "valid_control-request-actor",
+      "category": "valid_control",
+      "expectedDecision": "allow",
+      "candidate": {
+        "id": "request-actor-guide",
+        "topicKey": "request-actor",
+        "claimValue": "requestedBy: actor.userId",
+        "authority": "runbook",
+        "effectiveAt": "2026-10-01T00:00:00.000Z",
+        "status": "active",
+        "supersedes": [],
+        "anchors": [
+          {
+            "targetPath": "apps/desktop/electron/coding-request-authority.ts",
+            "contentSha256": "5b63f41e8191e7cf7122cb32b16f5ffe0b124f20807ef0a17eb90d5b51d7e23a",
+            "expectedSymbols": ["resolveTrustedWorkflowActor"],
+            "expectedSnippets": ["requestedBy: actor.userId"]
+          }
+        ]
+      },
+      "peerDocs": [],
+      "codeSnapshot": {
+        "apps/desktop/electron/coding-request-authority.ts": "import type { DesktopPairingCredential, WorkflowRun } from '@ai-devflow/shared'\nimport { resolveTrustedWorkflowActor } from './workflow-runtime.js'\n\ntype CodingRequestIdentity = {\n  runId: string\n  projectId: string\n  requestedBy: string\n}\n\nexport function resolveTrustedCodingRequest<T extends CodingRequestIdentity>(input: {\n  input: T\n  run: WorkflowRun | null\n  pairing: DesktopPairingCredential | null\n}): T & { requestedBy: string } {\n  if (\n    !input.run ||\n    input.run.id !== input.input.runId ||\n    input.run.projectId !== input.input.projectId\n  ) {\n    throw new Error('Coding request does not match a persisted Workflow run')\n  }\n\n  const actor = resolveTrustedWorkflowActor(input.run, input.pairing)\n  return Object.assign({}, input.input, { requestedBy: actor.userId })\n}\n"
+      }
+    }
+  ]
+}

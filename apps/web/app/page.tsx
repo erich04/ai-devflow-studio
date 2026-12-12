@@ -95,7 +95,7 @@ const viewTitles: Record<Exclude<StudioLocation['view'], 'task'>, { title: strin
   todo: { title: '我的待办', body: '当前项目中等待你处理的审批、交付与异常。' },
   tasks: { title: '项目任务', body: '团队请求和开发任务的进度，只读；执行在桌面端完成。' },
   team: { title: '团队', body: '团队成员、各项目费用与最近的交付进度。' },
-  settings: { title: '团队设置', body: '预算、策略、桌面连接和 GitHub 仓库绑定。桌面端更新团队数据后使用最新设置。' },
+  settings: { title: '团队设置', body: '管理预算、策略、桌面连接、GitHub 仓库与云端执行队列。' },
 }
 
 export default async function Page({ searchParams }: PageProps) {

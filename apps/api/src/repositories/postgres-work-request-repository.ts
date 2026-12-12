@@ -1,3 +1,4 @@
+import { tenantDatabase, withTenantTransaction } from '../db/tenant-context'
 import { randomUUID } from 'node:crypto'
 import type {
   ClaimWorkRequestInput,
@@ -11,7 +12,6 @@ import type {
 import type { RequestPrincipal } from '../auth/request-auth'
 import type { TeamDbRepositoryClient } from '../db/client'
 import {
-  withTeamDbTransaction,
   type TeamDbTransactionClient,
 } from '../db/transaction'
 import {
@@ -243,7 +243,7 @@ function isLeadOrOwner(role: Role): boolean {
 }
 
 export function createPostgresWorkRequestRepository(
-  db: TeamDbRepositoryClient,
+  pool: TeamDbRepositoryClient,
   options: PostgresWorkRequestRepositoryOptions = {},
 ): WorkRequestRepository & MaterializedWorkRequestClaimResolver {
   const now = options.now ?? (() => new Date())
@@ -704,58 +704,60 @@ export function createPostgresWorkRequestRepository(
     projectId: string,
     principal: RequestPrincipal,
   ): Promise<WorkRequest[]> {
-    const identity =
-      principal.authentication.kind === 'session_cookie'
-        ? await loadCookieIdentity(db, principal, projectId)
-        : principal.authentication.kind === 'desktop_bearer'
-          ? await loadBearerIdentity(db, principal, projectId)
-          : null
-    if (!identity?.hasProjectAccess) {
-      return []
-    }
-    const rows =
-      identity.authKind === 'desktop_bearer'
-        ? await db.query<WorkRequestRow>(
-            `
-              /* work_request:list-bearer */
-              SELECT ${workRequestColumns}
-              FROM work_requests
-              WHERE organization_id = $1
-                AND project_id = $2
-                AND (
-                  status = 'open'
-                  OR (
-                    status IN ('claim_pending', 'materialized')
-                    AND claimed_by_token_id = $3
+    return withTenantTransaction(pool, principal.session.organizationId, async db => {
+      const identity =
+        principal.authentication.kind === 'session_cookie'
+          ? await loadCookieIdentity(db, principal, projectId)
+          : principal.authentication.kind === 'desktop_bearer'
+            ? await loadBearerIdentity(db, principal, projectId)
+            : null
+      if (!identity?.hasProjectAccess) {
+        return []
+      }
+      const rows =
+        identity.authKind === 'desktop_bearer'
+          ? await db.query<WorkRequestRow>(
+              `
+                /* work_request:list-bearer */
+                SELECT ${workRequestColumns}
+                FROM work_requests
+                WHERE organization_id = $1
+                  AND project_id = $2
+                  AND (
+                    status = 'open'
+                    OR (
+                      status IN ('claim_pending', 'materialized')
+                      AND claimed_by_token_id = $3
+                    )
                   )
-                )
-              ORDER BY created_at DESC, id ASC
-            `,
-            [
-              identity.organizationId,
-              identity.projectId,
-              identity.tokenRecordId,
-            ],
-          )
-        : await db.query<WorkRequestRow>(
-            `
-              /* work_request:list */
-              SELECT ${workRequestColumns}
-              FROM work_requests
-              WHERE organization_id = $1
-                AND project_id = $2
-              ORDER BY created_at DESC, id ASC
-            `,
-            [identity.organizationId, identity.projectId],
-          )
-    return rows.map(mapWorkRequestRow)
+                ORDER BY created_at DESC, id ASC
+              `,
+              [
+                identity.organizationId,
+                identity.projectId,
+                identity.tokenRecordId,
+              ],
+            )
+          : await db.query<WorkRequestRow>(
+              `
+                /* work_request:list */
+                SELECT ${workRequestColumns}
+                FROM work_requests
+                WHERE organization_id = $1
+                  AND project_id = $2
+                ORDER BY created_at DESC, id ASC
+              `,
+              [identity.organizationId, identity.projectId],
+            )
+      return rows.map(mapWorkRequestRow)
+    })
   }
 
   async function createWorkRequest(
     input: CreateWorkRequestInput,
     principal: RequestPrincipal,
   ): Promise<WorkRequestMutationResult> {
-    return withTeamDbTransaction(db, async (tx) => {
+    return withTenantTransaction(pool, principal.session.organizationId, async (tx) => {
       const operation = 'work_request_create' as const
       const { existing, replay } = await mutationPrelude(
         tx,
@@ -854,7 +856,7 @@ export function createPostgresWorkRequestRepository(
     input: ClaimWorkRequestInput,
     principal: RequestPrincipal,
   ): Promise<WorkRequestMutationResult> {
-    return withTeamDbTransaction(db, async (tx) => {
+    return withTenantTransaction(pool, principal.session.organizationId, async (tx) => {
       const operation = 'work_request_claim' as const
       await lockIdempotencyKey(tx, operation, input.idempotencyKey, principal)
       const probe = await probeWorkRequest(tx, input.workRequestId, principal)
@@ -1071,7 +1073,7 @@ export function createPostgresWorkRequestRepository(
     input: MaterializeWorkRequestInput,
     principal: RequestPrincipal,
   ): Promise<WorkRequestMutationResult> {
-    return withTeamDbTransaction(db, async (tx) => {
+    return withTenantTransaction(pool, principal.session.organizationId, async (tx) => {
       const operation = 'work_request_materialize' as const
       await lockIdempotencyKey(tx, operation, input.idempotencyKey, principal)
       const probe = await probeWorkRequest(tx, input.workRequestId, principal)
@@ -1215,7 +1217,7 @@ export function createPostgresWorkRequestRepository(
     input: ReleaseWorkRequestInput,
     principal: RequestPrincipal,
   ): Promise<WorkRequestMutationResult> {
-    return withTeamDbTransaction(db, async (tx) => {
+    return withTenantTransaction(pool, principal.session.organizationId, async (tx) => {
       const operation = 'work_request_release' as const
       await lockIdempotencyKey(tx, operation, input.idempotencyKey, principal)
       const probe = await probeWorkRequest(tx, input.workRequestId, principal)
@@ -1427,6 +1429,7 @@ export function createPostgresWorkRequestRepository(
     projectId: string
     runId: string
   }) {
+    const db = tenantDatabase(pool, input.organizationId)
     const [row] = await db.query<{
       organization_id: string
       project_id: string

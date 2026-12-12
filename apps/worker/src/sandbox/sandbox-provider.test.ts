@@ -1,0 +1,150 @@
+// @vitest-environment node
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mintRunToken } from '../proxy/run-token'
+import { buildDockerRunArgs, DockerSandboxProvider } from './docker-sandbox-provider'
+import { LocalReadOnlySandboxProvider } from './local-readonly-sandbox-provider'
+import { SandboxReadOnlyError, sandboxEnvironment } from './sandbox-provider'
+import { runCommand, type CommandRunner } from './command-runner'
+
+let base:string, workspacePath:string
+beforeEach(async()=>{base=await mkdtemp(fileURLToPath(new URL('./.sandbox-test-',import.meta.url))); workspacePath=path.join(base,'work');await mkdir(workspacePath)})
+afterEach(async()=>{await rm(base,{recursive:true,force:true})})
+const success={stdout:'',stderr:'',truncated:false,timedOut:false,exitCode:0}
+const env={DEVFLOW_PROXY_URL:'http://proxy:8080',DEVFLOW_RUN_TOKEN:'payload.' + 'A'.repeat(43)}
+describe('Docker isolation',()=>{
+  it('accepts signed run tokens with secret-like substrings and rejects raw credential prefixes', () => {
+    const now = 1_800_000_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now * 1000)
+    try {
+      // This fixed jti and clock produce an HMAC containing uppercase SK-.
+      const token = mintRunToken({
+        orgId: 'org', projectId: 'project', runId: 'run', allowedHosts: [], allowedScopes: [],
+        exp: now + 60, jti: 'test-5101',
+      }, 'sandbox-run-token-regression-fixture')
+      expect(token.split('.')[1]).toContain('SK-')
+      expect(sandboxEnvironment({ DEVFLOW_RUN_TOKEN: token }).DEVFLOW_RUN_TOKEN).toBe(token)
+      expect(() => sandboxEnvironment({ CI: token })).toThrow('Unsafe sandbox environment')
+    } finally {
+      clock.mockRestore()
+    }
+    const mac = 'A'.repeat(43)
+    expect(sandboxEnvironment({ DEVFLOW_RUN_TOKEN: 'payloadsk-mid.' + mac }).DEVFLOW_RUN_TOKEN).toBe('payloadsk-mid.' + mac)
+    for (const prefix of ['sk-', 'GHP_', 'gho_', 'github_pat_', 'AKIA0123456789ABCDEF']) {
+      expect(() => sandboxEnvironment({ DEVFLOW_RUN_TOKEN: prefix + 'payload.' + mac })).toThrow()
+    }
+    for (const value of ['unsigned', 'payload.short', 'payload.' + mac + 'A', 'payload.extra.' + mac]) {
+      expect(() => sandboxEnvironment({ DEVFLOW_RUN_TOKEN: value })).toThrow()
+    }
+  })
+  it('constructs a single restricted mount and minimal environment, without placing bearer tokens in argv',async()=>{
+    const run=vi.fn<CommandRunner>().mockResolvedValue(success)
+    const docker=new DockerSandboxProvider({commandRunner:run})
+    const handle=await docker.acquire({workspacePath,env})
+    const [,args,options]=run.mock.calls[0]!
+    expect(args).toEqual(expect.arrayContaining(['--detach','--rm','--cap-drop=ALL','--security-opt=no-new-privileges','--read-only',
+      '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=64m','--pids-limit=128','--memory=512m','--cpus=1','--network=none',
+      '--mount',expect.stringContaining('target=/workspace'),'--env','DEVFLOW_RUN_TOKEN','DEVFLOW_PROXY_URL=http://proxy:8080']))
+    expect(options.env?.DEVFLOW_RUN_TOKEN).toBe(env.DEVFLOW_RUN_TOKEN)
+    expect(args.join(' ')).not.toContain(env.DEVFLOW_RUN_TOKEN)
+    expect(args.join(' ')).not.toMatch(/--privileged|--cap-add|docker\.sock/)
+    run.mockResolvedValueOnce({...success,stdout:Buffer.from('snow 雪').toString('base64')})
+    expect(await docker.readFile(handle,'a')).toBe('snow 雪')
+    await docker.writeFile(handle,'dir/file','bytes')
+    expect(run.mock.calls.at(-1)?.[2].stdin?.toString()).toBe('bytes')
+    await Promise.all([docker.release(handle),docker.release(handle)])
+    expect(run.mock.calls.filter(([,args])=>args[0]==='rm')).toHaveLength(1)
+    await expect(docker.exec(handle,{argv:['pwd']})).rejects.toThrow('Inactive')
+  })
+  it('fails closed on host networking, unsafe flags, mount injection, sockets and raw credentials',async()=>{
+    for(const key of ['OPENAI_API_KEY','ANTHROPIC_API_KEY','DEEPSEEK_API_KEY','GH_TOKEN','GITHUB_TOKEN','GIT_TOKEN',
+      'AWS_SECRET_ACCESS_KEY','DATABASE_URL','MYPASS_PASSWORD','MY_SECRET','LD_PRELOAD']) expect(()=>sandboxEnvironment({[key]:'opaque'})).toThrow()
+    for(const value of ['sk-test','ghp_test','gho_test','github_pat_test']) {
+      for(const key of ['CI','DEVFLOW_RUN_TOKEN']) expect(()=>sandboxEnvironment({[key]:value})).toThrow()
+    }
+    for(const root of ['/var/run/docker.sock','/tmp/w,target=/var/run','/']) {
+      expect(()=>buildDockerRunArgs({},'devflow-name',root,env)).toThrow()
+    }
+    for(const options of [{internalProxyNetwork:'host'},{internalProxyNetwork:'bridge'},{image:'--privileged'},{tmpfsSize:'64m,--cap-add=ALL'}]) {
+      expect(()=>buildDockerRunArgs(options,'devflow-name',workspacePath,env)).toThrow()
+    }
+    await writeFile(path.join(workspacePath,'docker.sock'),'')
+    const run=vi.fn<CommandRunner>()
+    await expect(new DockerSandboxProvider({commandRunner:run}).acquire({workspacePath})).rejects.toThrow()
+    expect(run).not.toHaveBeenCalled()
+  })
+  it('validates Docker network metadata and binds the immutable ID of the internal bridge',async()=>{
+    const id='a'.repeat(64), name='egress-private'
+    const info={Name:name,Id:id,Driver:'bridge',Internal:false}
+    const run=vi.fn<CommandRunner>().mockResolvedValue(success)
+    const provider=new DockerSandboxProvider({commandRunner:run,internalProxyNetwork:name})
+    run.mockResolvedValueOnce({...success,stdout:JSON.stringify([info])})
+    await expect(provider.acquire({workspacePath})).rejects.toThrow('internal bridge')
+    run.mockResolvedValueOnce({...success,stdout:JSON.stringify([{...info,Internal:true}])})
+    const handle=await provider.acquire({workspacePath})
+    expect(run.mock.calls.at(-1)?.[1]).toContain('--network='+id)
+    await provider.release(handle)
+  })
+  it('preserves a Docker lease for a read retry and tears it down on an uncertain write', async () => {
+    const run = vi.fn<CommandRunner>().mockResolvedValue(success)
+    const provider = new DockerSandboxProvider({commandRunner:run})
+    const handle = await provider.acquire({workspacePath})
+    run.mockResolvedValueOnce({...success,exitCode:null,timedOut:true})
+    await expect(provider.readFile(handle,'a.txt')).rejects.toMatchObject({deliveryState:'timed_out'})
+    run.mockResolvedValueOnce({...success,stdout:Buffer.from('ok').toString('base64')})
+    await expect(provider.readFile(handle,'a.txt')).resolves.toBe('ok')
+    run.mockResolvedValueOnce({...success,exitCode:null,timedOut:true})
+    await expect(provider.writeFile(handle,'a.txt','new')).rejects.toMatchObject({deliveryState:'timed_out'})
+    expect(run.mock.calls.at(-1)?.[1]).toEqual(['rm','-f',handle.id])
+  })
+  it('removes the container after timeouts and failed acquisition, and can retry failed cleanup',async()=>{
+    const run=vi.fn<CommandRunner>().mockResolvedValue(success)
+    const provider=new DockerSandboxProvider({commandRunner:run})
+    const handle=await provider.acquire({workspacePath})
+    run.mockImplementationOnce((_file,_args,options)=>runCommand(process.execPath,['-e',
+      "process.stdout.write('bounded output');setInterval(()=>{},1000)"],options))
+    expect(await provider.exec(handle,{argv:['task'],timeoutMs:350,maxOutputBytes:7})).toMatchObject({
+      stdout:'bounded',timedOut:true,truncated:true,
+    })
+    expect(run.mock.calls.at(-1)?.[1]).toEqual(['rm','-f',handle.id])
+    await provider.release(handle)
+    run.mockResolvedValueOnce({...success,exitCode:1})
+    await expect(provider.acquire({workspacePath})).rejects.toThrow('acquisition failed')
+    expect(run.mock.calls.at(-1)?.[1][0]).toBe('rm')
+    const second=await provider.acquire({workspacePath})
+    run.mockResolvedValueOnce({...success,exitCode:1})
+    await expect(provider.release(second)).rejects.toThrow('removal failed')
+    await provider.release(second)
+  })
+})
+describe('command bounds and read-only workspace',()=>{
+  it('bounds the combined streams from an actual child process and kills a TERM-resistant process',async()=>{
+    const out=await runCommand(process.execPath,['-e',"process.stdout.write('a'.repeat(4000));process.stderr.write('b'.repeat(4000))"],{maxOutputBytes:113})
+    expect(out.truncated).toBe(true)
+    expect(Buffer.byteLength(out.stdout+out.stderr)).toBe(113)
+    const slow=await runCommand(process.execPath,['-e',"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{timeoutMs:300})
+    expect(slow).toMatchObject({timedOut:true,exitCode:null})
+  })
+  it('resolves internal links, rejects escapes and bounds file reads and commands across release',async()=>{
+    const local=new LocalReadOnlySandboxProvider()
+    const handle=await local.acquire({workspacePath})
+    try {
+      await writeFile(path.join(workspacePath,'inside'),'inside')
+      await writeFile(path.join(base,'outside'),'outside')
+      await symlink('inside',path.join(workspacePath,'link'))
+      await symlink('../outside',path.join(workspacePath,'escape'))
+      expect(await local.readFile(handle,'link')).toBe('inside')
+      expect(await local.readFile(handle,'inside',{encoding:'buffer'})).toEqual(Buffer.from('inside'))
+      for(const input of ['../outside',path.join(base,'outside'),'escape','inside\0','C:\\outside']) await expect(local.readFile(handle,input)).rejects.toThrow()
+      await expect(local.readFile(handle,'inside',{maxBytes:3})).rejects.toThrow()
+      await expect(local.writeFile(handle,'inside','changed')).rejects.toThrow(SandboxReadOnlyError)
+      expect((await local.exec(handle,{argv:['ls']})).stdout).toContain('inside')
+      for(const argv of [['sh','-c','true'],['ls','/']]) await expect(local.exec(handle,{argv})).rejects.toThrow(SandboxReadOnlyError)
+    } finally {await local.release(handle)}
+    await local.release(handle)
+    await expect(local.readFile(handle,'inside')).rejects.toThrow('Inactive')
+    await expect(local.exec(handle,{argv:['ls']})).rejects.toThrow('Inactive')
+  })
+})

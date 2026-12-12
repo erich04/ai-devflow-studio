@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { formatCostRollup, type Project } from '@ai-devflow/shared'
 import type { BrowserAuthSessionResponse, TeamOverviewResponse } from './lib/devflow-api'
+import { CloudExecutionJobsPanel } from './CloudExecutionJobsPanel'
 import { RuntimeBudgetPanel } from './RuntimeBudgetPanel'
 import { ModelCostRecoveryPanel } from './ModelCostRecoveryPanel'
 import { readModelCostRecoveryAction, retryModelCostSettlementsAction, reconcileModelCostAction } from './model-cost-actions'
@@ -46,7 +47,10 @@ export function StudioManagement({ overview, session, project, view, section, de
         <a key={candidate.id} href={studioHref(project?.id, 'settings', candidate.id)} aria-current={section === candidate.id ? 'page' : undefined}>{candidate.label}</a>
       ))}
     </nav>
-    {section === 'policy' ? <section className="studio-management-panel" id="team-policy">
+    {section === 'queue' ? (project && session ?
+      <CloudExecutionJobsPanel orgId={overview.enforcementPolicies.organizationPolicy.organizationId} projectId={project.id} projectName={project.name} /> :
+      <section className="studio-management-panel"><h2>云端执行队列</h2><p>请登录并选择有权限访问的项目。</p></section>
+    ) : section === 'policy' ? <section className="studio-management-panel" id="team-policy">
       <h2>团队策略</h2>
       <TeamPolicyEditor key={overview.enforcementPolicies.organizationPolicy.organizationId}
         initialPolicy={overview.enforcementPolicies.organizationPolicy}

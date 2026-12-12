@@ -13,17 +13,17 @@ const runCreatorSession: TeamSession = {
   organizationId: 'org-demo',
   userId: 'u-wang',
   role: 'member',
-  authAccountId: 'acct-wang',
+  authAccountId: 'acct-demo-u-wang',
   projectMemberships: [{ projectId: 'p-payments', userId: 'u-wang', role: 'member' }],
 }
 
 const independentProjectLeadSession: TeamSession = {
   source: 'authenticated',
   organizationId: 'org-demo',
-  userId: 'u-reviewer',
+  userId: 'u-erich',
   role: 'lead',
-  authAccountId: 'acct-reviewer',
-  projectMemberships: [{ projectId: 'p-payments', userId: 'u-reviewer', role: 'lead' }],
+  authAccountId: 'acct-demo-u-erich',
+  projectMemberships: [{ projectId: 'p-payments', userId: 'u-erich', role: 'lead' }],
 }
 
 const review: AgentReviewResult = {

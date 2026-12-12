@@ -1,0 +1,307 @@
+import {
+  DEVFLOW_TRACE_HEADER, classifyToolSideEffect, digestExecutionJson, evaluateToolTimeoutDecision, executionRecord, parseOpenAiCompatibleProviderUsage,
+  redactSensitiveText, requestInputTokenBound, REQUEST_TEMPLATE_TOKEN_MARGIN, type ExecutionObject, type ModelCallSettlement,
+} from '@ai-devflow/shared'
+import { boundedInteger, safeRelativePath, SandboxDeliveryError } from '../sandbox/sandbox-provider'
+import type { TaskExecutionContext } from './job-runner'
+import { CloudBudgetError, settleCloudModelCall, type CloudBudgetClient } from './cloud-budget'
+import { untilAborted } from './abortable-operation'
+import { RunTrace } from './run-trace'
+import { EGRESS_DELIVERY_HEADER } from '../proxy/egress-credential-proxy'
+
+export type CloudModelProvider = 'openai' | 'deepseek'
+export interface CloudNativeOptions {
+  provider: CloudModelProvider
+  model: string
+  maxTurns?: number
+  maxToolOutputBytes?: number
+  budgetClient?: CloudBudgetClient
+}
+
+const text = { type: 'string' }
+function tool(name: string, description: string, properties: Record<string, unknown>) {
+  return { type: 'function', function: { name, description, parameters: {
+    type: 'object', properties, required: Object.keys(properties), additionalProperties: false,
+  } } }
+}
+const readOnlyTools = [
+  tool('list_files', 'List entries in the workspace root.', {}),
+  tool('read_file', 'Read a workspace-relative UTF-8 file.', { path: text }),
+]
+const dockerTools = [
+  ...readOnlyTools,
+  tool('write_file', 'Write UTF-8 text to a workspace-relative file.', { path: text, content: text }),
+  tool('run_command', 'Run an executable with an argument vector in the workspace.', {
+    argv: { type: 'array', items: text, minItems: 1 },
+  }),
+]
+const truncated = '\n[truncated]'
+function preview(value: string | Buffer, maxBytes: number) {
+  const data = Buffer.isBuffer(value) ? value : Buffer.from(value)
+  return data.length <= maxBytes ? data.toString() : data.subarray(0, maxBytes).toString() + truncated
+}
+
+async function responseJson(response: Response) {
+  const parts: Uint8Array[] = []
+  let size = 0
+  if (!response.body) {
+    throw new Error('Model request failed (' + response.status + ')')
+  }
+  const reader = response.body.getReader()
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > 512 * 1024) {
+        await reader.cancel()
+        throw new Error('Model response exceeds size limit')
+      }
+      parts.push(value)
+    }
+  } finally { reader.releaseLock() }
+  return executionRecord(JSON.parse(Buffer.concat(parts).toString('utf8')))
+}
+
+function modelUsage(value: unknown, provider: CloudModelProvider) {
+  if (value == null) return undefined
+  const stats = executionRecord(value)
+  // Some compatible endpoints report just the hit count. It is a subset of prompt_tokens.
+  if (typeof stats.prompt_cache_hit_tokens === 'number' && typeof stats.prompt_tokens === 'number' && stats.prompt_cache_miss_tokens === undefined)
+    return parseOpenAiCompatibleProviderUsage({ ...stats, prompt_cache_miss_tokens: stats.prompt_tokens - stats.prompt_cache_hit_tokens }, { providerId: provider })
+  return parseOpenAiCompatibleProviderUsage(stats, { providerId: provider })
+}
+
+const maxOutputTokens = 8192
+const maxWireBytes = 2 * 1024 * 1024
+// Preserve the full byte-based reservation, including the template margin, within parseModelCallQuote's cap.
+const maxBudgetedOpenAiBytes = 2_000_000 - REQUEST_TEMPLATE_TOKEN_MARGIN
+async function callModel(ctx: TaskExecutionContext, provider: CloudModelProvider, model: string, body: string,
+  trace: RunTrace, budget: CloudBudgetClient | undefined) {
+  const id = crypto.randomUUID()
+  const projectId = ctx.job.projectId
+  const settlement: ModelCallSettlement = { id, projectId, state: 'not_sent' }
+  if (budget) {
+    const deepseek = provider === 'deepseek'
+    let admission
+    try {
+      admission = await budget.reserve({ id, projectId, model, providerId: provider, createdAt: new Date().toISOString(),
+        billingProvider: deepseek ? 'deepseek' : 'openai_compatible', maxOutputTokens,
+        inputTokens: deepseek ? requestInputTokenBound(body) : Buffer.byteLength(body) + REQUEST_TEMPLATE_TOKEN_MARGIN,
+        ...(deepseek && { boundBasis: 'deepseek-request-bytes-v1' }) })
+    } catch (error) {
+      // Admission may have committed before its response was lost. Nothing reached the model.
+      try { await settleCloudModelCall(budget, settlement) }
+      catch (cleanupError) { throw new CloudBudgetError('BUDGET_BLOCKED', cleanupError, settlement) }
+      throw new CloudBudgetError('BUDGET_BLOCKED', error)
+    }
+    if (admission?.orgQuota && admission.orgQuota.reason !== 'allowed') throw new CloudBudgetError('ORG_QUOTA_BLOCKED')
+    if (admission?.accepted !== true || admission.decision?.blocksRun) throw new CloudBudgetError('BUDGET_BLOCKED')
+  }
+  trace.enter('model_io')
+  try {
+    const url = new URL('/v1/llm/' + provider + '/chat/completions', ctx.proxyUrl)
+    const request = new Request(url, { method: 'POST', signal: ctx.signal, redirect: 'error',
+      headers: { 'content-type': 'application/json', 'x-devflow-run-token': ctx.runToken, [DEVFLOW_TRACE_HEADER]: trace.traceId }, body })
+    ctx.signal.throwIfAborted()
+    settlement.state = 'failed' // From dispatch onward delivery may be unknown.
+    const response = await fetch(request)
+    if (!response.ok && response.headers.get(EGRESS_DELIVERY_HEADER) === 'not_sent') settlement.state = 'not_sent'
+    const result = await responseJson(response)
+    const usage = modelUsage(result.usage, provider)
+    if (usage) {
+      settlement.state = 'failed'
+      settlement.usage = { ...usage, usageCompleteness:
+        usage.inputTokens !== undefined && usage.outputTokens !== undefined ? 'final' : 'partial' }
+    }
+    if (!response.ok) throw new Error('Model request failed (' + response.status + ')')
+    settlement.state = 'completed'
+    return { result, usage }
+  } finally {
+    trace.enter('active_execution', settlement.state === 'completed' ? 'ok' : 'error')
+    if (budget) await settleCloudModelCall(budget, settlement)
+  }
+}
+
+// DockerSandboxProvider guarantees this isolated Python interpreter. Keep file
+// metadata on the worker so command-created, deleted and renamed paths can be
+// reported without adding file contents to the model conversation.
+const inventoryProgram = `
+import json, os, stat
+entries = {}
+def unreadable(error):
+    raise error
+for root, dirs, files, fd in os.fwalk('.', onerror=unreadable, follow_symlinks=False):
+    if '.git' in dirs:
+        dirs.remove('.git')
+    for name in files + dirs:
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if stat.S_ISDIR(info.st_mode):
+            continue
+        if len(entries) >= 8192:
+            raise ValueError('workspace inventory too large')
+        key = os.path.relpath(os.path.join(root, name))
+        entries[key] = [info.st_mode, info.st_size, str(info.st_ctime_ns), str(info.st_ino)]
+print(json.dumps(entries, separators=(',', ':')))
+`
+async function inventory(ctx: TaskExecutionContext) {
+  const result = await untilAborted(ctx.signal, () => ctx.sandbox.exec(ctx.handle, {
+    argv: ['/usr/local/bin/python3', '-I', '-S', '-c', inventoryProgram], signal: ctx.signal,
+    timeoutMs: ctx.timeoutMs, maxOutputBytes: 1024 * 1024,
+  }))
+  if (result.timedOut || result.exitCode !== 0) throw new Error('Workspace inventory failed')
+  if (result.truncated) return null
+  const entries = executionRecord(JSON.parse(result.stdout))
+  return new Map(Object.entries(entries).map(([path, metadata]) => [safeRelativePath(path), JSON.stringify(metadata)]))
+}
+
+type Action = { name: 'read_file'; path: string } | { name: 'write_file'; path: string; content: string } |
+  { name: 'list_files' | 'run_command'; argv: string[] }
+
+function parseAction(name: unknown, args: Record<string, unknown>): Action {
+  const keys = Object.keys(args)
+  if (name === 'list_files' && keys.length === 0) return { name, argv: ['ls'] }
+  if (name === 'run_command' && keys.length === 1 && Array.isArray(args.argv) && args.argv.length > 0 && args.argv.length <= 128 &&
+      args.argv.every((arg): arg is string => typeof arg === 'string' && !arg.includes('\0')) && args.argv[0])
+    return { name, argv: args.argv }
+  if (typeof args.path === 'string') {
+    const path = safeRelativePath(args.path)
+    if (name === 'read_file' && keys.length === 1) return { name, path }
+    if (name === 'write_file' && keys.length === 2 && typeof args.content === 'string' && Buffer.byteLength(args.content) <= 512 * 1024)
+      return { name, path, content: args.content }
+  }
+  throw new Error('Invalid model tool or arguments')
+}
+
+function scrub(value: string, runToken: string) {
+  return redactSensitiveText(value.replaceAll(runToken, '[REDACTED]')).value
+}
+
+async function executeTool(ctx: TaskExecutionContext, action: Action, changed: Set<string>, limit: number) {
+  const { sandbox, handle, signal } = ctx
+  signal.throwIfAborted()
+  if (action.name === 'read_file') {
+    const content = await sandbox.readFile(handle, action.path, { maxBytes: 1024 * 1024 })
+    return preview(scrub(content.toString(), ctx.runToken), limit)
+  }
+  if (action.name === 'write_file') {
+    await sandbox.writeFile(handle, action.path, action.content, { maxBytes: 512 * 1024 })
+    changed.add(action.path)
+    return 'Written'
+  }
+  const timeoutMs = action.name === 'list_files' ? readTimeoutMs(ctx) : ctx.timeoutMs
+  const result = await sandbox.exec(handle, { argv: action.argv, signal, timeoutMs, maxOutputBytes: limit,
+    ...(action.name === 'list_files' && { readOnlyListing: true }) })
+  if (result.timedOut || result.exitCode === null) throw new SandboxDeliveryError(result.timedOut ? 'timed_out' : 'unknown_delivery')
+  return preview(JSON.stringify({ exitCode: result.exitCode, timedOut: false, stdout: scrub(result.stdout, ctx.runToken),
+    stderr: scrub(result.stderr, ctx.runToken) }), limit) + (result.truncated ? truncated : '')
+}
+
+function readTimeoutMs(ctx: TaskExecutionContext) {
+  // Leave time within the task deadline for a second read and a final model turn.
+  return Math.max(1, Math.min(30_000, Math.floor(ctx.timeoutMs / 3)))
+}
+async function executeWithTimeoutPolicy(ctx: TaskExecutionContext, action: Action, changed: Set<string>, limit: number,
+  decisions: ExecutionObject[]) {
+  for (let attempt = 0; ; attempt++) {
+    const signal = action.name === 'read_file' ? AbortSignal.any([ctx.signal, AbortSignal.timeout(readTimeoutMs(ctx))]) : ctx.signal
+    try { return await untilAborted(signal, () => executeTool(ctx, action, changed, limit), { toolName: action.name, attempt, decisions }) }
+    catch (error) {
+      // The abort handler already recorded uncertain writes. Keep reporting a task deadline on reads.
+      if (ctx.signal.aborted && (ctx.signal.reason?.name !== 'TimeoutError' || classifyToolSideEffect(action.name) !== 'read_only'))
+        ctx.signal.throwIfAborted()
+      const state = error instanceof SandboxDeliveryError ? error.deliveryState :
+        error instanceof Error && (error.name === 'TimeoutError' || ('code' in error && error.code === 'ETIMEDOUT')) ? 'timed_out' : undefined
+      if (!state) throw error
+      let decision = evaluateToolTimeoutDecision({ toolName: action.name, deliveryState: state, attempt })
+      if (ctx.signal.aborted && decision.retry)
+        decision = { ...decision, retry: false, action: 'probe_or_confirm', reason: 'task_deadline_reached' }
+      decisions.push({ toolName: action.name, attempt, deliveryState: state, ...decision })
+      if (!decision.retry) throw new Error(decision.reason)
+    }
+  }
+}
+
+export function createCloudNativeExecutor(options: CloudNativeOptions) {
+  const { provider, model } = options
+  if (provider !== 'openai' && provider !== 'deepseek') throw new Error('Cloud native execution supports only openai and deepseek')
+  if (!model.trim() || model.length > 200) throw new Error('Invalid model configuration')
+  const maxTurns = boundedInteger(options.maxTurns ?? 12, 64, 'turn limit')
+  const limit = boundedInteger(options.maxToolOutputBytes ?? 8192, 65536, 'tool output limit')
+  return async (ctx: TaskExecutionContext) => {
+    const { job, runToken, signal } = ctx
+    const trace = ctx.trace ?? new RunTrace(job)
+    const budget = ctx.budgetClient ?? options.budgetClient
+    const toolTimeoutDecisions = ctx.toolTimeoutDecisions ?? []
+    signal.throwIfAborted()
+    const prompt = job.payload.prompt ?? job.payload.task
+    if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 65536) throw new Error('Invalid native job prompt')
+    const tools = ctx.sandbox.kind === 'docker' ? dockerTools : readOnlyTools
+    const messages: Record<string, unknown>[] = [
+      { role: 'system', content: ctx.sandbox.kind === 'local_readonly' ? 'Inspect the assigned read-only workspace using the available tools.' :
+        'Perform the requested task in the assigned sandbox. Use the tools to inspect files, apply edits and verify the result.' },
+      { role: 'user', content: prompt },
+    ]
+    const usage = { promptTokens: 0, completionTokens: 0, cacheHitTokens: 0 }
+    const changed = new Set<string>()
+    let before: Map<string, string> | null | undefined
+    let ranCommand = false
+    let toolCalls = 0
+    for (let turns = 1; turns <= maxTurns; turns++) {
+      signal.throwIfAborted()
+      const ceiling = provider === 'openai' ? { max_completion_tokens: maxOutputTokens } : { max_tokens: maxOutputTokens }
+      const body = JSON.stringify({ model, messages, tools, ...(budget && ceiling) })
+      const byteLimit = budget && provider === 'openai' ? maxBudgetedOpenAiBytes : maxWireBytes
+      if (Buffer.byteLength(body) > byteLimit) throw new Error('Model context exceeds size limit')
+      const call = callModel(ctx, provider, model, body, trace, budget)
+      if (budget) ctx.trackModelCall?.(call)
+      const { result, usage: stats } = await call
+      signal.throwIfAborted()
+      usage.promptTokens += stats?.inputTokens ?? 0
+      usage.completionTokens += stats?.outputTokens ?? 0
+      usage.cacheHitTokens += stats?.cacheReadTokens ?? 0
+      const choice = executionRecord(Array.isArray(result.choices) && result.choices[0])
+      const message = executionRecord(choice.message)
+      if (message.role !== 'assistant') throw new Error('Invalid assistant message')
+      const calls = message.tool_calls ?? []
+      if (!Array.isArray(calls) || calls.length > 16) throw new Error('Invalid tool calls')
+      if (!calls.length) {
+        if ((choice.finish_reason != null && choice.finish_reason !== 'stop') || typeof message.content !== 'string' || !message.content.trim())
+          throw new Error('Model did not finish the task')
+        let changedFiles = [...changed].sort()
+        const baseline = before
+        const after = baseline && await inventory(ctx)
+        if (baseline && after) changedFiles = [...new Set([...baseline.keys(), ...after.keys()])]
+          .filter(path => baseline.get(path) !== after.get(path)).sort()
+        const resultSummary = { provider, model, turns, toolCalls, changedFiles, ...trace.summary(), toolTimeoutDecisions,
+          ...(!after && ranCommand && ctx.sandbox.kind !== 'local_readonly' && { changedFilesCoverage: 'write_file_calls' }),
+          finalMessage: preview(scrub(message.content, runToken), 65536), usage } satisfies ExecutionObject
+        return { resultSummary, resultDigest: await digestExecutionJson(resultSummary) }
+      }
+      if (choice.finish_reason !== 'tool_calls') throw new Error('Unexpected tool-call finish reason')
+      const ids = new Set<string>()
+      const batch = calls.map(item => {
+        const call = executionRecord(item)
+        const fn = executionRecord(call.function)
+        if (call.type !== 'function' || typeof call.id !== 'string' || !call.id.trim() || ids.has(call.id) ||
+            typeof fn.arguments !== 'string') throw new Error('Invalid model tool request')
+        if (!tools.some(t => t.function.name === fn.name)) throw new Error('Tool unavailable in this sandbox')
+        ids.add(call.id)
+        return { id: call.id, action: parseAction(fn.name, executionRecord(JSON.parse(fn.arguments))) }
+      })
+      messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: calls,
+        ...(typeof message.reasoning_content === 'string' && { reasoning_content: message.reasoning_content }) })
+      for (const { id, action } of batch) {
+        signal.throwIfAborted()
+        toolCalls++
+        if (before === undefined && ctx.sandbox.kind === 'docker' && (action.name === 'write_file' || action.name === 'run_command'))
+          before = await inventory(ctx)
+        ranCommand ||= action.name === 'run_command'
+        const output = await executeWithTimeoutPolicy(ctx, action, changed, limit, toolTimeoutDecisions)
+        signal.throwIfAborted()
+        messages.push({ role: 'tool', tool_call_id: id, content: output })
+      }
+    }
+    throw new Error('Native executor reached its turn limit')
+  }
+}
