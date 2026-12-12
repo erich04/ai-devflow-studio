@@ -222,6 +222,42 @@ describe('V1.5 packaged GitHub Delivery release gate', () => {
     expect(runner).not.toContain('shell: true')
   })
 
+  it('starts the imported team API exactly once after installing the offline boundary', async () => {
+    const { copyFile, mkdir, mkdtemp, rm, writeFile } = await import('node:fs/promises')
+    const { spawnSync } = await import('node:child_process')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const root = await mkdtemp(join(tmpdir(), 'packaged-api-'))
+    try {
+      await mkdir(join(root, 'scripts'))
+      await mkdir(join(root, 'apps/api/src'), { recursive: true })
+      const runner = 'scripts/v15-github-delivery-packaged-api.mjs'
+      await copyFile(runner, join(root, runner))
+      await writeFile(join(root, 'apps/api/src/server.ts'), [
+        'const boundary = globalThis.fetch',
+        'export async function startTeamApiServer() {',
+        '  process.stdout.write(boundary.name)',
+        '}',
+      ].join('\n'))
+      const api = spawnSync(process.execPath, [runner], {
+        cwd: root, timeout: 5_000, encoding: 'utf8',
+        env: {
+          DEVFLOW_PACKAGED_SMOKE: 'true',
+          DEVFLOW_PACKAGED_SMOKE_NETWORK_MODE: 'offline',
+          DEVFLOW_PACKAGED_SMOKE_GITHUB_INSTALLATION_ID: '1',
+          DEVFLOW_PACKAGED_SMOKE_GITHUB_REPOSITORY_ID: '2',
+          DEVFLOW_PACKAGED_SMOKE_GITHUB_REPOSITORY: 'demo/task',
+          DEVFLOW_PACKAGED_SMOKE_GIT_BARE_REPOSITORY: join(root, 'bare.git'),
+          DEVFLOW_PACKAGED_SMOKE_GITHUB_EPHEMERAL_CREDENTIAL: 'fixture',
+          DEVFLOW_PACKAGED_SMOKE_GITHUB_APP_PRIVATE_KEY_BASE64: 'fixture',
+          DEVFLOW_PACKAGED_SMOKE_METRICS_PATH: join(root, 'metrics.json'),
+        },
+      })
+      expect(api.status, api.stderr).toBe(0)
+      expect(api.stdout).toBe('fakeGitHubFetch')
+    } finally { await rm(root, { recursive: true, force: true }) }
+  })
+
   it('fails closed behind disposable Postgres and offline GitHub/Git boundaries', () => {
     const smoke = readFileSync(
       'scripts/v15-github-delivery-packaged-smoke.mjs',

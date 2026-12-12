@@ -244,4 +244,5 @@ process.env['DEVFLOW_GITHUB_APP_PRIVATE_KEY_BASE64'] = githubAppPrivateKeyBase64
 globalThis.fetch = fakeGitHubFetch
 
 await persistMetrics()
-await import('../apps/api/src/server.ts')
+const { startTeamApiServer } = await import('../apps/api/src/server.ts')
+await startTeamApiServer()
