@@ -854,6 +854,30 @@ it('preserves observed partial usage when a direct design transport fails after 
   const provider = createFakeAgentProvider()
   provider.generateWorkflowArtifact = async () => { throw new AgentProviderRequestError({code:'connection_reset',sanitizedCause:'connection_reset',deliveryState:'response_received',billingState:'unknown',retryable:true,usage:{inputTokens:17,outputTokens:5,usageCompleteness:'partial',budgetAttemptIds:['failed-call']}}) }
   await expect(runWorkflowStageAgent({run:created.run,node:clarifyNode(),artifacts:created.artifacts,provider,requestedBy:'u-ling',runtime:'electron'})).rejects.toMatchObject({
-    reportedUsage:{inputTokens:17,outputTokens:5,usageCompleteness:'partial'},tokenUsage:{inputTokens:17,outputTokens:5,usageStatus:'partial',costUsd:null,budgetAttemptIds:['failed-call']},failureDetails:{code:'provider_request_failed'},
+    reportedUsage:{inputTokens:17,outputTokens:5,usageCompleteness:'partial'},tokenUsage:{inputTokens:17,outputTokens:5,usageStatus:'partial',costUsd:null,budgetAttemptIds:['failed-call']},failureDetails:{code:'network_error'},
   })
+})
+
+// #326 reproduced "shrink the input" for a reset before the TLS handshake.
+it.each([
+  ['connection_failed','reset_before_tls_handshake','network_error'],
+  ['dns_failure','dns_lookup_failed','network_error'],
+  ['tls_failure','certificate_rejected','network_error'],
+  ['proxy_failure','proxy_connect_failed','network_error'],
+  ['provider_timeout','before_dispatch','timeout'],
+  ['invalid_model_output','input_capacity_exceeded','input_limit'],
+  ['invalid_model_output','invalid_structured_request','provider_request_failed'],
+  ['unknown_provider_failure','budget_not_ready','budget_denied'],
+  ['unknown_provider_failure','accounting_unavailable','accounting_unavailable'],
+  ['unknown_provider_failure','constructor','provider_request_failed'],
+] as const)('distinguishes unsent %s (%s) from input capacity',async(code,cause,expected)=>{
+  const provider = createFakeAgentProvider()
+  provider.generateWorkflowArtifact = async()=>{throw new AgentProviderRequestError({
+    code,sanitizedCause:cause,deliveryState:'not_sent',billingState:'not_incurred',retryable:true,
+  })}
+  await expect(runWorkflowStageAgent({run:created.run,node:clarifyNode(),artifacts:created.artifacts,
+    provider,requestedBy:'u-ling',runtime:'electron'})).rejects.toMatchObject({
+      terminalReason:'failed',failureDetails:{code:expected},
+      message:expect.stringContaining('delivery=not_sent'),
+    })
 })

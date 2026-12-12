@@ -1,3 +1,4 @@
+import type { AgentProviderRequestError } from './agent-review'
 import type { StageAgentTerminalReason } from './domain'
 
 /** Persisted diagnostics contain only these codes and locally authored hints, never upstream text. */
@@ -83,4 +84,43 @@ export function failureDetailsForTerminalReason(reason: StageAgentTerminalReason
   if (reason === 'success' || reason === 'failed') return undefined
   if (reason === 'cli_unavailable') return stageAgentFailureDetails('runtime_unavailable', 'opencode_runtime')
   return stageAgentFailureDetails(reason === 'schema_invalid' ? 'output_format' : reason, 'stage_validation')
+}
+
+export function providerHttpCode(status?: number | null): StageAgentFailureCode {
+  return status === 401 || status === 403 ? 'provider_auth'
+    : status === 429 ? 'provider_rate_limit'
+      : status && status >= 500 ? 'provider_unavailable' : 'provider_request_failed'
+}
+
+// Delivery and billing state describe what may have happened. Only a classified
+// cause can tell the user whether reducing the input would help.
+export function providerFailureDetails(error: AgentProviderRequestError): StageAgentFailureDetails {
+  if (error.failureDetails) return error.failureDetails
+  const meta = error.httpStatus === null ? {} : {httpStatus:error.httpStatus}
+  const provider = (code:StageAgentFailureCode)=>stageAgentFailureDetails(code,'provider',meta)
+  switch (error.sanitizedCause) {
+    case 'budget_not_ready': return stageAgentFailureDetails('budget_denied','budget_relay',meta)
+    case 'accounting_unavailable':
+    case 'settlement_sync_failed': return stageAgentFailureDetails(error.sanitizedCause,'budget_relay',meta)
+    case 'input_capacity_exceeded': return provider('input_limit')
+    case 'context_length_exceeded': return provider('context_limit')
+    case 'output_length': return provider('output_limit')
+  }
+  switch (error.code) {
+    case 'dns_failure':
+    case 'tls_failure':
+    case 'connection_failed':
+    case 'connection_reset':
+    case 'proxy_failure': return provider('network_error')
+    case 'provider_timeout': return provider('timeout')
+    case 'cancelled_by_user': return provider('cancelled')
+    case 'http_429': return provider('provider_rate_limit')
+    case 'http_5xx': return provider('provider_unavailable')
+    case 'http_4xx': return provider(providerHttpCode(error.httpStatus))
+    case 'response_too_large': return provider('output_limit')
+    case 'invalid_response_json':
+    case 'invalid_model_output':
+    case 'invalid_usage': return provider(error.deliveryState==='not_sent' ? 'provider_request_failed' : 'output_format')
+    default: return provider('provider_request_failed')
+  }
 }

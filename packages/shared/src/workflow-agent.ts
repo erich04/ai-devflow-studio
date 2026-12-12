@@ -1,7 +1,7 @@
 import { MODEL_CONTENT_BYTES, MODEL_INPUT_BYTES, type ResolvedRequestPolicy } from './provider-request-policy'
 import { measurePromptSections } from './prompt-context'
 import { createLocalStageAgentUsage } from './stage-agent-usage'
-import { failureDetailsForTerminalReason, sanitizeStageAgentFailureDetails, stageAgentFailureDetails, type StageAgentFailureDetails } from './stage-agent-failure'
+import { failureDetailsForTerminalReason, providerFailureDetails, sanitizeStageAgentFailureDetails, stageAgentFailureDetails, type StageAgentFailureDetails } from './stage-agent-failure'
 import { describeProviderThinking } from './provider-thinking'
 import {
   AgentProviderRequestError,
@@ -199,7 +199,7 @@ export function createDirectProviderStageAgentExecutor(provider: AgentProvider):
           'failed',
           `${error.message} delivery=${error.deliveryState}; billing=${error.billingState}; retryable=${error.retryable}; cause=${error.sanitizedCause}`,
           undefined, error.usage,
-          stageAgentFailureDetails(error.sanitizedCause === 'budget_not_ready' ? 'budget_denied' : error.code === 'response_too_large' || error.sanitizedCause === 'output_length' ? 'output_limit' : error.deliveryState === 'not_sent' ? 'input_limit' : error.code === 'invalid_model_output' ? 'output_format' : 'provider_request_failed', 'provider', error.httpStatus ? { httpStatus: error.httpStatus } : {}),
+          providerFailureDetails(error),
         )
       }
       return {
