@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
+import { TEAM_SCHEMA_VERSION } from '../apps/api/src/db/schema'
+import { CURRENT_SCHEMA_VERSION } from '../apps/desktop/electron/local-store-schema'
+
+const teamSchema = `Team schema v${TEAM_SCHEMA_VERSION}`
+const desktopSchema = `Desktop schema v${CURRENT_SCHEMA_VERSION}`
 const read = (relativePath: string) => readFileSync(relativePath, 'utf8')
 
 describe('V1.5 living documentation truth', () => {
@@ -66,7 +71,7 @@ describe('V1.5 living documentation truth', () => {
     const v15Prd = read('docs/product/prd/v1.5-github-delivery-prd.md')
 
     for (const markdown of [testingStrategy, demoAndSmoke]) {
-      expect(markdown).toContain('Team schema v21')
+      expect(markdown).toContain(teamSchema)
       expect(markdown).toMatch(/provider-authoritative expiry|服务商权威过期/u)
       expect(markdown).toMatch(/verified publication adoption|已验证发布证据采用/u)
       expect(markdown).toContain('corepack pnpm test:v15-github-delivery')
@@ -80,7 +85,7 @@ describe('V1.5 living documentation truth', () => {
     expect(testingStrategy).toContain('corepack pnpm test:local-auth-postgres-smoke')
     expect(demoAndSmoke).toContain('corepack pnpm test:local-auth-postgres-smoke')
 
-    expect(testingStrategy).toContain('Desktop schema v35')
+    expect(testingStrategy).toContain(desktopSchema)
     expect(testingStrategy).toContain('Desktop schema 17→18')
     expect(testingStrategy).toContain('18→19')
     expect(testingStrategy).toContain('19→20')
@@ -89,7 +94,7 @@ describe('V1.5 living documentation truth', () => {
     expect(testingStrategy).toContain('32→33')
     expect(testingStrategy).toContain('Local MCP')
     expect(testingStrategy).toContain('冷启动后已接受动作数仍精确为一')
-    expect(demoAndSmoke).toContain('Desktop schema v35')
+    expect(demoAndSmoke).toContain(desktopSchema)
 
     for (const command of [
       'corepack pnpm test:build-output-smoke',
@@ -103,7 +108,8 @@ describe('V1.5 living documentation truth', () => {
     expect(v15Prd).toContain('生命周期：已实现；发布/签收待完成')
     expect(testingStrategy).toContain('ai-devflow-studio-v22-candidate-desktop')
 
-    expect(demoAndSmoke).toContain('当前发布版本为 `v1.5.0`')
+    expect(demoAndSmoke).toContain('`v1.5.0` 交付演练')
+    expect(demoAndSmoke).not.toContain('当前发布版本为 `v1.5.0`')
     expect(demoAndSmoke).toContain('Revise')
     expect(demoAndSmoke).toContain('Resume')
     expect(demoAndSmoke).toContain('Retry')
@@ -117,7 +123,9 @@ describe('V1.5 living documentation truth', () => {
     const postgres = read('docs/knowledge/checklists/postgres-smoke-readiness.md')
     const electron = read('docs/knowledge/checklists/electron-demo-readiness.md')
 
-    expect(postgres).toContain('Team schema v21')
+    expect(postgres).toContain(teamSchema)
+    expect(postgres.split('---')[1]).toContain(teamSchema)
+    expect(postgres.split('---').slice(2).join('---')).toContain(teamSchema)
     expect(postgres).toContain('v11-to-v12')
     expect(postgres).toContain('v12-to-v13')
     expect(postgres).toContain('v14-to-v15')
@@ -146,7 +154,9 @@ describe('V1.5 living documentation truth', () => {
     expect(postgres).toContain('脱敏')
     expect(postgres).toContain('不授权付费模型冒烟测试')
 
-    expect(electron).toContain('Desktop schema v26')
+    expect(electron).toContain(desktopSchema)
+    expect(electron.split('---')[1]).toContain(desktopSchema)
+    expect(electron.split('---').slice(2).join('---')).toContain(desktopSchema)
     expect(electron).toContain('本地 MCP')
     expect(electron).toContain('冷启动后已接受动作数仍精确为一')
     expect(electron).toContain('corepack pnpm test:v15-github-delivery-packaged-smoke')
@@ -196,8 +206,8 @@ describe('V1.5 living documentation truth', () => {
       expect(markdown).toContain('Stop')
     }
 
-    expect(backendMatrix).toContain('Team schema v21')
-    expect(backendMatrix).toContain('Desktop schema v35')
+    expect(backendMatrix).toContain(teamSchema)
+    expect(backendMatrix).toContain(desktopSchema)
     expect(backendMatrix).toContain('Agent 运行时')
     expect(backendMatrix).toContain('本地 MCP')
     expect(backendMatrix).toContain('提供方确认的过期时间')
@@ -239,7 +249,7 @@ describe('V1.5 living documentation truth', () => {
     expect(prdIndex).toContain('已实现的 1.x 最终功能契约')
     expect(prdIndex).toContain('发布/验收待完成')
 
-    expect(lessons).toContain('Team schema v21')
+    expect(lessons).toContain(teamSchema)
     expect(lessons).toContain('v11→v12')
     expect(lessons).toContain('v12→v13')
     expect(lessons).toContain('服务商权威过期')

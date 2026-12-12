@@ -1,12 +1,8 @@
 # DevFlow Desktop 后端真实化数据源矩阵
 
-本文件是 Airbnb-III 前端重构进入后端、IPC 和本地存储对接后的工程清单。目标不是新增一批接口，而是先把现有页面字段的来源讲清楚：哪些已经由 Electron IPC / 本地 SQLite / 远端快照驱动，哪些只是渲染进程适配或种子数据回退，哪些需要后续 shared/API/IPC 契约变更。
+本清单核对工作台、IPC、桌面存储和云端任务的数据来源。当前基线是 [Team schema v37](../../apps/api/src/db/schema.ts) 与 [Desktop schema v43](../../apps/desktop/electron/local-store-schema.ts)。表中早期版本号表示引入或迁移时间。服务端以提供方确认的过期时间为准，本机时钟和旧记录中的 `NULL` 不能撤销授权。
 
-当前持久化基线是 Team schema v24 与 Desktop schema v35。Team 持久层记录非秘密的
-由服务提供方确认的过期契约与观测时间，不把本机时钟或旧记录的 `NULL` 当作清除授权。
-`v1.5.0` 已发布并完成 1.x；V2.0 Agent 运行时的实现正在按唯一路线图推进。
-
-状态枚举：
+发布状态见[路线图](../roadmap.md)。以下标记区分真实接口、本地持久化、演示数据和待补契约。
 
 - `real IPC/API`: 已有 Electron IPC 或远端 API 读写路径。
 - `local persisted`: 已由 Electron 本地存储 / SQLite 持久化。
@@ -71,10 +67,10 @@
 | 需求阶段 Agent | `completeWorkflowAgentNode` 与 `StageAgentExecutor`（`direct-provider` / `local-agent`） | `real Electron IPC` + `local persisted` | 渲染进程只选择执行器；主进程解析仓库和 OpenCode 配置。本地 Agent 固定只读 read/glob/grep/list，并约束预算、超时、取消和引用摘要，不自动回退。需求 Gate 同屏绑定不可变原始请求、仓库调查和精确澄清版本；反馈生成新版本，过期审批必须拒绝。团队侧仅同步脱敏摘要。 |
 | Token 用量 | `AgentTokenUsage[]` | `local persisted` | 保留 provider-reported/estimated 来源标识，区分提供方上报值与估算值。 |
 | 编码 Agent 就绪检查 | `detectCodingRuntimeEngines`、项目 `CodingRuntimeConfiguration` 与 `getCodingRuntimeReadiness` | `real IPC/API` + `local persisted` | 工作台和 Agent 管理共用主进程维护的同一结论。OpenCode 检测仅返回候选，用户确认具体二进制及版本后才保存；Native 仅绑定本地安全保存的服务提供方。执行器、引擎、能力、服务提供方、团队项目、测试命令、预算策略/评估、并发和权限分别校验，任何未知项都阻止执行。机器错误码仅放在诊断详情。 |
-| 编码 Agent 执行 | `runCodingAgent` 与事件订阅 | `real IPC/API` + `local persisted` | Electron 主进程解析项目级 Native/OpenCode 选择与就绪状态；模型只提出精确变更集，人工批准后才以事务方式写入托管工作树并运行已保存的测试命令。提供方结算统一校验输入、缓存命中/未命中和输出，保存不可变的提供方/模型/时间定价快照与分项；缺失拆分或未知价格明确为 unknown，缓存不重复计入 Token。Team schema v25 的 `cost_details` 仅同步白名单用量、定价与分项，不同步提示词、响应或凭据。 |
-| Agent 运行时 | `startAgentRuntime` / `advanceAgentRuntime` / `cancelAgentRuntime` / `listAgentRuntimes` | `real IPC/API` + `local persisted` | Desktop schema v35 保留严格的执行轨迹、检查点、评估、终态摘要、可信本地 MCP/工具审计、主进程检索索引、完整运行时上下文附件、仅含记忆/协调 ID 的同步队列、持久化协调会话、项目级 Native/OpenCode 编码运行时配置与不可变 Native v2 变更集；schema 30–32 另存编码差异净化来源、发布前内容扫描与索引化存储证据的隐私来源。创建运行时时原子绑定精确的当前引用/记忆版本，并在每次外部工具操作前及持久化授权预留内重新验证快照、最新版本、删除标记、过期时间和配对；上下文过期即拒绝执行。渲染投影 v2 仅提供桌面附件 ID、知识引用/持久记忆计数以及身份/上下文摘要。Team schema v22 在 v21 原生编码摘要上为服务提供方持久化独立名称；v23 保存桌面配对的签发角色上限、撤销与令牌过期；v24 保存审查对象清单。源码、路径、变更集、记忆内容、原始输出、完整上下文、检查点和能力授权仍仅在 Electron 主进程。 |
-| Agent 记忆生命周期 | 已接受的运行时观测与 `listAgentMemoryLifecycle` / `promoteAgentMemoryCandidate` / `reviseAgentMemory` / `deleteAgentMemory` | `real IPC/API` + `local persisted` | 成功观测转换与唯一、尚无效力的候选记忆原子提交。读取时渲染进程只发送所选 Run、已持久化运行时和本地项目 ID；提升为记忆另发送候选 ID 和界面观察到的内容/来源摘要；修订仅发送记忆 ID、当前修订/最新版本、当前内容/来源摘要与有界替换文本；删除发送相同的精确身份、版本和摘要，不发送权限、能力或清除时间。主进程从精确运行时派生完整用户/会话作用域，重验权威 Run、当前配对和精确来源，构造固定人工授权并消费不透明能力。修订继承已有可见性、敏感度、保留及过期权限；删除先持久化删除标记再清除，重启后仅从精确待处理标记恢复清除。随后仅投影候选 pending/promoted、持久记忆 active/conflict/expired/purge/deleted 状态与精确修订/最新版本。作用域会话、权限策略/操作人/摘要、不透明能力、原始输出、本地路径和已删除文本不离开主进程。 |
-| Agent 记忆的团队投影 | `agent-memory-summary` 同步队列 → `/api/sync/agent-memory-summary` → `agent_memory_summaries` / `agent_memory_projection_audits` | `real IPC/API` + `local/Team persisted` | 主进程从当前团队范围的生命周期、权威 Run/Node、来源运行时与已接受上下文重建严格的纯元数据投影；同步队列仅保存记忆 ID。Seed/Postgres 固定作用域，分别单调校验生命周期 `headVersion` 与已接受上下文的 `qualityVersion`；同一最新版本的质量推进写入复合审计键。Web 只读展示引用/已接受上下文计数、修订、生命周期、可见性、敏感度和保留期，不能提升、修订、删除、清除、重建或继续运行。文本、内容摘要、作用域会话、路径、提示词、推理、凭据和原始输出绝不跨边界。 |
+| 编码 Agent 执行 | `runCodingAgent` 与事件订阅 | `real IPC/API` + `local persisted` | V2 提出精确替换。V3 以隔离候选和修订清单核对差异，OpenCode 受宿主权限控制。执行器产出不代表已批准交付。 |
+| Agent 运行时 | `startAgentRuntime` / `advanceAgentRuntime` / `cancelAgentRuntime` / `listAgentRuntimes` | `real IPC/API` + `local persisted` | 桌面数据库保留严格的执行轨迹、检查点、评估、终态摘要、可信本地 MCP/工具审计、主进程检索索引、完整运行时上下文附件、仅含记忆/协调 ID 的同步队列、持久化协调会话、项目级 Native/OpenCode 编码运行时配置与不可变 Native v2 变更集；schema 30–32 另存编码差异净化来源、发布前内容扫描与索引化存储证据的隐私来源。创建运行时时原子绑定精确的当前引用/记忆版本，并在每次外部工具操作前及持久化授权预留内重新验证快照、最新版本、删除标记、过期时间和配对；上下文过期即拒绝执行。渲染投影 v2 仅提供桌面附件 ID、知识引用/持久记忆计数以及身份/上下文摘要。Team schema v22 在 v21 原生编码摘要上为服务提供方持久化独立名称；v23 保存桌面配对的签发角色上限、撤销与令牌过期；v24 保存审查对象清单。源码、路径、变更集、记忆内容、原始输出、完整上下文、检查点和能力授权仍仅在 Electron 主进程。 |
+| 项目记忆 | `getProjectMemoryStatus`、`listProjectMemories`、`setStandingAgreement` 和 Hindsight bank | `real IPC/API` + `local persisted` | 用户确认的讨论约定有版本。远端事实与知识页有独立的编辑、失效与重算规则。旧候选晋升不再是当前界面入口。 |
+| 旧版 Agent 记忆的团队投影 | `agent-memory-summary` 同步队列 → `/api/sync/agent-memory-summary` → `agent_memory_summaries` / `agent_memory_projection_audits` | `real IPC/API` + `local/Team persisted` | 主进程从当前团队范围的生命周期、权威 Run/Node、来源运行时与已接受上下文重建严格的纯元数据投影；同步队列仅保存记忆 ID。Seed/Postgres 固定作用域，分别单调校验生命周期 `headVersion` 与已接受上下文的 `qualityVersion`；同一最新版本的质量推进写入复合审计键。Web 只读展示引用/已接受上下文计数、修订、生命周期、可见性、敏感度和保留期，不能提升、修订、删除、清除、重建或继续运行。文本、内容摘要、作用域会话、路径、提示词、推理、凭据和原始输出绝不跨边界。 |
 | Agent 协调的团队投影 | `agent-coordination-summary` 同步队列 → `/api/sync/agent-coordination-summary` → `agent_coordination_summaries` / `agent_coordination_projection_audits` | `real IPC/API` + `local/Team persisted` | 主进程从精确的持久化协调会话 ID 重建严格的纯元数据投影；每次协调版本变化在同一事务合并仅含 ID 的同步任务。Seed/Postgres 固定精确团队项目、Run、Node、会话作用域，仅接受不可变的图与角色结构、同版本精确重放，或更高版本的单调计数。Web 只读展示任务、状态、失败、交接、质量、费用、延迟和干预计数；不能创建、启动、指派、重试、继续、取消、租约操作或签发工具授权，也不能读取本地上下文、能力、资源、路径、补丁、提示词或输出。 |
 | 权限请求传递 | `CodingPermissionRequest[]` 与审批决定 | `real IPC/API` + `local persisted` | 已有 IPC；继续补充真实界面状态。 |
 | 差异预览 | `CodingDiffArtifact[]` | `local persisted` | 已可展示。 |
@@ -87,9 +83,9 @@
 | --- | --- | --- | --- |
 | 测试命令 | `LocalProject.testCommand` + `saveProjectTestCommand` | `real IPC/API` + `local persisted` | 保持命令安全校验。 |
 | 命令安全 | `validateTestCommand`，浏览器回退使用共享校验器 | `real IPC/API` | 优先使用 Electron；浏览器回退必须明确标注仅为预览。 |
-| 测试执行 | `runProjectTests` | `real IPC/API` | 真实执行只在 Electron 边界内。 |
-| 证据列表 | `TestEvidence[]` | `local persisted` | 已可由真实测试结果驱动。 |
-| 已跳过的测试证据 | 共享结构当前未定义 | `missing contract` | 单独列为契约变更，不混入界面真实化。 |
+| 本地测试执行 | `runProjectTests` | `real IPC/API` | 由 Electron 主进程在项目授权范围内执行。 |
+| 本地证据列表 | `TestEvidence[]` 和修复历史 | `local persisted` | PR 和验收复核失败记录、审批、修订摘要与实际重跑。 |
+| 云端验收覆盖 | Worker 的 `coverage`、`cases` 和验收产物摘要 | `real IPC/API` | 重点检查、跳过的用例、未映射文件与行覆盖分别显示。部分执行不能标记整体验收通过。 |
 
 <a id="knowledge"></a>
 
@@ -97,7 +93,7 @@
 
 | UI 字段 | 当前来源 | 状态 | 下一步 |
 | --- | --- | --- | --- |
-| Git Markdown 索引 | `knowledgeDocuments` 内置共享索引 | `fixture fallback` / `desktop-only adapter` | 界面必须标识其为共享索引，不伪装成任意仓库实时索引。 |
+| Git Markdown 索引 | `loadRepositoryKnowledge` / `refreshRepositoryKnowledge` | `real IPC/API` + `fixture fallback` | 已连接仓库由主进程读取与核验。预览示例不证明仓库检索成功。 |
 | Run 引用 | `buildKnowledgeReferences` 从 Run/Artifact/TestEvidence 计算 | `desktop-only adapter` | 当前可用；真实仓库来源查询仍待契约设计。 |
 | 知识图谱 | `knowledgeEntities` / `knowledgeRelations` 内置数据 | `fixture fallback` | 若要读真实仓库图谱，需要新增知识源查询契约。 |
 | 来源定位高亮 | `supportContext.documentId/referenceId` | `desktop-only adapter` | 已支持检查器与搜索的深层链接。 |
@@ -109,6 +105,7 @@
 | UI 字段 | 当前来源 | 状态 | 下一步 |
 | --- | --- | --- | --- |
 | 团队项目、成员和费用 | `loadRemoteSnapshot`；无远端数据时回退到种子数据 | `real IPC/API` + `fixture fallback` | 同步后显示快照与合并摘要。 |
+| 云端执行队列与用量 | `/api/worker/jobs`、租约事件、项目计算用量 | `real IPC/API` | 浏览器按用户与项目权限查看，项目成员只看本人用量，组织所有者可查看成员汇总。原始交付文件由受控目录保管。 |
 | 策略快照来源与版本 | `loadEnforcementPolicy` / `policy_snapshots` | `real IPC/API` + `local persisted` | 继续展示来源、版本与同步时间。 |
 | Gate 重新评估摘要 | `evaluateGateEnforcement` 的决策 | `real IPC/API` | 当前只针对选中的 Run/Node；批量历史需要新契约。 |
 | 权威 Run 同步 | 主进程从本地存储读取 Run/当前节点，生成白名单摘要 | `real IPC/API` | 渲染进程无上传接口；只有原认证同步创建者可更新。Run 摘要独占状态/当前节点推进权，并收敛旧活动节点；子摘要不能推进或合成 Run。 |
@@ -118,7 +115,7 @@
 | Gate 例外审批同步 | 主进程提交仅含标识和理由的例外审批；远端快照回传已接受审计 | `real IPC/API` + `local persisted` | 独立 Lead 不重传由创建者拥有的 Run。API 规范化 Postgres 节点命名空间，重新计算精确阻断项与策略；持久审计恢复带命名空间的外键，同作用域幂等更新保持该命名空间。 |
 | GitHub App 仓库绑定 | Owner 管理的 API 路由与 Postgres 绑定、版本、撤销状态 | `real IPC/API` | API 验证安装、仓库和默认分支；私钥不进入 Postgres、桌面端或渲染进程。 |
 | 交付请求与审批 | 脱敏请求与不可变签名 Web 审批 | `real IPC/API` | 桌面 Bearer 权限不能审批自身请求；审批精确绑定仓库绑定、交付系列/尝试/修订、提交与证据摘要。 |
-| 凭据、发布与草稿 PR | API 凭据授权、桌面发布报告、API 远端核验与 PR 结果 | `real IPC/API` + `local persisted` | Electron 主进程仅在内存短暂使用限定仓库的令牌。Team schema v21 保留提供方确认的过期时间、观测时间、契约版本、提供方有界重试最早时间，以及已核实发布的采用来源；不持久化令牌、请求头或响应正文。API 独立确认远端提交后创建或核对一个草稿 PR。同系列后续已批准尝试仅在前次已核实发布、但草稿阶段失败时采用该证据，避免重复获取凭据和推送。 |
+| 凭据、发布与草稿 PR | API 凭据授权、桌面发布报告、API 远端核验与 PR 结果 | `real IPC/API` + `local persisted` | Electron 主进程仅在内存短暂使用限定仓库的令牌。团队数据库保留提供方确认的过期时间、观测时间、契约版本、提供方有界重试最早时间，以及已核实发布的采用来源；不持久化令牌、请求头或响应正文。API 独立确认远端提交后创建或核对一个草稿 PR。同系列后续已批准尝试仅在前次已核实发布、但草稿阶段失败时采用该证据，避免重复获取凭据和推送。 |
 | 快照历史 | 当前只保留最新快照 | `missing contract` | 后续单独设计历史查询契约。 |
 
 <a id="browser-preview-boundary"></a>

@@ -4,7 +4,7 @@ category: review_checklist
 stages: [test, accept]
 ownerId: u-erich
 tags: electron, demo, smoke, local, github-delivery
-summary: Electron 演示应证明 Desktop schema v26、生产权限边界、持久化运行时上下文与本地 MCP 审计恢复、受控 GitHub 交付以及凭据隔离。
+summary: Electron 演示应证明 Desktop schema v43、生产权限边界、持久化运行时上下文与本地 MCP 审计恢复、受控 GitHub 交付以及凭据隔离。
 ---
 
 <a id="electron-demo-readiness-checklist"></a>
@@ -16,9 +16,9 @@ summary: Electron 演示应证明 Desktop schema v26、生产权限边界、持�
 - 使用 `corepack pnpm dev:electron` 启动应用。
 - 确认窗口标题为 `AI DevFlow Studio` 或 `ai-devflow-studio`。
 - 确认 Electron 启动了 `apps/desktop`，而非 `default_app.asar`。
-- 确认目标桌面渲染进程监听 `127.0.0.1:5173`。
-- 在信任演示结果前，清理 `5173` 上残留的 DevFlow 监听进程。
-- 确认本地 SQLite 数据库报告 Desktop schema v26；运行时操作的纯元数据升级保留 v20 发件箱；迁移 v21 时不伪造检索索引行；拒绝未知的更新数据库结构版本。
+- 核对实际渲染进程和开发服务器显示的地址，默认端口是 5173。若已有监听进程，先辨明归属，避免误连其他工作区。
+- 确认本地 SQLite 报告 Desktop schema v43，对照 `apps/desktop/electron/local-store-schema.ts`。保留 v20 发件箱，迁移 v21 时不伪造检索索引，升级 v42 时保留已有的编码会话与修订。未知的更新版本应拒绝打开。
+- 变更涉及项目记忆时，用独立目录和测试 bank 运行 `corepack pnpm test:memory-settings-electron`，比较重启前后的检索设置与讨论常驻约定。
 - 运行打包试点版运行时探针，确认冷启动后已接受动作数仍精确为一，并保留各一条 started 和 succeeded 的本地 MCP 工具审计，绑定精确的安装修订版。
 - 打开工作台并选择 Gate 节点，确认节点详情状态来自实时数据。
 - 使用 `corepack pnpm test:electron-smoke` 自动验证 preload、主进程、SQLite 和本地执行行为。
