@@ -171,7 +171,7 @@ DevFlow 是采用 TypeScript/pnpm 的单一仓库，围绕**本地执行、团�
 | **Web** | 通过 Next.js 页面、服务端动作和 API 代理处理团队需求、评审、设置、组织管理与交付批准。 | [`apps/web/app`](apps/web/app)、[API 客户端](apps/web/app/lib/devflow-api.ts) |
 | **Team API** | Node HTTP 请求处理，浏览器签名认证及已配对桌面认证、实时成员资格检查、业务路由、持久化与 GitHub 集成。 | [`server.ts`](apps/api/src/server.ts)、[`server-request.ts`](apps/api/src/server-request.ts)、[存储层](apps/api/src/repositories) |
 | **共享领域核心** | 工作流/智能体契约、确定性迁移、策略评估、检索、记忆、协作、脱敏与费用规则。 | [`packages/shared/src`](packages/shared/src) |
-| **Worker** | 独立的项目/成员费用汇总入口。目前没有后台任务队列，也不属于 Docker Compose 服务栈。 | [`apps/worker/src/index.ts`](apps/worker/src/index.ts) |
+| **Worker** | 费用汇总与云端执行各有入口。云端部署启动独立守护进程领取任务。 | [费用汇总](apps/worker/src/index.ts)、[执行守护进程](apps/worker/src/daemon.ts) |
 
 <a id="execution-model"></a>
 
@@ -187,6 +187,19 @@ DevFlow 是采用 TypeScript/pnpm 的单一仓库，围绕**本地执行、团�
 | **知识与项目记忆** | `AGENTS.md` 与 `docs/knowledge/` 按阶段常驻组装（ADR 0025）。Hindsight 项目记忆由本地采集队列自动写入，经桌面中继计入项目预算，并向编码简报、阶段、评审和答疑提供多语言召回与知识页（ADR 0030）。私有会话历史、工具事件和派生摘要单独保存。 | [`repository-knowledge.ts`](apps/desktop/electron/repository-knowledge.ts)、[`project-memory-service.ts`](apps/desktop/electron/project-memory-service.ts)、[`memory-model-relay.ts`](apps/desktop/electron/memory-model-relay.ts)、[`coding-context.ts`](apps/desktop/electron/coding-context.ts) |
 | **工具与 MCP** | 主进程管理的注册表校验工具定义与执行权限。可信本地 stdio MCP 安装与 OpenCode 对话临时只读 MCP 桥接各有边界。 | [`native-tool-registry.ts`](apps/desktop/electron/native-tool-registry.ts)、[`local-mcp-client.ts`](apps/desktop/electron/local-mcp-client.ts)、[`workbench-mcp-bridge.ts`](apps/desktop/electron/workbench-mcp-bridge.ts) |
 | **模型调用治理** | 每次请求预留预算并保存用量；结算上传失败保留有效结果，重放账本。未知费用保留为未知，有可靠上界时占用预算，否则使用明确的有限继续授权；运行时与权限限制仍独立生效。 | [`governed-provider.ts`](packages/shared/src/governed-provider.ts)、[`model-call-budget.ts`](apps/api/src/repositories/model-call-budget.ts) |
+
+### 统一升级分支的控制面与执行面
+
+`feat/devflow-unified-upgrade` 的源码提供以下能力。默认本机团队部署与云端执行部署使用各自的 Compose 入口。
+
+| 入口 | 部署者与团队成员可见的行为 |
+| --- | --- |
+| 多租户控制面 | PostgreSQL 迁移 [0033_multi_tenant_rls_quotas_audit.sql](apps/api/src/db/migrations/0033_multi_tenant_rls_quotas_audit.sql) 对 54 张表强制行级安全策略（FORCE RLS），0035 的 Webhook 收件表使总数达到 55 张。模型调用预留前，API 检查组织月度 USD 与并发配额。安全事件追加到不可变的 `security_audit_events`。 |
+| Web 控制台 | 在 `/organizations`，组织所有者可管理配额、筛选安全审计。选择可访问的项目可查看服务端根据身份分配的 Hindsight Bank 标识（项目范围为 `t:{orgId}:p:{projectId}`）。「设置 › 云端执行队列」可提交项目任务、查看租约和事件时间线。[组织治理面板](apps/web/app/OrgQuotaAuditPanel.tsx) · [执行队列](apps/web/app/CloudExecutionJobsPanel.tsx) |
+| 云端执行 | [0034_execution_jobs_and_leases.sql](apps/api/src/db/migrations/0034_execution_jobs_and_leases.sql) 定义任务与租约事件。Worker 通过 API 领取任务，Postgres 使用 `FOR UPDATE SKIP LOCKED`，每次领取递增 `lease_epoch`，续租和结算会核验租约。`DockerSandboxProvider` 隔离任务工作区，容器仅持有短期运行令牌，`EgressCredentialProxy` 在出站时注入真实提供方凭据。[云端 Compose](docker-compose.cloud.yml) 启动 Postgres、迁移、API 和独立 Worker。 |
+| 事件入口 | [0035_ingress_webhooks.sql](apps/api/src/db/migrations/0035_ingress_webhooks.sql) 保存 GitHub 投递去重记录。`POST /api/webhooks/github` 验证原始请求签名与仓库分配后创建工作请求。`GET /api/events/stream` 通过 SSE 向已认证用户推送其组织和项目权限范围内的事件。 |
+
+Native Harness 的 `PromptCacheBreakDetector` 对照请求前缀与提供方报告的缓存命中量，定位缓存中断。工具结果写入历史前可先落盘并保留读取指针（pre-append offload）。缓存 TTL 过期时，microcompact 可将较早的工具结果缩为指针。提供方明确拒绝超长请求时，reactive overflow breaker 允许有界压缩与重试，连续失败会熔断。设置 `DEVFLOW_CONTEXT_COLLAPSE_ENABLED=1` 可启用 ContextCollapse，在后台准备历史片段，在压缩边界提交。[压缩边界与恢复](apps/desktop/electron/ttl-microcompact.ts) · [ContextCollapse 实现](apps/desktop/electron/context-collapse.ts)
 
 <a id="state-ownership-and-collaboration"></a>
 
@@ -254,7 +267,7 @@ apps/
     routes/       团队、组织、协作与交付端点
     repositories/ 持久化契约、Postgres 与演示适配器
     db/           数据库客户端与版本化 SQL 迁移
-  worker/src/     独立费用汇总
+  worker/src/     费用汇总、云端执行守护进程、沙箱与凭据代理
 packages/shared/ 领域类型、解析器、工作流/智能体规则与投影
 docs/adr/         架构决策与权限边界
 scripts/          集成冒烟测试、评估与发布检查
@@ -370,6 +383,24 @@ corepack pnpm verify
 | `corepack pnpm audit:production` | 根据注册表当前安全公告检查生产依赖。 |
 
 这些命令是验证入口，不表示每个提交都已通过全部环境与发布门槛。真实提供方实验需要明确选择运行，可能消耗额度。详见[测试策略](docs/engineering/testing-strategy.md)、[演示与冒烟指南](docs/engineering/demo-and-smoke.md)及[发布证据](docs/releases/)。
+
+### 复现评估与基准
+
+从仓库根目录运行。以下命令均可离线执行。
+
+| 命令 | 观察指标 |
+| --- | --- |
+| `node scripts/bench-context-compaction.mjs` | 同一条固定种子的 50 轮轨迹，比较压缩前后的估算 token、前缀稳定性与工具调用配对。 |
+| `node scripts/bench-live-deepseek-cache.mjs --dry-run` | 演练冷热缓存请求序列。移除 `--dry-run` 后才采集提供方实际用量。 |
+| `node scripts/eval-memory-ablation.mjs --mode replay` | 回放冻结的 OFF/ON 观测，比较验收率、检索、引用和费用。 |
+| `node scripts/eval-hindsight-3arm.mjs --dry-run` | 校验冻结任务与本地来源 SHA-256，列出三个实验臂、计划调用数、预算和被排除的文件。 |
+| `node scripts/eval-source-conflict.mjs --mode replay` | 回放来源冲突样例，统计漏拦截、误拦截及触发的检查。 |
+
+三臂实测需要已启动的 Hindsight（本地部署使用 multilingual E5）和已授权的 DeepSeek 凭据（`DEEPSEEK_API_KEY`，或配套的 `DEVFLOW_PROXY_URL` 与 `DEVFLOW_RUN_TOKEN`）。运行 `node scripts/eval-hindsight-3arm.mjs --max-budget-usd 1.50 --output-json results.json --output-md results.md`。默认对 14 个任务各调用三次，同题使用相同模型与思考设置，两个配对比较共享同一次 OFF 观测。Hindsight 只提升与本题本地文件摘要一致的候选，其余位置按 BM25 补齐。报告给出获得语义命中和完全回退到词法检索的任务数。费用上限约束三个实验臂的 DeepSeek 请求。
+
+默认模型为 `deepseek-chat`，思考模式为 `disabled`。可用 `--fixture`、`--model`、`--thinking` 改选。服务地址取自 `--hindsight-url`、`HINDSIGHT_BASE_URL` 或默认值 `http://127.0.0.1:8890`（按优先级排列）。显式指定服务地址时，只有与 `HINDSIGHT_BASE_URL` 同源或该变量未设置，CLI 才会使用环境中的 `HINDSIGHT_API_KEY`。`--timeout-ms` 可覆盖 `DEVFLOW_EVAL_TIMEOUT_MS` 和 fixture 的请求时限。
+
+CLI 默认创建随机命名的临时 bank。自定义 `--bank-id` 必须以 `devflow-eval-3arm-` 开头，每次运行独占一个新名称。CLI 检查 bank 列表，并确认该名称的 `/config` 返回 HTTP 404 后才写入。至少一份本地来源通过摘要校验后，CLI 才会建库，以 `chunks` 模式写入并等待异步索引完成。若索引状态未确认，错误信息会保留标识供核查。试验结束后若清理失败，已完成的报告会附上 `cleanupWarning` 和 bank ID；试验本身失败时，清理提示会附在原始错误后。
 
 <a id="current-boundaries"></a>
 

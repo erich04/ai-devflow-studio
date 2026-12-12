@@ -8,6 +8,16 @@
 
 组织是团队项目、策略、预算、身份和脱敏投影的租户边界。同一个已验证的登录账户可以在多个组织中分别拥有用户身份和有效的成员关系。角色及项目访问权属于各自的成员关系，不是账户全局属性。带签名的浏览器会话选择一个组织；桌面凭据始终绑定一个组织和项目，直到用户明确重新配对。归档组织会保留记录，同时停止业务访问并撤销其桌面凭据。参见 ADR 0023。
 
+## 多租户控制面（Tenant Control Plane）
+
+团队 API 将已认证的组织身份绑定到 Postgres 事务。`0033_multi_tenant_rls_quotas_audit.sql` 在 54 张表启用 FORCE RLS，`0035_ingress_webhooks.sql` 加入投递记录后共 55 张。组织月度 USD 配额按微美元存储，并发配额按活跃模型调用预留计数。安全决定写入只追加的 `security_audit_events`。Web 的 `/organizations` 展示配额、安全审计和 Bank 标识，项目 Bank 由服务端根据当前组织与授权项目派生为 `t:{orgId}:p:{projectId}`。[租户迁移](apps/api/src/db/migrations/0033_multi_tenant_rls_quotas_audit.sql) · [预留准入](apps/api/src/repositories/model-call-budget.ts)
+
+## 云端执行任务与租约（Execution Job and Lease）
+
+`0034_execution_jobs_and_leases.sql` 定义可重试的执行任务及只追加的租约事件。独立的 `apps/worker` 守护进程经 API 领取允许范围内的任务。Postgres 以 `FOR UPDATE SKIP LOCKED` 选取待办任务，每次领取递增 `lease_epoch`。心跳和结算须匹配当前持有者、代次与有效期，旧 Worker 的迟到结果会被拒绝。`DockerSandboxProvider` 为任务挂载独立工作区，容器通过短期令牌访问 `EgressCredentialProxy`，提供方密钥由代理持有。[队列实现](apps/api/src/repositories/postgres-execution-job-repository.ts) · [云端部署](docker-compose.cloud.yml)
+
+GitHub Webhook 入口对原始字节验签，按运营方配置的仓库与安装映射找到组织、项目和服务身份，再按投递 ID 去重。Web「云端执行队列」展示项目任务和租约时间线，通过按租户和项目权限过滤的 SSE `/api/events/stream` 接收更新。[Webhook 入口](apps/api/src/routes/github-webhook-routes.ts) · [事件流](apps/api/src/routes/event-stream-routes.ts)
+
 <a id="run"></a>
 
 ## 工作流实例（Run）
@@ -432,6 +442,10 @@ Native v3 在同一权威边界后增加持续多轮 Harness：调查、编辑�
 
 B 是不可变输入清单与内容，C 是模型可编辑的独立候选仓库，D 是连接工作流交付的受管工作树，V 是按冻结修订创建的独立验证仓库。C/V 不共享原仓库 Git 元数据；目录隔离本身不代表 OS 沙箱。最终证据绑定精确修订、测试计划、验证前后内容和 D 内容。
 
+## Harness 上下文工程（Harness Context Engineering）
+
+`PromptCacheBreakDetector` 在调用前记录前缀，调用后结合缓存读取量判断中断原因。Pre-append offload 在追加消息前将较大的工具输出落盘，历史保留可回读引用。Cold-TTL microcompact 在缓存过期时缩短较早的工具结果，保留近期结果和调用配对。Reactive overflow breaker 对确认未执行的上下文溢出每轮至多重试一次，连续失败后熔断。可选的 ContextCollapse（`DEVFLOW_CONTEXT_COLLAPSE_ENABLED=1`）在活动历史之外准备折叠片段，只在压缩边界提交仍与来源一致的片段。[缓存检测](apps/desktop/electron/prompt-cache-break-detector.ts) · [工具输出存储](apps/desktop/electron/tool-result-offload.ts) · [压缩与重试](apps/desktop/electron/ttl-microcompact.ts)
+
 <a id="coding-executor-capability"></a>
 
 ## 编码执行器能力（Coding Executor Capability）
@@ -443,6 +457,12 @@ B 是不可变输入清单与内容，C 是模型可编辑的独立候选仓库�
 ## Agent 评估场景（Agent Evaluation Scenario）
 
 带版本、可复现的测试场景，固定初始上下文、允许能力、预期轨迹、限额、停止原因、证据、清理，以及质量、成本、延迟、人工干预、恢复和隔离指标，用于比较 Agent 运行时或编码执行器路径。
+
+## 三臂配对消融（Three-arm Memory Ablation）
+
+在同一冻结任务、模型、思考设置与调用限制下，分别测量无检索（`memory_off`）、本地 BM25（`memory_on_lexical`）和 Hindsight 召回后以本地词法结果补齐（`memory_on_hindsight`）。命中按任务计数，要求至少一份语义候选进入实际上下文。候选的文档 ID 和元数据 `sourcePath` 都须匹配本题授权的本地路径，`df_kind` 为 `knowledge`，且 `df_digest` 与本地重读的 SHA-256 一致。两组配对共用同一条无检索观测，Hindsight 对词法的胜、平、负由逐题隐藏验收结果决定。
+
+用 `node scripts/eval-hindsight-3arm.mjs --dry-run` 查看计划，用 `node scripts/eval-memory-ablation.mjs --mode replay` 回放两臂冻结结果。`node scripts/eval-source-conflict.mjs --mode replay` 衡量来源冲突判断。`node scripts/bench-context-compaction.mjs` 在固定轨迹上估算压缩效果，`node scripts/bench-live-deepseek-cache.mjs --dry-run` 演练缓存用量的采集流程。[实测参数与输出](README.md#复现评估与基准)
 
 <a id="tool--skill-trace"></a>
 
