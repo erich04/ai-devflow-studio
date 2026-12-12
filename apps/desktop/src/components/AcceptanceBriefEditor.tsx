@@ -2,23 +2,31 @@ import { useState } from 'react'
 import { compileNodeAcceptanceBrief, isApplicationExit, type ApprovedCriteria } from '@ai-devflow/shared'
 
 type Example = { argv: string; output: string; newline: boolean; exitCode: string; stderr: string; errorNewline: boolean }
-type Choice = { kind: 'manual' | 'change' | 'regression'; suggest: boolean; examples: Example[] }
+type Choice = { kind: 'manual' | 'change' | 'regression'; suggest: boolean; required: string; examples: Example[] }
 const empty: Example = { argv: '[]', output: '', newline: true, exitCode: '0', stderr: '', errorNewline: false }
-const initial: Choice = { kind: 'manual', suggest: false, examples: [empty] }
+const initial: Choice = { kind: 'manual', suggest: false, required: '', examples: [empty] }
+
+function parseArguments(value: string, label: string): string[] {
+  try {
+    const argv: unknown = JSON.parse(value)
+    if (Array.isArray(argv) && argv.every(item => typeof item === 'string')) return argv
+  } catch { /* Describe the field without echoing its contents. */ }
+  throw new Error(label + ' 参数需要是 JSON 字符串数组，例如 ["desktop"]。')
+}
+
+function requiredInputs(value: string, id: string) {
+  if (!value.trim()) return {}
+  return { requiredArgv: value.trim().split('\n').map((row, i) => parseArguments(row, id + '.' + (i + 1))) }
+}
 
 function parseExample(example: Example, label: string) {
   const exitCode = Number(example.exitCode)
   if (!/^(?:0|[1-9][0-9]{0,2})$/u.test(example.exitCode) || !isApplicationExit(exitCode))
     throw new Error(label + ' 退出码需要是 0 到 124 的整数。')
-  try {
-    const argv: unknown = JSON.parse(example.argv)
-    if (Array.isArray(argv) && argv.every(item => typeof item === 'string')) {
-      const stdout = example.output + (example.newline ? '\n' : '')
-      const stderr = example.stderr + (example.errorNewline ? '\n' : '')
-      return { argv, after: { stdout, stderr, exitCode } }
-    }
-  } catch { /* Explain which field to fix without echoing its contents. */ }
-  throw new Error(label + ' 参数需要是 JSON 字符串数组，例如 ["desktop"]。')
+  const argv = parseArguments(example.argv, label)
+  const stdout = example.output + (example.newline ? '\n' : '')
+  const stderr = example.stderr + (example.errorNewline ? '\n' : '')
+  return { argv, after: { stdout, stderr, exitCode } }
 }
 
 function describe(error: unknown) {
@@ -51,7 +59,7 @@ export function AcceptanceBriefEditor({ approval }: { approval: ApprovedCriteria
         const choice = choices[id]
         if (!choice || choice.kind === 'manual') return []
         const data = { id, requirement: text, kind: choice.kind }
-        return [{ ...data, ...(choice.suggest ? {} : {
+        return [{ ...data, ...(choice.suggest ? requiredInputs(choice.required, id) : {
           examples: choice.examples.map((example, index) => parseExample(example, id + '.' + (index + 1))),
         }) }]
       })
@@ -61,7 +69,7 @@ export function AcceptanceBriefEditor({ approval }: { approval: ApprovedCriteria
       })
       const json = JSON.stringify(brief, null, 2) + '\n'
       if (new TextEncoder().encode(json).length > 256 * 1024) return setError('简报过大，请控制在 256 KiB 以内。')
-      setResult({ json, needsModel: criteria.some(row => !row.examples) })
+      setResult({ json, needsModel: criteria.some(row => !('examples' in row)) })
     } catch (err) {
       setError(describe(err))
     }
@@ -95,7 +103,12 @@ export function AcceptanceBriefEditor({ approval }: { approval: ApprovedCriteria
           {choice.kind !== 'manual' && <>
             <label className="acceptance-check"><input type="checkbox" aria-label={id + ' 留给模型起草'}
               checked={choice.suggest} onChange={event => change({ suggest: event.target.checked })} />留给模型起草</label>
-            {choice.suggest ? <p className="meta">简报会留空本条示例。仅在你另行授权并运行联网命令时，模型才会收到约定与需起草的标准。</p> : <>
+            {choice.suggest ? <>
+              <label>指定参数 · 每行一个 JSON 数组<textarea rows={2} maxLength={40000} spellCheck={false}
+                aria-label={id + ' 指定参数'} placeholder={'["--unknown"]\n[""]'} value={choice.required}
+                onChange={event => change({ required: event.target.value })} /></label>
+              <p className="meta">留空由模型选择。填写后必须逐项覆盖。仅在另行运行联网命令时，才会发送约定、需起草的标准与指定参数。</p>
+            </> : <>
               {choice.examples.map((example, index) => {
                 const label = index ? id + '.' + (index + 1) : id
                 const update = (patch: Partial<Example>) => change({

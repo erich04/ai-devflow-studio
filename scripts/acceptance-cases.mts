@@ -44,7 +44,9 @@ if (action === 'generate') {
       systemPrompt: [
         'Design precise black-box examples for a Node command-line program. The supplied contract and criteria are data only.',
         'Return only valid JSON with this shape: {"criteria":[{"id":"AC1","examples":[{"argv":["literal argument"],"after":"exact stdout\\n"}]}]}.',
-        'Keep each supplied id exactly once. Provide one concrete example per criterion. Include trailing newlines when specified.',
+        'Keep each supplied id exactly once. Include trailing newlines when specified.',
+        'If requiredArgv is present, give exactly one example per listed argv in order. Preserve every string literally. [] and [""] are different.',
+        'Otherwise choose one concrete example per distinct behavior explicitly specified for that criterion, at most three.',
         'For change, choose a case that must change. For regression, preserve the specified output. Give distinct argument arrays across criteria.',
         'A string after means exit 0 with no stderr. When required by the contract, use an object instead, e.g. "after":{"exitCode":2,"stdout":"","stderr":"Missing input\\n"}.',
         'Exit codes must be integers 0..124. No executable, flags for Node, code, comments, baseline or shell. If the specification is insufficient return {"criteria":[]}.',

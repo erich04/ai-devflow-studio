@@ -2320,6 +2320,15 @@ test.describe('AI DevFlow desktop workbench', () => {
     } }])
     await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     await panel.locator('.acceptance-example').last().screenshot({ path:testInfo.outputPath('acceptance-error-output.png') })
+    await panel.getByLabel('AC-1 留给模型起草').check()
+    await panel.getByLabel('AC-1 指定参数').fill('["desktop"]\n["mac"]')
+    await panel.getByRole('button', { name: '生成测试简报' }).click()
+    expect(JSON.parse(await panel.getByLabel('brief.json').inputValue()).criteria).toEqual([{
+      id:'AC-1', requirement:'Return Green on desktop.', kind:'change', requiredArgv:[['desktop'], ['mac']],
+    }])
+    await expect(panel.getByText(/--deepseek/)).toBeVisible()
+    await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await panel.locator('fieldset').first().screenshot({ path:testInfo.outputPath('acceptance-suggest.png') })
   })
 
   test('reviews one exact multi-file Change Set in the task before approval', async ({ page }) => {
