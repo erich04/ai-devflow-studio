@@ -213,3 +213,38 @@ export async function runTracedSession(
   }
   await record()
 }
+
+// Score only the current wire view. Counts include visible history and are
+// deliberately not cumulative. No reference text or file names leave the judge.
+export function issueEvidence(task: IssueWorkload, messages: readonly { role: string; content?: unknown }[]) {
+  const { path, before } = task.edits[0]!
+  const view = { located: false, reads: 0, anchor: false, errors: 0 }
+  for (const message of messages) {
+    if ((message.role !== 'tool' && message.role !== 'user') || typeof message.content !== 'string') continue
+    try {
+      const value = JSON.parse(message.content)
+      if (message.role === 'user') {
+        if (
+          Array.isArray(value?.baselineIdentifierLocations) &&
+          value.baselineIdentifierLocations.some((loc: { path?: string } | null) => loc?.path === path)
+        )
+          view.located = true
+        continue
+      }
+      if (message === messages.at(-1) && Number.isSafeInteger(value?.devflowRuntimeState?.discovery?.groups))
+        Object.assign(view, { guided: true })
+      if (value?.error) view.errors++
+      if (value?.path !== path) continue
+      const pages: unknown[] = Array.isArray(value.ranges) ? value.ranges : [value]
+      for (const page of pages) {
+        if (typeof page !== 'object' || page === null || !('content' in page) || typeof page.content !== 'string')
+          continue
+        view.reads++
+        if (page.content.includes(before.trim())) view.anchor = true
+      }
+    } catch {
+      // A summary or a non-JSON tool response is not evidence of a source read.
+    }
+  }
+  return view
+}

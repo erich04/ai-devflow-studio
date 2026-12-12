@@ -4,6 +4,7 @@ import { sourceDigest } from './context-collapse'
 import { nativeRequestBudget } from './native-request-budget'
 import { codingOmissions, prepareCodingSummary, type SummaryPrefix } from './native-coding-summary'
 import { codingDigest } from './coding-candidate-workspace'
+import { discoveryGuidance } from './native-coding-progress'
 import type { NativeCodingSession } from './native-coding-session'
 
 export type CodingCompaction = SummaryPrefix & { summary: string; projection?: ContextProjection; attemptId: string; createdAt: string }
@@ -123,7 +124,17 @@ export function codingContext(session: NativeCodingSession, provider: AgentProvi
   const { prior, pinned, active, omitted } = codingHistoryParts(session), from = prior?.through ?? 1
   const request = { ...input, messages: withRuntimeState(active, runtimeState) }
   const budget = nativeRequestBudget(provider, request)
-  if (belowCodingThreshold(budget)) return { request }
+  if (belowCodingThreshold(budget)) {
+    // Guidance is optional. It cannot force compaction or alter persisted history.
+    const discovery = runtimeState && discoveryGuidance(session, active)
+    if (runtimeState && discovery) {
+      const state = jsonObject(runtimeState)
+      if (!state) return { request }
+      const advised = { ...request, messages: withRuntimeState(active, JSON.stringify({ ...state, discovery })) }
+      if (belowCodingThreshold(nativeRequestBudget(provider, advised))) return { request: advised }
+    }
+    return { request }
+  }
   const candidate = prepareCodingSummary({
     provider, request: input, objective: session.objective, objectiveVersion: session.objectiveVersion,
     previousSummary: prior?.summary, source: session.transcript, from, visible: active.slice(pinned.length), omitted,

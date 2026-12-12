@@ -23,7 +23,7 @@ import { opencodeProviderBindingEnv } from '../apps/desktop/electron/opencode-pr
 import { OpencodeMessageResponseError, createOpencodeSession, listOpencodeMessages, sendOpencodeMessage, type OpencodePermissionRule } from '../apps/desktop/electron/opencode-http-adapter.ts'
 import { createGovernedOpencodeProxy } from '../apps/desktop/electron/governed-opencode-proxy.ts'
 import { deliveryFixtureResponse } from './harness-delivery-replay.ts'
-import { issueControls, issueReplay, readEdits, repairRequest, runTracedSession } from './harness-issue.ts'
+import { issueControls, issueEvidence, issueReplay, readEdits, repairRequest, runTracedSession } from './harness-issue.ts'
 import { applyEdits, issueWorkload, scenarios, type IssueFiles } from './issue-workloads.ts'
 import { judgeIssue } from './issue-judge.ts'
 import { seed, savedCheck, instruction, errorInstruction } from './harness-delivery-fixture.ts'
@@ -53,7 +53,7 @@ const maxOutputTokens = task ? 3072 : 1536
 const modelLimit = task ? 18 : 10
 const baseObjective = (task?.objective ?? (errors ? errorInstruction : instruction)) + ' Use the minimal edit. Do not run commands, create files or delegate. The host runs all checks.'
 let objective = baseObjective
-const empty = () => ({ readOnlyBindings:0, kitReferenced:false, folds:0, blocked:'', maxWireBytes:0, awaitingTestApproval:false, manifestPaths:undefined as number|undefined, includesTarget:undefined as boolean|undefined, selectedTarget:undefined as boolean|undefined, toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
+const empty = () => ({ evidenceViews:undefined as ReturnType<typeof issueEvidence>[] | undefined, readOnlyBindings:0, kitReferenced:false, folds:0, blocked:'', maxWireBytes:0, awaitingTestApproval:false, manifestPaths:undefined as number|undefined, includesTarget:undefined as boolean|undefined, selectedTarget:undefined as boolean|undefined, toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
   planCoverage:[] as { required:number; submitted:number; unknown:number; extraFields:boolean }[], stage:'setup', status:0, steps:undefined as number | undefined, version:'', trace:[] as string[], pause:'' })
 let metrics = empty()
 let activeArm = ''
@@ -80,6 +80,7 @@ const fetcher: typeof fetch = async (url, init) => {
   else if ((key && wire.includes(key)) || wire.includes(os.homedir()+'/') || inspectHighConfidenceOutboundSecrets(wire).matchCount)
     metrics.blocked='outbound-review'
   assert(!metrics.blocked)
+  if (task && activeArm==='v3' && metrics.stage==='implementation') (metrics.evidenceViews ??= []).push(issueEvidence(task,body.messages))
   metrics.calls++
   metrics.requestBytes += size
   // Keep the real adapter, capability checks and request format for replay.

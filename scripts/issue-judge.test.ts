@@ -138,3 +138,30 @@ it.skipIf(!live)(
   },
   60000,
 )
+
+it('measures evidence on the dispatched view, ignoring model echoes without logging content', async () => {
+  const { issueEvidence } = await import('./harness-issue')
+  const task = await issueWorkload('filter')
+  const { path, before } = task.edits[0]!
+  const hint = { role: 'user', content: JSON.stringify({ baselineIdentifierLocations: [{ path }] }) }
+  const result = { role: 'tool', content: JSON.stringify({ path, content: 'private\n' + before + '\nmore' }) }
+  const snapshot = [hint, { ...result, role: 'assistant' }, { role: 'tool', content: 'invalid' }]
+  const note = { role: 'tool', content: '{"devflowRuntimeState":{"discovery":{"groups":3}}}' }
+  expect(issueEvidence(task, [...snapshot, note])).toMatchObject({ guided: true })
+  expect(issueEvidence(task, [note, ...snapshot])).not.toHaveProperty('guided')
+  expect(issueEvidence(task, snapshot)).toEqual({ located: true, reads: 0, anchor: false, errors: 0 })
+  expect(issueEvidence(task, [...snapshot, result, { role: 'tool', content: '{"error":"private"}' }])).toEqual({
+    located: true,
+    reads: 1,
+    anchor: true,
+    errors: 1,
+  })
+  expect(
+    issueEvidence(task, [{ role: 'tool', content: JSON.stringify({ path, ranges: [{ content: before }] }) }]),
+  ).toEqual({
+    located: false,
+    reads: 1,
+    anchor: true,
+    errors: 0,
+  })
+})
