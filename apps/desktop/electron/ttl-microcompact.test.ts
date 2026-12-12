@@ -83,3 +83,23 @@ it('removes an older user turn along with its complete multi-tool interaction', 
   expect(decision.messages).toEqual([original[0], { role: 'user', content: 'Current request' }, ...original.slice(-3)])
   validateNativeHistory(decision.messages)
 })
+
+it('protects the entire newest parallel batch even when one result would satisfy the tail', () => {
+  const messages = history()
+  const cold = applyTtlMicrocompact(messages, 999999, { keepRecentToolResults: 1 })
+  expect(cold.messages.slice(-3)).toEqual(messages.slice(-3))
+  expect(cold.receipt.compactedToolResults).toBe(6)
+})
+
+it('keeps the last human request and last closed batch on a reactive recovery with folding', async () => {
+  const messages = history()
+  messages.splice(7, 0, { role: 'user', content: 'Preserve existing installations' })
+  const engine = new ContextCollapseEngine({ enabled: true })
+  await engine.schedule(messages)
+  const ret = new ReactiveOverflowController().recoverFromContextOverflow('t', rejected, messages, engine)
+  expect(ret.retry).toBe(true)
+  if (!ret.retry) return
+  expect(ret.messages.slice(-3)).toEqual(messages.slice(-3))
+  expect(ret.messages).toContainEqual({ role: 'user', content: 'Preserve existing installations' })
+  validateNativeHistory(ret.messages)
+})

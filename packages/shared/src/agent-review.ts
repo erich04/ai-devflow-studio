@@ -2554,7 +2554,7 @@ export function createOpenAiCompatibleAgentProvider({
     name,
     model,
     targetHost,
-    supportsNativeTools: selectedProtocol !== undefined || model === 'deepseek-flash' && supportsProviderThinking({ baseUrl, model }),
+    supportsNativeTools: selectedProtocol !== undefined || (model === 'deepseek-flash' || model === 'deepseek-v4-flash') && supportsProviderThinking({ baseUrl, model }),
     requestTimeoutMs: structuredRequestTimeoutMs,
     ...(reviewOutputLimit === undefined ? {} : { reviewOutputLimit }),
     resolveRequestPolicy: (input) => resolveRequestPolicy({ model, baseUrl, effectiveThinking, ...input }),

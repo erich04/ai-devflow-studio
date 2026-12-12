@@ -48,7 +48,7 @@ export type CompactionProvenanceReceipt = {
   tokensAfter: number
   compactedToolResults: number
   collapsedSpansCommitted: number
-  collapse?: Pick<CollapseCommitResult, 'committedSpans' | 'skippedStaleSpans' | 'tokensSaved' | 'latencyMs'>
+  collapse?: Pick<CollapseCommitResult, 'committedSpans' | 'rebuiltSpans' | 'skippedStaleSpans' | 'tokensSaved' | 'latencyMs'>
   sourceDigest: string
   createdAt: string
 }
@@ -62,7 +62,7 @@ export type CollapsedSpan = Readonly<{
   sourceDigest: string; foldedText: string; tokensBefore: number; tokensAfter: number
 }>
 export type CollapseCommitResult = {
-  messages: NativeToolMessage[]; committedSpans: number; skippedStaleSpans: number; tokensSaved: number; latencyMs: number
+  messages: NativeToolMessage[]; committedSpans: number; rebuiltSpans?: number; skippedStaleSpans: number; tokensSaved: number; latencyMs: number
 }
 export const DEFAULT_CACHE_TTL_MS = 5 * 60_000
 export const DEFAULT_TOOL_OFFLOAD_BYTES = 16 * 1024

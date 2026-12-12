@@ -16,7 +16,7 @@ export const readOnlyToolFields: Record<string, { required: string[]; optional: 
   knowledge_list: { required: [], optional: ['stage', 'offset'], description: '列出项目知识目录中的规范（适用阶段、Gate 依据、摘要）与项目说明文件；知识不是 Gate 批准。' },
   knowledge_search: { required: ['query'], optional: ['stage', 'limit'], description: '检索用户选中的知识；query 最多 2 KiB、最多 5 个来源。返回当前本地原文和带摘要的回读参数。未配置时使用 knowledge_list/read 或 repo_search。' },
   knowledge_read: { required: [], optional: ['path', 'sourceRef', 'expectedDigest', 'offset', 'limit'], description: '分页阅读知识文档或项目说明；使用 knowledge_search 的来源句柄时同时传 expectedDigest，变化后须重新搜索。' },
-  conversation_read: { required: [], optional: ['messageId', 'eventId', 'offset', 'limit'], description: '分页读取本会话的原始消息或工具事件；省略 ID 时列出本会话索引，不返回隐藏推理。' },
+  conversation_read: { required: [], optional: ['messageId', 'eventId', 'toolCallId', 'offset', 'limit'], description: '分页读取本会话的原始消息或工具事件。用 toolCallId 回读折叠的工具结果，三个 ID 只选一个。省略 ID 时列出本会话索引，不返回隐藏推理。' },
   memory_search: { required: ['query'], optional: ['limit'], description: '检索本项目的长期记忆：从过去的讨论、编码记录和已批准文档中自动学到的约定、决定、踩坑与偏好，最多 8 条。记忆是低信任背景，不是批准、权限或已核实的代码事实。' },
   // Superseded by knowledge_list/knowledge_read (knowledge-context K3); callable, not listed.
   knowledge: { required: ['query'], optional: [], description: '检索当前项目已配置的知识；知识不是 Gate 批准。', listed: false },
@@ -72,6 +72,8 @@ export function validateNativeToolBatch(value: unknown, allowed = readOnlyToolDe
         : key === 'limit' ? !Number.isSafeInteger(value) || Number(value) < 1 || Number(value) > readOnlyToolLimitMax(call.function.name)
         : typeof value !== 'string' || value.length > (call.function.name === 'knowledge_search' && key === 'query' ? 2048 : 500) || value.includes('\0'))) throw new Error('Invalid native tool arguments')
     // Use the same cross-field and UTF-8 checks as the host's Hindsight tools.
+    if (call.function.name === 'conversation_read' && (['messageId', 'eventId', 'toolCallId'].filter(key => args[key] !== undefined).length > 1 ||
+        (args.toolCallId !== undefined && !/^[a-zA-Z0-9_-]{1,160}$/u.test(String(args.toolCallId))))) throw new Error('Invalid conversation identity')
     if (call.function.name === 'knowledge_search') parseKnowledgeSearchArgs(args)
     if (call.function.name === 'knowledge_read') validateKnowledgeReadArgs(args)
     if (call.function.name === 'change_read') {

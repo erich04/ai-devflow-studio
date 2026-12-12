@@ -45,7 +45,7 @@ it('waits for the real setting, blocks duplicate clicks and restores the control
   let finishToggle!: (setting: { contextCollapseEnabled: boolean }) => void
   api.setContextCollapseEnabled.mockReturnValueOnce(new Promise(resolve => { finishToggle = resolve }))
   render(<ContextEngineeringPanel api={api} />)
-  const checkbox = await screen.findByRole('checkbox', { name: /默认关闭 · 仅在冷缓存\/安全边界提交/ })
+  const checkbox = await screen.findByRole('checkbox', { name: /默认关闭 · 在冷缓存、窗口阈值、手动压缩或溢出恢复时提交/ })
   fireEvent.click(checkbox)
   expect(api.setContextCollapseEnabled).toHaveBeenCalledWith(true)
   expect(checkbox).toBeDisabled()
@@ -95,4 +95,12 @@ it('supports missing or partial desktop APIs', async () => {
   view.rerender(<ContextEngineeringPanel api={{ getContextEngineeringTelemetry: api.getContextEngineeringTelemetry }} sessionId="one" />)
   expect(await screen.findByRole('checkbox')).toBeDisabled()
   expect(screen.getByRole('button', { name: /手动 \/compact/ })).toBeDisabled()
+})
+
+it('distinguishes reconstructed spans from prepared spans and labels the cost estimate', async () => {
+  const { state, api } = bridge()
+  state.recentReceipts.push({ ...receipt, collapse: { committedSpans: 2, rebuiltSpans: 1, skippedStaleSpans: 0, tokensSaved: 400, latencyMs: 4.53 } })
+  render(<ContextEngineeringPanel api={api} />)
+  expect(await screen.findByText(/按需重建 1 段/)).toBeVisible()
+  expect(screen.getByText(/估算值/)).toBeVisible()
 })

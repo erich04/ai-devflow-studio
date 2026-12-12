@@ -231,7 +231,7 @@ export class NativeCodingLoop {
           session.attempts.at(-1)?.status === 'started')) throw new Error('Coding session is busy')
       const active = codingHistory(session)
       try { validateNativeHistory(active) } catch { throw new Error('Finish the pending tool batch before /compact') }
-      const staged = this.enginesFor(id)?.collapse.stageBoundary()
+      const staged = (this.enginesFor(id)?.collapse ?? new ContextCollapseEngine(this.host.collapse ?? liveCollapseConfig)).stageBoundary()
       const result = runManualCompact(active, staged)
       if (requireReduction && result.messages === active) throw new NothingToCompact()
       session.compactions.push(codingProjection(session, result, commandId))

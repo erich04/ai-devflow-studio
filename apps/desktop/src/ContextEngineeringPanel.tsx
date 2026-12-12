@@ -71,11 +71,12 @@ export function ContextEngineeringPanel({ api = window.devflow ?? window.aiDevFl
       </article>
       <article className="agent-evidence-card">
         <label><input type="checkbox" checked={telemetry.contextCollapseEnabled} disabled={Boolean(busy) || !api.setContextCollapseEnabled}
-          onChange={event => void toggle(event.target.checked)} /> Context Collapse 后台预折叠<br /><small>默认关闭 · 仅在冷缓存/安全边界提交</small></label>
+          onChange={event => void toggle(event.target.checked)} /> Context Collapse 后台预折叠<br /><small>默认关闭 · 在冷缓存、窗口阈值、手动压缩或溢出恢复时提交。可按调用 ID 回读原文。</small></label>
         {busy === 'toggle' && <small role="status">正在更新开关…</small>}
       </article>
       <article className="agent-evidence-card">
         <strong>压缩回执记录</strong>
+        <small>历史 token 数是按 UTF-8 字节计算的估算值。实际用量以模型回执为准。</small>
         {sessionId && <small>{target === 'coding' ? '编码会话' : '当前会话'} · <code>{sessionId}</code></small>}
         <button className="ghost-button" type="button" disabled={!sessionId || Boolean(busy) || !api.triggerManualCompact}
           onClick={() => void compact()}>{busy === 'compact' ? '正在压缩…' : '手动 /compact 压缩'}</button>
@@ -83,7 +84,7 @@ export function ContextEngineeringPanel({ api = window.devflow ?? window.aiDevFl
         {telemetry.recentReceipts.length ? <div className="context-receipts"><table aria-label="压缩回执记录">
           <thead><tr><th>mode</th><th>boundary</th><th>tokensBefore → tokensAfter</th><th>collapsedSpansCommitted</th><th>compactedToolResults</th></tr></thead>
           <tbody>{telemetry.recentReceipts.map((r, i) => <tr key={`${r.createdAt}-${r.sourceDigest}-${i}`}>
-            <td title={r.reason}>{r.mode}</td><td>{r.boundary}</td><td>{r.tokensBefore} → {r.tokensAfter}</td><td>{r.collapsedSpansCommitted}</td><td>{r.compactedToolResults}</td>
+            <td title={r.reason}>{r.mode}</td><td>{r.boundary}</td><td>{r.tokensBefore} → {r.tokensAfter}</td><td>{r.collapsedSpansCommitted}{r.collapse?.rebuiltSpans ? <small> · 按需重建 {r.collapse.rebuiltSpans} 段</small> : null}</td><td>{r.compactedToolResults}</td>
           </tr>)}</tbody>
         </table></div> : <p>暂无压缩回执。</p>}
       </article>

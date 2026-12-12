@@ -1,3 +1,4 @@
+import { archivedToolResult } from './archived-tool-result'
 import { isPersistedOutputPath, persistedOutputFile, persistedOutputTag } from './tool-result-offload'
 import { unfinishedPlanWork } from './native-coding-plan'
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
@@ -50,7 +51,7 @@ const builtinDefinitions = [
   definition('find_symbol', '查询带版本的 TypeScript/JavaScript 语义索引；其他语言会说明不可用。', { query: string(500), offset: integer(200000), limit: integer(100) }, ['query']),
   definition('find_references', '按已读文件摘要及行列定位 TypeScript/JavaScript 符号引用。', { path: string(1000), expectedHash: string(64), line: integer(10000000), column: integer(10000000), offset: integer(200000), limit: integer(100) }, ['path', 'expectedHash', 'line', 'column']),
   definition('repo_status', '读取当前候选的真实内容身份和变化。', {}, []),
-  definition('read_history', '按字符分页回读完整历史（包括已压缩内容）；返回消息序号和来源摘要。', { offset: integer(100000000), limit: integer(16000) }, []),
+  definition('read_history', '用 toolCallId 定位本会话折叠前的工具返回，按字符 offset、limit 分页，默认 6000 字，依 nextOffset 续读。省略 ID 时分页读会话历史。', { toolCallId: string(160), offset: integer(100000000), limit: integer(16000) }, []),
   definition('write_file', '写入候选文本或明确 base64 字节。expectedHash 来自读取；创建时用空字符串；mode 可为 644/755。JS/TS 写入后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), content: string(120000), encoding: { type: 'string', enum: ['utf8', 'base64'] }, mode: { type: 'integer', minimum: 420, maximum: 493 }, expectedHash: string(64) }, ['path', 'content', 'expectedHash'], 'write'),
   definition('apply_patch', '在已读文件中精确替换唯一片段，要求读取时摘要。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), before: string(60000), after: string(60000) }, ['path', 'expectedHash', 'before', 'after'], 'write'),
   definition('delete_file', '按读取摘要删除候选文件。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash'], 'write'),
@@ -159,8 +160,13 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     }
     if (name === 'read_history') {
       const current = await host.store.getNativeCodingSession(host.sessionId)
+      if (input.toolCallId !== undefined) {
+        return archivedToolResult(current!.transcript, input.toolCallId, offset, input.limit === undefined ? 6000 : limit)
+          ?? { error: 'tool_result_unavailable' }
+      }
       const originals = new Map(current!.toolReceipts.map(receipt => [receipt.id, receipt.result]))
       const history = JSON.stringify(current!.transcript.map((message, index) => ({ index, message:
+        message.role === 'assistant' ? { ...message, reasoning_content: undefined } :
         message.role === 'tool' && persistedOutputTag(message.content) && originals.get(message.tool_call_id) !== undefined ? { ...message, content: JSON.stringify(originals.get(message.tool_call_id)) } : message })))
       return { sourceDigest: codingDigest(history), content: history.slice(offset, offset + limit), nextOffset: offset + limit < history.length ? offset + limit : null }
     }

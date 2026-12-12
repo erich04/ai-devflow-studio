@@ -100,3 +100,13 @@ describe('DeepSeek conversation reasoning', () => {
     } finally { try { stream.close() } catch { /* already closed */ } await completion.catch(() => undefined) }
   })
 })
+
+it.each([
+  ['https://api.deepseek.com', 'deepseek-v4-flash', true],
+  ['https://api.deepseek.com/v1/', 'deepseek-v4-flash', true],
+  ['https://api.deepseek.com/v1', 'deepseek-flash', true],
+  ['https://custom.example.com/v1', 'deepseek-v4-flash', false],
+  ['https://api.deepseek.com', 'unverified', false],
+] as const)('resolves implicit native tool support on %s for %s', (baseUrl, model, supported) => {
+  expect(createOpenAiCompatibleAgentProvider({ model, baseUrl, apiKey: 'fixture' }).supportsNativeTools).toBe(supported)
+})

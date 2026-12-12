@@ -8,6 +8,7 @@
     ]
   },
   "include": [
+    "scripts/context-collapse-probe.mts",
     "scripts/delivery-catalog.mts",
     "scripts/delivery-docker-smoke.mts",
     "scripts/native-coding-focused-live.mts",

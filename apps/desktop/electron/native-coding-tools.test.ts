@@ -148,3 +148,31 @@ it('authorizes a legitimate read when separate clock observations straddle a mil
     expect(Date.parse(runtime.deadline) - Date.parse(runtime.requestedAt)).toBe(runtime.bounds.maxWallTimeMs)
   } finally { vi.restoreAllMocks(); vi.useRealTimers(); await store.close() }
 })
+
+it('reads only one archived result by call id with a stable digest and no unrelated reasoning', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-tools-')); directories.push(root)
+  const delivery = path.join(root, 'delivery'); await mkdir(delivery)
+  const workspace = await CodingCandidateWorkspace.create({ root: path.join(root, 'private'), delivery, baseCommitSha: 'a'.repeat(40), excludedPaths: [] })
+  const store = await createLocalStore({ dbPath: path.join(root, 'local.sqlite') }), now = new Date().toISOString()
+  await store.upsertProject({ id: 'project', name: 'test', path: delivery, packageManager: 'npm', testCommand: 'npm test', createdAt: now, updatedAt: now })
+  const session = createNativeCodingSession({ id: 'session', localProjectId: 'project', codingRunId: 'coding', workflowRunId: 'run', nodeId: 'build', objective: 'Edit late file', providerId: 'deepseek', model: 'deepseek-flash', now })
+  const body = 'A'.repeat(601) + 'third line verified'
+  session.transcript.push(
+    { role: 'assistant', content: null, reasoning_content: 'hidden', tool_calls: [{ id: 'archived', type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'archived', content: body })
+  session.status = 'running'; await store.saveNativeCodingSession(session, 0)
+  const tools = createNativeCodingTools({ store, sessionId: session.id, workspace, commands: new CodingCommandRunner(path.join(root, 'commands')),
+    authority: { scope: { kind: 'local', organizationId: null, projectId: null, userId: 'user', sessionId: 'auth-session', localProjectId: 'project' }, runVersion: 1, policyVersion: 1, expiresAt: new Date(Date.now() + 60_000).toISOString(), allowCandidateEdits: true, commands: [] },
+    assertAuthority: async () => {}, sources: [], testPlanDigest: 'b'.repeat(64) })
+  const context = (operationId: string) => ({ session, operationId, signal: new AbortController().signal })
+
+  try {
+    const page = await tools.execute('read_history', { toolCallId: 'archived', offset: 600, limit: 7 }, context('read-1'))
+    expect(page).toMatchObject({ toolCallId: 'archived', content: 'Athird ', sourceDigest: codingDigest(body), nextOffset: 607 })
+    expect(JSON.stringify(page)).not.toContain('hidden')
+    const last = await tools.execute('read_history', { toolCallId: 'archived', offset: 607 }, context('read-2'))
+    expect(last).toMatchObject({ content: 'line verified', sourceDigest: codingDigest(body), nextOffset: null })
+    const missing = await tools.execute('read_history', { toolCallId: 'other-session' }, context('read-3'))
+    expect(missing).toEqual({ error: 'tool_result_unavailable' })
+  } finally { await store.close() }
+})

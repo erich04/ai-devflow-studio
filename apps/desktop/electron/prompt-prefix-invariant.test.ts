@@ -231,7 +231,7 @@ codingTest('releases a terminal session’s slot and evicts the least recently u
   // The freed slot preserves the oldest buffer. Using it makes "next" the LRU.
   expect((await compact('oldest')).compactions[0]?.projection?.receipt.collapsedSpansCommitted).toBe(1)
   await addIdle(11)
-  expect((await compact('next')).compactions[0]?.projection?.receipt).toMatchObject({ collapsedSpansCommitted: 0, compactedToolResults: 1 })
+  expect((await compact('next')).compactions[0]?.projection?.receipt).toMatchObject({ collapsedSpansCommitted: 1, compactedToolResults: 0, collapse: { rebuiltSpans: 1 } })
 })
 
 codingTest('detects the next warm drop after a manual boundary even when the host clock predates its receipt', async ({ store }) => {
@@ -297,3 +297,18 @@ it('keeps the conversation prefix through repository reads and detects a same-ms
     expect(evaluated.mock.results.slice(3).map(r => r.value?.drop)).toEqual([undefined, 3000])
   } finally { vi.useRealTimers(); evaluated.mockRestore(); await store.close(); await api.close(); await rm(dir, { recursive: true, force: true }) }
 }, 20000)
+
+codingTest('reconstructs collapsible evidence after a process restart without running a warm-up model turn', async ({ store }) => {
+  const id = 'reopened'
+  await seedSession(store, id, evidence('restart-source'))
+  const loop = new NativeCodingLoop({ store, provider: providerWith(() => { throw new Error('must not call the model') }), tools: noTools, collapse: { enabled: true } })
+  const receipt = await loop.compact(id)
+  expect(receipt).toMatchObject({ collapsedSpansCommitted: 1, compactedToolResults: 0, collapse: { rebuiltSpans: 1 } })
+  const saved = (await store.getNativeCodingSession(id))!
+  const view = codingHistory(saved)
+  expect(view[1]?.content).toContain('read_history')
+  expect(view[1]?.content).toContain('toolCallId')
+  expect(view[1]?.content).toContain('restart-source.ts')
+  expect(saved.transcript.slice(-2)).toEqual(evidence('restart-source'))
+  await expect(loop.compact(id)).rejects.toThrow()
+})
