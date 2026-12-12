@@ -460,7 +460,7 @@ B 是不可变输入清单与内容，C 是模型可编辑的独立候选仓库�
 
 ## 三臂配对消融（Three-arm Memory Ablation）
 
-在同一冻结任务、模型、思考设置与调用限制下，分别测量无检索（`memory_off`）、本地 BM25（`memory_on_lexical`）和 Hindsight 召回后以本地词法结果补齐（`memory_on_hindsight`）。命中按任务计数，要求至少一份经摘要验证的语义候选进入实际上下文。两组配对共用同一条无检索观测，Hindsight 对词法的胜、平、负由逐题隐藏验收结果决定。
+在同一冻结任务、模型、思考设置与调用限制下，分别测量无检索（`memory_off`）、本地 BM25（`memory_on_lexical`）和 Hindsight 召回后以本地词法结果补齐（`memory_on_hindsight`）。命中按任务计数，要求至少一份语义候选进入实际上下文。候选的文档 ID 和元数据 `sourcePath` 都须匹配本题授权的本地路径，`df_kind` 为 `knowledge`，且 `df_digest` 与本地重读的 SHA-256 一致。两组配对共用同一条无检索观测，Hindsight 对词法的胜、平、负由逐题隐藏验收结果决定。
 
 用 `node scripts/eval-hindsight-3arm.mjs --dry-run` 查看计划，用 `node scripts/eval-memory-ablation.mjs --mode replay` 回放两臂冻结结果。`node scripts/eval-source-conflict.mjs --mode replay` 衡量来源冲突判断。`node scripts/bench-context-compaction.mjs` 在固定轨迹上估算压缩效果，`node scripts/bench-live-deepseek-cache.mjs --dry-run` 演练缓存用量的采集流程。[实测参数与输出](README.md#复现评估与基准)
 

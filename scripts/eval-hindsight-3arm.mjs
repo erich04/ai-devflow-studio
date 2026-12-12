@@ -51,9 +51,28 @@ function freshFetch(fetcher, timeoutMs) {
   }
 }
 
+async function getJson(get, path) {
+  const response = await get(path)
+  const limit = 512 * 1024
+  if (!response.ok || Number(response.headers.get('content-length')) > limit) {
+    void response.body?.cancel().catch(() => {})
+    throw new Error(response.ok ? 'Hindsight JSON exceeds 512 KiB' : 'HTTP ' + response.status)
+  }
+  if (!response.body) throw new Error('Missing Hindsight JSON body')
+  const chunks = []
+  let size = 0
+  for await (const chunk of response.body) {
+    size += chunk.byteLength
+    // Exiting the async iterator cancels the stream, including chunked responses.
+    if (size > limit) throw new Error('Hindsight JSON exceeds 512 KiB')
+    chunks.push(chunk)
+  }
+  return JSON.parse(Buffer.concat(chunks, size).toString('utf8'))
+}
+
 async function checkHealth(get, endpoint) {
   try {
-    const health = await get('/health')
+    const health = await getJson(get, '/health')
     if (health.status !== 'healthy' || health.database !== 'connected') throw new Error('service or database is unready')
   } catch (error) {
     throw new Error(`Hindsight health check failed at ${endpoint}/health (${error.message}). Start the service with corepack pnpm hindsight:up or check --hindsight-url.`)
@@ -63,14 +82,18 @@ async function checkHealth(get, endpoint) {
 async function requireFreshBank(get, bankId) {
   // GET /banks is read-only. PUT /banks/{id} is an upsert, including for named eval banks.
   for (let offset = 0; ; ) {
-    const page = await get('/v1/default/banks?limit=100&offset=' + offset)
+    const page = await getJson(get, '/v1/default/banks?limit=100&offset=' + offset)
     if (!Array.isArray(page.banks) || !Number.isSafeInteger(page.total) || page.total < 0 ||
       page.banks.some(bank => typeof bank?.bank_id !== 'string')) throw new Error('Invalid Hindsight bank list')
     if (page.banks.some(bank => bank.bank_id === bankId)) throw new Error('Eval bank already exists: ' + bankId)
     offset += page.banks.length
-    if (offset >= page.total) return
+    if (offset >= page.total) break
     if (!page.banks.length) throw new Error('Incomplete Hindsight bank list')
   }
+  // Config resolves aliases as well as the canonical IDs exposed by the list.
+  const config = await get('/v1/default/banks/' + encodeURIComponent(bankId) + '/config')
+  void config.body?.cancel().catch(() => {})
+  if (config.status !== 404) throw new Error(`Cannot create eval bank ${bankId}: expected config HTTP 404, received HTTP ${config.status}`)
 }
 
 async function seedBank(client, bankId, sources, timeoutMs) {
@@ -110,9 +133,9 @@ async function retrieve(arm, task, context) {
   let fallbackReason = null
   try {
     const hits = await client.recall(bankId, task.prompt)
-    for (const { metadata } of hits) {
+    for (const { documentId, metadata } of hits) {
       const source = byPath.get(metadata.sourcePath)
-      if (source && metadata.df_kind === 'knowledge' && metadata.df_digest === 'sha256:' + source.digest) promoted.add(source)
+      if (source && documentId === source.path && metadata.df_kind === 'knowledge' && metadata.df_digest === 'sha256:' + source.digest) promoted.add(source)
       if (promoted.size === topK) break
     }
     if (!promoted.size) fallbackReason = 'no_verified_hit'
@@ -175,16 +198,16 @@ export async function runThreeArm(options = {}, { env = process.env, fetch: fetc
   const suite = { manifest, taskManifestSha256: computeAblationSuiteDigest(manifest) }
   verifyFrozenAblationSuite(suite)
   const endpoint = normalizeHindsightEndpoint(options.hindsightUrl ?? (env.HINDSIGHT_BASE_URL || 'http://127.0.0.1:8890'))
+  const crossOriginOverride = options.hindsightUrl !== undefined && env.HINDSIGHT_BASE_URL &&
+    URL.parse(env.HINDSIGHT_BASE_URL)?.origin !== endpoint
+  const apiKey = crossOriginOverride ? undefined : env.HINDSIGHT_API_KEY
   const bankId = options.bankId ?? bankPrefix + randomUUID()
-  if (!/^[a-zA-Z0-9_-]{1,128}$/u.test(bankId) || /^(?:default$|devflow-live-eval$|df-(?:k|m|memory)-)/iu.test(bankId) ||
-    bankId === env.HINDSIGHT_BANK_ID) throw new Error('Use a fresh --bank-id outside the configured, default and project bank namespaces')
+  if (!/^[a-zA-Z0-9_-]{1,128}$/u.test(bankId) || !bankId.startsWith(bankPrefix) || bankId === env.HINDSIGHT_BANK_ID) {
+    throw new Error(`Use a fresh --bank-id beginning with ${bankPrefix} and distinct from HINDSIGHT_BANK_ID`)
+  }
   const guard = new LiveEvalBudgetGuard(options.maxBudgetUsd ?? env.DEVFLOW_EVAL_MAX_BUDGET_USD ?? 1.50)
   const transport = freshFetch(fetcher, timeoutMs)
-  const get = async path => {
-    const response = await transport(endpoint + path, { headers: env.HINDSIGHT_API_KEY ? { authorization: 'Bearer ' + env.HINDSIGHT_API_KEY } : {} })
-    if (!response.ok) { await response.body?.cancel(); throw new Error('HTTP ' + response.status) }
-    return response.json()
-  }
+  const get = path => transport(endpoint + path, { headers: apiKey ? { authorization: 'Bearer ' + apiKey } : {} })
   if (!options.dryRun) await checkHealth(get, endpoint)
   const { verified, excluded } = await collectVerifiedSources(manifest.tasks, workspaceRoot)
   const plan = { suiteId: manifest.suiteId, fixtureSha256, liveManifestSha256: suite.taskManifestSha256,
@@ -192,12 +215,13 @@ export async function runThreeArm(options = {}, { env = process.env, fetch: fetc
     spec, endpoint, bankId, verifiedSources: verified.size, excluded }
   const budget = () => ({ maxUsd: guard.maxBudgetUsd, calls: guard.callCount, spentUsd: guard.spentUsd, knownSpentUsd: guard.knownSpentUsd })
   if (options.dryRun) return { mode: 'dry-run', ...plan, budget: budget() }
+  if (!verified.size) throw new Error('No verified sources for live evaluation. Check the workspace against the frozen fixture digests.')
 
   guard.assertCanCall()
   const credential = env.DEVFLOW_PROXY_URL ? 'DEVFLOW_RUN_TOKEN' : 'DEEPSEEK_API_KEY'
   if (!env[credential]) throw new Error('Missing ' + credential)
   const complete = createDeepSeekClient({ env, fetch: transport, guard })
-  const client = createHindsightClient({ endpoint, apiKey: env.HINDSIGHT_API_KEY, fetcher: transport, timeoutMs })
+  const client = createHindsightClient({ endpoint, apiKey, fetcher: transport, timeoutMs })
   await requireFreshBank(get, bankId)
   try {
     await seedBank(client, bankId, verified, timeoutMs)
@@ -205,6 +229,7 @@ export async function runThreeArm(options = {}, { env = process.env, fetch: fetc
     // A timed-out retain may still write. Preserve the bank and operation for reconciliation.
     throw new Error(`Seeding ${bankId} failed. Inspect the bank before cleanup. ${error.message}`)
   }
+  let report, primaryError
   try {
     const trials = []
     const context = { workspaceRoot, topK: manifest.contextTopK, client, bankId, verified }
@@ -220,10 +245,20 @@ export async function runThreeArm(options = {}, { env = process.env, fetch: fetc
       }
       trials.push(row)
     }
-    return { mode: 'live', ...plan, ...await scoreTriplets(suite, trials), budget: budget() }
+    report = { mode: 'live', ...plan, ...await scoreTriplets(suite, trials), budget: budget() }
+  } catch (error) {
+    primaryError = error
+    throw error
   } finally {
-    await client.deleteBank(bankId)
+    try {
+      await client.deleteBank(bankId)
+    } catch (error) {
+      const warning = `Cleanup failed for Hindsight bank ${bankId}: ${error.message}`
+      if (report) report.cleanupWarning = warning
+      else primaryError.message += '\n' + warning
+    }
   }
+  return report
 }
 
 export function formatThreeArmMarkdown(report) {
@@ -232,6 +267,7 @@ export function formatThreeArmMarkdown(report) {
     `${report.taskCount} tasks × 3 arms · ${spec.provider}/${spec.model} · thinking ${spec.thinking} · ${report.plannedCalls} planned calls`,
     `Bank \`${report.bankId}\` · ${report.verifiedSources} verified sources · ${report.excluded.length} excluded`,
     `DeepSeek calls ${budget.calls} · spend USD ${budget.spentUsd ?? 'unknown'} / ${budget.maxUsd}`, '']
+  if (report.cleanupWarning) lines.push(report.cleanupWarning, '')
   for (const source of report.excluded) lines.push(`- ${source.reason} · \`${source.path}\``)
   if (report.mode === 'live') {
     lines.push('', '| Paired with memory_off | OFF passed | ON passed | Gained | Lost |',
