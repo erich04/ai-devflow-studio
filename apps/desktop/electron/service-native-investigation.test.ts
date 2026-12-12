@@ -142,9 +142,11 @@ describe('native conversation service with durable memory and investigation chec
     expect(first.status, first.error).toBe('idle')
     expect(first.nativeProtocolVersion).toBe(2)
     const request = h.completeNativeConversation.mock.calls[0]![0]
-    const memory = JSON.parse(request.messages.at(-1)!.content!)
+    const memory = JSON.parse(request.messages.at(-2)!.content!)
     const sent = { id: item.id, revision: 1, headVersion: 1, contentDigest: item.contentDigest, statement: item.statement }
     expect(memory).toEqual({ backgroundMemory: [], standingAgreements: [sent] })
+    expect(request.messages.at(-1)).toEqual({ role: 'user', content: '解释一下集成测试。' })
+    expect(request.systemPrompt).toContain('仅在本轮答案确实依赖记忆')
     expect(request.systemPrompt).not.toContain(item.statement)
     expect(request.systemPrompt).toContain('本轮用户明确要求优先于 standingAgreements')
     expect(request.systemPrompt).not.toContain('使用中文。')

@@ -720,10 +720,10 @@ async function agentsPhase() {
   const nativeSizes: Array<{ bytes: number; memoryBytes: number }> = []
   const measureNative = (request: NativeConversationRequest) => {
     const serialize = (messages: NativeConversationRequest['messages']) => bytes(provider.serializeNativeRequest!({ ...request, messages }))
-    const last = request.messages.at(-1)
-    const withMemory = typeof last?.content === 'string' && last.role === 'user' && last.content.includes('"backgroundMemory"')
+    const attachment = [request.messages.length - 2, request.messages.length - 1].find(i =>
+      request.messages[i]?.role === 'user' && request.messages[i]?.content?.startsWith('{"backgroundMemory":')) ?? -1
     const total = serialize(request.messages)
-    nativeSizes.push({ bytes: total, memoryBytes: withMemory ? total - serialize(request.messages.slice(0, -1)) : 0 })
+    nativeSizes.push({ bytes: total, memoryBytes: attachment >= 0 ? total - serialize(request.messages.slice(0, attachment)) : 0 })
   }
   // Simulate the explicit editor action. Consolidated facts alone cannot set a language.
   await store.setStandingAgreement({ projectId, expectedRevision: standingEditor(await config()).revision,
