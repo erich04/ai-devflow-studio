@@ -120,6 +120,20 @@ export function codingSummaryFallback(session: NativeCodingSession, provider: Ag
   }
 }
 
+// Include only counters. A short last request (e.g. a summary) can make
+// atPreviousSize optimistic. It is a scheduling hint, never an allowance.
+function dispatchGuidance(provider: AgentProvider, request: NativeConversationRequest) {
+  const value = provider.resolveRequestPolicy?.(request).dispatchRemaining
+  if (!value) return
+  const { calls, bytes, previousBytes } = value
+  if (![calls, bytes, previousBytes].every(n => Number.isSafeInteger(n) && n >= 0)) return
+  return {
+    calls, bytes, previousBytes,
+    ...(previousBytes ? { atPreviousSize: Math.min(calls, Math.floor(bytes / previousBytes)) } : {}),
+    instruction: 'Shared request limits before this call, including retries and repairs. atPreviousSize estimates calls at the previous request size. Longer history can leave fewer. Reserve enough for the edit and submission.',
+  }
+}
+
 export function codingContext(session: NativeCodingSession, provider: AgentProvider, input: NativeConversationRequest, runtimeState?: string): CodingContext {
   const { prior, pinned, active, omitted } = codingHistoryParts(session), from = prior?.through ?? 1
   const request = { ...input, messages: withRuntimeState(active, runtimeState) }
@@ -127,11 +141,14 @@ export function codingContext(session: NativeCodingSession, provider: AgentProvi
   if (belowCodingThreshold(budget)) {
     // Guidance is optional. It cannot force compaction or alter persisted history.
     const discovery = runtimeState && discoveryGuidance(session, active)
-    if (runtimeState && discovery) {
+    const dispatchRemaining = runtimeState ? dispatchGuidance(provider, request) : undefined
+    if (runtimeState && (discovery || dispatchRemaining)) {
       const state = jsonObject(runtimeState)
       if (!state) return { request }
-      const advised = { ...request, messages: withRuntimeState(active, JSON.stringify({ ...state, discovery })) }
-      if (belowCodingThreshold(nativeRequestBudget(provider, advised))) return { request: advised }
+      const advised = { ...request, messages: withRuntimeState(active, JSON.stringify({ ...state, discovery, dispatchRemaining })) }
+      const measured = nativeRequestBudget(provider, advised)
+      if (belowCodingThreshold(measured) && (!dispatchRemaining || measured.bytes <= dispatchRemaining.bytes))
+        return { request: advised }
     }
     return { request }
   }

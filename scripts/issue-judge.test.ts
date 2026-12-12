@@ -165,3 +165,54 @@ it('measures evidence on the dispatched view, ignoring model echoes without logg
     errors: 0,
   })
 })
+
+it('measures the exact restricted trial request, including the tool projection and per-response output cap', async () => {
+  const { trialNativeProvider } = await import('./harness-trial-budget')
+  const { createOpenAiCompatibleAgentProvider } = await import('../packages/shared/src/index')
+  const { replayResponse } = await import('./harness-delivery-replay')
+  let dispatched = ''
+  const raw = createOpenAiCompatibleAgentProvider({
+    id: 'deepseek',
+    model: 'deepseek-flash',
+    baseUrl: 'https://api.deepseek.com',
+    apiKey: 'placeholder',
+    thinking: { mode: 'disabled' },
+    fetcher: async (_url, init) => {
+      dispatched = String(init?.body)
+      return replayResponse(JSON.parse(dispatched), { name: 'read_file', input: { path: 'module.ts' } })
+    },
+  })
+  const totals = { calls: 5, requestBytes: 125000, previousBytes: 35000 }
+  const provider = trialNativeProvider(raw, () => totals)
+  const input = {
+    systemPrompt: 'Use the available tools.',
+    messages: [{ role: 'user' as const, content: '检查空格处理' }],
+    maxOutputTokens: 12000,
+    tools: ['read_file', 'glob_files', 'run_command'].map((name) => ({
+      type: 'function' as const,
+      function: { name, description: 'Check', parameters: { type: 'object' } },
+    })),
+  }
+  const measured = provider.serializeNativeRequest!(input)
+  expect(measured).not.toContain('run_command')
+  expect(measured).toContain('glob_files')
+  expect(input.tools).toHaveLength(3)
+  expect(JSON.parse(measured).max_tokens).toBe(3072)
+  expect(provider.resolveRequestPolicy!({}).dispatchRemaining).toEqual({
+    calls: 13,
+    bytes: 530360,
+    previousBytes: 35000,
+  })
+  await provider.completeNativeConversation!(input)
+  expect(dispatched).toEqual(measured)
+  totals.requestBytes += Buffer.byteLength(dispatched)
+  totals.calls++
+  expect(provider.resolveRequestPolicy!({ maxOutputTokens: 512 })).toMatchObject({
+    maxOutputTokens: 512,
+    dispatchRemaining: { calls: 12, bytes: 530360 - Buffer.byteLength(dispatched) },
+  })
+  const small = trialNativeProvider(raw)
+  expect(small.serializeNativeRequest!(input)).not.toContain('glob_files')
+  expect(small.resolveRequestPolicy!({}).dispatchRemaining).toBeUndefined()
+  expect(JSON.parse(small.serializeNativeRequest!(input)).max_tokens).toBe(1536)
+})

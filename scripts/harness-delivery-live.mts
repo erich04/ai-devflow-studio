@@ -11,6 +11,8 @@ import {
   codingTestGuidance, createOpenAiCompatibleAgentProvider, inspectHighConfidenceOutboundSecrets, parseOpenAiCompatibleProviderUsage,
   type AcceptanceReceipt, type AgentProviderUsage, type WorkflowRun,
 } from '../packages/shared/src/index.ts'
+import { mutateNativeCodingSession } from '../apps/desktop/electron/native-coding-session.ts'
+import { trialNativeProvider, issueLimits, fixtureLimits } from './harness-trial-budget.ts'
 import { codingTestInputUpdate } from '../apps/desktop/electron/coding-test-inputs.ts'
 import { codingDigest, CodingCandidateWorkspace } from '../apps/desktop/electron/coding-candidate-workspace.ts'
 import { createCodingRuntime } from '../apps/desktop/electron/coding-runtime.ts'
@@ -49,11 +51,13 @@ let files:IssueFiles = task?.files ?? example
 let candidate:IssueFiles|undefined
 let round=0
 const file = 'color.cjs'
-const maxOutputTokens = task ? 3072 : 1536
-const modelLimit = task ? 18 : 10
+const {output:maxOutputTokens, calls:modelLimit, perRequest} = task ? issueLimits : fixtureLimits
 const baseObjective = (task?.objective ?? (errors ? errorInstruction : instruction)) + ' Use the minimal edit. Do not run commands, create files or delegate. The host runs all checks.'
 let objective = baseObjective
-const empty = () => ({ evidenceViews:undefined as ReturnType<typeof issueEvidence>[] | undefined, readOnlyBindings:0, kitReferenced:false, folds:0, blocked:'', maxWireBytes:0, awaitingTestApproval:false, manifestPaths:undefined as number|undefined, includesTarget:undefined as boolean|undefined, selectedTarget:undefined as boolean|undefined, toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
+let previousBytes = 0
+type Preflight = { measured:number; fullTools:number; hint:boolean }
+const pendingNative = new Map<string,Preflight>()
+const empty = () => ({ preflight: undefined as Preflight[]|undefined, evidenceViews:undefined as ReturnType<typeof issueEvidence>[] | undefined, readOnlyBindings:0, kitReferenced:false, folds:0, blocked:'', maxWireBytes:0, awaitingTestApproval:false, manifestPaths:undefined as number|undefined, includesTarget:undefined as boolean|undefined, selectedTarget:undefined as boolean|undefined, toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
   planCoverage:[] as { required:number; submitted:number; unknown:number; extraFields:boolean }[], stage:'setup', status:0, steps:undefined as number | undefined, version:'', trace:[] as string[], pause:'' })
 let metrics = empty()
 let activeArm = ''
@@ -74,15 +78,22 @@ const fetcher: typeof fetch = async (url, init) => {
   assert(body.model === model && body.max_tokens >= 1 && body.max_tokens <= maxOutputTokens)
   const wire = JSON.stringify({ ...body, thinking: { type:'disabled' } })
   const size = Buffer.byteLength(wire)
+  const preflight = activeArm==='v3' ? pendingNative.get(codingDigest(wire)) : undefined
+  if (activeArm === 'v3' && !preflight) {
+    metrics.blocked='projection-mismatch'
+    throw new Error('Native preflight differs from dispatch')
+  }
   metrics.maxWireBytes=Math.max(metrics.maxWireBytes,size)
   if (metrics.calls>=modelLimit) metrics.blocked='model-call-cap'
-  else if (size>96*1024 || (task && metrics.requestBytes+size>640*1024)) metrics.blocked='wire-cap'
+  else if (size>perRequest || (task && metrics.requestBytes+size>issueLimits.bytes)) metrics.blocked='wire-cap'
   else if ((key && wire.includes(key)) || wire.includes(os.homedir()+'/') || inspectHighConfidenceOutboundSecrets(wire).matchCount)
     metrics.blocked='outbound-review'
   assert(!metrics.blocked)
+  if (task && preflight) (metrics.preflight ??= []).push(preflight)
   if (task && activeArm==='v3' && metrics.stage==='implementation') (metrics.evidenceViews ??= []).push(issueEvidence(task,body.messages))
   metrics.calls++
   metrics.requestBytes += size
+  previousBytes = size
   // Keep the real adapter, capability checks and request format for replay.
   // Intercept before the network boundary. A key can exist only in paid mode.
   if (replay) {
@@ -191,14 +202,22 @@ async function v2(root: string) {
 
 async function v3() {
   const raw = agent()
+  const projected = trialNativeProvider(raw,task ? () => ({calls:metrics.calls,requestBytes:metrics.requestBytes,previousBytes}) : undefined)
   const complete: NonNullable<typeof raw.completeNativeConversation> = async input => {
     const author = input.nativeOperation?.purpose === 'coding-acceptance-plan'
     metrics.stage = author ? 'independent-author' : 'implementation'
-    const allowed = ['read_file','write_file','apply_patch','propose_changeset','submit_independent_checks','compact_context']
-    if (task) allowed.push('list_directory','glob_files','read_ranges','search_text','find_symbol','read_history','repo_status')
-    const tools = input.tools.filter(t => allowed.includes(t.function.name))
+    const serialized = projected.serializeNativeRequest!(input)
+    const nativeDigest = input.nativeOperation?.version
+    assert(nativeDigest && nativeDigest===codingDigest(serialized))
+    const {tools} = JSON.parse(serialized) as Pick<typeof input,'tools'>
     if (input.nativeOperation?.purpose==='coding-compaction') assert(tools.some(tool=>tool.function.name==='compact_context'))
-    const result = await raw.completeNativeConversation!({ ...input, tools, maxOutputTokens:Math.min(input.maxOutputTokens ?? maxOutputTokens,maxOutputTokens) })
+    pendingNative.set(nativeDigest,{
+      measured: Buffer.byteLength(serialized), fullTools: Buffer.byteLength(raw.serializeNativeRequest!(input)),
+      hint: !author && input.nativeOperation?.purpose==='coding' && (input.messages.at(-1)?.content?.includes(
+        '"dispatchRemaining":{"calls":'+(modelLimit-metrics.calls)+',"bytes":'+(issueLimits.bytes-metrics.requestBytes)+','
+      ) ?? false),
+    })
+    const result = await projected.completeNativeConversation!(input).finally(()=>pendingNative.delete(nativeDigest))
     meter(result.usage)
     metrics.toolRequests = (metrics.toolRequests ?? 0) + (result.kind === 'tools' ? result.toolCalls.length : 0)
     if (author && result.kind === 'tools') {
@@ -215,12 +234,16 @@ async function v3() {
     return result
   }
   const fixture = await codingHarnessFixture(complete, 'npm test',
-    { ...raw, resolveRequestPolicy: input => {
-      const policy=raw.resolveRequestPolicy!({ ...input, maxOutputTokens })
-      return task ? {...policy,maxInputBytes:Math.min(policy.maxInputBytes,96*1024)} : policy
-    } }, complete,
+    projected, complete,
     { containerImage:image, userInstruction:objective, omitSampleSource:true, baselineFiles:files, taskTokens:task?200000:100000 })
   try {
+    // A fresh repair run inherits only the remaining calls. The transport
+    // counts retries and enforces the aggregate limit across both workspaces.
+    await mutateNativeCodingSession(fixture.store,'native-coding',session=>{
+      assert(session.status==='waiting_permission' && session.steps===0 && metrics.calls<modelLimit)
+      session.limits.maxSteps=Math.min(session.limits.maxSteps,modelLimit-metrics.calls)
+      session.limits.batchSteps=Math.min(session.limits.batchSteps,session.limits.maxSteps)
+    })
     await fixture.authorize({profile:'container'})
     await fixture.executor.settled('coding')
     const view = (await fixture.get()).snapshot
@@ -357,6 +380,8 @@ let reference: string | undefined
 for (const arm of only ? [only] : arms) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'df-delivery-lab-'))
   metrics = empty()
+  previousBytes = 0
+  pendingNative.clear()
   activeArm = arm
   const started = performance.now()
   let receipt: AcceptanceReceipt | undefined

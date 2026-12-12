@@ -192,3 +192,29 @@ it.each([false, true])('upgrades pre-index overflow omissions with folded eviden
   }
   expect(JSON.stringify(session)).toBe(stored)
 })
+
+it('shows the shared request budget at the tail without granting steps or changing the stored transcript', () => {
+  const { provider, session, input } = boundedContext(1, 96000)
+  const original = structuredClone(session.transcript)
+  const policy = provider.resolveRequestPolicy!
+  const remaining = { calls: 6, bytes: 27000, previousBytes: 11000, hidden: 'DO_NOT_SEND' }
+  provider.resolveRequestPolicy = (opts) => ({ ...policy(opts), dispatchRemaining: remaining })
+  const state = JSON.stringify({ steps: { remainingIncludingThisCall: 12 } })
+  const answer = codingContext(session, provider, input, state)
+  const content = answer.request.messages.at(-1)!.content!
+  expect(content).toContain('"remainingIncludingThisCall":12')
+  expect(content).toContain('"dispatchRemaining":{"calls":6,"bytes":27000,"previousBytes":11000,"atPreviousSize":2')
+  expect(content).not.toContain('DO_NOT_SEND')
+  expect(answer.request.messages.slice(0, -1)).toEqual(original.slice(0, -1))
+  expect(session.transcript).toEqual(original)
+  const originalBytes = nativeRequestBudget(provider, answer.request).bytes
+  remaining.bytes = originalBytes - 20
+  expect(codingContext(session, provider, input, state).request.messages.at(-1)!.content).not.toContain(
+    'dispatchRemaining',
+  )
+  remaining.bytes = 500000
+  remaining.calls = -1
+  expect(codingContext(session, provider, input, state).request.messages.at(-1)!.content).not.toContain(
+    'dispatchRemaining',
+  )
+})
