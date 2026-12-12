@@ -112,7 +112,7 @@ export async function probeSettings(client: HindsightClient, endpoint: string, b
   }
   const { facts, observations } = await inspectBank(endpoint, bank)
   const rows = []
-  const briefs: Array<{ task:Setting; preferObservations:boolean; context:ReturnType<typeof settingBrief> }> = []
+  const briefs: Array<{ task:Setting; preferObservations:boolean; hasBefore:boolean; hasAfter:boolean; context:ReturnType<typeof settingBrief> }> = []
   for (const task of tasks) {
     for (const language of ['en', 'zh', 'key']) {
       const query = language === 'key' ? task.key : language === 'en' ? 'What is the current gateway setting ' + task.key + '?'
@@ -122,7 +122,10 @@ export async function probeSettings(client: HindsightClient, endpoint: string, b
         const start = performance.now()
         const items = await client.recallMemories(bank, { query, maxTokens:4000, preferObservations })
         if (language === 'key' && task.initial !== task.current) {
-          briefs.push({ task, preferObservations, context:settingBrief(query, items) })
+          const context = settingBrief(query, items)
+          const text = context[0]?.statement ?? ''
+          briefs.push({ task, preferObservations, context, hasAfter:exists(text),
+            hasBefore:settingEvidence({ ...task, current:task.initial }, tasks, text) })
         }
         rows.push({ key:task.key, language, revised:task.initial !== task.current, preferObservations,
           standard:preferObservationsFor(query) === preferObservations, fact:facts.some(exists), observation:observations.some(exists),

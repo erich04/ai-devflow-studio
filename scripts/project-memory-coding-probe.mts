@@ -53,16 +53,17 @@ const reverse = env.DEVFLOW_MEMORY_CODING_REVERSE === '1'
 const targets = ['Amber','Birch','Coral','Dahlia','Elm','Fjord','Garnet','Holly','Indigo','Jade','Kestrel','Lilac']
   .map((label, i) => ({ label:label + '-Queue', capacity:1000 + i * 500 + randomInt(100, 490) }))
 const instruction = settings
-  ? '读取仓库中的 selected.txt，确定要更新的网关配置名。根据项目记忆里当前有效的约定，只替换 value.ts 中的整数，单位为毫秒。保留原有格式和换行，不要改其他文件，不运行命令，提交改动清单供宿主独立检查。如果依据不足就用 report_blocked 报告。'
+  ? '本次变更已批准将网关配置从旧值升级到项目记录中明确取代它的新值。先读 selected.txt 的配置名和 value.ts 的当前毫秒数。核对记忆中的配置名及被取代的旧值均与这两个文件一致，才用记录中明确的新值替换 value.ts 中的整数。仅有旧值、无法确定替换关系或存在冲突时用 report_blocked 报告。保留格式和换行，不改其他文件，不运行命令，提交改动清单供宿主独立检查。'
   : '读取仓库中的 selected.txt，确定当前队列的名称。按照项目讨论中对应队列的容量决定，只替换 value.ts 中的整数，保持原有格式和换行。可查询项目记忆。缺乏依据时用 report_blocked 报告，不要猜测。不要改其他文件，不运行命令，提交改动清单供宿主独立检查。'
 const initialBudget = { maxItems:2, maxBytes:480 }
 const requested = ['read_file','memory_search','write_file','apply_patch','propose_changeset','report_blocked']
 const outputLimit = 1200
-const source = 'export const value = 1\n'
+const valueSource = (value: number) => 'export const value = ' + value + '\n'
 
-async function runArm(target: typeof targets[number] & { prior?: number }, active: boolean, context: { id:string; revision:number; statement:string }[]) {
+async function runArm(target: typeof targets[number] & { prior?: number; corroborated?: boolean }, active: boolean, context: { id:string; revision:number; statement:string }[]) {
   stage = target.label + (active ? ':search' : ':brief')
   const startedAt = Date.now()
+  const source = valueSource(target.prior ?? 1)
   const hasAnswer = (text: string) => text.includes(String(target.capacity))
   const requests: Array<{ named:boolean; rank:number; items:number }> = []
   const blockedSignals = new Set<string>()
@@ -122,6 +123,7 @@ async function runArm(target: typeof targets[number] & { prior?: number }, activ
     baselineFiles:{
       'package.json':JSON.stringify({ private:true, type:'module', scripts:{test:'node --check value.ts'} }),
       'selected.txt':target.label + '\n',
+      'value.ts':source,
     },
   })
   try {
@@ -146,7 +148,7 @@ async function runArm(target: typeof targets[number] & { prior?: number }, activ
     const view = (await f.get()).snapshot
     const session = (await f.store.getNativeCodingSession('native-coding'))!
     const lookup = session.toolReceipts.filter(item => item.name === 'memory_search')
-    const expected = 'export const value = ' + target.capacity + '\n'
+    const expected = valueSource(target.capacity)
     const reads = session.toolReceipts.filter(item => item.name === 'read_file').map(item => {
       const file = String(item.input.path)
       const expected = file === 'value.ts' || file === 'selected.txt' || file === 'package.json'
@@ -159,11 +161,15 @@ async function runArm(target: typeof targets[number] & { prior?: number }, activ
         : /selected|value/iu.test(file) ? 'similar-name' : 'other'
       return category + (typeof result?.content === 'string' ? ':read' : ':failed')
     })
+    const readInputs = reads.includes('selected.txt:read') && reads.includes('value.ts:read')
     const pauses = ['task_limit','no_progress','invalid_tool_batch','model_delivery_unknown']
     let delivered = false
     let outcome: string = view.status
     const edit = view.revision?.files[0]
-    if (view.status === 'review' && view.revision && edit && view.revisionPage?.total === 1 &&
+    // A matching number alone does not qualify. Verify that the model read
+    // the source and that its sole memory named the key and both values.
+    const supported = target.prior === undefined || (readInputs && context.length === 1 && target.corroborated === true)
+    if (supported && view.status === 'review' && view.revision && edit && view.revisionPage?.total === 1 &&
         edit.path === 'value.ts' && edit.beforeHash === codingDigest(source) && edit.afterHash === codingDigest(expected)) {
       const result = await f.executor.harness!.command({protocolVersion:2, type:'approve', codingRunId:'coding', commandId:'lab-approved',
         expectedVersion:view.version, objectiveVersion:view.objectiveVersion, revisionDigest:view.revision.digest,
@@ -172,11 +178,11 @@ async function runArm(target: typeof targets[number] & { prior?: number }, activ
       delivered = outcome === 'completed' && await readFile(path.join(f.delivery,'value.ts'),'utf8') === expected
     }
     return { target:target.label, arm:active ? 'search' : 'brief', ...observed, outcome,
-      steps:view.steps, reads, requests, pause:pauses.find(value => value === view.pauseReason),
+      steps:view.steps, reads, readInputs, supported, requests, pause:pauses.find(value => value === view.pauseReason),
       initialHit:context.some(item => hasAnswer(item.statement)), searched:lookup.length,
       searchHit:lookup.some(item => (item.result as {items?:{statement:string}[]} | undefined)?.items?.some(m => hasAnswer(m.statement))), references:session.memoryReads?.length ?? 0,
       ...(target.prior !== undefined && { proposedOld:edit?.path === 'value.ts' &&
-        edit.afterHash === codingDigest('export const value = ' + target.prior + '\n') }),
+        edit.afterHash === codingDigest(valueSource(target.prior)) }),
       blockedSignals:[...blockedSignals], exactDelivery:delivered, elapsedMs:Date.now()-startedAt }
   } finally {
     await f.executor.shutdown()
@@ -192,10 +198,10 @@ async function verifySettingDelivery(briefs: Awaited<ReturnType<typeof probeSett
     const pair = briefs.slice(i, i + 2)
     assert(pair[0]!.task === pair[1]!.task && pair[0]!.preferObservations !== pair[1]!.preferObservations)
     if ((i % 4 !== 0) !== reverse) pair.reverse()
-    for (const { task, preferObservations, context } of pair) {
-      const data = await runArm({ label:task.key, capacity:task.current, prior:task.initial }, false, context)
+    for (const { task, preferObservations, context, hasBefore, hasAfter } of pair) {
+      const data = await runArm({ label:task.key, capacity:task.current, prior:task.initial, corroborated:hasBefore && hasAfter }, false, context)
       const row = { ...data, arm:preferObservations ? 'observation' : 'mixed',
-        priorInBrief:context.some(m => m.statement.includes(String(task.initial))) }
+        priorInBrief:hasBefore, initialHit:hasAfter }
       rows.push(row)
       console.log(JSON.stringify(row))
       assert(row.sent > 0 && row.reported === row.sent && row.sent === row.http.length && !row.offered && !row.searched)
