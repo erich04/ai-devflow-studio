@@ -229,6 +229,9 @@ export async function runTeamMigrations(
   const { baseline, latest } = validateMigrationCatalog(migrations)
   const connection = await db.checkout()
   let lockAcquired = false
+  let discard = false
+  const noFailure = Symbol('migration cleanup succeeded')
+  let failure: unknown | typeof noFailure = noFailure
   let transactionOpen = false
   let statementsExecuted = 0
 
@@ -332,19 +335,29 @@ export async function runTeamMigrations(
       statementsExecuted,
     }
   } catch (error) {
+    failure = error
+    if (!transactionOpen) discard = true
     if (transactionOpen) {
-      await connection.query('ROLLBACK')
-      transactionOpen = false
+      try { await connection.query('ROLLBACK') } catch { discard = true }
     }
     throw error
   } finally {
-    try {
-      if (lockAcquired) {
-        await connection.query(MIGRATION_UNLOCK_SQL)
+    // An advisory lock belongs to the session. If cleanup is uncertain,
+    // discard the connection and preserve the original migration error.
+    const migrationFailed = failure !== noFailure
+    if (lockAcquired && !discard) {
+      try {
+        const [row] = await connection.query<{ pg_advisory_unlock: boolean }>(MIGRATION_UNLOCK_SQL)
+        if (row?.pg_advisory_unlock !== true) throw new Error('Migration lock release was not confirmed')
+      } catch (error) {
+        discard = true
+        if (failure === noFailure) failure = error
       }
-    } finally {
-      await connection.release()
     }
+    try { await connection.release(discard) } catch (error) {
+      if (failure === noFailure) failure = error
+    }
+    if (!migrationFailed && failure !== noFailure) throw failure
   }
 }
 

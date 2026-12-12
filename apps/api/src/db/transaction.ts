@@ -15,13 +15,29 @@ export async function withTeamDbTransaction<T>(
 ): Promise<T> {
   const noFailure = Symbol('no transaction failure')
   const connection = await provider.checkout()
+  // Nested repository calls can fan out on the same checked-out connection.
+  // Queue at the transaction boundary, including pre-bound tenant clients.
+  let accepting = true
+  let drain = Promise.resolve()
+  let aborted: unknown | typeof noFailure = noFailure
   const queryClient: TeamDbTransactionClient = {
     query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
-      return connection.query<T>(sql, params)
+      if (!accepting) return Promise.reject(new Error('Transaction is closed'))
+      const next = drain.then(() => connection.query<T>(sql, params))
+      // Preserve each caller's rejection. PostgreSQL can acknowledge a COMMIT
+      // as ROLLBACK after a swallowed statement error. Only an actual rollback
+      // to a savepoint permits that transaction to continue.
+      drain = next.then(() => {
+        if (/^\s*ROLLBACK(?:\s+(?:WORK|TRANSACTION))?\s+TO\b/iu.test(sql)) aborted = noFailure
+      }, error => {
+        if (aborted === noFailure) aborted = error
+      })
+      return next
     },
   }
 
   let transactionOpen = false
+  let discard = true
   let failure: unknown | typeof noFailure = noFailure
   let result: T | undefined
 
@@ -32,7 +48,14 @@ export async function withTeamDbTransaction<T>(
         : 'BEGIN',
     )
     transactionOpen = true
-    result = await work(queryClient)
+    discard = false
+    try {
+      result = await work(queryClient)
+    } finally {
+      accepting = false
+      await drain
+    }
+    if (aborted !== noFailure) throw aborted
     await connection.query('COMMIT')
     transactionOpen = false
   } catch (error) {
@@ -41,12 +64,13 @@ export async function withTeamDbTransaction<T>(
       try {
         await connection.query('ROLLBACK')
       } catch {
-        // Preserve the original failure without logging or wrapping sensitive detail.
+        // Preserve the original failure and never recycle a live transaction.
+        discard = true
       }
     }
   } finally {
     try {
-      await connection.release()
+      await connection.release(discard)
     } catch (error) {
       if (failure === noFailure) {
         failure = error

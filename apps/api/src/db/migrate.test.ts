@@ -23,6 +23,7 @@ class FakeConnection {
     if (sql === this.state.failOnSql) {
       throw new Error(`forced migration failure: ${sql}`)
     }
+    if (sql.includes('pg_advisory_unlock')) return [{ pg_advisory_unlock: true } as T]
     if (sql.includes("to_regclass('schema_meta')")) {
       return [{
         schema_meta_table: this.state.schemaVersion === undefined ? null : 'schema_meta',
@@ -686,4 +687,41 @@ describe('team database migration runner', () => {
 
     expect(connection.releaseCount).toBe(1)
   })
+})
+
+it.each(['rollback','unlock','unlock-missing'])('discards a migration connection after uncertain %s cleanup', async reason => {
+  const releases: Array<boolean | undefined> = []
+  const original = new Error('migration stopped')
+  const pool = { checkout: async () => ({
+    async query<T>(sql: string): Promise<T[]> {
+      if (sql === 'SELECT broken()') throw original
+      if (reason === 'rollback' && sql === 'ROLLBACK') throw new Error('disconnected')
+      if (sql.includes('pg_advisory_unlock')) {
+        if (reason === 'unlock') throw new Error('uncertain lock')
+        if (reason === 'unlock-missing') return [{ pg_advisory_unlock: false } as T]
+      }
+      if (sql.includes("to_regclass('schema_meta')")) return [{ schema_meta_table: null, migration_history_table: null } as T]
+      return []
+    },
+    release(discard?: boolean) { releases.push(discard) },
+  }) }
+  await expect(runTeamMigrations(pool, [
+    { version: 7, name: '0001_initial', sql: 'BEGIN;\nSELECT broken();\nCOMMIT;\n' },
+  ])).rejects.toBe(original)
+  expect(releases).toEqual([true])
+})
+
+it('rejects a committed migration when the pool cannot confirm advisory lock release', async () => {
+  const releases: Array<boolean | undefined> = []
+  const db = new FakeConnection()
+  const pool = { checkout: async () => ({
+    query: <T>(sql: string, params?: unknown[]) => sql.includes('pg_advisory_unlock')
+      ? Promise.resolve<T[]>([]) : db.query<T>(sql, params),
+    release(discard?: boolean) { releases.push(discard) },
+  }) }
+  await expect(runTeamMigrations(pool, [
+    { version: 7, name: '0001_initial', sql: 'BEGIN;\nSELECT 1;\nCOMMIT;\n' },
+  ])).rejects.toThrow('Migration lock')
+  expect(db.calls.at(-1)?.sql).toBe('COMMIT')
+  expect(releases).toEqual([true])
 })

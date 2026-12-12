@@ -27,8 +27,8 @@ export function createPostgresPoolClient(config: TeamDbConfig): TeamDbPoolClient
           const result = await connection.query(sql, params)
           return result.rows as T[]
         },
-        release(): void {
-          connection.release()
+        release(discard?: boolean): void {
+          connection.release(discard)
         },
       }
     },
