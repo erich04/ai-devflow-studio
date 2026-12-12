@@ -6,6 +6,7 @@
  */
 import {
   agentReviewCoversCurrentSubjects,
+  briefCapacityMessage, exceedsCodingBrief, type CodingBriefFootprint,
   assessClarificationReviewTarget,
   clarificationRevisionNumber,
   describeStageAgentFailure,
@@ -173,6 +174,7 @@ export type GateRunFacts = {
 }
 export type GateReviewTarget = { state: 'none' | 'legacy' | 'current' | 'stale'; reviewedLabel?: string | undefined }
 export type GateProjectionInput = {
+  codingBrief?: CodingBriefFootprint | undefined
   kind: GateKind
   mode: GatePageMode
   current: GateVersionFacts & { determinable: boolean; determinableMessage?: string | undefined }
@@ -496,6 +498,12 @@ export function projectGateDecision(input: GateProjectionInput): GateDecisionVie
       const promote = buttons.find((item) => item.id === 'submit') ?? buttons.find((item) => item.id === 'review')
       if (promote) buttons = buttons.map((item) => (item === promote ? { ...item, primary: true } : item))
     }
+  }
+  if (mode === 'current' && !history && input.codingBrief) {
+    const blocked = exceedsCodingBrief(input.codingBrief)
+    notes.push({ tone: blocked ? 'block' : 'neutral', text: briefCapacityMessage(input.codingBrief) })
+    if (blocked) buttons = buttons.map(item => item.id === 'confirm' || item.id === 'confirmWithout'
+      ? { ...item, enabled:false, disabledReason:'请先精简当前版本，再确认。' } : item)
   }
   if (mode === 'current' && !history) {
     for (const other of input.otherLists ?? []) {

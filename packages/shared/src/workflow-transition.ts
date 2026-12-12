@@ -11,6 +11,7 @@ import type {
 } from './domain'
 import type { GitHubDeliveryIntent } from './github-delivery'
 import type { GateEnforcementDecision } from './enforcement'
+import { briefCapacityMessage, codingBriefFootprint, exceedsCodingBrief } from './coding-brief-capacity'
 import { assessClarificationReviewTarget, buildClarificationReviewBundle } from './clarification'
 
 export type WorkflowCommand =
@@ -60,6 +61,7 @@ export type WorkflowBlockerCode =
   | 'clarification_artifact_missing'
   | 'clarification_revision_stale'
   | 'design_artifact_missing'
+  | 'coding_brief_too_large'
   | 'coding_run_missing'
   | 'coding_run_not_completed'
   | 'coding_diff_missing'
@@ -372,6 +374,10 @@ export function evaluateWorkflowCommand(input: EvaluateWorkflowCommandInput): Wo
     )
   }
 
+  if (requiredArtifactKind) {
+    const size = codingBriefFootprint(input.run,input.evidence.artifacts)
+    if (size && exceedsCodingBrief(size)) return blocked('coding_brief_too_large',briefCapacityMessage(size))
+  }
   if (node.stage === 'clarify') {
     const hasTrackedClarification = input.evidence.artifacts.some(
       (artifact) => artifact.runId === input.run.id && Boolean(artifact.clarificationRevision),

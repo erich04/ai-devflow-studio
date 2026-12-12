@@ -1,7 +1,7 @@
 import { AlertTriangle, Bot, Database, Gauge, ShieldCheck, TestTube2 } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
 import {
-  canApproveGate,
+  canApproveGate, briefCapacityMessage, exceedsCodingBrief,
   formatUsd,
   type GateCommand,
   type Project,
@@ -116,6 +116,7 @@ export function WebTaskDetail({
         {awaitingDecision && target ? (() => {
           const node = target.node
           const material = describeGateMaterial(run, node)
+          const size = material.status === 'current' ? run.gateReviewSubject?.codingBrief : undefined
           const canApprove = role !== null && canApproveGate(role, node)
           const canReject = role === 'lead' || role === 'owner'
           return (
@@ -144,6 +145,7 @@ export function WebTaskDetail({
                 <div><dt>审批角色</dt><dd>{requiredRoleLabel(node)}</dd></div>
                 <div><dt>你的角色</dt><dd>{role ? roleLabel(role) : hasBrowserSession ? '不是该项目的成员' : '未建立浏览器身份'}</dd></div>
               </dl>
+              {size ? <p className="studio-advisory" role={exceedsCodingBrief(size) ? 'alert' : 'note'}>{briefCapacityMessage(size)}</p> : null}
               <div className="studio-advisory">
                 <strong>{gateReview?.gateAdvisory.summary ?? '此任务尚未运行基于知识的门禁审查。'}</strong>
                 <p>
@@ -177,7 +179,7 @@ export function WebTaskDetail({
                   }}
                   {...(material.status === 'missing' || material.status === 'stale'
                     ? { approvalUnavailableReason: `${material.label}；桌面端同步当前材料后刷新此页面` }
-                    : {})}
+                    : exceedsCodingBrief(size) ? {approvalUnavailableReason:'请在桌面端精简当前版本并重新同步'} : {})}
                 />
               ) : (
                 <p className="studio-notice" role="note">登录浏览器身份后才能在 Web 上审批；审批权限也要登录后才能核实。</p>

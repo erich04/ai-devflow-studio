@@ -1164,3 +1164,43 @@ describe('workflow command core', () => {
     })
   })
 })
+
+describe('handoff capacity before signature', () => {
+  it('blocks a design that cannot fit the approved request, binding only aggregate bytes to the review', async () => {
+    const { codingBriefFootprint, buildGateReviewSubjectSnapshot, parseGateReviewSubjectSnapshot } = await import('./index')
+    const { run, gateId, evidence } = currentDesignGate()
+    for (const item of evidence.artifacts) {
+      if (item.kind === 'clarification') item.content = '需'.repeat(2176) + '!'
+      if (item.kind === 'design') item.content = '设'.repeat(7179)
+    }
+    const before = structuredClone(evidence)
+    const bytes = codingBriefFootprint(run,evidence.artifacts)!
+    expect(bytes).toMatchObject({ clarificationBytes:6529, designBytes:21537 })
+    expect(bytes.minimumBytes).toBeGreaterThan(28066)
+    const result = applyWorkflowCommand({ run, evidence, command: { type:'approve_gate', nodeId:gateId }, now })
+    expect(result).toMatchObject({ applied:false, blockers:[{ code:'coding_brief_too_large' }] })
+    expect(evidence).toEqual(before)
+    const subject = await buildGateReviewSubjectSnapshot({run,artifacts:evidence.artifacts})
+    expect(subject.codingBrief).toEqual(bytes)
+    expect(JSON.stringify(subject)).not.toContain('设')
+    expect(parseGateReviewSubjectSnapshot(subject)).toEqual(subject)
+    for (const changed of [{minimumBytes:4},{designBytes:-1},{content:'hidden'},{minimumBytes:Infinity}]){
+      expect(()=>parseGateReviewSubjectSnapshot({...subject,codingBrief:{...bytes,...changed}})).toThrow()
+    }
+  })
+
+  it('ignores other runs and superseded material while counting titles and summary framing', async () => {
+    const { codingBriefFootprint, CODING_BRIEF_MAX_BYTES } = await import('./index')
+    const { run, gateId, evidence } = currentDesignGate()
+    const active = evidence.artifacts.find(row=>row.kind==='design')!
+    const initial = codingBriefFootprint(run,evidence.artifacts)!
+    evidence.artifacts = [...evidence.artifacts, {...active,id:'old-design',content:'x'.repeat(24001)},
+      {...active,runId:'another',content:'x'.repeat(24001)}]
+    expect(codingBriefFootprint(run,evidence.artifacts)).toEqual(initial)
+    active.summary += 'x'.repeat(CODING_BRIEF_MAX_BYTES - initial.minimumBytes - 1)
+    const decide = () => evaluateWorkflowCommand({run,evidence,command:{type:'approve_gate',nodeId:gateId}})
+    expect(decide().allowed).toBe(true)
+    active.summary += 'x'
+    expect(decide()).toMatchObject({allowed:false,blockers:[{code:'coding_brief_too_large'}]})
+  })
+})

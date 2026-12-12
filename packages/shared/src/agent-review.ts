@@ -3,6 +3,7 @@ import type { PromptCacheProviderUsage } from './provider-usage'
 import { providerDiagnosticDigest, safeJsonParseDiagnostics, safeProviderDiagnosticIdentifier, sanitizeAgentProviderRequestMetadata, sanitizeAgentProviderResponseMetadata, type AgentProviderRequestMetadata } from './provider-diagnostics'
 export { sanitizeAgentProviderRequestMetadata, sanitizeAgentProviderResponseMetadata, type AgentProviderRequestMetadata } from './provider-diagnostics'
 import { deepSeekToolHistory, nativeCallEnvelope, validateNativeHistory } from './native-conversation-protocol'
+import { codingBriefFootprint } from './coding-brief-capacity'
 import { expandedOutputAllowance } from './provider-request-policy'
 import { modelExecutionRollout } from './model-execution-rollout'
 import { validateNativeToolBatch, type NativeToolCall, type NativeToolMessage, type ReadOnlyFunctionDefinition } from './native-readonly-tools'
@@ -1445,8 +1446,11 @@ export async function buildGateReviewSubjectSnapshot(input: {
   if (!request.trim() || subjects.some((subject) => subject.coverage === 'incomplete')) {
     throw new Error('Gate Review subjects are incomplete.')
   }
+  const codingBrief = node.kind==='gate' && (node.stage==='design' || node.stage==='clarify')
+    ? codingBriefFootprint(input.run,input.artifacts) : undefined
   return parseGateReviewSubjectSnapshot({
     version: 1, runId: input.run.id, runVersion: input.run.version, nodeId: node.id, stage: node.stage,
+    ...(codingBrief && { codingBrief }),
     sanitizerVersion: KNOWLEDGE_REVIEW_SANITIZER_VERSION, requestDigest: await sha256Hex(request),
     artifacts: subjects.map(({ id, nodeId, kind, updatedAt, contentDigest }) =>
       ({ id, nodeId, kind, updatedAt, contentDigest })).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
