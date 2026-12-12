@@ -9,13 +9,14 @@ import { createLocalStore } from '../apps/desktop/electron/local-store'
 import { createCodingRuntime } from '../apps/desktop/electron/coding-runtime'
 import { createNativeCodingExecutorV2 } from '../apps/desktop/electron/native-coding-executor-v2'
 import { codingHarnessFixture, codingToolReply } from '../apps/desktop/electron/native-coding-test-fixture'
-import { instruction, savedCheck, seed } from './harness-delivery-fixture'
+import { checkReceipt, instruction, savedCheck, seed } from './harness-delivery-fixture'
 
 const image = process.env.DEVFLOW_ACCEPTANCE_IMAGE
 const check = async (evidence?: TestEvidence) => {
   const { files } = await seed()
   const planDigest = await digestExecutionJson(JSON.parse(files[acceptancePlanPath]))
   expect(evidence?.status, evidence?.summary).toBe('passed')
+  await checkReceipt(evidence?.execution)
   expect(evidence?.execution?.acceptance).toMatchObject({ planDigest, status:'passed',
     cases: [{id:'AC1.1',baseline:'matched',candidate:'passed'}, {id:'AC2.1',baseline:'matched',candidate:'passed'}, {id:'AC3.1',baseline:'matched',candidate:'passed'}] })
   console.log(JSON.stringify(evidence!.execution!.acceptance))

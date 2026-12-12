@@ -59,6 +59,7 @@ import {
   canApproveGateNow,
   canOverrideBlockedGate,
   createAcceptanceEvidenceBundleArtifact,
+  resolveApprovedCriteria,
   createPrDraftArtifact,
   createWorkflowRunFromRequest,
   approveClarificationRevision,
@@ -4043,7 +4044,10 @@ function registerIpcHandlers() {
     const delivery = deliveries.find((candidate) => candidate.status === 'completed' &&
       candidate.completion?.pullRequestUrl === run.pullRequestUrl)
     const timestamp = new Date().toISOString()
+    const approvedCriteria = await resolveApprovedCriteria(run, artifacts)
     const artifact = createAcceptanceEvidenceBundleArtifact({
+      ...(approvedCriteria && { approvedCriteria }),
+      ...(latestCodingRun && { latestBuild: latestCodingRun }),
       run,
       artifacts,
       codingDiffs,

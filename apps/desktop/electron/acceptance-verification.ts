@@ -146,6 +146,7 @@ export async function verifyAcceptance(bundle: Bundle, profile: OfflineProfile, 
   const result: AcceptanceReceipt = {
     baseCommitSha: bundle.baseCommitSha, planDigest: bundle.planDigest,
     baselineDigest: await acceptanceFilesDigest(baseline), candidateDigest: await acceptanceFilesDigest(candidate), status: 'unavailable',
+    criteria: plan.statements.map(({ id, requirement }) => ({ id, digest: sha(requirement) })),
     cases: plan.cases.map(({ id, criterionId, kind }) => ({ id, criterionId, kind, baseline: 'not_run', candidate: 'not_run' })),
   }
   try {

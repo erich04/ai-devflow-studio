@@ -1,3 +1,4 @@
+import { inspectHighConfidenceOutboundSecrets, redactSensitiveText } from './redaction'
 import { executionIdentifier, executionRecord } from './execution-job'
 
 function boundedString(value: unknown, max: number) {
@@ -21,16 +22,18 @@ export function compileAcceptanceCases(criteria: unknown) {
   if (!Array.isArray(criteria) || !criteria.length || criteria.length > 12) throw new Error('Invalid acceptance criteria')
   const ids = new Set<string>()
   const inputs = new Set<string>()
-  const requirements: string[] = []
+  const statements: Array<{ id: string; requirement: string }> = []
   const cases = criteria.flatMap(raw => {
     const criterion = executionRecord(raw)
     if (Object.keys(criterion).some(key => !['id', 'requirement', 'examples'].includes(key))) throw new Error('Invalid criterion field')
     const id = executionIdentifier(criterion.id, 'criterion')
+    if (redactSensitiveText(id).redacted || inspectHighConfidenceOutboundSecrets(id).matchCount)
+      throw new Error('Criterion IDs enter receipts and must not contain sensitive data')
     const requirement = boundedString(criterion.requirement, 2048).trim()
     if (!requirement || id.length > 60 || ids.has(id) || !Array.isArray(criterion.examples) || !criterion.examples.length)
       throw new Error('Invalid acceptance criterion')
     ids.add(id)
-    requirements.push(id + ': ' + requirement)
+    statements.push({ id, requirement })
     return criterion.examples.map((item, index) => {
       const data = executionRecord(item)
       if (Object.keys(data).some(key => !['argv', 'before', 'after'].includes(key))) throw new Error('Invalid example field')
@@ -45,7 +48,7 @@ export function compileAcceptanceCases(criteria: unknown) {
     })
   })
   if (!cases.some(row => row.kind === 'change')) throw new Error('A baseline failure is required')
-  return { requirements, cases }
+  return { statements, requirements: statements.map(row => row.id + ': ' + row.requirement), cases }
 }
 
 export const acceptancePlanPath = '.devflow/acceptance.json'
@@ -89,6 +92,8 @@ export type TestEnvironmentPreview = {
 }
 
 export type AcceptanceReceipt = {
+  /** Local-only, exact trimmed text fingerprints. Legacy receipts lack these. */
+  criteria?: Array<{ id: string; digest: string }>
   baseCommitSha: string
   planDigest: string
   baselineDigest: string

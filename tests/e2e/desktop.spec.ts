@@ -1,10 +1,23 @@
 import { expect, test } from '@playwright/test'
+import { acceptanceTraceFixture } from '../../packages/shared/src/acceptance-trace.fixture'
 
 async function installDesktopApi(
   page: import('@playwright/test').Page,
-  scenario: 'empty' | 'configured' | 'coding-permission' | 'coding-lifecycle' | 'clarification-revision' | 'agent-ux-unpaired' | 'agent-ux-paired' = 'empty',
+  scenario: 'empty' | 'configured' | 'coding-permission' | 'coding-lifecycle' | 'clarification-revision' | 'agent-ux-unpaired' | 'agent-ux-paired' | 'acceptance-coverage' = 'empty',
 ) {
-  await page.addInitScript((initialScenario) => {
+  const coverage = scenario === 'acceptance-coverage' ? await acceptanceTraceFixture() : null
+  if (coverage) {
+    const { run, evidence } = coverage
+    run.projectId = evidence.projectId = 'local-project-1'
+    run.creatorId = 'u-ling'
+    run.status = 'testing'
+    run.currentNodeId = evidence.nodeId
+    for (const node of run.nodes) {
+      if (['clarify', 'design', 'build'].includes(node.stage)) node.status = 'success'
+      if (node.id === evidence.nodeId) node.status = 'running'
+    }
+  }
+  await page.addInitScript(({ initialScenario, coverage }) => {
     let clarificationFeedbackRequested = initialScenario === 'clarification-revision'
     const clarificationRequests: unknown[] = []
     const clarificationApprovals: unknown[] = []
@@ -148,7 +161,10 @@ async function installDesktopApi(
 
     ;(window as unknown as { aiDevFlowDesktop: unknown }).aiDevFlowDesktop = {
       platform: 'e2e',
-      loadState: async () => initialScenario === 'agent-ux-unpaired' || initialScenario === 'agent-ux-paired'
+      ...(coverage ? { getTestEvidenceFreshness: async () => [{ evidenceId: coverage.evidence.id, state: 'current' }] } : {}),
+      loadState: async () => coverage ? {
+        ...agentUxState(true), runs: [coverage.run], artifacts: coverage.artifacts, testEvidence: [coverage.evidence],
+      } : initialScenario === 'agent-ux-unpaired' || initialScenario === 'agent-ux-paired'
         ? agentUxState(initialScenario === 'agent-ux-paired')
         : initialScenario === 'coding-permission' || initialScenario === 'coding-lifecycle'
         ? codingScenarioState()
@@ -1201,7 +1217,7 @@ async function installDesktopApi(
       onAgentRuntimeUpdated: () => () => undefined,
       onLocalStateUpdated: () => () => undefined,
     }
-  }, scenario)
+  }, { initialScenario: scenario, coverage })
 }
 
 type Page = import('@playwright/test').Page
@@ -2250,6 +2266,46 @@ test.describe('AI DevFlow desktop workbench', () => {
       binaryPath: '/opt/devflow/bin/opencode',
       detectedVersion: '1.2.3',
     })
+  })
+
+  test('connects the approved revision to applicable checks and exports exact examples in the desktop', async ({ page }, testInfo) => {
+    await installDesktopApi(page, 'acceptance-coverage')
+    await page.setViewportSize({ width: 1440, height: 920 })
+    await page.goto('/')
+    await inspectorTab(page, '材料与版本').click()
+    const panel = page.getByTestId('acceptance-coverage')
+    await expect(panel).toContainText('2/3 条有用例通过')
+    await panel.locator('summary').first().click()
+    await expect(panel).toContainText('已批准需求 v2')
+    await expect(panel.getByText('待人工核对')).toBeVisible()
+    await expect(panel.getByText('AC-2.1')).toBeVisible()
+    await expect(panel.getByText('web.2')).toBeVisible()
+    await page.mouse.move(0, 0)
+    await page.setViewportSize({ width: 1360, height: 1050 })
+    await panel.screenshot({ path: testInfo.outputPath('acceptance-coverage.png') })
+    await panel.getByText('起草 Node 命令行用例').click()
+    await panel.getByLabel('入口文件').fill('color.cjs')
+    await panel.getByLabel('输入输出约定').fill('Report one color per line.')
+    await panel.getByLabel('AC-1 验收方式').selectOption('change')
+    await panel.getByLabel('AC-1 参数').fill('["desktop"]')
+    await panel.getByLabel('AC-1 预期输出').fill('Green')
+    await panel.getByRole('button', { name: '添加示例' }).click()
+    await panel.getByLabel('AC-1.2 参数').fill('["mac"]')
+    await panel.getByLabel('AC-1.2 预期输出').fill('Green')
+    await panel.getByRole('button', { name: '生成测试简报' }).click()
+    expect(JSON.parse(await panel.getByLabel('brief.json').inputValue()).criteria).toEqual([{
+      id: 'AC-1', requirement: 'Return Green on desktop.', kind: 'change',
+      examples: [{ argv: ['desktop'], after: 'Green\n' }, { argv: ['mac'], after: 'Green\n' }],
+    }])
+    await page.setViewportSize({ width: 1100, height: 760 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(panel.getByLabel('brief.json')).toBeVisible()
+    await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await panel.getByLabel('AC-1 参数').scrollIntoViewIfNeeded()
+    await page.setViewportSize({ width: 1100, height: 1120 })
+    await panel.locator('fieldset').first().screenshot({ path: testInfo.outputPath('acceptance-brief.png') })
+    await panel.getByRole('button', { name: '删除示例' }).last().click()
+    await expect(panel.getByLabel('brief.json')).toHaveCount(0)
   })
 
   test('reviews one exact multi-file Change Set in the task before approval', async ({ page }) => {

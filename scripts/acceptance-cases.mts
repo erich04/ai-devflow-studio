@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { readPlan } from './read-plan.ts'
 import { link, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { createOpenAiCompatibleAgentProvider } from '../packages/shared/src/index.ts'
-import { draftNodeAcceptance, type ExampleProposer } from '../apps/desktop/electron/acceptance-drafting.ts'
+import { createOpenAiCompatibleAgentProvider, type ExampleProposer } from '../packages/shared/src/index.ts'
+import { draftNodeAcceptance } from '../apps/desktop/electron/acceptance-drafting.ts'
 import { acceptanceFilesDigest, generatePublicNodeTests, loadBaseAcceptance, prepareAcceptance, verifyAcceptance } from '../apps/desktop/electron/acceptance-verification.ts'
 
 const [action, input, target, ...rest] = process.argv.slice(2)

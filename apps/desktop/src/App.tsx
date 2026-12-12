@@ -1669,6 +1669,7 @@ export function App() {
                   runEvents={scopedEvents.filter((event) => event.runId === selectedRun.id)}
                   testEvidence={scopedTestEvidence}
                   testEvidenceFreshness={testEvidenceFreshness.states}
+                  refreshTestEvidence={testEvidenceFreshness.retry}
                   governanceChecks={selectedGovernanceChecks}
                   references={knowledgeReferences}
                   latestAgentReview={latestAgentReview}

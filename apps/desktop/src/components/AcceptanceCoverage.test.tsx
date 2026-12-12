@@ -1,0 +1,106 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { proposeNodeExamples, type ApprovedCriteria, type TestEvidence } from '@ai-devflow/shared'
+import { AcceptanceSummary } from './AcceptanceCoverage'
+
+const hash = (char: string) => char.repeat(64)
+const approval: ApprovedCriteria = {
+  runId: 'colors', projectId: 'demo', revision: 2, revisionDigest: hash('f'), artifactId: 'v2',
+  generatedAt: '2026-11-10T09:00:00.000Z', nodeIds: ['test'],
+  items: [
+    { id: 'AC-1', text: 'Return Green on desktop.', digest: hash('1') },
+    { id: 'AC-2', text: 'Keep the web default.', digest: hash('2') },
+    { id: 'AC-3', text: 'Check legibility.', digest: hash('3') },
+  ],
+}
+const tested: TestEvidence = {
+  id: 'test-colors', projectId: 'demo', runId: 'colors', nodeId: 'test',
+  command: 'npm test', cwd: 'repo', status: 'passed', exitCode: 0, durationMs: 200, stdout: '', stderr: '',
+  summary: 'Done', redacted: true, createdAt: '2026-11-10T09:30:00.000Z', sourceCommitSha: '1'.repeat(40),
+  sourceTree: { digest: hash('2') },
+  execution: {
+    mode: 'container', network: 'none', snapshotDigest: hash('a'), planDigest: hash('b'),
+    acceptance: {
+      status: 'passed', baseCommitSha: '0'.repeat(40), baselineDigest: hash('c'), candidateDigest: hash('d'),
+      planDigest: hash('e'), criteria: [{ id: 'desktop', digest: hash('1') }, { id: 'web', digest: hash('2') }],
+      cases: [
+        { id: 'desktop.1', criterionId: 'desktop', kind: 'change', baseline: 'matched', candidate: 'passed' },
+        { id: 'web.1', criterionId: 'web', kind: 'regression', baseline: 'matched', candidate: 'passed' },
+      ],
+    },
+  },
+}
+const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
+const click = (label: string) => fireEvent.click(screen.getByText(label))
+const read = () => JSON.parse((screen.getByLabelText('brief.json') as HTMLTextAreaElement).value)
+function startDraft() {
+  render(<AcceptanceSummary approval={approval} freshness={{}} />)
+  click('起草 Node 命令行用例')
+  change('入口文件', 'color.cjs')
+  change('输入输出约定', 'Return one color per line.')
+  change('AC-1 验收方式', 'change')
+  change('AC-1 参数', '["desktop"]')
+  change('AC-1 预期输出', 'Green')
+}
+
+it('counts only applicable examples and separates the published commit from the current tree', () => {
+  const props = { approval, evidence: tested }
+  const { rerender } = render(<AcceptanceSummary {...props} freshness={{ 'test-colors': 'current' }} />)
+  const panel = screen.getByTestId('acceptance-coverage')
+  expect(within(panel).getByText('2/3 条有用例通过')).toBeTruthy()
+  expect(panel.textContent).toMatch(/desktop\.1.*变更.*基线符合.*新版本通过/)
+  expect(panel.textContent).toMatch(/web\.1.*回归/)
+  expect(screen.getByText('待人工核对')).toBeTruthy()
+  rerender(<AcceptanceSummary {...props} freshness={{ 'test-colors': 'stale' }} />)
+  expect(screen.getByText('0/3 条有用例通过')).toBeTruthy()
+  expect(screen.getAllByText('源码已变，需复测')).toHaveLength(2)
+  rerender(<AcceptanceSummary {...props} freshness={{}} />)
+  expect(screen.getAllByText('适用性待核实')).toHaveLength(2)
+  rerender(<AcceptanceSummary {...props} freshness={{}} published />)
+  expect(screen.getByText('2/3 条有用例通过')).toBeTruthy()
+  expect(panel.textContent).toContain('交付提交 111111111111')
+})
+
+it('exports a validated local brief with explicit line endings, exact approved text and no unrelated criteria', async () => {
+  startDraft()
+  change('其他源文件', 'lib/palette.js')
+  change('AC-2 验收方式', 'regression')
+  change('AC-2 参数', '["web"]')
+  change('AC-2 预期输出', 'Blue')
+  fireEvent.click(screen.getByLabelText('AC-2 末尾加换行'))
+  click('生成测试简报')
+  const value = read()
+  expect(value).toEqual({
+    version: 1, entry: 'color.cjs', files: ['color.cjs', 'lib/palette.js'], contract: 'Return one color per line.',
+    criteria: [
+      { id: 'AC-1', requirement: approval.items[0]!.text, kind: 'change', examples: [{ argv: ['desktop'], after: 'Green\n' }] },
+      { id: 'AC-2', requirement: approval.items[1]!.text, kind: 'regression', examples: [{ argv: ['web'], after: 'Blue' }] },
+    ],
+  })
+  await expect(proposeNodeExamples(value)).resolves.toMatchObject({ criteria: value.criteria })
+  change('AC-2 参数', '["desktop"]')
+  expect(screen.queryByLabelText('brief.json')).toBeNull()
+  click('生成测试简报')
+  expect(screen.getByRole('alert').textContent).toContain('重复')
+})
+
+it('never suggests or sends examples in the editor and only hands off explicitly selected missing cases', async () => {
+  startDraft()
+  change('AC-1 参数', '["unterminated')
+  click('生成测试简报')
+  expect(screen.getByRole('alert').textContent).toContain('AC-1')
+  fireEvent.click(screen.getByLabelText('AC-1 留给模型起草'))
+  click('生成测试简报')
+  const value = read()
+  expect(value.criteria[0]).not.toHaveProperty('examples')
+  await expect(proposeNodeExamples(value)).rejects.toThrow(/explicitly enable/)
+  expect(screen.getByText(/--deepseek/)).toBeTruthy()
+  change('入口文件', '../unsafe.js')
+  click('生成测试简报')
+  expect(screen.queryByLabelText('brief.json')).toBeNull()
+  change('入口文件', 'ok.js')
+  change('输入输出约定', 'token=' + 'sk-' + 'b'.repeat(48))
+  click('生成测试简报')
+  expect(screen.getByRole('alert').textContent).toContain('敏感')
+  expect(screen.queryByLabelText('brief.json')).toBeNull()
+})

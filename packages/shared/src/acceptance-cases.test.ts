@@ -19,7 +19,7 @@ describe('reviewed acceptance examples', () => {
   })
   it('rejects unmeasurable, ambiguous, malformed and oversized cases', () => {
     for (const criteria of [
-      [], [command, command], [{ ...command, examples: [command.examples[1]] }],
+      [], [command, command], [{ ...command, id: 'sk-' + 'a'.repeat(32) }], [{ ...command, examples: [command.examples[1]] }],
       [{ ...command, examples: [command.examples[0], command.examples[0]] }],
       [{ ...command, examples: [{ ...command.examples[0], after: '\uD800' }] }],
       [{ ...command, examples: [{ ...command.examples[0], after: '测'.repeat(3000) }] }],

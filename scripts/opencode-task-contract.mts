@@ -152,6 +152,7 @@ try {
     const evidence = await run({ cwd:directory, command:'npm test', baseCommitSha, timeoutMs:60000 })
     acceptance = evidence.execution?.acceptance
     assert.equal(evidence.status, 'passed', evidence.summary)
+    await delivery.checkReceipt(evidence.execution)
     assert.equal(acceptance?.status, 'passed')
     assert.deepEqual(acceptance?.cases.map(row => [row.id, row.baseline, row.candidate]),
       [['AC1.1','matched','passed'], ['AC2.1','matched','passed'], ['AC3.1','matched','passed']])

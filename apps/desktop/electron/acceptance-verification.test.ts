@@ -5,11 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { acceptancePlanPath } from '@ai-devflow/shared'
+import { acceptancePlanPath, sha256Text, proposeNodeExamples } from '@ai-devflow/shared'
 import { generatePublicNodeTests, loadBaseAcceptance, prepareAcceptance } from './acceptance-verification'
 import { inspectTestEnvironment } from './test-environment'
 import { runConfiguredTestCommand } from './test-runner'
-import { draftNodeAcceptance, proposeNodeExamples } from './acceptance-drafting'
+import { draftNodeAcceptance } from './acceptance-drafting'
 
 const exec = promisify(execFile)
 const plan = { version: 1, entry: 'hello.cjs', files: ['hello.cjs'], criteria: [
@@ -77,6 +77,11 @@ it.runIf(image)('requires the saved test plus verified baseline, change and regr
   await source("console.log('guest')")
   const broken = await run()
   expect(broken.status, broken.summary).toBe('failed')
+  expect(broken.execution?.acceptance?.criteria).toEqual([
+    { id: 'AC1', digest: await sha256Text('Greet guests') },
+    { id: 'AC2', digest: await sha256Text('Preserve names') },
+  ])
+  expect(JSON.stringify(broken.execution)).not.toMatch(/Greet guests|Preserve names|Ada/)
   expect(broken.execution?.acceptance?.cases).toMatchObject([{baseline:'matched', candidate:'passed'}, {baseline:'matched', candidate:'failed'}])
   await source(fixed)
   const result = await run()

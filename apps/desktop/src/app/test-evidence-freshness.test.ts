@@ -38,3 +38,15 @@ describe('useTestEvidenceFreshness', () => {
     expect(getTestEvidenceFreshness).not.toHaveBeenCalled()
   })
 })
+
+it('invalidates a previous match immediately when the selected workspace or local fingerprint changes', async () => {
+  const getTestEvidenceFreshness = vi.fn()
+    .mockResolvedValueOnce([{ evidenceId: evidence.id, state: 'current' }])
+    .mockImplementation(() => new Promise(() => {}))
+  const { result, rerender } = renderHook(({ workspaceId }) => useTestEvidenceFreshness({ getTestEvidenceFreshness },
+    evidence.runId, [{ ...evidence, sourceTree: { digest: 'a'.repeat(64), workspaceId } }]),
+    { initialProps: { workspaceId: 'one' } })
+  await waitFor(() => expect(result.current.states[evidence.id]).toBe('current'))
+  rerender({ workspaceId: 'two' })
+  expect(result.current.states[evidence.id]).toBeUndefined()
+})
