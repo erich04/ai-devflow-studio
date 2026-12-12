@@ -116,14 +116,19 @@ export function createHindsightClient(input: {
       const version = await request('GET', '/version')
       if (version.api_version !== HINDSIGHT_PROTOCOL.version) throw new HindsightError('protocol')
       await request('PUT', bankPath(bank), { name: bank })
-      // Recall order is Hindsight's fusion of its vector, keyword and time-based searches
-      // (docs/engineering/project-memory.md). No cross-encoder: the image's is an English model,
-      // and a multilingual one takes 2 to 8 seconds per recall on two CPUs. No graph expansion:
-      // nearly every memory of a project shares its entities, so the expansion adds the same
-      // well-linked memories to every answer and they push the vector matches down.
+      // Hindsight exposes resolved settings and bank-specific overrides separately. Only initialize
+      // unconfigured switches. Never turn an explicit per-bank choice off on the next app start.
+      const current = await request('GET', `${bankPath(bank)}/config`)
+      if (current.bank_id !== bank) throw new HindsightError('protocol')
+      const overrides = object(current.overrides)
+      const defaults: Record<string, false> = {}
+      for (const field of ['enable_reranking', 'enable_graph_retrieval']) {
+        if (!Object.hasOwn(overrides, field)) defaults[field] = false
+        else if (typeof overrides[field] !== 'boolean') throw new HindsightError('protocol')
+      }
       const updates = { enable_observations: true, enable_auto_consolidation: true, entities_allow_free_form: true,
         retain_extraction_mode: 'concise', retain_mission: missions.retain, observations_mission: missions.observations,
-        reflect_mission: missions.reflect, enable_reranking: false, enable_graph_retrieval: false }
+        reflect_mission: missions.reflect, ...defaults }
       const response = await request('PATCH', `${bankPath(bank)}/config`, { updates })
       const config = object(response.config)
       if (response.bank_id !== bank || Object.entries(updates).some(([key, value]) => config[key] !== value)) throw new HindsightError('protocol')
