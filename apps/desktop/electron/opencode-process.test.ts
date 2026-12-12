@@ -749,6 +749,41 @@ describe('opencode process manager', () => {
     expect(child.kill).not.toHaveBeenCalled()
   })
 
+  it.each(['SIGTERM', 'SIGKILL'] as const)('confirms a disappearing process group after %s races with exit', async failedSignal => {
+    const child = fakeChild({ pid: 1234 })
+    let signals = 0
+    let raced = false
+    let probes = 0
+    const killProcess = (pid: number, signal?: NodeJS.Signals | number) => {
+      expect(pid).toBe(-1234)
+      if (signal === 0) {
+        if (!raced) return true
+        if (++probes === 1) throw Object.assign(new Error('terminating'), { code: 'EPERM' })
+        throw processNotFoundError()
+      }
+      signals++
+      if (signal === failedSignal) {
+        raced = true
+        throw Object.assign(new Error('terminating'), { code: 'EPERM' })
+      }
+      return true
+    }
+
+    await terminateProcessTree(child, {
+      platform: 'darwin', timeoutMs: failedSignal === 'SIGTERM' ? 100 : 0, forceTimeoutMs: 100, killProcess,
+    })
+    expect(probes).toBe(2)
+    expect(signals).toBe(failedSignal === 'SIGTERM' ? 1 : 2)
+  })
+
+  it('does not treat persistent process group permission errors as an exit', async () => {
+    const killProcess = vi.fn(() => { throw Object.assign(new Error('other owner'), { code: 'EPERM' }) })
+    await expect(terminateProcessTree(fakeChild({ pid: 1234 }), {
+      platform: 'darwin', timeoutMs: 1, killProcess,
+    })).rejects.toThrow('opencode process group could not be terminated')
+    expect(killProcess).not.toHaveBeenCalledWith(-1234, 'SIGKILL')
+  })
+
   it('force kills a POSIX process group when its leader exits but descendants remain', async () => {
     const child = fakeChild({ pid: 1234 })
     let groupAlive = true
