@@ -1,9 +1,9 @@
 import { inspectHighConfidenceOutboundSecrets, redactSensitiveText } from './redaction'
 import { executionIdentifier, executionRecord } from './execution-job'
-import { acceptanceArguments, acceptanceText, nodeAcceptanceTarget } from './acceptance-cases'
+import { acceptanceArguments, acceptanceText, nodeAcceptanceTarget, parseAcceptanceExpectation, type AcceptanceExpectation } from './acceptance-cases'
 
 type Intent = { id: string; requirement: string; kind: 'change' | 'regression' }
-type Example = { argv: string[]; after: string }
+type Example = { argv: string[]; after: AcceptanceExpectation }
 export type ExampleProposer = (prompt: { contract: string; criteria: Intent[] }) => Promise<unknown>
 
 function exact(input: unknown, fields: string[]) {
@@ -36,7 +36,7 @@ function parseBrief(value: unknown) {
       const key = JSON.stringify(argv)
       if (inputs.size >= 24 || inputs.has(key)) throw new Error('Duplicate or excessive examples')
       inputs.add(key)
-      return { argv, after: publicAcceptanceText(item.after, 8192) }
+      return { argv, after: parseAcceptanceExpectation(item.after, publicAcceptanceText) }
     })
   }
   const ids = new Set<string>()

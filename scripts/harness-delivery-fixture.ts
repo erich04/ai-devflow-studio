@@ -6,10 +6,13 @@ import { acceptancePlanPath, compileNodeAcceptancePlan, digestExecutionJson, res
 import { runConfiguredTestCommand } from '../apps/desktop/electron/test-runner'
 
 export const instruction = 'Change the desktop color to Green in color.cjs. Keep the web and no-argument defaults Blue. Change only the value of the desktop constant.'
-export async function seed() {
-  const original = await readFile(new URL('../docs/examples/acceptance/color.cjs', import.meta.url), 'utf8')
-  const manifest = await readFile(new URL('../docs/examples/acceptance/.devflow/acceptance.json', import.meta.url), 'utf8')
-  const fixed = original.replace("desktop = 'Blue'", "desktop = 'Green'")
+export const errorInstruction = 'In color.cjs change desktop from Blue to Green. For an unrecognized argument (including an empty string), keep the message but use console.error instead of console.log and set process.exitCode to 2 instead of 1. Keep web and missing argument defaults Blue. Preserve formatting and every other byte.'
+export async function seed(errors = false) {
+  const directory = new URL(errors ? '../docs/examples/acceptance/errors/' : '../docs/examples/acceptance/', import.meta.url)
+  const original = await readFile(new URL('color.cjs', directory), 'utf8')
+  const manifest = await readFile(new URL('.devflow/acceptance.json', directory), 'utf8')
+  const green = original.replace("desktop = 'Blue'", "desktop = 'Green'")
+  const fixed = errors ? green.replace("console.log('Unknown platform')", "console.error('Unknown platform')").replace('exitCode = 1','exitCode = 2') : green
   const files = { 'color.cjs': original, [acceptancePlanPath]: manifest,
     'package.json': JSON.stringify({ private:true, scripts: { test:'node --test sanity.test.cjs' } }),
     'sanity.test.cjs': "require('node:test')('color CLI exists', () => require('node:fs').accessSync('color.cjs'))" }

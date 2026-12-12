@@ -1,16 +1,21 @@
 import { useState } from 'react'
-import { compileNodeAcceptanceBrief, type ApprovedCriteria } from '@ai-devflow/shared'
+import { compileNodeAcceptanceBrief, isApplicationExit, type ApprovedCriteria } from '@ai-devflow/shared'
 
-type Example = { argv: string; output: string; newline: boolean }
+type Example = { argv: string; output: string; newline: boolean; exitCode: string; stderr: string; errorNewline: boolean }
 type Choice = { kind: 'manual' | 'change' | 'regression'; suggest: boolean; examples: Example[] }
-const empty: Example = { argv: '[]', output: '', newline: true }
+const empty: Example = { argv: '[]', output: '', newline: true, exitCode: '0', stderr: '', errorNewline: false }
 const initial: Choice = { kind: 'manual', suggest: false, examples: [empty] }
 
 function parseExample(example: Example, label: string) {
+  const exitCode = Number(example.exitCode)
+  if (!/^(?:0|[1-9][0-9]{0,2})$/u.test(example.exitCode) || !isApplicationExit(exitCode))
+    throw new Error(label + ' 退出码需要是 0 到 124 的整数。')
   try {
     const argv: unknown = JSON.parse(example.argv)
     if (Array.isArray(argv) && argv.every(item => typeof item === 'string')) {
-      return { argv, after: example.output + (example.newline ? '\n' : '') }
+      const stdout = example.output + (example.newline ? '\n' : '')
+      const stderr = example.stderr + (example.errorNewline ? '\n' : '')
+      return { argv, after: { stdout, stderr, exitCode } }
     }
   } catch { /* Explain which field to fix without echoing its contents. */ }
   throw new Error(label + ' 参数需要是 JSON 字符串数组，例如 ["desktop"]。')
@@ -18,13 +23,13 @@ function parseExample(example: Example, label: string) {
 
 function describe(error: unknown) {
   const message = error instanceof Error ? error.message : ''
-  if (/^AC-\d+([.]\d+)? 参数需要/u.test(message)) return message
+  if (/^AC-\d+([.]\d+)? (?:参数|退出码)需要/u.test(message)) return message
   if (/sensitive/u.test(message)) return '请先移除敏感值、密钥和本机路径。'
   if (/Duplicate|Too many/u.test(message)) return '参数不能重复，总共最多 24 个示例。'
   if (/one change|Invalid test brief$/u.test(message)) return '请选择 1 至 12 条标准，至少一条为需求变更。'
   if (/CLI input/u.test(message)) return '请说明命令行程序接收的参数和输出格式。'
   if (/Node acceptance/u.test(message)) return '请检查项目内相对路径。入口为 JS 文件，最多 32 个 JS 或 JSON 文件，不能重复。'
-  return '请检查输入长度、路径与示例。参数最多 16 个，每个最多 2048 字节，输出最多 8192 字节。'
+  return '请检查输入长度、路径与示例。参数最多 16 个，每个最多 2048 字节，两路输出各最多 8192 字节。'
 }
 
 /** Stays in renderer memory. Never runs the model, writes a plan, or invokes a command. */
@@ -64,7 +69,7 @@ export function AcceptanceBriefEditor({ approval }: { approval: ApprovedCriteria
   return <details className="acceptance-brief" onChangeCapture={clear}>
     <summary>起草 Node 命令行用例</summary>
     <div className="acceptance-fields">
-      <p className="meta">仅在本页编辑，切换页面前请保存。适合无外部依赖、正常退出且输出固定的程序。手工验收项不写入简报。</p>
+      <p className="meta">仅在本页编辑，切换页面前请保存。适合无外部依赖、输出和退出码固定的程序。手工验收项不写入简报。</p>
       <div className="acceptance-target">
         <label>入口文件<input value={entry} maxLength={180} placeholder="src/color.cjs"
           onChange={event => setEntry(event.target.value)} spellCheck={false} /></label>
@@ -84,8 +89,8 @@ export function AcceptanceBriefEditor({ approval }: { approval: ApprovedCriteria
           <select aria-label={id + ' 验收方式'} value={choice.kind}
             onChange={event => change({ kind: event.target.value as Choice['kind'] })}>
             <option value="manual">人工验收</option>
-            <option value="change">需求变更 · 输出应改变</option>
-            <option value="regression">回归 · 输出应保持</option>
+            <option value="change">需求变更 · 行为应改变</option>
+            <option value="regression">回归 · 行为应保持</option>
           </select>
           {choice.kind !== 'manual' && <>
             <label className="acceptance-check"><input type="checkbox" aria-label={id + ' 留给模型起草'}
@@ -107,6 +112,18 @@ export function AcceptanceBriefEditor({ approval }: { approval: ApprovedCriteria
                     {choice.examples.length > 1 && <button type="button" className="text-button" onClick={() =>
                       change({ examples: choice.examples.filter((_, i) => i !== index) })}>删除示例</button>}
                   </div>
+                  <details className="acceptance-streams">
+                    <summary>退出码 {example.exitCode || '待填'} · {example.stderr || example.errorNewline ? '有标准错误输出' : '标准错误为空'}</summary>
+                    <div className="acceptance-target">
+                      <label>预期退出码 · 0 到 124<input aria-label={label + ' 退出码'} inputMode="numeric" value={example.exitCode}
+                        onChange={event => update({ exitCode: event.target.value })} /></label>
+                      <label>标准错误 · stderr<textarea aria-label={label + ' 标准错误'} rows={2} value={example.stderr} maxLength={8192}
+                        onChange={event => update({ stderr: event.target.value })} spellCheck={false} /></label>
+                    </div>
+                    <label className="acceptance-check"><input type="checkbox" aria-label={label + ' 错误末尾加换行'}
+                      checked={example.errorNewline} onChange={event => update({ errorNewline: event.target.checked })} />错误末尾加换行</label>
+                    <p className="meta">预期仅向 stderr 输出时，请清空 stdout 并取消它的末尾换行。</p>
+                  </details>
                 </div>
               })}
               {choice.examples.length < 24 && <button className="text-button" type="button"

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { acceptancePlanPath, sha256Text, proposeNodeExamples } from '@ai-devflow/shared'
-import { generatePublicNodeTests, loadBaseAcceptance, prepareAcceptance } from './acceptance-verification'
+import { focusAcceptance, generatePublicNodeTests, loadBaseAcceptance, prepareAcceptance, verifyAcceptance } from './acceptance-verification'
 import { inspectTestEnvironment } from './test-environment'
 import { runConfiguredTestCommand } from './test-runner'
 import { draftNodeAcceptance } from './acceptance-drafting'
@@ -193,3 +193,89 @@ it('distinguishes a plan waiting for review, no plan, and an unusable committed 
   await commit()
   expect((await inspect()).plan.status).toBe('invalid')
 })
+
+const wrongLabel = { stdout: 'usage\n', stderr: 'Missing label\n', exitCode: 2 }
+const invalidLabelCode = "console.error('Missing label'); console.log('usage'); process.exitCode = 2"
+const negativePlan = { ...plan, criteria: [{ id: 'AC1', requirement: 'Reject an absent label',
+  examples: [{ argv: [], before: 'undefined\n', after: wrongLabel }] }] }
+
+it('generates executable status and both stream assertions, including an implicit empty stderr', async () => {
+  const suite = path.join(cwd, 'errors.test.cjs')
+  await generatePublicNodeTests(negativePlan, suite)
+  const run = () => call(process.execPath, ['--test', suite])
+  await source(invalidLabelCode)
+  expect((await run()).stdout).toContain('AC1.1')
+  for (const changed of [invalidLabelCode.replace('= 2', '= 3'), invalidLabelCode.replace('usage','help'),
+    invalidLabelCode.replace('Missing', 'Invalid'), invalidLabelCode.replace('console.error', 'console.log')]) {
+    await source(changed)
+    await expect(run()).rejects.toMatchObject({ code: 1 })
+  }
+  const originalSuite = path.join(cwd, 'normal.test.cjs')
+  await generatePublicNodeTests(plan, originalSuite)
+  await source(fixed + ";console.error('unexpected')")
+  await expect(call(process.execPath, ['--test', originalSuite])).rejects.toMatchObject({ code: 1 })
+})
+
+it('validates public error outcomes from a proposer and rejects sensitive stderr, invalid stops or new fields', async () => {
+  const proposed = (after: unknown) => async () => ({ criteria:[{ id:'AC1', examples:[{ argv:[], after }] }] })
+  const accepted = await proposeNodeExamples(request, proposed(wrongLabel))
+  expect(accepted.criteria[0]!.examples[0]!.after).toEqual(wrongLabel)
+  for (const patch of [{ exitCode:130 }, { stderr:'Bearer sk-' + 's'.repeat(36) }, { extra:0 }])
+    await expect(proposeNodeExamples(request, proposed({ ...wrongLabel, ...patch }))).rejects.toThrow()
+})
+
+it.runIf(image)('measures separate stdout, stderr and status in a clean container, then rejects partial matches', async () => {
+  const signal = AbortSignal.timeout(90_000)
+  const profile = { kind:'container' as const, network:'none' as const, image:image! }
+  const options = { cwd, baseCommitSha:base, image:image!, signal }
+  const brief = { ...request, contract:'For missing labels report an error and usage.',
+    criteria:[{ id:'AC1', requirement:'Reject an absent label', kind:'change', examples:[{ argv:[], after:wrongLabel }] }] }
+  const { draft } = await draftNodeAcceptance(brief, options)
+  expect(draft).toEqual(negativePlan)
+  await save(draft)
+  await call('git', ['add', '-f', acceptancePlanPath])
+  await call('git', ['-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'freeze checks'])
+  const commit = (await call('git', ['rev-parse', 'HEAD'])).stdout.trim()
+  const frozen = (await loadBaseAcceptance(cwd, commit, signal))!
+  const run = async (code: string) => {
+    await source(code)
+    return verifyAcceptance(await prepareAcceptance(frozen, cwd), profile, signal)
+  }
+  for (const changed of [invalidLabelCode.replace('= 2', '= 3'), invalidLabelCode.replace('usage','help'),
+    invalidLabelCode.replace('Missing', 'Invalid')]) expect((await run(changed)).status).toBe('failed')
+  expect((await run(invalidLabelCode.replace('= 2','= 137'))).status).toBe('unavailable')
+  const pass = await run(invalidLabelCode)
+  expect(pass.status).toBe('passed')
+  expect(JSON.stringify(pass)).not.toMatch(/Missing label|usage/)
+  await call('git', ['add', 'hello.cjs'])
+  await call('git', ['-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'new baseline'])
+  const next = (await call('git', ['rev-parse','HEAD'])).stdout.trim()
+  const second = await draftNodeAcceptance({ ...brief, criteria:[{ ...brief.criteria[0], examples:[{ argv:[], after:'ok\n' }] }] },
+    { ...options, baseCommitSha: next })
+  expect(second.draft.criteria[0]!.examples[0]!.before).toEqual(wrongLabel)
+}, 100_000)
+
+it('rejects empty, ambiguous and unmatched focus selectors before invoking any runner', async () => {
+  const signal = AbortSignal.timeout(10_000)
+  const bundle = await prepareAcceptance((await loadBaseAcceptance(cwd, base))!, cwd)
+  for (const subset of [[], ['AC1','AC1'], ['AC1','unknown'], ['AC1.1'], ['*']])
+    await expect(focusAcceptance(bundle, subset, {kind:'container',network:'none',image:'unavailable'}, signal)).rejects.toThrow(/criterion/)
+})
+
+it.runIf(image)('keeps a green subset diagnostic separate from a red full receipt and identifies mismatched channels', async () => {
+  const signal = AbortSignal.timeout(60_000)
+  const profile = { kind:'container' as const, network:'none' as const, image:image! }
+  const frozen = (await loadBaseAcceptance(cwd, base, signal))!
+  await source("console.log('guest')")
+  const bundle = await prepareAcceptance(frozen, cwd)
+  const partial = await focusAcceptance(bundle, ['AC1'], profile, signal)
+  expect(partial).toMatchObject({ scope:'diagnostic', eligibleForDelivery:false, verdict:'matched', omitted:['AC2.1'] })
+  expect(partial.checks).toEqual([{ id:'AC1.1', baseline:[], candidate:[] }])
+  expect(partial).not.toHaveProperty('status')
+  expect(partial).not.toHaveProperty('cases')
+  expect((await verifyAcceptance(bundle, profile, signal)).status).toBe('failed')
+  await source(invalidLabelCode)
+  const bad = await focusAcceptance(await prepareAcceptance(frozen, cwd), ['AC2'], profile, signal)
+  expect(bad).toMatchObject({ verdict:'different', checks:[{ id:'AC2.1', baseline:[], candidate:['exitCode','stdout','stderr'] }] })
+  expect(JSON.stringify(bad)).not.toMatch(/guest|Ada|Missing label|usage/)
+}, 70_000)

@@ -15,12 +15,12 @@ export function createDeliveryModel(credential: string) {
     assert(!body.includes('private-label') && !body.includes(credential))
     // First claim completion without an edit. The host must ask for a repair.
     const edit = ++calls === 2
-    if (edit) assert(body.includes('AC1.1'))
+    if (edit) assert(body.includes('AC1.1') && body.includes('AC3.1'))
     res.writeHead(200, { 'content-type':'application/json' }).end(JSON.stringify({
       model:'deepseek-v4-flash',usage:{prompt_tokens:30,completion_tokens:15,prompt_cache_hit_tokens:0,prompt_cache_miss_tokens:30},
       choices:[{finish_reason:edit?'tool_calls':'stop',message:{role:'assistant',content:edit?null:'Complete.',
         ...(edit && {tool_calls:[{type:'function',id:'edit',function:{name:'write_file',
-          arguments:JSON.stringify({path:'src/labels.py',content:'import sys\nprint(sys.argv[1].strip())\n'})}}]})}}] }))
+          arguments:JSON.stringify({path:'src/labels.py',content:'import sys\nlabel = sys.argv[1].strip()\nif not label:\n    print("Empty label", file=sys.stderr)\n    sys.exit(2)\nprint(label)\n'})}}]})}}] }))
   })
   return { server, count: () => calls }
 }

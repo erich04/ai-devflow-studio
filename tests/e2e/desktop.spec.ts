@@ -2306,6 +2306,20 @@ test.describe('AI DevFlow desktop workbench', () => {
     await panel.locator('fieldset').first().screenshot({ path: testInfo.outputPath('acceptance-brief.png') })
     await panel.getByRole('button', { name: '删除示例' }).last().click()
     await expect(panel.getByLabel('brief.json')).toHaveCount(0)
+    await panel.getByRole('button', { name: '添加示例' }).click()
+    await panel.getByLabel('AC-1.2 参数').fill('["--unknown"]')
+    await panel.getByLabel('AC-1.2 末尾加换行', { exact:true }).uncheck()
+    await panel.locator('.acceptance-streams summary').last().click()
+    await panel.getByLabel('AC-1.2 退出码').fill('2')
+    await panel.getByLabel('AC-1.2 标准错误').fill('Unknown platform')
+    await panel.getByLabel('AC-1.2 错误末尾加换行').check()
+    await panel.getByRole('button', { name: '生成测试简报' }).click()
+    const entries = JSON.parse(await panel.getByLabel('brief.json').inputValue()).criteria[0].examples
+    expect(entries).toEqual([{ argv:['desktop'], after:'Green\n' }, { argv:['--unknown'], after:{
+      stdout:'', stderr:'Unknown platform\n', exitCode:2,
+    } }])
+    await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await panel.locator('.acceptance-example').last().screenshot({ path:testInfo.outputPath('acceptance-error-output.png') })
   })
 
   test('reviews one exact multi-file Change Set in the task before approval', async ({ page }) => {

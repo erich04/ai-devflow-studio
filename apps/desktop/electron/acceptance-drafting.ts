@@ -1,5 +1,5 @@
 import {
-  compileNodeAcceptancePlan, digestExecutionJson, proposeNodeExamples, publicAcceptanceText, type ExampleProposer,
+  compileNodeAcceptancePlan, digestExecutionJson, proposeNodeExamples, publicAcceptanceText, parseAcceptanceExpectation, sameCliOutcome, type ExampleProposer,
 } from '@ai-devflow/shared'
 import { observeAcceptanceBaseline } from './acceptance-verification'
 
@@ -15,8 +15,8 @@ export async function draftNodeAcceptance(value: unknown,
   let cursor = 0
   const draft = { version: 1, entry, files, criteria: criteria.map(({ id, requirement, examples, kind }) => ({
     id, requirement, examples: examples.map(({ argv, after }, index) => {
-      const before = publicAcceptanceText(outputs[cursor++], 8192)
-      if ((before === after) !== (kind === 'regression'))
+      const before = parseAcceptanceExpectation(outputs[cursor++], publicAcceptanceText)
+      if (sameCliOutcome(before, after) !== (kind === 'regression'))
         throw new Error(id + '.' + (index + 1) + ' does not demonstrate the requested ' + kind + ' against this baseline')
       return { argv, before, after }
     }),

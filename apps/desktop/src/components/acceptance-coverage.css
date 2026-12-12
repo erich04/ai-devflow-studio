@@ -52,6 +52,9 @@
 .acceptance-brief textarea { resize: vertical; line-height: 1.5; }
 .acceptance-brief :is(textarea[readonly], code) { font: 12px/1.6 ui-monospace, monospace; }
 .acceptance-example { padding-block: 10px; border-top: 1px dashed var(--border); }
+.acceptance-streams { grid-column: 1 / -1; min-width: 0; font-size: var(--font-size-xs); }
+.acceptance-brief .acceptance-streams summary { padding-top: 0; color: var(--text-muted); cursor: pointer; overflow-wrap: anywhere; }
+.acceptance-streams .acceptance-check { margin-top: 8px; }
 .acceptance-brief [role='alert'] { color: var(--danger); }
 .acceptance-brief .text-button { justify-self: start; }
 .acceptance-brief .primary-button { justify-self: end; }

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "orgId": "org-example",
+  "projectId": "p-labels",
+  "entry": "src/labels.py",
+  "files": {
+    "src/labels.py": "import sys\nprint(sys.argv[1])\n"
+  },
+  "criteria": [
+    {
+      "id": "AC1",
+      "requirement": "Print the input argument with surrounding whitespace removed, then a newline.",
+      "examples": [{ "argv": ["  draft  "], "before": "  draft  \n", "after": "draft\n" }]
+    },
+    {
+      "id": "AC2",
+      "requirement": "Preserve interior whitespace and non-ASCII characters.",
+      "examples": [{ "argv": ["中文  标签"], "before": "中文  标签\n", "after": "中文  标签\n" }]
+    },
+    {
+      "id": "AC3",
+      "requirement": "For whitespace-only input, emit no stdout, write \"Empty label\" with one newline to stderr and exit 2.",
+      "examples": [{ "argv": ["   "], "before": "   \n", "after": { "exitCode": 2, "stdout": "", "stderr": "Empty label\n" } }]
+    }
+  ]
+}

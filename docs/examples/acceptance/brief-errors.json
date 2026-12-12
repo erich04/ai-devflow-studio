@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "entry": "color.cjs",
+  "files": ["color.cjs"],
+  "contract": "Accept desktop, web or no argument. For any other platform write only Unknown platform followed by LF to stderr and exit 2. Valid input prints one color followed by LF and exits 0.",
+  "criteria": [
+    {
+      "id": "AC1",
+      "kind": "change",
+      "requirement": "The desktop client must now print Green.",
+      "examples": [{ "argv": ["desktop"], "after": "Green\n" }]
+    },
+    {
+      "id": "AC2",
+      "kind": "regression",
+      "requirement": "Keep Blue as the default and for web.",
+      "examples": [{ "argv": [], "after": "Blue\n" }, { "argv": ["web"], "after": "Blue\n" }]
+    },
+    {
+      "id": "AC3",
+      "kind": "change",
+      "requirement": "Reject unknown platforms, including flag-like strings and an explicitly empty argument.",
+      "examples": [
+        { "argv": ["--unknown"], "after": { "exitCode": 2, "stdout": "", "stderr": "Unknown platform\n" } },
+        { "argv": [""], "after": { "exitCode": 2, "stdout": "", "stderr": "Unknown platform\n" } }
+      ]
+    }
+  ]
+}

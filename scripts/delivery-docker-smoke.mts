@@ -96,6 +96,8 @@ try {
         examples: [{argv:['  private-label  '],before:'  private-label  \n',after:'private-label\n'}] },
       { id:'AC2', requirement:'Preserve interior whitespace and non-ASCII characters.',
         examples: [{argv:['中文  标签'],before:'中文  标签\n',after:'中文  标签\n'}] },
+      { id:'AC3', requirement:'For whitespace-only input, emit no stdout, write "Empty label" with one newline to stderr and exit 2.',
+        examples: [{ argv:['   '], before:'   \n', after:{ stdout:'', stderr:'Empty label\n', exitCode:2 } }] },
     ],
   })
   const request = { orgId, projectId, idempotencyKey:'delivery-smoke', executorKind:'native', sandboxMode:'docker',
@@ -153,6 +155,9 @@ try {
     assert.equal(artifact.id, job.id)
     assert.equal(artifact.leaseEpoch, record.leaseEpoch)
     assert.deepEqual(artifact.cases, receipt.cases)
+    assert.deepEqual(receipt.cases.map(c => [c.id, c.kind, c.passed]), [
+      ['AC1.1', 'change', true], ['AC2.1', 'regression', true], ['AC3.1', 'change', true],
+    ])
     assert.deepEqual(Object.keys(artifact.files), ['src/labels.py'])
     assert(!JSON.stringify(record.resultSummary).includes('import sys'))
     if (model) assert.equal(model.count(), 3)

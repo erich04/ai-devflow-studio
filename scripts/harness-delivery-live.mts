@@ -1,5 +1,5 @@
-/** Compare one synthetic task with either a local replay or an explicit paid provider. No access to the developer's project.
- * Only the exact one-constant replacement can pass the lab approval step.
+/** Compare a synthetic task with either a local replay or an explicit paid provider. No access to the developer's project.
+ * Only the precomputed exact solution can pass the lab approval step.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -21,23 +21,25 @@ import { opencodeProviderBindingEnv } from '../apps/desktop/electron/opencode-pr
 import { createOpencodeSession, listOpencodeMessages, sendOpencodeMessage, type OpencodePermissionRule } from '../apps/desktop/electron/opencode-http-adapter.ts'
 import { createGovernedOpencodeProxy } from '../apps/desktop/electron/governed-opencode-proxy.ts'
 import { deliveryFixtureResponse } from './harness-delivery-replay.ts'
-import { seed, savedCheck, instruction } from './harness-delivery-fixture.ts'
+import { seed, savedCheck, instruction, errorInstruction } from './harness-delivery-fixture.ts'
 
-const [flag, only, ...extra] = process.argv.slice(2)
+const [flag, ...options] = process.argv.slice(2)
+const errors = options[0] === '--errors'
+const [only, ...extra] = options.slice(errors ? 1 : 0)
 const replay = flag === '--fixture'
 const key = flag === '--deepseek' ? process.env.DEEPSEEK_API_KEY : undefined
 delete process.env.DEEPSEEK_API_KEY
 const image = process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''
 const arms = ['v2','v3','opencode']
 if ((!replay && !key) || (only !== undefined && !arms.includes(only)) || extra.length)
-  throw new Error('Choose --fixture or --deepseek [v2|v3|opencode]. Only the latter requires DEEPSEEK_API_KEY.')
+  throw new Error('Choose --fixture or --deepseek [--errors] [v2|v3|opencode]. Only the latter requires DEEPSEEK_API_KEY.')
 if (!/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(image)) throw new Error('Set DEVFLOW_ACCEPTANCE_IMAGE')
 const model = 'deepseek-v4-flash', baseUrl = 'https://api.deepseek.com'
-const { files, fixed } = await seed()
+const { files, fixed } = await seed(errors)
 const file = 'color.cjs'
 const maxOutputTokens = 1536
 const modelLimit = 10
-const objective = instruction + ' Use the minimal edit. Do not run commands, create files or delegate. The host runs all checks.'
+const objective = (errors ? errorInstruction : instruction) + ' Use the minimal edit. Do not run commands, create files or delegate. The host runs all checks.'
 const empty = () => ({ toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
   planCoverage:[] as { required:number; submitted:number; unknown:number; extraFields:boolean }[], stage:'setup', status:0, steps:undefined as number | undefined, version:'', trace:[] as string[], pause:'' })
 let metrics = empty()
@@ -64,7 +66,7 @@ const fetcher: typeof fetch = async (url, init) => {
   // Keep the real adapter, capability checks and request format for replay.
   // Intercept before the network boundary. A key can exist only in paid mode.
   if (replay) {
-    const response = deliveryFixtureResponse(activeArm, metrics.stage, body, fixed)
+    const response = deliveryFixtureResponse(activeArm, metrics.stage, body, fixed, errors ? files[file] : undefined)
     metrics.status = response.status
     return response
   }
@@ -264,7 +266,7 @@ for (const arm of only ? [only] : arms) {
     receipt = await (arm === 'v2' ? v2(root) : arm === 'v3' ? v3() : opencode(root))
     assert(receipt?.status === 'passed')
     assert.deepEqual(receipt.cases.map(test => [test.id, test.baseline, test.candidate]),
-      [['AC1.1','matched','passed'],['AC2.1','matched','passed'],['AC3.1','matched','passed']])
+      (errors ? ['AC1.1','AC2.1','AC2.2','AC3.1','AC3.2'] : ['AC1.1','AC2.1','AC3.1']).map(id => [id,'matched','passed']))
     const fingerprint = [receipt.planDigest, receipt.baselineDigest, receipt.candidateDigest].join('.')
     reference ??= fingerprint
     assert.equal(fingerprint, reference)
@@ -285,7 +287,7 @@ for (const arm of only ? [only] : arms) {
     // Hide synthetic usage to keep replay reports out of cost comparisons.
     const { inputTokens, cacheReadTokens, outputTokens, ...trace } = metrics
     console.log(JSON.stringify({
-      arm, provider:replay ? 'fixture' : 'deepseek', model:replay ? 'synthetic' : model, ok, ...trace,
+      arm, scenario:errors ? 'errors' : 'color', provider:replay ? 'fixture' : 'deepseek', model:replay ? 'synthetic' : model, ok, ...trace,
       ...(!replay && { inputTokens, cacheReadTokens, outputTokens }),
       elapsedMs: Math.round(performance.now() - started), receipt,
     }))

@@ -17,8 +17,9 @@ export type CodingCommandReceipt = {
   schemaVersion: 1; id: string; plan: CodingCommandPlan; planDigest: string; cwd: string; pid?: number; workerToken?: string
   status: 'starting' | 'running' | 'passed' | 'failed' | 'timed_out' | 'cancelled' | 'unknown'
   exitCode: number | null; outputBytes: number; startedAt: string; completedAt?: string; error?: string
-  /** Raw stdout alone, used only for offline read-only example checks. */
+  /** Exact streams for the host's offline acceptance checks, never the combined command log. */
   stdoutDigest?: string
+  stderrDigest?: string
   preparationExitCode?: number | null
   phase?: 'preparation' | 'command'
   temporaryDirectory?: string
@@ -166,7 +167,18 @@ export class CodingCommandRunner {
       return child as ChildProcessWithoutNullStreams
     } finally { this.starting.delete(id) }
   }
-  private async launch(id: string, plan: CodingCommandPlan, cwd: string, signal?: AbortSignal, transport?: { streamInput: true; environment: NodeJS.ProcessEnv }): Promise<CodingCommandReceipt> {
+  /** Fresh host-owned check. Only drafting needs the original bytes. No capture
+   * option crosses the plan, model tools, activity stream or persisted receipt. */
+  async runCheck(plan: CodingCommandPlan, cwd: string, signal: AbortSignal, collect: boolean) {
+    const id = randomUUID()
+    const streams = collect ? { stdout: [] as Buffer[], stderr: [] as Buffer[] } : undefined
+    await this.launch(id, { ...plan, readOnlyCheck: true }, cwd, signal, undefined, streams)
+    const receipt = await this.wait(id)
+    return { receipt, streams }
+  }
+
+  private async launch(id: string, plan: CodingCommandPlan, cwd: string, signal?: AbortSignal,
+    transport?: { streamInput: true; environment: NodeJS.ProcessEnv }, streams?: { stdout: Buffer[]; stderr: Buffer[] }): Promise<CodingCommandReceipt> {
     const planDigest = codingDigest(JSON.stringify({ plan, cwd, ...(transport ? { transport: 'stdio', environmentDigest: codingDigest(JSON.stringify(transport.environment)) } : {}) }))
     const previous = await this.get(id)
     if (previous) {
@@ -241,13 +253,17 @@ export class CodingCommandRunner {
       return stopping
     }
     const stdout = plan.readOnlyCheck ? createHash('sha256') : undefined
-    const onData = (chunk: Buffer) => {
+    const stderr = plan.readOnlyCheck ? createHash('sha256') : undefined
+    const onData = (stream: 'stdout' | 'stderr', chunk: Buffer) => {
       receipt.outputBytes += chunk.length
       if (receipt.outputBytes > (plan.readOnlyCheck ? 16_384 : 64 * 1024 * 1024)) { void stop('cancelled').catch(() => undefined); logError = new Error('Command output capacity exceeded'); return }
+      const digest = stream === 'stdout' ? stdout : stderr
+      digest?.update(chunk)
+      streams?.[stream].push(chunk)
       output = output.then(() => appendFile(this.file(id, 'log'), chunk, { mode: 0o600 })).catch(error => { logError = error; void stop('cancelled').catch(() => undefined) })
     }
-    child.stdout?.on('data', (chunk: Buffer) => { stdout?.update(chunk); onData(chunk) })
-    child.stderr?.on('data', onData)
+    child.stdout?.on('data', (chunk: Buffer) => onData('stdout', chunk))
+    child.stderr?.on('data', (chunk: Buffer) => onData('stderr', chunk))
     let spawnError: Error | undefined, commandExit: number | null = null
     receipt.phase = plan.preparation ? 'preparation' : 'command'
     let timer = setTimeout(() => { void stop('timed_out').catch(() => undefined) }, plan.preparation?.timeoutMs ?? plan.timeoutMs)
@@ -275,6 +291,7 @@ export class CodingCommandRunner {
           try { await (stopping ?? terminateCodingWorker(child)); stopped = true; await output }
           catch (error) { logError = error }
           if (stdout) receipt.stdoutDigest = stdout.digest('hex')
+          if (stderr) receipt.stderrDigest = stderr.digest('hex')
           receipt.exitCode = reason ? null : commandExit
           receipt.status = logError ? 'unknown' : reason ?? (code === 0 && commandExit === 0 && !spawnError ? 'passed' : 'failed')
           if (spawnError || logError) receipt.error = String(spawnError ?? logError)

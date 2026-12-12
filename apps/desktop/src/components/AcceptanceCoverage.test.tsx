@@ -131,3 +131,26 @@ it('labels V3 checks separately, including partially exercised criteria and stal
   expect(panel.textContent).toContain('0/3 条有用例通过')
   expect(screen.getAllByText('源码已变，需复测')).toHaveLength(2)
 })
+
+it('lets one check expect a nonzero command outcome and rejects runtime statuses and secrets', () => {
+  startDraft()
+  change('AC-1 参数', '[]')
+  change('AC-1 预期输出', '')
+  fireEvent.click(screen.getByLabelText('AC-1 末尾加换行'))
+  change('AC-1 退出码', '2')
+  change('AC-1 标准错误', 'Missing label')
+  fireEvent.click(screen.getByLabelText('AC-1 错误末尾加换行'))
+  click('生成测试简报')
+  expect(read().criteria[0].examples).toEqual([{ argv: [], after: { stdout:'', stderr:'Missing label\n', exitCode:2 } }])
+  for (const invalid of ['125', '137', '1e2', '-1', '']) {
+    change('AC-1 退出码', invalid)
+    click('生成测试简报')
+    expect(screen.getByRole('alert')).toHaveTextContent('0 到 124')
+    expect(screen.queryByLabelText('brief.json')).toBeNull()
+  }
+  change('AC-1 退出码', '1')
+  change('AC-1 标准错误', 'Authorization: Bearer sk-' + 's'.repeat(36))
+  click('生成测试简报')
+  expect(screen.getByRole('alert')).toHaveTextContent('敏感')
+  expect(screen.queryByLabelText('brief.json')).toBeNull()
+})

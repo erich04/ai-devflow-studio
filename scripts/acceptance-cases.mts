@@ -4,15 +4,15 @@ import { link, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createOpenAiCompatibleAgentProvider, type ExampleProposer } from '../packages/shared/src/index.ts'
 import { draftNodeAcceptance } from '../apps/desktop/electron/acceptance-drafting.ts'
-import { acceptanceFilesDigest, generatePublicNodeTests, loadBaseAcceptance, prepareAcceptance, verifyAcceptance } from '../apps/desktop/electron/acceptance-verification.ts'
+import { acceptanceFilesDigest, focusAcceptance, generatePublicNodeTests, loadBaseAcceptance, prepareAcceptance, verifyAcceptance } from '../apps/desktop/electron/acceptance-verification.ts'
 
 const [action, input, target, ...rest] = process.argv.slice(2)
 const live = action === 'draft' && rest[2] === '--deepseek'
 const key = live ? process.env.DEEPSEEK_API_KEY : undefined
 delete process.env.DEEPSEEK_API_KEY
-if (!input || !target || !['generate','verify','draft'].includes(action ?? '') ||
-    rest.length !== (action === 'draft' ? live ? 3 : 2 : 0)) {
-  throw new Error('delivery:tests draft <brief.json> <output.draft.json> <checkout> <full-base-commit> [--deepseek] | generate <plan.json> <output.test.cjs> | verify <checkout> <full-base-commit>')
+if (!input || !target || !['generate','verify','draft','focus'].includes(action ?? '') ||
+    (action === 'focus' ? !rest.length || rest.length > 12 : rest.length !== (action === 'draft' ? live ? 3 : 2 : 0))) {
+  throw new Error('delivery:tests draft <brief.json> <output.draft.json> <checkout> <full-base-commit> [--deepseek] | generate <plan.json> <output.test.cjs> | focus <checkout> <full-base-commit> <criterion-id>... | verify <checkout> <full-base-commit>')
 }
 
 const image = process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''
@@ -46,7 +46,8 @@ if (action === 'generate') {
         'Return only valid JSON with this shape: {"criteria":[{"id":"AC1","examples":[{"argv":["literal argument"],"after":"exact stdout\\n"}]}]}.',
         'Keep each supplied id exactly once. Provide one concrete example per criterion. Include trailing newlines when specified.',
         'For change, choose a case that must change. For regression, preserve the specified output. Give distinct argument arrays across criteria.',
-        'Only exit code zero is supported. No executable, flags for Node, code, comments, baseline or shell. If the specification is insufficient return {"criteria":[]}.',
+        'A string after means exit 0 with no stderr. When required by the contract, use an object instead, e.g. "after":{"exitCode":2,"stdout":"","stderr":"Missing input\\n"}.',
+        'Exit codes must be integers 0..124. No executable, flags for Node, code, comments, baseline or shell. If the specification is insufficient return {"criteria":[]}.',
       ].join('\n'),
     }).catch(() => { throw new Error('Model request failed. No draft saved. Check provider usage before retrying.') })
     if (reply.usage?.inputTokens === undefined || reply.usage.outputTokens === undefined || reply.usage.usageCompleteness === 'partial')
@@ -68,10 +69,13 @@ if (action === 'generate') {
   const cwd = path.resolve(input)
   const base = await loadBaseAcceptance(cwd, target, deadline)
   if (!base) throw new Error('Commit .devflow/acceptance.json before starting development')
-  const receipt = await verifyAcceptance(await prepareAcceptance(base, cwd), { kind: 'container', network:'none', image }, deadline)
+  const snapshots = await prepareAcceptance(base, cwd)
+  const profile = { kind:'container' as const, network:'none' as const, image }
+  const receipt = action === 'focus' ? await focusAcceptance(snapshots, rest, profile, deadline)
+    : await verifyAcceptance(snapshots, profile, deadline)
   const after = await prepareAcceptance(base, cwd)
   const current = await acceptanceFilesDigest(after.candidate)
   if (receipt.candidateDigest !== current) throw new Error('Source changed during verification')
   console.log(JSON.stringify({ ...receipt, image }, null, 2))
-  if (receipt.status !== 'passed') process.exitCode = 1
+  if ('verdict' in receipt ? receipt.verdict !== 'matched' : receipt.status !== 'passed') process.exitCode = 1
 }

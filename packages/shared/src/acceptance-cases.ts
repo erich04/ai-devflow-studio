@@ -15,6 +15,32 @@ export function acceptanceArguments(value: unknown) {
 
 export const acceptanceText = boundedString
 
+export type CliOutcome = { stdout: string; stderr: string; exitCode: number }
+export type AcceptanceExpectation = string | CliOutcome
+
+// 125..127 are reserved by the container runtime. Higher statuses may be
+// terminated processes. Neither can establish an expected application failure.
+export const isApplicationExit = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < 125
+
+export function parseAcceptanceExpectation(value: unknown, validate = boundedString): AcceptanceExpectation {
+  if (typeof value === 'string') return validate(value, 8192)
+  const item = executionRecord(value)
+  if (Object.keys(item).some(key => !['stdout', 'stderr', 'exitCode'].includes(key)) || !isApplicationExit(item.exitCode))
+    throw new Error('Expected an application exit code and exact stdout and stderr')
+  const stdout = validate(item.stdout, 8192), stderr = validate(item.stderr, 8192)
+  return item.exitCode === 0 && !stderr ? stdout : { stdout, stderr, exitCode: item.exitCode }
+}
+
+export function cliOutcome(expected: AcceptanceExpectation): CliOutcome {
+  return typeof expected === 'string' ? { stdout: expected, stderr: '', exitCode: 0 } : expected
+}
+
+export function sameCliOutcome(left: AcceptanceExpectation, right: AcceptanceExpectation) {
+  const a = cliOutcome(left), b = cliOutcome(right)
+  return a.exitCode === b.exitCode && a.stdout === b.stdout && a.stderr === b.stderr
+}
+
 /** A reviewed criterion always yields one or more concrete black-box tests.
  * Expected outputs belong to the verifier, not to a model or command parser.
  */
@@ -41,10 +67,10 @@ export function compileAcceptanceCases(criteria: unknown) {
       const key = JSON.stringify(argv)
       if (inputs.has(key) || inputs.size >= 24) throw new Error('Duplicate or excessive examples')
       inputs.add(key)
-      const before = boundedString(data.before, 8192)
-      const after = boundedString(data.after, 8192)
+      const before = parseAcceptanceExpectation(data.before)
+      const after = parseAcceptanceExpectation(data.after)
       return { id: id + '.' + (index + 1), criterionId: id, argv, before, after,
-        kind: before === after ? 'regression' as const : 'change' as const }
+        kind: sameCliOutcome(before, after) ? 'regression' as const : 'change' as const }
     })
   })
   if (!cases.some(row => row.kind === 'change')) throw new Error('A baseline failure is required')

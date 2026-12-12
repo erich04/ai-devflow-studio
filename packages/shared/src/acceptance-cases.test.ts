@@ -38,3 +38,21 @@ describe('reviewed acceptance examples', () => {
     }
   })
 })
+
+it('uses all three channels for outcomes, retaining shorthand compatibility and canonical change labels', () => {
+  const ok = { stdout: 'valid\n', stderr: '', exitCode: 0 }
+  const bad = { stdout: '', stderr: 'Missing label\n', exitCode: 2 }
+  const checks = compileAcceptanceCases([{ ...command, examples: [
+    { argv: [], before: 'valid\n', after: structuredClone(ok) },
+    { argv: ['--missing'], before: '', after: bad },
+    { argv: ['--invalid'], before: bad, after: { ...bad, exitCode: 1 } },
+    { argv: ['--same'], before: bad, after: structuredClone(bad) },
+    { argv: ['--log'], before: bad, after: { ...bad, stderr: 'Invalid\n' } },
+  ] }])
+  expect(checks.cases.map(c => c.kind)).toEqual(['regression', 'change', 'change', 'regression', 'change'])
+  for (const patch of [{ exitCode: 125 }, { exitCode: 126 }, { exitCode: 127 }, { exitCode: 137 }, { exitCode: 255 },
+    { exitCode: null }, { exitCode: -1 }, { exitCode: 1.25 }, { exitCode: '2' }, { stderr: undefined },
+    { stderr: '测'.repeat(2800) }, { stdout: '\uD800' }, { command: 'no' }]) {
+    expect(() => compileAcceptanceCases([{ ...command, examples: [{ argv:[], before:'old', after: { ...bad, ...patch } }] }])).toThrow()
+  }
+})

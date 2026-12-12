@@ -6,8 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
-  acceptanceArguments, acceptancePlanPath, compileNodeAcceptancePlan, digestExecutionJson, nodeAcceptanceTarget,
-  type AcceptanceReceipt, type NodeAcceptancePlan,
+  acceptanceArguments, acceptancePlanPath, cliOutcome, isApplicationExit, compileNodeAcceptancePlan, digestExecutionJson, nodeAcceptanceTarget,
+  type AcceptanceReceipt, type NodeAcceptancePlan, type AcceptanceExpectation, type CliOutcome,
 } from '@ai-devflow/shared'
 import { codingFilePath } from './coding-candidate-workspace'
 import { CodingCommandRunner, type CodingExecutionProfile } from './coding-command-runner'
@@ -83,13 +83,14 @@ export async function prepareAcceptance(base: AcceptanceBase, cwd: string): Prom
 }
 
 type OfflineProfile = Extract<CodingExecutionProfile, {kind:'container'}>
+type Differences = Array<keyof CliOutcome>
 type ProbeInput = { entry: string; cases: ReadonlyArray<{ argv: string[] }> }
 
 /** Each case gets a fresh container. Expected output stays outside that container.
- * Verification only consumes stdout hashes. Drafts can request bounded UTF-8 text.
+ * Verification consumes stream hashes and status. Drafts also get bounded UTF-8 text.
  */
 async function runExamples(plan: ProbeInput, files: Files, profile: OfflineProfile, signal: AbortSignal,
-  onResult: (i: number, digest: string | null, read: () => Promise<string>) => Promise<void>) {
+  onResult: (i: number, differences: (expected: AcceptanceExpectation) => Differences, read: () => CliOutcome) => void, collect = false) {
   if (profile.network !== 'none') throw new Error('Acceptance must be offline')
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'df-acceptance-')))
   const commands = new CodingCommandRunner(path.join(root, 'receipts'))
@@ -104,19 +105,24 @@ async function runExamples(plan: ProbeInput, files: Files, profile: OfflineProfi
     }
     for (const [i, test] of plan.cases.entries()) {
       signal.throwIfAborted()
-      const id = randomUUID()
-      await commands.start(id, { executable: 'node', args: ['--', plan.entry, ...test.argv],
-        timeoutMs: 10_000, profile, readOnlyCheck: true }, dir, signal)
-      const receipt = await commands.wait(id)
-      if (!receipt.stdoutDigest || receipt.temporaryCleanupStatus !== 'completed' || !['passed', 'failed'].includes(receipt.status) ||
-          receipt.exitCode === null || [125, 126, 127].includes(receipt.exitCode)) throw new Error('Incomplete case execution')
-      const digest = receipt.status === 'passed' && receipt.exitCode === 0 ? receipt.stdoutDigest : null
-      await onResult(i, digest, async () => {
-        const log = await commands.read(id, 0, 8192, { signal })
-        // The command log combines both streams. Do not guess if stderr was
-        // nonempty, bytes were truncated or the output could not round-trip.
-        if (log.nextOffset !== null || sha(log.output) !== digest) throw new Error('Expected bounded UTF-8 stdout only')
-        return log.output
+      const { receipt, streams } = await commands.runCheck({ executable: 'node', args: ['--', plan.entry, ...test.argv],
+        timeoutMs: 10_000, profile }, dir, signal, collect)
+      signal.throwIfAborted()
+      const { exitCode, stdoutDigest, stderrDigest } = receipt
+      if (!stdoutDigest || !stderrDigest || receipt.temporaryCleanupStatus !== 'completed' || receipt.error ||
+          !isApplicationExit(exitCode) || receipt.status !== (exitCode === 0 ? 'passed' : 'failed')) throw new Error('Incomplete case execution')
+      const differences = (expected: AcceptanceExpectation) => {
+        const target = cliOutcome(expected), changed: Differences = []
+        if (exitCode !== target.exitCode) changed.push('exitCode')
+        if (stdoutDigest !== sha(target.stdout)) changed.push('stdout')
+        if (stderrDigest !== sha(target.stderr)) changed.push('stderr')
+        return changed
+      }
+      onResult(i, differences, () => {
+        if (!streams) throw new Error('Draft capture was not requested')
+        const actual = { stdout: Buffer.concat(streams.stdout).toString(), stderr: Buffer.concat(streams.stderr).toString(), exitCode }
+        if (differences(actual).length) throw new Error('Expected UTF-8 stdout and stderr')
+        return actual
       })
     }
   } finally {
@@ -132,39 +138,61 @@ export async function observeAcceptanceBaseline(cwd: string, commit: string, tar
   if (!inputs.length || inputs.length > 24) throw new Error('Invalid example count')
   const cases = inputs.map(input => ({ argv: acceptanceArguments(input.argv) }))
   const baseline = await readFiles(files, name => blob(cwd, commit, name, fileLimit, signal))
-  const outputs: string[] = []
-  await runExamples({ entry, cases }, baseline, profile, signal, async (i, digest, read) => {
-    if (!digest) throw new Error('Baseline must exit successfully for example ' + (i + 1))
-    outputs.push(await read())
-  })
+  const outputs: CliOutcome[] = []
+  await runExamples({ entry, cases }, baseline, profile, signal, (_i, _differences, read) => { outputs.push(read()) }, true)
   return { outputs, baselineDigest: await acceptanceFilesDigest(baseline) }
 }
 
-export async function verifyAcceptance(bundle: Bundle, profile: OfflineProfile, signal: AbortSignal): Promise<AcceptanceReceipt> {
+async function compareExamples(bundle: Bundle, cases: NodeAcceptancePlan['cases'], profile: OfflineProfile, signal: AbortSignal) {
   if (profile.network !== 'none') throw new Error('Acceptance must be offline')
-  const { plan, baseline, candidate } = bundle
-  const result: AcceptanceReceipt = {
-    baseCommitSha: bundle.baseCommitSha, planDigest: bundle.planDigest,
-    baselineDigest: await acceptanceFilesDigest(baseline), candidateDigest: await acceptanceFilesDigest(candidate), status: 'unavailable',
-    criteria: plan.statements.map(({ id, requirement }) => ({ id, digest: sha(requirement) })),
-    cases: plan.cases.map(({ id, criterionId, kind }) => ({ id, criterionId, kind, baseline: 'not_run', candidate: 'not_run' })),
-  }
+  const plan = { entry: bundle.plan.entry, cases }
+  // Null means no complete observation. An empty list means an exact match.
+  const checks: { id: string; baseline: Differences | null; candidate: Differences | null }[] =
+    cases.map(({ id }) => ({ id, baseline:null, candidate:null }))
   try {
-    await runExamples(plan, baseline, profile, signal, async (i, digest) => {
-      result.cases[i]!.baseline = digest === sha(plan.cases[i]!.before) ? 'matched' : 'mismatch'
+    await runExamples(plan, bundle.baseline, profile, signal, (i, compare) => {
+      checks[i]!.baseline = compare(cases[i]!.before)
     })
-    if (result.cases.some(test => test.baseline !== 'matched')) result.status = 'baseline_mismatch'
-    else {
-      await runExamples(plan, candidate, profile, signal, async (i, digest) => {
-        result.cases[i]!.candidate = digest === sha(plan.cases[i]!.after) ? 'passed' : 'failed'
-      })
-      result.status = result.baselineDigest !== result.candidateDigest && result.cases.every(test => test.candidate === 'passed')
-        ? 'passed' : 'failed'
-    }
+    if (checks.some(row => row.baseline?.length !== 0)) return { checks, verdict: 'baseline_mismatch' as const }
+    await runExamples(plan, bundle.candidate, profile, signal, (i, compare) => {
+      checks[i]!.candidate = compare(cases[i]!.after)
+    })
+    return { checks, verdict: checks.every(row => row.candidate?.length === 0) ? 'matched' as const : 'different' as const }
   } catch {
-    result.status = 'unavailable'
+    return { checks, verdict:'unavailable' as const }
   }
-  return result
+}
+
+/** Deliberately a different shape from AcceptanceReceipt. Never used by a delivery gate. */
+export async function focusAcceptance(bundle: Bundle, criterionIds: string[], profile: OfflineProfile, signal: AbortSignal) {
+  const selected = new Set(criterionIds)
+  if (!selected.size || selected.size !== criterionIds.length ||
+      criterionIds.some(id => !bundle.plan.statements.some(row => row.id === id)))
+    throw new Error('Choose distinct criterion IDs from the committed acceptance plan')
+  const cases = bundle.plan.cases.filter(test => selected.has(test.criterionId))
+  const omitted = bundle.plan.cases.filter(test => !selected.has(test.criterionId)).map(test => test.id)
+  const candidateDigest = await acceptanceFilesDigest(bundle.candidate)
+  return { scope:'diagnostic' as const, eligibleForDelivery:false as const, baseCommitSha:bundle.baseCommitSha,
+    planDigest:bundle.planDigest, candidateDigest, omitted, ...await compareExamples(bundle, cases, profile, signal) }
+}
+
+export async function verifyAcceptance(bundle: Bundle, profile: OfflineProfile, signal: AbortSignal): Promise<AcceptanceReceipt> {
+  const { plan } = bundle
+  const baselineDigest = await acceptanceFilesDigest(bundle.baseline)
+  const candidateDigest = await acceptanceFilesDigest(bundle.candidate)
+  const { checks, verdict } = await compareExamples(bundle, plan.cases, profile, signal)
+  const status = verdict === 'unavailable' || verdict === 'baseline_mismatch' ? verdict
+    : baselineDigest !== candidateDigest && verdict === 'matched' ? 'passed' : 'failed'
+  return {
+    baseCommitSha: bundle.baseCommitSha, planDigest: bundle.planDigest, baselineDigest, candidateDigest, status,
+    criteria: plan.statements.map(({ id, requirement }) => ({ id, digest: sha(requirement) })),
+    cases: plan.cases.map(({ id, criterionId, kind }, i) => {
+      const { baseline, candidate } = checks[i]!
+      return { id, criterionId, kind,
+        baseline: !baseline ? 'not_run' : baseline.length ? 'mismatch' : 'matched',
+        candidate: !candidate ? 'not_run' : candidate.length ? 'failed' : 'passed' }
+    }),
+  }
 }
 
 /** Public, editable regression tests. Never used as independent evidence. */
@@ -172,7 +200,7 @@ export async function generatePublicNodeTests(value: unknown, output: string) {
   const plan = compileNodeAcceptancePlan(value)
   if (!output.endsWith('.test.cjs')) throw new Error('Expected an output ending in .test.cjs')
   const planDigest = await digestExecutionJson(value)
-  const data = JSON.stringify(plan.cases.map(({ id, kind, argv, after }) => ({ id, kind, argv, after })))
+  const data = JSON.stringify(plan.cases.map(({ id, kind, argv, after }) => ({ id, kind, argv, after: cliOutcome(after) })))
   const source = [
     '// Generated by DevFlow Studio. Run from the project root. Reviewed plan SHA-256 ' + planDigest,
     "const { test } = require('node:test')",
@@ -186,8 +214,10 @@ export async function generatePublicNodeTests(value: unknown, output: string) {
     "    env: process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {},",
     "  })",
     "  assert.ifError(result.error)",
-    "  assert.equal(result.status, 0)",
-    "  assert.deepEqual(result.stdout, Buffer.from(item.after))",
+    "  assert.equal(result.signal, null)",
+    "  assert.equal(result.status, item.after.exitCode)",
+    "  assert.deepEqual(result.stdout, Buffer.from(item.after.stdout))",
+    "  assert.deepEqual(result.stderr, Buffer.from(item.after.stderr))",
     "})", "",
   ].join('\n')
   const temporary = path.join(path.dirname(output), '.acceptance-' + randomUUID())

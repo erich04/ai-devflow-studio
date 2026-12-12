@@ -84,3 +84,24 @@ it('refuses ambiguous paths, ignored fields and linked collections instead of wr
   await symlink(outside, path.join(root,'plans'), process.platform === 'win32' ? 'junction' : 'dir')
   await expect(publishDeliveryPlan(root,plan)).rejects.toThrow(/collection/i)
 })
+
+it('checks negative CLI behavior without mistaking transport failures for application outcomes', async () => {
+  const root = await directory()
+  const error = { stdout: '', stderr: 'Missing label\n', exitCode: 2 }
+  const digest = await publishDeliveryPlan(root, { ...plan, criteria: [
+    { id:'AC1', requirement:'Reject missing labels', examples: [{ argv:[], before:'ok\n', after:error }] },
+  ] })
+  const attempt = await prepareDelivery(root, job, digest, async files => {
+    const name = files['main.py']
+    return { truncated: false, timedOut: false, ...error,
+      ...(name === 'original' && { stdout:'ok\n', stderr:'', exitCode:0 }),
+      ...(name === 'other' && { stdout:'leak' }), ...(name === 'status' && { exitCode:1 }),
+      ...(name === 'message' && { stderr:'different' }), ...(name === 'oom' && { exitCode:137 }),
+      ...(name === 'wrong-bytes' && { invalidUtf8:true }), ...(name === 'infra' && { exitCode:125 }) }
+  })
+  for (const label of ['other','status','message']) expect((await attempt.check({ 'main.py':label })).status).toBe('failed')
+  for (const label of ['infra','oom','wrong-bytes']) await expect(attempt.check({ 'main.py':label })).rejects.toMatchObject({ code:'VERIFIER_ERROR' })
+  const receipt = await attempt.check({ 'main.py':'fixed' })
+  expect(receipt.status).toBe('passed')
+  expect(JSON.stringify(receipt)).not.toContain('Missing label')
+})

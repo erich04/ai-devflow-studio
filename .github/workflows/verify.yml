@@ -257,6 +257,7 @@ jobs:
           test "$("$DEVFLOW_OPENCODE_BIN" --version)" = "1.18.15"
           corepack pnpm test:harness-delivery
           corepack pnpm test:harness-trial --fixture
+          corepack pnpm test:harness-trial --fixture --errors
           corepack pnpm test:recall-coding --top-one
       - name: Dispatch a reviewed task through Web, TLS API, Postgres and a disposable Worker
         timeout-minutes: 20

@@ -8,10 +8,11 @@ type ChatRequest = {
 }
 type Call = { name: string; input: Record<string, unknown> }
 
-function nextStep(arm: string, stage: string, body: ChatRequest, fixed: string): string | Call {
+function nextStep(arm: string, stage: string, body: ChatRequest, fixed: string, original?: string): string | Call {
   const file = 'color.cjs'
-  const oldText = "desktop = 'Blue'", newText = "desktop = 'Green'"
-  const summary = 'Update desktop only.'
+  const oldText = original ?? "desktop = 'Blue'"
+  const newText = original ? fixed : "desktop = 'Green'"
+  const summary = original ? 'Update desktop and the invalid platform diagnostic.' : 'Update desktop only.'
   const used = (name: string) => body.messages.some(item =>
     item.role === 'assistant' && item.tool_calls?.some(call => call.function.name === name))
   if (arm === 'v2') {
@@ -21,7 +22,7 @@ function nextStep(arm: string, stage: string, body: ChatRequest, fixed: string):
       : { stateVersion: 2, changes: [{ path: file, replacements: [{ oldText, newText }] }], summary })
   }
   if (arm === 'opencode') {
-    if (!body.tools?.length || used('edit')) return 'Edited the desktop color.'
+    if (!body.tools?.length || used('edit')) return summary
     if (!used('read')) return { name: 'read', input: { filePath: file } }
     return { name: 'edit', input: { filePath: file, oldString: oldText, newString: newText } }
   }
@@ -43,8 +44,8 @@ function nextStep(arm: string, stage: string, body: ChatRequest, fixed: string):
 /** Reply at the provider HTTP boundary. No network, credentials or model billing.
  * Synthetic usage drives the real accounting code and must never be compared as cost.
  */
-export function deliveryFixtureResponse(arm: string, stage: string, body: ChatRequest, fixed: string): Response {
-  const step = nextStep(arm, stage, body, fixed)
+export function deliveryFixtureResponse(arm: string, stage: string, body: ChatRequest, fixed: string, original?: string): Response {
+  const step = nextStep(arm, stage, body, fixed, original)
   if (typeof step !== 'string') assert(body.tools?.some(t => t.function.name === step.name))
   const reply = typeof step === 'string'
     ? { role: 'assistant', content: step }

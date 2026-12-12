@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mintRunToken } from '../proxy/run-token'
 import { buildDockerRunArgs, DockerSandboxProvider } from './docker-sandbox-provider'
 import { LocalReadOnlySandboxProvider } from './local-readonly-sandbox-provider'
-import { SandboxReadOnlyError, sandboxEnvironment } from './sandbox-provider'
+import { boundedOutput, SandboxReadOnlyError, sandboxEnvironment } from './sandbox-provider'
 import { runCommand, type CommandRunner } from './command-runner'
 
 let base:string, workspacePath:string
@@ -193,3 +193,15 @@ it.runIf(cloudImage)('discards nested files with each real Docker attempt and ke
     expect(await readdir(workspacePath)).toEqual([])
   } finally { await provider.release(next) }
 }, 30_000)
+
+it('detects invalid UTF-8 before the verifier can compare replacement characters, including each stream', () => {
+  for (const stream of ['stdout','stderr'] as const) {
+    const invalid = boundedOutput(32)
+    invalid.add(stream, Buffer.from([0xff]))
+    expect(invalid.result()).toMatchObject({ [stream]:'\uFFFD', invalidUtf8:true, truncated:false })
+    const valid = boundedOutput(32)
+    for (const byte of Buffer.from('🙂\uFFFD')) valid.add(stream, Buffer.from([byte]))
+    expect(valid.result()[stream]).toBe('🙂\uFFFD')
+    expect(valid.result().invalidUtf8).toBeFalsy()
+  }
+})

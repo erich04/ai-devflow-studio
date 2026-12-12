@@ -3,7 +3,7 @@ import { link, lstat, mkdir, open, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import {
-  canonicalExecutionJson, compileAcceptanceCases, digestExecutionJson, executionDigest, executionIdentifier, executionRecord, sha256Text, type ExecutionJob,
+  canonicalExecutionJson, compileAcceptanceCases, isApplicationExit, sameCliOutcome, digestExecutionJson, executionDigest, executionIdentifier, executionRecord, sha256Text, type ExecutionJob,
 } from '@ai-devflow/shared'
 import type { SandboxExecResult } from '../sandbox/sandbox-provider'
 
@@ -110,13 +110,13 @@ export async function prepareDelivery(root: string, job: Binding, deliveryDigest
   const binding = { id, orgId, projectId, leaseEpoch, inputDigest, deliveryDigest }
   async function observe(files: FileSet, argv: string[]) {
     const result = await run(files, plan.entry, argv)
-    if (result.timedOut || result.truncated || result.exitCode === null)
+    if (result.timedOut || result.truncated || result.invalidUtf8 || !isApplicationExit(result.exitCode))
       throw new DeliveryError('VERIFIER_ERROR', 'No complete observation')
-    return result
+    return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode }
   }
   for (const row of plan.cases) {
     const actual = await observe(plan.files, row.argv)
-    if (actual.exitCode !== 0 || actual.stdout !== row.before)
+    if (!sameCliOutcome(actual, row.before))
       throw new DeliveryError('BASELINE_MISMATCH', 'Cannot reproduce baseline', { caseId: row.id })
   }
   return {
@@ -131,7 +131,7 @@ export async function prepareDelivery(root: string, job: Binding, deliveryDigest
       for (const row of plan.cases) {
         const actual = await observe(files, row.argv)
         cases.push({ id: row.id, criterionId: row.criterionId, kind: row.kind,
-          passed: actual.exitCode === 0 && actual.stdout === row.after })
+          passed: sameCliOutcome(actual, row.after) })
       }
       const receipt = { deliveryDigest, leaseEpoch, cases, changedFiles }
       if (!changedFiles.length || cases.some(row => !row.passed)) return { ...receipt, status: 'failed' as const }
