@@ -1,4 +1,4 @@
-/** Explicitly paid, single-fixture comparison. No access to the developer's project.
+/** Compare one synthetic task with either a local replay or an explicit paid provider. No access to the developer's project.
  * Only the exact one-constant replacement can pass the lab approval step.
  */
 import assert from 'node:assert/strict'
@@ -18,17 +18,19 @@ import { createNativeCodingExecutorV2, createAgentProviderNativeCodingV2Decision
 import { createOpencodeProcessManager } from '../apps/desktop/electron/opencode-process.ts'
 import { isolatedOpencodeProfileEnv } from '../apps/desktop/electron/opencode-profile-isolation.ts'
 import { opencodeProviderBindingEnv } from '../apps/desktop/electron/opencode-provider-binding.ts'
-import { createOpencodeSession, sendOpencodeMessage, type OpencodePermissionRule } from '../apps/desktop/electron/opencode-http-adapter.ts'
+import { createOpencodeSession, listOpencodeMessages, sendOpencodeMessage, type OpencodePermissionRule } from '../apps/desktop/electron/opencode-http-adapter.ts'
 import { createGovernedOpencodeProxy } from '../apps/desktop/electron/governed-opencode-proxy.ts'
+import { deliveryFixtureResponse } from './harness-delivery-replay.ts'
 import { seed, savedCheck, instruction } from './harness-delivery-fixture.ts'
 
 const [flag, only, ...extra] = process.argv.slice(2)
-const key = process.env.DEEPSEEK_API_KEY
+const replay = flag === '--fixture'
+const key = flag === '--deepseek' ? process.env.DEEPSEEK_API_KEY : undefined
 delete process.env.DEEPSEEK_API_KEY
 const image = process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''
 const arms = ['v2','v3','opencode']
-if (flag !== '--deepseek' || !key || (only !== undefined && !arms.includes(only)) || extra.length)
-  throw new Error('Requires --deepseek [v2|v3|opencode] and DEEPSEEK_API_KEY')
+if ((!replay && !key) || (only !== undefined && !arms.includes(only)) || extra.length)
+  throw new Error('Choose --fixture or --deepseek [v2|v3|opencode]. Only the latter requires DEEPSEEK_API_KEY.')
 if (!/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(image)) throw new Error('Set DEVFLOW_ACCEPTANCE_IMAGE')
 const model = 'deepseek-v4-flash', baseUrl = 'https://api.deepseek.com'
 const { files, fixed } = await seed()
@@ -36,9 +38,10 @@ const file = 'color.cjs'
 const maxOutputTokens = 1536
 const modelLimit = 10
 const objective = instruction + ' Use the minimal edit. Do not run commands, create files or delegate. The host runs all checks.'
-const empty = () => ({ calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
-  planCoverage:[] as { required:number; submitted:number; unknown:number; extraFields:boolean }[], stage:'setup', status:0, steps:0, version:'', trace:[] as string[], pause:'' })
+const empty = () => ({ toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
+  planCoverage:[] as { required:number; submitted:number; unknown:number; extraFields:boolean }[], stage:'setup', status:0, steps:undefined as number | undefined, version:'', trace:[] as string[], pause:'' })
 let metrics = empty()
+let activeArm = ''
 function meter(usage?: AgentProviderUsage) {
   if (usage?.inputTokens === undefined || usage.outputTokens === undefined || usage.usageCompleteness === 'partial') return
   metrics.reported++
@@ -55,9 +58,17 @@ const fetcher: typeof fetch = async (url, init) => {
   const wire = JSON.stringify({ ...body, thinking: { type:'disabled' } })
   const size = Buffer.byteLength(wire)
   assert(metrics.calls < modelLimit && size <= 96 * 1024)
-  assert(!wire.includes(key!) && !wire.includes(os.homedir() + '/') && !inspectHighConfidenceOutboundSecrets(wire).matchCount)
+  assert((!key || !wire.includes(key)) && !wire.includes(os.homedir() + '/') && !inspectHighConfidenceOutboundSecrets(wire).matchCount)
   metrics.calls++
   metrics.requestBytes += size
+  // Keep the real adapter, capability checks and request format for replay.
+  // Intercept before the network boundary. A key can exist only in paid mode.
+  if (replay) {
+    const response = deliveryFixtureResponse(activeArm, metrics.stage, body, fixed)
+    metrics.status = response.status
+    return response
+  }
+  assert(flag === '--deepseek' && key)
   const response = await fetch(url, { method:'POST', body:wire, redirect:'error',
     headers:{ 'content-type':'application/json', authorization:'Bearer ' + key },
     signal: AbortSignal.any([AbortSignal.timeout(45000), ...(init?.signal ? [init.signal] : [])]) })
@@ -102,6 +113,10 @@ async function v2(root: string) {
         metrics.stage = input.phase
         const result = await provider.complete({ ...input, maxOutputTokens })
         meter(result.usage)
+        // V2 proposes typed decisions rather than making model tool calls.
+        metrics.trace.push(input.phase)
+        if (Array.isArray(result.value.files)) metrics.proposedReads = (metrics.proposedReads ?? 0) + result.value.files.length
+        if (Array.isArray(result.value.changes)) metrics.proposedEdits = (metrics.proposedEdits ?? 0) + result.value.changes.length
         return result
       },
     }})
@@ -130,6 +145,7 @@ async function v3() {
     const tools = input.tools.filter(t => ['read_file','write_file','apply_patch','propose_changeset','submit_independent_checks'].includes(t.function.name))
     const result = await raw.completeNativeConversation!({ ...input, tools, maxOutputTokens })
     meter(result.usage)
+    metrics.toolRequests = (metrics.toolRequests ?? 0) + (result.kind === 'tools' ? result.toolCalls.length : 0)
     if (author && result.kind === 'tools') {
       const source = JSON.parse(input.messages[0]!.content!).source
       const ids = new Set(source.criteria.map((c:{id:string}) => c.id))
@@ -206,6 +222,17 @@ async function opencode(root: string) {
     metrics.stage = 'implementation'
     try {
       await sendOpencodeMessage({ ...common,sessionId:session.id,model:{providerID,modelID:model},text:objective,signal:AbortSignal.timeout(90000) })
+      const messages = await listOpencodeMessages({ ...common, sessionId:session.id, signal:AbortSignal.timeout(5000) })
+      for (const message of messages) {
+        if (message.info.role !== 'assistant') continue
+        for (const part of message.parts) {
+          if (!part || typeof part !== 'object' || !('type' in part) || part.type !== 'tool') continue
+          const name = 'tool' in part && typeof part.tool === 'string' ? part.tool : ''
+          // Never emit free text, project details, arguments or results in a lab trace.
+          metrics.trace.push(['read','edit','write','apply_patch'].includes(name) ? name : 'other')
+        }
+      }
+      metrics.toolRequests = metrics.trace.length
     } finally {
       const usage = proxy.usageAfter(0)
       meter(usage)
@@ -229,6 +256,7 @@ let reference: string | undefined
 for (const arm of only ? [only] : arms) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'df-delivery-lab-'))
   metrics = empty()
+  activeArm = arm
   const started = performance.now()
   let receipt: AcceptanceReceipt | undefined
   let ok = false
@@ -241,6 +269,12 @@ for (const arm of only ? [only] : arms) {
     reference ??= fingerprint
     assert.equal(fingerprint, reference)
     assert(metrics.calls > 0 && metrics.reported === metrics.calls)
+    if (replay) {
+      if (arm === 'v2') assert(metrics.proposedReads === 1 && metrics.proposedEdits === 1 && metrics.toolRequests === null)
+      else assert.equal(metrics.toolRequests, arm === 'v3' ? 4 : 2)
+      assert.deepEqual(metrics.trace, arm === 'v2' ? ['analysis','initial'] : arm === 'v3'
+        ? ['submit_independent_checks','read_file','write_file','propose_changeset'] : ['read','edit'])
+    }
     ok = true
   } catch (error) {
     // Never print the provider payload, prompt, code, headers or subprocess environment.
@@ -248,7 +282,13 @@ for (const arm of only ? [only] : arms) {
     console.error(JSON.stringify({arm, kind: /^[A-Za-z]+$/u.test(kind) ? kind : 'error'}))
     process.exitCode = 1
   } finally {
-    console.log(JSON.stringify({arm,model,ok,...metrics,elapsedMs:Math.round(performance.now()-started),receipt}))
+    // Hide synthetic usage to keep replay reports out of cost comparisons.
+    const { inputTokens, cacheReadTokens, outputTokens, ...trace } = metrics
+    console.log(JSON.stringify({
+      arm, provider:replay ? 'fixture' : 'deepseek', model:replay ? 'synthetic' : model, ok, ...trace,
+      ...(!replay && { inputTokens, cacheReadTokens, outputTokens }),
+      elapsedMs: Math.round(performance.now() - started), receipt,
+    }))
     await rm(root,{recursive:true,force:true,maxRetries:3})
   }
 }

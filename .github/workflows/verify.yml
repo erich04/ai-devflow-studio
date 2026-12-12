@@ -230,6 +230,8 @@ jobs:
       - name: Compare full, indexed and collapsed V3 histories without remote calls
         run: |
           corepack pnpm test:context-collapse
+          corepack pnpm test:context-collapse --record
+          corepack pnpm test:context-collapse --record --cold --ambiguous
           corepack pnpm test:context-collapse --cold --visible --thinking --reverse
           corepack pnpm test:context-collapse --locate --cold --reverse
       - name: Verify delivery in fresh containers with local model fixtures
@@ -251,6 +253,7 @@ jobs:
           export DEVFLOW_OPENCODE_BIN="$cli_dir/package/bin/opencode"
           test "$("$DEVFLOW_OPENCODE_BIN" --version)" = "1.18.15"
           corepack pnpm test:harness-delivery
+          corepack pnpm test:harness-trial --fixture
           corepack pnpm test:recall-coding --top-one
       - name: Dispatch a reviewed task through Web, TLS API, Postgres and a disposable Worker
         timeout-minutes: 20
