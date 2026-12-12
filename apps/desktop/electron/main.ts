@@ -1958,7 +1958,7 @@ async function createCodingRuntimeForRequest(
     },
     cleanupWorkspace: async (input) => (await getManagedWorkspaceCleanup())(input),
     runTestCommand: runHostTestCommand,
-    runDependencyBootstrap: ({
+    runDependencyBootstrap: async ({
       codingRun,
       project,
       workspace,
@@ -1974,6 +1974,7 @@ async function createCodingRuntimeForRequest(
         worktreePath: workspace.worktreePath,
         ...(previousDependencyHash ? { previousDependencyHash } : {}),
         ...(approvedNonFrozenInstall ? { approvedNonFrozenInstall } : {}),
+        testExecution: (await loadNativeCodingProfile(path.join(app.getPath('userData'), 'native-coding-profile.json'))).testExecution,
         runCommand: runHostTestCommand,
         timeoutMs: DEFAULT_TEST_TIMEOUT_MS,
         now: timestamp,

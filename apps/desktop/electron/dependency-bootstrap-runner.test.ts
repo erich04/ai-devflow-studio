@@ -20,6 +20,19 @@ describe('dependency bootstrap runner', () => {
     expect(runCommand).not.toHaveBeenCalled()
   })
 
+  it('does not install into the host or a disposable tree for isolated checks', async () => {
+    const repo = await mkdtemp(path.join(os.tmpdir(), 'devflow-bootstrap-'))
+    await writeFile(path.join(repo, 'package-lock.json'), '{}')
+    await writeFile(path.join(repo, 'package.json'), '{"dependencies":{"left-pad":"1.3.0"}}')
+    const runCommand = vi.fn()
+    const result = await runDependencyBootstrap({
+      codingRunId: 'isolated', runId: 'run-1', nodeId: 'n-build', projectId: 'project-1',
+      worktreePath: repo, runCommand, testExecution: 'container', timeoutMs: 120_000, now: '2026-06-17T00:00:00.000Z',
+    })
+    expect(result).toMatchObject({ status: 'skipped', command: '', summary: expect.stringMatching(/offline.*container/iu) })
+    expect(runCommand).not.toHaveBeenCalled()
+  })
+
   it('runs frozen install when node_modules is missing and a lockfile exists', async () => {
     const repo = await mkdtemp(path.join(os.tmpdir(), 'devflow-bootstrap-'))
     await writeFile(path.join(repo, 'package.json'), JSON.stringify({ name: 'x', dependencies: { x: '1' } }))

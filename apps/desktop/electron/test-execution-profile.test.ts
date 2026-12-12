@@ -54,3 +54,11 @@ it.skipIf(process.platform !== 'darwin')('runs the saved command in an offline S
   }})
   expect(await readFile(path.join(root,'check.cjs'),'utf8')).toBe("console.log('ok')")
 }, 20000)
+
+it.runIf(process.platform === 'darwin')('rejects a passing isolated test when the source changed mid-run', async () => {
+  await writeFile(config, JSON.stringify({ version: 1, testExecution: 'os_sandbox' }))
+  const result = run('node check.cjs && sleep 1')
+  await new Promise(resolve => setTimeout(resolve, 450))
+  await writeFile(path.join(root, 'check.cjs'), "throw new Error('untested revision')")
+  expect(await result).toMatchObject({ status: 'failed', exitCode: null, summary: expect.stringMatching(/source changed/iu) })
+}, 20000)

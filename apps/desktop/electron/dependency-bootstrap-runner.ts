@@ -25,6 +25,7 @@ export type DependencyBootstrapRunnerInput = {
     command: string
     dependencyHash: string
   } | undefined
+  testExecution?: 'trusted_local' | 'container' | 'os_sandbox' | undefined
   runCommand: DependencyBootstrapCommandRunner
   timeoutMs: number
   now: string
@@ -39,6 +40,16 @@ export async function runDependencyBootstrap(
     nodeModulesPresent: existsSync(path.join(input.worktreePath, 'node_modules')),
     ...(input.previousDependencyHash ? { previousDependencyHash: input.previousDependencyHash } : {}),
   })
+
+  // A host install cannot prepare a disposable offline snapshot. The actual
+  // saved test still has to pass with the dependencies supplied by the runtime.
+  if (input.testExecution === 'container' || input.testExecution === 'os_sandbox') {
+    return evidenceFromDecision({
+      input, decision: { ...decision, command: '' }, status: 'skipped', exitCode: null,
+      durationMs: 0, stdout: '', stderr: '', redacted: true,
+      summary: 'Host install skipped for offline ' + input.testExecution + ' checks. Dependencies must be available in the test environment.',
+    })
+  }
 
   if (decision.status === 'skipped') {
     return evidenceFromDecision({

@@ -15,7 +15,7 @@ const sensitive = /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|\.ssh|\.aw
 
 /** Copy only tracked and nonignored files. No Git metadata, host package cache,
  * shared writable checkout, host sockets or links. The digest describes this copy. */
-async function snapshot(cwd: string, destination: string, signal: AbortSignal) {
+async function snapshot(cwd: string, destination: string | undefined, signal: AbortSignal) {
   const root = await realpath(cwd)
   const { stdout } = await exec('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate'],
     { cwd: root, encoding: 'utf8', maxBuffer: 2 * 1024 * 1024, timeout: 10000, signal, windowsHide: true })
@@ -26,7 +26,7 @@ async function snapshot(cwd: string, destination: string, signal: AbortSignal) {
   for (const name of files) {
     signal.throwIfAborted()
     const file = await codingFilePath(root, name)
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW).catch(error => {
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(error => {
       if (error.code === 'ENOENT') return undefined // tracked deletion
       throw error
     })
@@ -44,8 +44,10 @@ async function snapshot(cwd: string, destination: string, signal: AbortSignal) {
       if (offset !== stat.size) throw new Error('Source resized while snapshotting')
       const bytes = content.subarray(0, offset)
       const mode = stat.mode & 0o111 ? 0o755 : 0o644
-      const target = await codingFilePath(destination, name, true)
-      await writeFile(target, bytes, { mode, flag: 'wx' })
+      if (destination) {
+        const target = await codingFilePath(destination, name, true)
+        await writeFile(target, bytes, { mode, flag: 'wx' })
+      }
       hash.update(JSON.stringify([name, mode, stat.size])).update(bytes)
       copied++
     } finally { await handle.close() }
@@ -74,8 +76,12 @@ export async function runIsolatedTestCommand(input: LocalTestCommandInput,
     const receipt = await commands.wait(id)
     const { output } = await commands.read(id, Math.max(0, receipt.outputBytes - 20_000), 20_000)
     const log = redactSensitiveText(output)
-    const timedOut = signal.aborted || receipt.status === 'cancelled' || receipt.status === 'timed_out'
     const passed = receipt.status === 'passed' && receipt.exitCode === 0 && receipt.temporaryCleanupStatus === 'completed'
+    if (passed && !signal.aborted) {
+      phase = 'source changed or snapshot could not be rechecked'
+      if (await snapshot(input.cwd, undefined, signal) !== snapshotDigest) throw new Error('Stale test source')
+    }
+    const timedOut = signal.aborted || receipt.status === 'cancelled' || receipt.status === 'timed_out'
     const status = timedOut ? 'timed_out' : passed ? 'passed' : 'failed'
     return { status, exitCode: timedOut ? null : receipt.exitCode, durationMs: Date.now() - start,
       stdout: log.value, stderr: '', redacted: log.redacted,
