@@ -722,7 +722,13 @@ export type AgentReviewSubjectArtifact = {
   redacted: boolean
 }
 
+/** Authority is limited to an upstream design decision. Never a second PR subject or proof of delivery. */
+export type ApprovedReviewDesignReceipt =
+  | { status: 'unverified' | 'omitted_budget' }
+  | (DesignRevisionIdentity & { status: 'included'; sequence: number; bodyDigest: string })
+
 export type AgentReviewContextManifest = {
+  approvedDesign?: ApprovedReviewDesignReceipt
   version: 1
   stage: NodeStage
   coverage: AgentReviewCoverageState
@@ -767,6 +773,7 @@ export type AgentReviewContextManifest = {
 }
 
 export type AgentReviewContext = {
+  approvedDesign?: Pick<AgentReviewSubjectArtifact, 'id' | 'title' | 'summary' | 'content' | 'updatedAt' | 'contentDigest'>
   run: Pick<WorkflowRun, 'id' | 'title' | 'request' | 'projectId' | 'status' | 'branchName' | 'pullRequestUrl'>
   node: Pick<WorkflowNode, 'id' | 'stage' | 'title' | 'subtitle' | 'kind' | 'status' | 'requiredRole'>
   artifacts: Array<Pick<Artifact, 'id' | 'kind' | 'title' | 'summary' | 'content' | 'redacted'>>

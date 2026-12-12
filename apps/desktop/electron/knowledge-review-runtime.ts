@@ -3,6 +3,7 @@ import {
   buildAgentReviewContext,
   canRunKnowledgeReviewOnNode,
   assessAgentReviewFreshness,
+  reviewDesignCurrent,
   AgentProviderRequestError,
   describeAgentProviderFailure,
   createAgentReviewArtifacts,
@@ -159,20 +160,22 @@ export function createKnowledgeReviewRuntime(
       throw new Error(`基于知识的门禁审查在调用 Provider 前被阻断：${detail}`)
     }
 
-    const [artifacts, testEvidence, policySnapshot] = await Promise.all([
+    const [artifacts, testEvidence, policySnapshot, events] = await Promise.all([
       deps.store.listArtifacts(input.runId),
       deps.store.listTestEvidence(input.runId),
       deps.loadPolicySnapshot
         ? deps.loadPolicySnapshot(input.projectId)
         : deps.store.getPolicySnapshot?.(input.projectId) ?? Promise.resolve(null),
+      node.stage === 'pr' ? deps.store.listEvents(run.id) : undefined,
     ])
     let context: AgentReviewContext
     let recalledMemory: RecalledMemory | undefined
     try {
       deps.signal?.throwIfAborted()
       const query = [run.request, node.title, node.subtitle,
-        ...artifacts.filter((artifact) => node.artifactIds.includes(artifact.id))
-          .map((artifact) => `${artifact.title}\n${artifact.summary}`),
+        ...artifacts.filter((artifact) => artifact.runId === run.id && node.artifactIds.includes(artifact.id) &&
+          (node.stage !== 'pr' || artifact.kind === 'pr'))
+          .map((artifact) => node.stage === 'pr' ? artifact.title : `${artifact.title}\n${artifact.summary}`),
       ].join('\n')
       const retrievedKnowledge = await deps.prepareRetrievedKnowledge?.({
         projectId: input.projectId, userId: input.requestedBy, stage: node.stage,
@@ -190,6 +193,7 @@ export function createKnowledgeReviewRuntime(
         run,
         node,
         artifacts,
+        ...(events && { events }),
         testEvidence,
         knowledgeDocuments: deps.knowledgeDocuments,
         knowledgeChunks: deps.knowledgeChunks,
@@ -213,6 +217,18 @@ export function createKnowledgeReviewRuntime(
       const detail = failureMessage(error)
       await persistError(input, requestId, `门禁审查对象不完整：${detail}`)
       throw new Error(`基于知识的门禁审查在调用 Provider 前被阻断：${detail}`)
+    }
+    const assertApprovedDesign = async () => {
+      const receipt = context.manifest.approvedDesign
+      if (receipt?.status !== 'included') return
+      const [runs, artifacts, events] = await Promise.all([
+        deps.store.listRuns(), deps.store.listArtifacts(run.id), deps.store.listEvents(run.id),
+      ])
+      const latest = runs.find(candidate => candidate.id === run.id)
+      if (!latest || latest.version !== run.version || latest.currentNodeId !== node.id ||
+          !await reviewDesignCurrent({ run: latest, node, artifacts, events }, receipt)) {
+        throw new Error('The signed upstream design changed before PR review dispatch')
+      }
     }
     const assertRetrievedKnowledge = async () => {
       const manifest = context.manifest.knowledgeContext?.retrievedKnowledge
@@ -244,7 +260,7 @@ export function createKnowledgeReviewRuntime(
           (provider.executorKind ?? 'direct-provider') !== (providerMetadata.executorKind ?? 'direct-provider')) {
           throw new AgentProviderRequestError({ code: 'unknown_provider_failure', sanitizedCause: 'provider_configuration_changed', deliveryState: 'not_sent', billingState: 'not_incurred', retryable: false })
         }
-        try { await assertRetrievedKnowledge(); await assertMemoryCurrent() } catch (error) {
+        try { await assertRetrievedKnowledge(); await assertMemoryCurrent(); await assertApprovedDesign() } catch (error) {
           throw new AgentProviderRequestError({ code: 'unknown_provider_failure', sanitizedCause: 'retrieved_knowledge_stale',
             deliveryState: 'not_sent', billingState: 'not_incurred', retryable: false, cause: error })
         }
@@ -308,7 +324,10 @@ export function createKnowledgeReviewRuntime(
     await assertMemoryCurrent()
     const latestRun = (await deps.store.listRuns()).find((candidate) => candidate.id === run.id)
     if (!latestRun || latestRun.version !== run.version || latestRun.currentNodeId !== node.id ||
-      (await assessAgentReviewFreshness({ review: result.review, run: latestRun, node, artifacts: await deps.store.listArtifacts(run.id) })).status !== 'current') {
+      (await assessAgentReviewFreshness({
+        review: result.review, run: latestRun, node, artifacts: await deps.store.listArtifacts(run.id),
+        ...(events && { events: await deps.store.listEvents(run.id) }),
+      })).status !== 'current') {
       throw new Error('审查期间流程或正文已更新，未保存过期报告；请重新审查。')
     }
     deps.signal?.throwIfAborted()

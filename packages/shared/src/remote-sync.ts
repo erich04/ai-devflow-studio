@@ -243,12 +243,24 @@ function isWorkflowContextProjection(value: unknown): boolean {
   )
 }
 
+function isReviewDesignReceipt(value: unknown) {
+  if (!isRecord(value)) return false
+  if (value.status === 'unverified' || value.status === 'omitted_budget') return Object.keys(value).length === 1
+  const digest = (raw: unknown) => typeof raw === 'string' && /^[a-f0-9]{64}$/u.test(raw)
+  return value.status === 'included' && Object.keys(value).length === 6 &&
+    typeof value.artifactId === 'string' && Boolean(value.artifactId.trim()) &&
+    typeof value.updatedAt === 'string' && Number.isFinite(Date.parse(value.updatedAt)) &&
+    typeof value.sequence === 'number' && Number.isSafeInteger(value.sequence) && value.sequence > 0 &&
+    digest(value.contentDigest) && digest(value.bodyDigest)
+}
+
 function isAgentReviewContextManifest(value: unknown): value is AgentReviewContextManifest {
   if (!isRecord(value) || value['version'] !== 1 || !isCoverageState(value['coverage'])) return false
   const runRequest = value['runRequest']
   const subjectArtifacts = value['subjectArtifacts']
   const knowledgeCriteria = value['knowledgeCriteria']
   const fieldProjection = value['fieldProjection']
+  if (value.approvedDesign !== undefined && (value.stage !== 'pr' || !isReviewDesignReceipt(value.approvedDesign))) return false
   return (
     (value['stage'] === 'clarify' || value['stage'] === 'design' || value['stage'] === 'build' ||
       value['stage'] === 'test' || value['stage'] === 'pr' || value['stage'] === 'accept') &&
@@ -304,9 +316,17 @@ function redactAgentReviewContextManifest(
     const { retrievedKnowledge: _privateRetrieval, ...resident } = residentKnowledge
     residentKnowledge = resident
   }
-  const { backgroundMemory: _privateMemory, ...publicManifest } = manifest
+  const { backgroundMemory: _privateMemory, approvedDesign, ...publicManifest } = manifest
   return {
     ...publicManifest,
+    ...(approvedDesign && { approvedDesign: approvedDesign.status === 'included' ? {
+      status: approvedDesign.status,
+      artifactId: redactSensitiveText(approvedDesign.artifactId).value,
+      updatedAt: approvedDesign.updatedAt,
+      sequence: approvedDesign.sequence,
+      contentDigest: approvedDesign.contentDigest,
+      bodyDigest: approvedDesign.bodyDigest,
+    } : {status: approvedDesign.status} }),
     ...(residentKnowledge ? { knowledgeContext: residentKnowledge } : {}),
     runRequest: { ...manifest.runRequest },
     subjectArtifacts: manifest.subjectArtifacts.map((artifact) => ({

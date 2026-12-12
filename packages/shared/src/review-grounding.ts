@@ -28,6 +28,7 @@ export function locateReviewMissingEvidence(context: AgentReviewContext, missing
     const sources = [
       { id: 'run-request', title: '原始需求', content: context.run.request, contentDigest: context.manifest.runRequest.contentDigest },
       ...context.subjectArtifacts,
+      ...(context.approvedDesign && context.manifest.approvedDesign?.status === 'included' ? [context.approvedDesign] : []),
     ]
     const citations: AgentReviewEvidenceCitation[] = []
     let invalidCitation = false
@@ -52,6 +53,10 @@ export function locateReviewMissingEvidence(context: AgentReviewContext, missing
       })
     }
     const reported = detail?.assessment
+    // Repeating one design quote cannot establish a cross-document conflict.
+    if (reported === 'conflicting_decision' && context.approvedDesign &&
+        citations.some(c => c.sourceId === context.approvedDesign!.id) &&
+        new Set(citations.map(c => c.sourceId)).size < 2) invalidCitation = true
     const assessment: AgentReviewMissingEvidenceDetail['assessment'] = invalidCitation || !citations.length ? 'unverified'
       : reported === 'conflicting_decision' ? 'conflicting_decision'
         : nonGoal ? 'explicit_non_goal'

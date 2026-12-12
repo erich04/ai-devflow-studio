@@ -417,6 +417,19 @@ describe('remote sync helpers', () => {
       createdAt: '2026-07-31T12:00:00.000Z',
     }
 
+    const receipt = {
+      status: 'included' as const, artifactId: 'signed-design', contentDigest: 'a'.repeat(64), bodyDigest: 'b'.repeat(64),
+      updatedAt: '2026-07-31T11:59:00.000Z', sequence: 12,
+    }
+    const withForgedFields = { ...receipt, actorId: 'private-actor', content: 'PRIVATE_BODY' }
+    const pr = createRemoteAgentReviewSummary({
+      ...review, contextManifest: { ...review.contextManifest!, stage: 'pr', approvedDesign: withForgedFields },
+    })
+    expect(pr.contextManifest?.approvedDesign).toEqual(receipt)
+    expect(parseRemoteAgentReviewSummary(pr)).toEqual(pr)
+    for (const approvedDesign of [withForgedFields, { ...receipt, sequence: -1 }, { ...receipt, contentDigest: 'bad' }]) {
+      expect(() => parseRemoteAgentReviewSummary({ ...pr, contextManifest: { ...pr.contextManifest, approvedDesign } })).toThrow()
+    }
     const summary = createRemoteAgentReviewSummary(review)
 
     expect(summary.policyFindings).toEqual([

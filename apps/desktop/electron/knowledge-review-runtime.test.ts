@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   createFakeAgentProvider,
+  buildDesignRevisionIdentity,
   AgentProviderRequestError,
   stageAgentFailureDetails,
   createOpenAiCompatibleAgentProvider,
@@ -233,6 +234,57 @@ describe('KnowledgeReviewRuntime', () => {
     expect(store.reviews).toEqual([])
     expect(await store.listRuns()).toEqual(before)
     expect(store.tokenUsage[0]).toMatchObject({ inputTokens: 10, outputTokens: 5, budgetAttemptIds: ['prior-call'] })
+  })
+
+  it.each(['current', 'before', 'after'])('binds the signed design at PR dispatch and save (%s)', async (timing) => {
+    const run = structuredClone(fixtureRun)
+    const gate = run.nodes.find(n => n.id === 'n-design-gate')!
+    const node = run.nodes.find(n => n.kind === 'pr')!
+    gate.status = 'success'
+    node.status = 'running'
+    run.currentNodeId = node.id
+    node.artifactIds = ['pr-package']
+    const design = { ...artifacts.find(a => a.id === 'art-design')!, content: '刷新回全部，筛选使用顺序断言。' }
+    const store = new MemoryKnowledgeReviewStore([design, {
+      id: 'pr-package', runId: run.id, nodeId: node.id, kind: 'pr', title: 'Delivery',
+      summary: '曾有疑问，刷新是否保留筛选', content: '已修复。尚未发布。', redacted: true, updatedAt: design.updatedAt,
+    }])
+    let searchText = ''
+    const approval: AgentEvent = {
+      id: 'remote-signature', runId: run.id, nodeId: gate.id, kind: 'approval', sequence: 7,
+      message: 'Private approval message', timestamp: design.updatedAt,
+      designAudit: { version: 1, action: 'approved', actorId: 'owner', ...await buildDesignRevisionIdentity(design) },
+    }
+    store.events.push(approval)
+    vi.spyOn(store, 'listRuns').mockResolvedValue([run])
+    const provider = createFakeAgentProvider()
+    const original = provider.reviewKnowledge.bind(provider)
+    const review = vi.spyOn(provider, 'reviewKnowledge').mockImplementation(async input => {
+      const answer = await original(input)
+      if (timing === 'after') approval.designAudit!.contentDigest = '0'.repeat(64)
+      return answer
+    })
+    const runtime = createKnowledgeReviewRuntime({
+      store, knowledgeDocuments, knowledgeChunks,
+      prepareRetrievedKnowledge: async input => { searchText = input.query; return undefined },
+      resolveProviderMetadata: async () => provider, resolveProvider: async () => {
+        if (timing === 'before') design.content += 'new text'
+        return provider
+      },
+    })
+    const result = runtime.run({ ...reviewInput(provider.id), nodeId: node.id })
+    if (timing !== 'current') {
+      await expect(result).rejects.toThrow()
+      expect(review).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1)
+      expect(store.reviews).toHaveLength(0)
+      return
+    }
+    expect((await result).review.contextManifest?.approvedDesign?.status).toBe('included')
+    expect(searchText).toContain(run.request)
+    expect(searchText).not.toContain('曾有疑问')
+    expect(review.mock.calls[0]![0].prompt).toContain('刷新回全部')
+    expect(review.mock.calls[0]![0].prompt).not.toContain('Private approval message')
+    expect(store.savedArtifacts[0]?.content).toContain('已核对签收方案')
   })
 
   it('reviews the current PR package without advancing delivery', async () => {
