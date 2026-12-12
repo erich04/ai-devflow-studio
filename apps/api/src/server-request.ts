@@ -18,7 +18,7 @@ import { resolveGitHubDeliveryRoute } from './routes/github-delivery-routes'
 import type { TenantEventBus } from './routes/event-stream-routes'
 import { resolveTeamRoute, type ApiRouteResult } from './routes/team-routes'
 import { resolveOrganizationRoute } from './routes/organization-routes'
-import { resolveWorkerJobRoute, type WorkerPrincipal } from './routes/worker-job-routes'
+import { createWorkerBudgetAdapter, resolveWorkerJobRoute, type WorkerPrincipal } from './routes/worker-job-routes'
 
 export type ApiRouteRequest = {
   signal?: AbortSignal
@@ -375,6 +375,8 @@ export async function resolveApiRouteRequest(
         workerJobRepository,
         {
           body: request.body,
+          headers: request.headers,
+          budget: createWorkerBudgetAdapter(options.repository),
           ...(request.searchParams ? { searchParams: request.searchParams } : {}),
           principal: workerPrincipal ?? principal,
         },

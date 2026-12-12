@@ -5,7 +5,9 @@ import type { RequestPrincipal } from '../auth/request-auth'
 import { TenantAccessError } from '../auth/authorize-project-action'
 import { SeedExecutionJobRepository } from '../repositories/seed-execution-job-repository'
 import { createSeedTeamRepository } from '../repositories/team-repository'
-import { resolveWorkerJobRoute, type WorkerPrincipal, type WorkerJobRouteOptions } from './worker-job-routes'
+import { createWorkerBudgetAdapter, resolveWorkerJobRoute, type WorkerPrincipal, type WorkerJobRouteOptions } from './worker-job-routes'
+import { createTenantSecurityRepository } from '../repositories/organization-repository'
+import type { TeamDbRepositoryClient } from '../db/client'
 
 const user: RequestPrincipal = { authentication: { kind:'session_cookie',tokenRecordId:null },
   session: { source:'authenticated',authAccountId:'acct',organizationId:'org',userId:'u',role:'member',
@@ -234,5 +236,48 @@ describe('worker budget admission', () => {
       { principal:workerForOrg, budget, traceId:'bad\r\ntrace', body:{quote,leaseEpoch:1} })
     expect(result).toMatchObject({status:409,body:{code:'INVALID_STATE'}})
     expect(isValidTraceId((result?.body as {traceId:string}).traceId)).toBe(true)
+  })
+
+  it('enforces live membership, org status, role, and Postgres SQL access checks via createWorkerBudgetAdapter', async () => {
+    const repo = createSeedTeamRepository()
+    const adapter = createWorkerBudgetAdapter(repo)
+    expect(await adapter.authorizeReserve!('org-demo', 'p-payments', 'u-erich')).toBe(true)
+    expect(await adapter.authorizeReserve!('org-demo', 'p-unknown', 'u-erich')).toBe(false)
+    expect(await adapter.authorizeReserve!('org-other', 'p-payments', 'u-erich')).toBe(false)
+    expect(await adapter.authorizeReserve!('bad org', 'p-payments', 'u-erich')).toBe(false)
+
+    vi.spyOn(repo.security, 'activeMember').mockResolvedValueOnce({
+      source: 'authenticated', authAccountId: 'acct-demo-u-yu', organizationId: 'org-demo', userId: 'u-yu',
+      role: 'member', organizationStatus: 'archived', projectMemberships: [{ projectId: 'p-payments', userId: 'u-yu', role: 'member' }],
+    })
+    expect(await adapter.authorizeReserve!('org-demo', 'p-payments', 'u-yu')).toBe(false)
+
+    vi.spyOn(repo.security, 'activeMember').mockResolvedValueOnce({
+      source: 'authenticated', authAccountId: 'acct-demo-u-yu', organizationId: 'org-demo', userId: 'u-yu',
+      role: 'member', organizationStatus: 'active', projectMemberships: [],
+    })
+    expect(await adapter.authorizeReserve!('org-demo', 'p-payments', 'u-yu')).toBe(false)
+
+    const calls: { sql: string; params: unknown[] }[] = []
+    const results: unknown[][] = [[{}], []]
+    const query = async <T>(sql: string, params: unknown[] = []) => {
+      calls.push({ sql, params })
+      if (/^(BEGIN|COMMIT|ROLLBACK|SELECT set_config)/.test(sql)) return []
+      return (results.shift() ?? []) as T[]
+    }
+    const db: TeamDbRepositoryClient = { query, checkout: async () => ({ query, release: () => {} }), close: async () => {} }
+    const pgSecurity = createTenantSecurityRepository(db, async () => null)
+    const pgAdapter = createWorkerBudgetAdapter({
+      reserveModelCall: repo.reserveModelCall,
+      settleModelCall: repo.settleModelCall,
+      security: pgSecurity,
+    })
+    expect(await pgAdapter.authorizeReserve!('org-demo', 'p-payments', 'u-yu')).toBe(true)
+    expect(await pgAdapter.authorizeReserve!('org-demo', 'p-payments', 'u-yu')).toBe(false)
+    expect(await pgAdapter.authorizeReserve!('bad org', 'p-payments', 'u-yu')).toBe(false)
+    const accessQueries = calls.filter(c => c.sql.includes('FROM projects p'))
+    expect(accessQueries).toHaveLength(2)
+    expect(accessQueries[0]?.sql).toContain("o.status='active' AND m.status='active'")
+    expect(accessQueries[0]?.sql).toContain('FOR SHARE OF pm')
   })
 })

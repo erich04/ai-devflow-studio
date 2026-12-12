@@ -13,6 +13,7 @@ export type TenantResource = 'work' | 'run' | 'gate' | 'receipt'
 export type TenantResourceScope = { orgId: string; projectId: string | null }
 export type TenantSecurityRepository = SecurityAuditSink & {
   activeMember(principal: RequestPrincipal): Promise<TeamSession | null>
+  activeProjectAccess?(orgId: string, projectId: string, userId: string): Promise<boolean>
   projectOrganization(orgId: string, projectId: string): Promise<string | null>
   desktopCredential(orgId: string, actorId: string, tokenId: string): Promise<{ projectId: string; role: Role } | null>
   resourceScope(orgId: string, kind: TenantResource, id: string): Promise<TenantResourceScope | null>

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import {
   ExecutionJobError, executionChoice, executionDigest, executionExecutorKinds, executionIdentifier, executionInteger,
-  executionObject, executionRecord, parseExecutionJobSubmission, sandboxProviderKinds, executionJobStatuses, type ExecutionJobFilter,
+  executionObject, executionRecord, isTenantIdentifier, parseExecutionJobSubmission, sandboxProviderKinds, executionJobStatuses, type ExecutionJobFilter,
   DEVFLOW_TRACE_HEADER, resolveOrCreateTraceId, digestExecutionJson, executionJobBudgetActor,
   parseModelCallQuote, parseModelCallSettlement, type ExecutionJob, type ExecutionRejectionCode,
 } from '@ai-devflow/shared'
@@ -31,6 +31,53 @@ export interface WorkerJobRouteOptions {
   traceId?: string | readonly string[]
   onAudit?(event: { traceId: string; method: string; operation: string; status: number; workerId?: string }): void
 }
+export function createWorkerBudgetAdapter(
+  repository: Pick<TeamRepository, 'reserveModelCall' | 'settleModelCall' | 'security'>,
+): NonNullable<WorkerJobRouteOptions['budget']> {
+  return {
+    reserveModelCall: (input, context) => repository.reserveModelCall(input, context),
+    settleModelCall: (input, context) => repository.settleModelCall(input, context),
+    async authorizeReserve(orgId, projectId, userId) {
+      if (repository.security.activeProjectAccess) {
+        return repository.security.activeProjectAccess(orgId, projectId, userId)
+      }
+      if (![orgId, projectId, userId].every(isTenantIdentifier)) return false
+      if ((await repository.security.projectOrganization(orgId, projectId)) !== orgId) return false
+      const live = await repository.security.activeMember({
+        authentication: { kind: 'session_cookie', tokenRecordId: null },
+        session: { source: 'demo', organizationId: orgId, userId, role: 'member', projectMemberships: [] },
+      })
+      if (!live || live.userId !== userId || live.organizationId !== orgId) return false
+      if (live.source === 'authenticated' && live.organizationStatus === 'archived') return false
+      if (!['owner', 'lead', 'member'].includes(live.role)) return false
+      const role = live.role === 'owner'
+        ? live.role
+        : live.projectMemberships.find(m => m.userId === userId && m.projectId === projectId)?.role
+      return role === 'owner' || role === 'lead' || role === 'member'
+    },
+  }
+}
+
+function readHeaderValue(
+  headers: WorkerJobRouteOptions['headers'],
+  name: string,
+): string | readonly string[] | undefined {
+  if (!headers) return undefined
+  const lower = name.toLowerCase()
+  const values: string[] = []
+  let found = false
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() !== lower) continue
+    const value = headers[key]
+    if (value === undefined) continue
+    found = true
+    if (typeof value === 'string') values.push(value)
+    else values.push(...value)
+  }
+  if (!found) return undefined
+  return values.length === 1 ? values[0] : values
+}
+
 const statuses: Record<ExecutionRejectionCode, number> = {
   FENCED: 409, FORBIDDEN: 403, IDEMPOTENCY_CONFLICT: 409, NOT_FOUND: 404, INVALID_INPUT: 400, INVALID_STATE: 409,
 }
@@ -64,7 +111,7 @@ export async function resolveWorkerJobRoute(method: string, pathname: string, re
   const [path, query] = pathname.split(/\?(.*)/s, 2)
   const match = /^\/api\/worker\/jobs(?:\/([^/]+)(?:\/(heartbeat|complete|fail|events|budget\/reserve|budget\/settle))?)?$/.exec(path!)
   if (!match) return null
-  const header = options.traceId ?? options.headers?.[DEVFLOW_TRACE_HEADER]
+  const header = options.traceId ?? readHeaderValue(options.headers, DEVFLOW_TRACE_HEADER)
   const traceId = header !== undefined || options.onAudit ? resolveOrCreateTraceId(header) : undefined
   const result = await handleWorkerJobRoute(method, match, query, repo, options, traceId)
   if (!result || !traceId) return result
@@ -192,7 +239,7 @@ async function handleBudget(verb: 'budget/reserve' | 'budget/settle', repo: Exec
   const userId = await executionJobBudgetActor(job)
   requireBudgetLease(job, workerId, body.leaseEpoch)
   if (!userId) throw new ExecutionJobError('INVALID_STATE', 'Missing authenticated budget actor')
-  const context = { organizationId: job.orgId, userId, ...(traceId && { traceId }) } satisfies TeamRepositorySyncContext & { traceId?: string }
+  const context: TeamRepositorySyncContext = { organizationId: job.orgId, userId, ...(traceId && { traceId }) }
   // A lease may only settle its own calls, even when jobs share a project and user.
   const data = executionRecord(verb === 'budget/reserve' ? body.quote : body.settlement)
   const callId = executionIdentifier(data.id, 'call id')

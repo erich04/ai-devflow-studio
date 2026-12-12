@@ -28,6 +28,21 @@ describe('atomic per-call model budget',()=>{
       .toEqual([expect.objectContaining({ reason: 'quota_unavailable', result: 'blocked', projectId: call.projectId })])
     expect((await repo.reserveModelCall(call, context)).accepted).toBe(true)
   })
+
+  it('preserves a valid context.traceId on quota_blocked audit events and ignores unsafe trace IDs', async () => {
+    const repo = await setup()
+    vi.spyOn(repo.security, 'getQuota').mockRejectedValueOnce(new Error('quota down'))
+    const blocked = await repo.reserveModelCall(quote('trace-preserved'), { ...context, traceId: 'trace-worker-quota-1' })
+    expect(blocked.accepted).toBe(false)
+
+    vi.spyOn(repo.security, 'getQuota').mockRejectedValueOnce(new Error('quota down'))
+    const blockedUnsafe = await repo.reserveModelCall(quote('trace-unsafe'), { ...context, traceId: 'sk-secret-leak' })
+    expect(blockedUnsafe.accepted).toBe(false)
+
+    const events = await repo.security.listSecurityEvents(context.organizationId, { eventType: 'quota_blocked', limit: 10, offset: 0 })
+    expect(events.map(event => event.traceId)).toContain('trace-worker-quota-1')
+    expect(events.every(event => event.traceId !== 'sk-secret-leak')).toBe(true)
+  })
  it('enforces root and child task caps atomically in addition to project allowance',async()=>{
   const repo=await setup(), bounded=(id:string)=>({...quote(id),boundBasis:'deepseek-context-v1' as const}), cost=verifiedModelCallBound(bounded('base'))!.costUsd
   const task={rootId:'root-task',taskId:'root-task',maxTokens:4000000,maxCostUsd:cost*2.5,rootMaxTokens:4000000,rootMaxCostUsd:cost*2.5}

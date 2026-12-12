@@ -14,7 +14,7 @@ import { createGitHubOAuthClient, type GitHubOAuthClient } from '../auth/github-
 import { resolveTeamDbConfig, type TeamDbRepositoryClient } from '../db/client'
 import { withTenantTransaction } from '../db/tenant-context'
 import { handleEventStreamRequest, TenantEventBus } from './event-stream-routes'
-import { resolveWorkerJobRoute } from './worker-job-routes'
+import { createWorkerBudgetAdapter, resolveWorkerJobRoute } from './worker-job-routes'
 import type { TeamRepository } from '../repositories/team-repository'
 import type { ExecutionJobRepository } from '../repositories/execution-job-repository'
 import { MAX_JSON_BODY_BYTES, RequestBodyTooLargeError } from '../http-json-body'
@@ -188,8 +188,8 @@ export function createCloudIngressHandler(options: CloudIngressOptions) {
       if (method === 'OPTIONS') { send(204, null, createCorsPreflightHeaders()); return }
       if (method === 'GET' && url.pathname === '/health') { send(200, { status: 'ok', service: '@ai-devflow/api' }); return }
       if (method === 'GET' && url.pathname === '/ready') {
-        try { await options.checkReadiness(); send(200, { status: 'ready' }) }
-        catch { send(503, { status: 'unavailable' }) }
+        try { await options.checkReadiness(); send(200, { status: 'ready', service: '@ai-devflow/api' }) }
+        catch { send(503, { status: 'unavailable', service: '@ai-devflow/api' }) }
         return
       }
       if (method === 'POST' && url.pathname === '/api/webhooks/github') {
@@ -223,6 +223,7 @@ export function createCloudIngressHandler(options: CloudIngressOptions) {
           send(403, { error: 'forbidden' }); return
         }
         const result = await resolveWorkerJobRoute(method, url.pathname, options.jobs, { principal, searchParams: url.searchParams,
+          headers: req.headers, budget: createWorkerBudgetAdapter(options.team),
           body: principal && method === 'POST' ? await jsonBody(req) : undefined })
         if (result) {
           if (method === 'POST' && result.status < 300 && (result.status === 201 || url.pathname !== '/api/worker/jobs')) {
@@ -245,7 +246,7 @@ export function createCloudIngressHandler(options: CloudIngressOptions) {
               }
             }
           }
-          send(result.status, result.body)
+          send(result.status, result.body, result.headers)
           return
         }
         send(404, { error: 'not_found' })

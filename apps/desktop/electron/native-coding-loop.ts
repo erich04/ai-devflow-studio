@@ -8,7 +8,7 @@ import { nativeRequestBudget } from './native-request-budget'
 import { codingPlanContext, unfinishedPlanWork, updateCodingPlan, updatePlanTool } from './native-coding-plan'
 import { capturePrivateAuthorTurn, continuePrivateAuthor, type PrivateAuthorTurn } from './native-coding-author-continuation'
 import { randomUUID } from 'node:crypto'
-import { AgentProviderRequestError, nativeCallEnvelope, validateNativeHistory, nativeToolValueProblem, type NativeToolJsonSchema, type AgentProvider, type AgentProviderUsage, type CodingModelRetryReason, type NativeConversationRequest, type NativeToolCall, type ReadOnlyFunctionDefinition } from '@ai-devflow/shared'
+import { AgentProviderRequestError, evaluateToolTimeoutDecision, nativeCallEnvelope, validateNativeHistory, nativeToolValueProblem, type NativeToolJsonSchema, type AgentProvider, type AgentProviderUsage, type CodingModelRetryReason, type NativeConversationRequest, type NativeToolCall, type ReadOnlyFunctionDefinition, type ToolTimeoutDeliveryState } from '@ai-devflow/shared'
 import type { LocalStore } from './local-store'
 import { codingDigest, type CodingCandidateWorkspace } from './coding-candidate-workspace'
 import { updateNativeCodingSession, type NativeCodingSession, type CodingModelAttempt, type CodingModelRetry, type CodingToolReceipt } from './native-coding-session'
@@ -94,6 +94,14 @@ function classifyModelFailure(error: unknown, received: boolean): ModelFailure {
 function pendingModelRetry(session: NativeCodingSession): (CodingModelAttempt & { retry: CodingModelRetry }) | undefined {
   const last = session.attempts.at(-1)
   return last?.retry && ['completed', 'not_sent'].includes(last.status) ? { ...last, retry: last.retry } : undefined
+}
+function toolTimeoutDeliveryState(error: unknown): ToolTimeoutDeliveryState | undefined {
+  if (!(error instanceof Error)) return undefined
+  const tagged = (error as { deliveryState?: unknown }).deliveryState
+  if (tagged === 'not_sent' || tagged === 'pre_execution' || tagged === 'unknown_delivery' || tagged === 'timed_out') return tagged
+  const code = (error as { code?: unknown }).code
+  if (error.name === 'TimeoutError' || code === 'ETIMEDOUT' || code === 'deadline_exceeded') return 'timed_out'
+  return undefined
 }
 function waitFor(milliseconds: number, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
@@ -762,29 +770,40 @@ export class NativeCodingLoop {
         const durable = receipt
         session = await this.change(session.id, draft => { draft.toolReceipts.push(durable) })
       }
-      try {
-        const result = await this.host.tools.execute(name, args, { session, operationId: call.id, signal })
-        const current = await this.read(session.id)
-        if (current.status !== 'running' || current.writer?.owner !== this.owner || signal.aborted) return current
-        session = await record(call.id, result)
-        if (name === 'await_task' && result && typeof result === 'object' && 'pendingChild' in result && typeof result.pendingChild === 'string') { await flushResults(); return this.change(session.id, draft => { draft.status = 'waiting_task'; draft.pauseReason = `child:${result.pendingChild}` }) }
-        if (name === 'propose_changeset' || name === 'report_findings') { await flushResults(); return this.enterReview(session.id, signal) }
-      } catch (error) {
-        if (signal.aborted) return this.read(session.id)
-        const interrupted = await this.read(session.id)
-        if (interrupted.status !== 'running') return interrupted
-        const reason = error instanceof Error ? error.message : 'Tool failed'
-        // Only a tool with a durable receipt can establish that a failed write did not happen.
-        if (receipt.effect !== 'read') {
-          const resolution = await this.host.tools.reconcile?.(receipt, session)
-          if (!resolution || resolution.state === 'unknown') return this.change(session.id, draft => { draft.status = 'reconciling'; draft.pauseReason = 'tool_effect_unknown' })
-          if (resolution.state === 'completed') {
-            session = await record(call.id, resolution.result)
-            if (name === 'propose_changeset' || name === 'report_findings') { await flushResults(); return this.enterReview(session.id, signal) }
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const result = await this.host.tools.execute(name, args, { session, operationId: call.id, signal })
+          const current = await this.read(session.id)
+          if (current.status !== 'running' || current.writer?.owner !== this.owner || signal.aborted) return current
+          session = await record(call.id, result)
+          if (name === 'await_task' && result && typeof result === 'object' && 'pendingChild' in result && typeof result.pendingChild === 'string') { await flushResults(); return this.change(session.id, draft => { draft.status = 'waiting_task'; draft.pauseReason = `child:${result.pendingChild}` }) }
+          if (name === 'propose_changeset' || name === 'report_findings') { await flushResults(); return this.enterReview(session.id, signal) }
+          break
+        } catch (error) {
+          if (signal.aborted) return this.read(session.id)
+          const interrupted = await this.read(session.id)
+          if (interrupted.status !== 'running') return interrupted
+          const deliveryState = toolTimeoutDeliveryState(error)
+          const timeoutDecision = deliveryState ? evaluateToolTimeoutDecision({ toolName: name, attempt, deliveryState }) : undefined
+          if (timeoutDecision?.retry && (receipt.effect === 'read' || deliveryState === 'not_sent' || deliveryState === 'pre_execution')) {
+            session = interrupted
             continue
           }
+          const reason = error instanceof Error ? error.message : 'Tool failed'
+          // Only a tool with a durable receipt can establish that a failed write did not happen.
+          if (receipt.effect !== 'read') {
+            const resolution = await this.host.tools.reconcile?.(receipt, session)
+            if (!resolution || resolution.state === 'unknown') return this.change(session.id, draft => { draft.status = 'reconciling'; draft.pauseReason = 'tool_effect_unknown' })
+            if (resolution.state === 'completed') {
+              session = await record(call.id, resolution.result)
+              if (name === 'propose_changeset' || name === 'report_findings') { await flushResults(); return this.enterReview(session.id, signal) }
+              break
+            }
+          }
+          session = await record(call.id, timeoutDecision ? { error: reason, timeoutDecision } : { error: reason })
+          batchFailed = true
+          break
         }
-        session = await record(call.id, { error: reason }); batchFailed = true
       }
     }
     return flushResults()
@@ -817,15 +836,41 @@ export class NativeCodingLoop {
     let next = 0
     const worker = async () => {
       for (let index = next++; index < calls.length; index = next++) {
-        const run = runs[index]
+        let run = runs[index]
         if (!run || signal.aborted) continue
-        const current = await this.read(session.id)
-        if (current.status !== 'running' || current.writer?.owner !== this.owner || signal.aborted) return
-        if (current.pendingInput.length) {
-          outcomes[index] = { result: { supersededByHumanSteering: true, executed: false }, failed: false }
-          continue
+        const call = calls[index]!
+        for (let attempt = 0; ; attempt++) {
+          const current = await this.read(session.id)
+          if (current.status !== 'running' || current.writer?.owner !== this.owner || signal.aborted) return
+          if (current.pendingInput.length) {
+            outcomes[index] = { result: { supersededByHumanSteering: true, executed: false }, failed: false }
+            break
+          }
+          try {
+            outcomes[index] = { result: await run(), failed: false }
+            break
+          } catch (error) {
+            if (signal.aborted) return
+            const deliveryState = toolTimeoutDeliveryState(error)
+            const timeoutDecision = deliveryState
+              ? evaluateToolTimeoutDecision({ toolName: call.function.name, attempt, deliveryState })
+              : undefined
+            if (timeoutDecision?.retry) {
+              try {
+                run = await this.host.tools.authorize!(call.function.name, inputs[index]!, { session: current, operationId: call.id, signal })
+                continue
+              } catch (authError) {
+                if (signal.aborted) return
+                outcomes[index] = failure(authError)
+                break
+              }
+            }
+            outcomes[index] = timeoutDecision
+              ? { result: { error: error instanceof Error ? error.message : 'Tool failed', timeoutDecision }, failed: true }
+              : failure(error)
+            break
+          }
         }
-        try { outcomes[index] = { result: await run(), failed: false } } catch (error) { outcomes[index] = failure(error) }
       }
     }
     await Promise.all(Array.from({ length: Math.min(maxParallelReads, calls.length) }, worker))

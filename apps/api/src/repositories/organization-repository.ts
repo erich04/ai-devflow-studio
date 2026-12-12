@@ -1,4 +1,4 @@
-import { parseOrgQuotaUpdate, type OrgQuota, type SecurityAuditEvent } from '@ai-devflow/shared'
+import { isTenantIdentifier, parseOrgQuotaUpdate, type OrgQuota, type SecurityAuditEvent } from '@ai-devflow/shared'
 import type { TenantSecurityRepository } from '../auth/authorize-project-action'
 import { withTenantTransaction, setTenantContext, lookupTenantRoutes, insertSecurityEvent } from '../db/tenant-context'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
@@ -245,6 +245,21 @@ export function createTenantSecurityRepository(db: TeamDbRepositoryClient,
   activeMember: TenantSecurityRepository['activeMember']): TenantSecurityRepository {
   return {
     activeMember,
+    async activeProjectAccess(orgId, projectId, userId) {
+      if (![orgId, projectId, userId].every(isTenantIdentifier)) return false
+      return withTenantTransaction(db, orgId, async tx => {
+        const [allowed] = await tx.query(`SELECT 1 FROM projects p
+          JOIN organizations o ON o.id=p.organization_id
+          JOIN users u ON u.organization_id=o.id
+          JOIN organization_memberships m ON m.user_id=u.id AND m.organization_id=o.id
+          WHERE o.id=$1 AND p.id=$2 AND u.id=$3 AND o.status='active' AND m.status='active'
+          AND u.role IN ('owner','lead','member')
+          AND (u.role='owner' OR EXISTS (SELECT 1 FROM project_members pm
+            WHERE pm.project_id=p.id AND pm.user_id=u.id AND pm.role IN ('owner','lead','member') FOR SHARE OF pm))
+          FOR SHARE OF p,o,u,m`, [orgId, projectId, userId])
+        return Boolean(allowed)
+      })
+    },
     projectOrganization(orgId, id) {
       return withTenantTransaction(db, orgId, async tx => {
         const [project] = await tx.query<{ organization_id: string }>(

@@ -147,6 +147,7 @@ export type TeamRepositoryReadContext = Pick<TeamSession, 'organizationId'>
 export type TeamRepositorySyncContext = TeamRepositoryReadContext &
   Pick<TeamSession, 'userId'> & {
     tokenRecordId?: string | null
+    traceId?: string
   }
 
 export type ResolvedDesktopTokenSession = {

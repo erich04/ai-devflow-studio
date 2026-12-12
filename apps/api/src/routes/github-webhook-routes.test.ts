@@ -155,9 +155,9 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-async function ingress(checkReadiness: () => Promise<void> = async () => {}) {
+async function ingress(checkReadiness: () => Promise<void> = async () => {}, now: () => Date = () => new Date(0)) {
   const team = createSeedTeamRepository()
-  const jobs = new SeedExecutionJobRepository({projectExists: () => true, now: () => new Date(0)})
+  const jobs = new SeedExecutionJobRepository({projectExists: () => true, now})
   const session = (await team.resolveBrowserSession('acct-demo-u-yu'))!
   const projectId = session.projectMemberships[0]!.projectId
   const sessionSecret = randomBytes(32).toString('hex'), workerSigningSecret = randomBytes(32).toString('hex')
@@ -330,7 +330,7 @@ describe('cloud HTTP ingress', () => {
       await sse.text()
       expect(force).not.toHaveBeenCalled()
     } finally { slow.resolve() }
-    expect(await (await ready).json()).toEqual({status:'ready'})
+    expect(await (await ready).json()).toEqual({status:'ready', service:'@ai-devflow/api'})
     await drained
     expect(force).not.toHaveBeenCalled()
   })
@@ -348,5 +348,125 @@ describe('cloud HTTP ingress', () => {
       expect(force).toHaveBeenCalledOnce()
       await ready
     } finally { slow.resolve() }
+  })
+
+  it('returns service metadata on /ready (200 and 503) and wires worker budget + live authz + x-devflow-trace-id', async () => {
+    const failFixture = await ingress(async () => { throw new Error('db down') })
+    const unready = await fetch(failFixture.url + '/ready')
+    expect(unready.status).toBe(503)
+    expect(await unready.json()).toEqual({ status: 'unavailable', service: '@ai-devflow/api' })
+
+    const f = await ingress(async () => {}, () => new Date())
+    const owner = (await f.team.resolveBrowserSession('acct-demo-u-erich'))!
+    await f.team.saveRuntimeBudgetPolicy({
+      projectId: f.projectId,
+      enabled: true,
+      monthlyLimitUsd: 1000,
+      warningThresholdUsd: 800,
+      currency: 'USD',
+      updatedAt: new Date().toISOString(),
+    }, owner)
+    const readyRes = await fetch(f.url + '/ready')
+    expect(readyRes.status).toBe(200)
+    expect(await readyRes.json()).toEqual({ status: 'ready', service: '@ai-devflow/api' })
+
+    const enqueue = await fetch(f.url + '/api/worker/jobs', {
+      method: 'POST',
+      headers: {
+        cookie: f.cookie,
+        origin: f.origin,
+        'content-type': 'application/json',
+        'x-devflow-trace-id': 'trace-cloud-enqueue-1',
+      },
+      body: JSON.stringify({
+        orgId: f.orgId,
+        projectId: f.projectId,
+        idempotencyKey: 'cloud-budget-job-1',
+        executorKind: 'native',
+        sandboxMode: 'docker',
+        payload: { prompt: 'cloud-budget' },
+      }),
+    })
+    expect(enqueue.status).toBe(201)
+    expect(enqueue.headers.get('x-devflow-trace-id')).toBe('trace-cloud-enqueue-1')
+    const { job } = await enqueue.json() as { job: { id: string } }
+
+    const token = mintWorkerToken({
+      workerId: 'worker-cloud-1',
+      orgIds: [f.orgId],
+      permissions: ['claim', 'heartbeat', 'complete', 'fail', 'reconcile', 'read'],
+      exp: Math.floor(Date.now() / 1000) + 60,
+    }, f.workerSigningSecret)
+
+    const claim = await fetch(f.url + '/api/worker/jobs/claim', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + token,
+        'content-type': 'application/json',
+        'x-devflow-trace-id': 'trace-cloud-claim-1',
+      },
+      body: JSON.stringify({ leaseDurationMs: 30_000 }),
+    })
+    expect(claim.status).toBe(200)
+    expect(claim.headers.get('x-devflow-trace-id')).toBe('trace-cloud-claim-1')
+    const { job: leased } = await claim.json() as { job: { id: string; leaseEpoch: number } }
+    expect(leased.id).toBe(job.id)
+
+    const quote = {
+      id: 'turn-cloud-1',
+      projectId: 'spoof',
+      model: 'deepseek-flash',
+      providerId: 'deepseek',
+      inputTokens: 500,
+      maxOutputTokens: 100,
+      billingProvider: 'deepseek',
+    }
+    const reserve = await fetch(`${f.url}/api/worker/jobs/${job.id}/budget/reserve`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + token,
+        'content-type': 'application/json',
+        'x-devflow-trace-id': 'trace-cloud-reserve-1',
+      },
+      body: JSON.stringify({ leaseEpoch: leased.leaseEpoch, quote }),
+    })
+    expect(reserve.status).toBe(200)
+    expect(reserve.headers.get('x-devflow-trace-id')).toBe('trace-cloud-reserve-1')
+    expect(await reserve.json()).toMatchObject({ accepted: true, traceId: 'trace-cloud-reserve-1' })
+
+    // Live revocation blocks new reserve while still permitting settle of the already-reserved call.
+    vi.spyOn(f.team.security, 'activeMember').mockResolvedValueOnce(null)
+    const revokedReserve = await fetch(`${f.url}/api/worker/jobs/${job.id}/budget/reserve`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + token,
+        'content-type': 'application/json',
+        'x-devflow-trace-id': 'trace-cloud-revoked-1',
+      },
+      body: JSON.stringify({ leaseEpoch: leased.leaseEpoch, quote: { ...quote, id: 'turn-cloud-2' } }),
+    })
+    expect(revokedReserve.status).toBe(403)
+    expect(revokedReserve.headers.get('x-devflow-trace-id')).toBe('trace-cloud-revoked-1')
+
+    const settle = await fetch(`${f.url}/api/worker/jobs/${job.id}/budget/settle`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + token,
+        'content-type': 'application/json',
+        'x-devflow-trace-id': 'trace-cloud-settle-1',
+      },
+      body: JSON.stringify({
+        leaseEpoch: leased.leaseEpoch,
+        settlement: {
+          id: quote.id,
+          projectId: 'spoof',
+          state: 'completed',
+          usage: { inputTokens: 100, outputTokens: 25, cacheReadTokens: 0, cacheMissTokens: 100, cacheStatus: 'complete' },
+        },
+      }),
+    })
+    expect(settle.status).toBe(200)
+    expect(settle.headers.get('x-devflow-trace-id')).toBe('trace-cloud-settle-1')
+    expect(await settle.json()).toEqual({ ok: true, traceId: 'trace-cloud-settle-1' })
   })
 })

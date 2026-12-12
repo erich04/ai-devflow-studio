@@ -2,7 +2,7 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import http from 'node:http'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { digestExecutionJson, type ExecutionJob } from '@ai-devflow/shared'
 import { createSessionCookie } from './auth/session-cookie'
 import { mintWorkerToken } from './auth/worker-auth'
@@ -102,6 +102,7 @@ async function startFixtureServer() {
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
     server,
+    repository,
     orgId,
     projectId,
     cookie,
@@ -294,5 +295,136 @@ describe('createTeamApiServer Phase-4 ingress, SSE, and worker wiring', () => {
       req.end()
     })
     expect(status).toBe(400)
+  })
+
+  it('serves worker budget reserve/settle over HTTP with x-devflow-trace-id response headers and quota audit trace propagation', async () => {
+    const f = await startFixtureServer()
+    const owner = (await f.repository.resolveBrowserSession('acct-demo-u-erich'))!
+    await f.repository.saveRuntimeBudgetPolicy(
+      {
+        projectId: f.projectId,
+        enabled: true,
+        monthlyLimitUsd: 1000,
+        warningThresholdUsd: 800,
+        currency: 'USD',
+        updatedAt: new Date().toISOString(),
+      },
+      owner,
+    )
+
+    const enqueueRes = await fetch(`${f.baseUrl}/api/worker/jobs`, {
+      method: 'POST',
+      headers: {
+        cookie: f.cookie,
+        origin: f.webAppUrl,
+        'content-type': 'application/json',
+        'x-devflow-trace-id': 'trace-http-enqueue',
+      },
+      body: JSON.stringify({
+        orgId: f.orgId,
+        projectId: f.projectId,
+        idempotencyKey: 'http-budget-job-1',
+        executorKind: 'native',
+        sandboxMode: 'docker',
+        payload: { prompt: 'http-budget' },
+      }),
+    })
+    expect(enqueueRes.status).toBe(201)
+    expect(enqueueRes.headers.get('x-devflow-trace-id')).toBe('trace-http-enqueue')
+    expect(enqueueRes.headers.get('access-control-expose-headers')).toContain('x-devflow-trace-id')
+    const { job } = (await enqueueRes.json()) as { job: ExecutionJob }
+
+    const workerToken = mintWorkerToken(
+      {
+        workerId: 'worker-http-budget-1',
+        orgIds: [f.orgId],
+        permissions: ['claim', 'heartbeat', 'complete', 'fail', 'reconcile', 'read'],
+        exp: Math.floor(Date.now() / 1000) + 300,
+      },
+      f.workerSigningSecret,
+    )
+
+    const claimRes = await fetch(`${f.baseUrl}/api/worker/jobs/claim`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${workerToken}`,
+        'content-type': 'application/json',
+        'x-devflow-trace-id': 'trace-http-claim',
+      },
+      body: JSON.stringify({ leaseDurationMs: 30_000 }),
+    })
+    expect(claimRes.status).toBe(200)
+    expect(claimRes.headers.get('x-devflow-trace-id')).toBe('trace-http-claim')
+    const { job: leased } = (await claimRes.json()) as { job: ExecutionJob }
+
+    const quote = {
+      id: 'http-call-1',
+      projectId: 'spoof',
+      model: 'deepseek-flash',
+      providerId: 'deepseek',
+      inputTokens: 1000,
+      maxOutputTokens: 100,
+      billingProvider: 'deepseek',
+    }
+    const reserveRes = await fetch(`${f.baseUrl}/api/worker/jobs/${job.id}/budget/reserve`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${workerToken}`,
+        'content-type': 'application/json',
+        'x-devflow-trace-id': 'trace-http-reserve',
+      },
+      body: JSON.stringify({ leaseEpoch: leased.leaseEpoch, quote }),
+    })
+    expect(reserveRes.status).toBe(200)
+    expect(reserveRes.headers.get('x-devflow-trace-id')).toBe('trace-http-reserve')
+    expect(await reserveRes.json()).toMatchObject({ accepted: true, traceId: 'trace-http-reserve' })
+
+    vi.spyOn(f.repository.security, 'getQuota').mockRejectedValueOnce(new Error('quota unavailable'))
+    const blockedRes = await fetch(`${f.baseUrl}/api/worker/jobs/${job.id}/budget/reserve`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${workerToken}`,
+        'content-type': 'application/json',
+        'x-devflow-trace-id': 'trace-http-quota-block',
+      },
+      body: JSON.stringify({ leaseEpoch: leased.leaseEpoch, quote: { ...quote, id: 'http-call-blocked' } }),
+    })
+    expect(blockedRes.status).toBe(402)
+    expect(blockedRes.headers.get('x-devflow-trace-id')).toBe('trace-http-quota-block')
+    expect(await blockedRes.json()).toMatchObject({
+      accepted: false,
+      orgQuota: { reason: 'quota_unavailable' },
+      traceId: 'trace-http-quota-block',
+    })
+    expect(
+      await f.repository.security.listSecurityEvents(f.orgId, { eventType: 'quota_blocked', limit: 5, offset: 0 }),
+    ).toEqual([
+      expect.objectContaining({
+        eventType: 'quota_blocked',
+        projectId: f.projectId,
+        traceId: 'trace-http-quota-block',
+      }),
+    ])
+
+    const settleRes = await fetch(`${f.baseUrl}/api/worker/jobs/${job.id}/budget/settle`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${workerToken}`,
+        'content-type': 'application/json',
+        'x-devflow-trace-id': 'trace-http-settle',
+      },
+      body: JSON.stringify({
+        leaseEpoch: leased.leaseEpoch,
+        settlement: {
+          id: quote.id,
+          projectId: 'spoof',
+          state: 'completed',
+          usage: { inputTokens: 120, outputTokens: 30, cacheReadTokens: 0, cacheMissTokens: 120, cacheStatus: 'complete' },
+        },
+      }),
+    })
+    expect(settleRes.status).toBe(200)
+    expect(settleRes.headers.get('x-devflow-trace-id')).toBe('trace-http-settle')
+    expect(await settleRes.json()).toEqual({ ok: true, traceId: 'trace-http-settle' })
   })
 })

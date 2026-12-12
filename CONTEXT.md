@@ -14,7 +14,7 @@
 
 ## 云端执行任务与租约（Execution Job and Lease）
 
-`0034_execution_jobs_and_leases.sql` 定义可重试的执行任务及只追加的租约事件。独立的 `apps/worker` 守护进程经 API 领取允许范围内的任务。Postgres 以 `FOR UPDATE SKIP LOCKED` 选取待办任务，每次领取递增 `lease_epoch`。心跳和结算须匹配当前持有者、代次与有效期，旧 Worker 的迟到结果会被拒绝。`DockerSandboxProvider` 为任务挂载独立工作区，容器通过短期令牌访问 `EgressCredentialProxy`，提供方密钥由代理持有。[队列实现](apps/api/src/repositories/postgres-execution-job-repository.ts) · [云端部署](docker-compose.cloud.yml)
+`0034_execution_jobs_and_leases.sql` 定义可重试的执行任务及只追加的租约事件。独立的 `apps/worker` 守护进程经 API 领取允许范围内的任务。Postgres 以 `FOR UPDATE SKIP LOCKED` 选取待办任务，每次领取递增 `lease_epoch`。心跳和结算须匹配当前持有者、代次与有效期，旧 Worker 的迟到结果会被拒绝。`DockerSandboxProvider` 为任务挂载独立工作区，容器通过短期令牌访问 `EgressCredentialProxy`，提供方密钥由代理持有。`DEVFLOW_WORKER_BUDGET_ENABLED=true` 启用 Worker 按次调用预算预留/结算与实时成员访问校验；`x-devflow-trace-id` 串联 API 响应、配额审计与阶段计时（[`distributed-trace.ts`](packages/shared/src/distributed-trace.ts)），工具超时按副作用分类决定是否重试（[`tool-side-effect.ts`](packages/shared/src/tool-side-effect.ts)）。[云端部署](docker-compose.cloud.yml) 统一编排 Postgres、迁移、API、Web（`web` 服务）和 Worker。[队列实现](apps/api/src/repositories/postgres-execution-job-repository.ts) · [云端部署](docker-compose.cloud.yml)
 
 GitHub Webhook 入口对原始字节验签，按运营方配置的仓库与安装映射找到组织、项目和服务身份，再按投递 ID 去重。Web「云端执行队列」展示项目任务和租约时间线，通过按租户和项目权限过滤的 SSE `/api/events/stream` 接收更新。[Webhook 入口](apps/api/src/routes/github-webhook-routes.ts) · [事件流](apps/api/src/routes/event-stream-routes.ts)
 
@@ -444,7 +444,7 @@ B 是不可变输入清单与内容，C 是模型可编辑的独立候选仓库�
 
 ## Harness 上下文工程（Harness Context Engineering）
 
-`PromptCacheBreakDetector` 在调用前记录前缀，调用后结合缓存读取量判断中断原因。Pre-append offload 在追加消息前将较大的工具输出落盘，历史保留可回读引用。Cold-TTL microcompact 在缓存过期时缩短较早的工具结果，保留近期结果和调用配对。Reactive overflow breaker 对确认未执行的上下文溢出每轮至多重试一次，连续失败后熔断。可选的 ContextCollapse（`DEVFLOW_CONTEXT_COLLAPSE_ENABLED=1`）在活动历史之外准备折叠片段，只在压缩边界提交仍与来源一致的片段。[缓存检测](apps/desktop/electron/prompt-cache-break-detector.ts) · [工具输出存储](apps/desktop/electron/tool-result-offload.ts) · [压缩与重试](apps/desktop/electron/ttl-microcompact.ts)
+`PromptCacheBreakDetector` 在调用前记录前缀，调用后结合缓存读取量判断中断原因。Pre-append offload 在追加消息前将较大的工具输出落盘，历史保留可回读引用。Cold-TTL microcompact 在缓存过期时缩短较早的工具结果，保留近期结果和调用配对。Reactive overflow breaker 对确认未执行的上下文溢出每轮至多重试一次，连续失败后熔断。工具超时在桌面与云端共用 [`tool-side-effect.ts`](packages/shared/src/tool-side-effect.ts) 策略（只读至多自动重试一次，非幂等写入禁止自动重试并转入核对）。可选的 ContextCollapse（`DEVFLOW_CONTEXT_COLLAPSE_ENABLED=1`）在活动历史之外准备折叠片段，只在压缩边界提交仍与来源一致的片段。桌面端 [`ContextEngineeringPanel`](apps/desktop/src/ContextEngineeringPanel.tsx) 通过类型化只读/受权 IPC 展示缓存中断与压缩来源回执并触发手动 `/compact`。[缓存检测](apps/desktop/electron/prompt-cache-break-detector.ts) · [工具输出存储](apps/desktop/electron/tool-result-offload.ts) · [压缩与重试](apps/desktop/electron/ttl-microcompact.ts)
 
 <a id="coding-executor-capability"></a>
 

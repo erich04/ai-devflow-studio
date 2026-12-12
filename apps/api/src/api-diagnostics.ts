@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { DIAGNOSTIC_HEADER, diagnosticReasonForStatus, safeDiagnosticId, type DiagnosticRecord } from '@ai-devflow/shared'
+import { DEVFLOW_TRACE_HEADER, DIAGNOSTIC_HEADER, diagnosticReasonForStatus, safeDiagnosticId, type DiagnosticRecord } from '@ai-devflow/shared'
 import type { ApiRouteResult } from './routes/team-routes'
 
 export async function withApiDiagnostics(input: {
@@ -22,6 +22,13 @@ export async function withApiDiagnostics(input: {
     phase: 'response', outcome: route.status < 400 ? 'succeeded' : 'failed', reason,
     durationMs: Date.now() - started, retryable: input.method === 'GET' && route.status >= 500,
   }) } catch { console.error(JSON.stringify({ event: 'diagnostic_write_failed', diagnosticId: id })) }
-  return { ...route, headers: { ...route.headers, [DIAGNOSTIC_HEADER]: id, 'access-control-expose-headers': DIAGNOSTIC_HEADER },
+  const hasTraceHeader = Boolean(route.headers && Object.keys(route.headers).some(key => key.toLowerCase() === DEVFLOW_TRACE_HEADER))
+  return {
+    ...route,
+    headers: {
+      ...route.headers,
+      [DIAGNOSTIC_HEADER]: id,
+      'access-control-expose-headers': hasTraceHeader ? `${DIAGNOSTIC_HEADER}, ${DEVFLOW_TRACE_HEADER}` : DIAGNOSTIC_HEADER,
+    },
   }
 }

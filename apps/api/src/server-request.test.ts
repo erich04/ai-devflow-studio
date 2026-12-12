@@ -1377,4 +1377,168 @@ describe('API HTTP worker job dispatch boundary', () => {
       { type: 'execution_job.updated', orgId: 'org-demo', projectId: 'p-payments', payload: { id: job.id, status: 'queued', leaseEpoch: 1 } },
     ])
   })
+
+  it('wires worker budget reserve/settle with live authorization and propagates x-devflow-trace-id to headers and quota audits', async () => {
+    const repository = createHttpFixture()
+    await repository.saveRuntimeBudgetPolicy(
+      {
+        projectId: 'p-payments',
+        enabled: true,
+        monthlyLimitUsd: 1000,
+        warningThresholdUsd: 800,
+        currency: 'USD',
+        updatedAt: new Date().toISOString(),
+      },
+      projectOwnerSession,
+    )
+    const executionJobRepository = new SeedExecutionJobRepository({
+      projectExists: (orgId, projectId) => orgId === 'org-demo' && projectId === 'p-payments',
+    })
+    const sessionSecret = 'server-request-test-secret'
+    const workerSigningSecret = 'worker-signing-secret-with-at-least-32-bytes'
+    const resolveWorkerPrincipal = createWorkerPrincipalResolver({ signingSecret: workerSigningSecret })
+    const workerToken = mintWorkerToken(
+      {
+        workerId: 'worker-budget-1',
+        orgIds: ['org-demo'],
+        permissions: ['claim', 'heartbeat', 'complete', 'fail', 'reconcile', 'read'],
+        exp: Math.floor(Date.now() / 1000) + 300,
+      },
+      workerSigningSecret,
+    )
+    const cookie = createSessionCookie(
+      { authAccountId: projectMemberSession.authAccountId },
+      sessionSecret,
+    ).split(';')[0]
+    vi.spyOn(repository, 'resolveBrowserSession').mockResolvedValue(projectMemberSession)
+
+    const enqueued = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: '/api/worker/jobs',
+        headers: { cookie, 'x-devflow-trace-id': 'trace-sr-enqueue' },
+        body: {
+          orgId: 'org-demo',
+          projectId: 'p-payments',
+          idempotencyKey: 'sr-budget-job-1',
+          executorKind: 'native',
+          sandboxMode: 'docker',
+          payload: { prompt: 'budget-e2e' },
+        },
+      },
+      { repository, executionJobRepository, resolveWorkerPrincipal, sessionSecret },
+    )
+    expect(enqueued).toMatchObject({
+      status: 201,
+      headers: { 'x-devflow-trace-id': 'trace-sr-enqueue' },
+      body: { traceId: 'trace-sr-enqueue' },
+    })
+    const job = (enqueued?.body as { job: ExecutionJob }).job
+
+    const claimed = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: '/api/worker/jobs/claim',
+        headers: { authorization: `Bearer ${workerToken}`, 'x-devflow-trace-id': 'trace-sr-claim' },
+        body: { leaseDurationMs: 30_000 },
+      },
+      { repository, executionJobRepository, resolveWorkerPrincipal, sessionSecret },
+    )
+    expect(claimed).toMatchObject({
+      status: 200,
+      headers: { 'x-devflow-trace-id': 'trace-sr-claim' },
+    })
+    const leased = (claimed?.body as { job: ExecutionJob }).job
+
+    const quote = {
+      id: 'call-sr-1',
+      projectId: 'spoof',
+      model: 'deepseek-flash',
+      providerId: 'deepseek',
+      inputTokens: 1000,
+      maxOutputTokens: 100,
+      billingProvider: 'deepseek',
+    }
+    const reserved = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: `/api/worker/jobs/${job.id}/budget/reserve`,
+        headers: { authorization: `Bearer ${workerToken}`, 'X-DevFlow-Trace-Id': 'trace-sr-reserve' },
+        body: { leaseEpoch: leased.leaseEpoch, quote },
+      },
+      { repository, executionJobRepository, resolveWorkerPrincipal, sessionSecret },
+    )
+    expect(reserved).toMatchObject({
+      status: 200,
+      headers: { 'x-devflow-trace-id': 'trace-sr-reserve' },
+      body: { accepted: true, traceId: 'trace-sr-reserve' },
+    })
+
+    // Quota block must preserve x-devflow-trace-id in security_audit_events.
+    vi.spyOn(repository.security, 'getQuota').mockRejectedValueOnce(new Error('quota down'))
+    const blocked = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: `/api/worker/jobs/${job.id}/budget/reserve`,
+        headers: { authorization: `Bearer ${workerToken}`, 'x-devflow-trace-id': 'trace-sr-quota-block' },
+        body: { leaseEpoch: leased.leaseEpoch, quote: { ...quote, id: 'call-sr-blocked' } },
+      },
+      { repository, executionJobRepository, resolveWorkerPrincipal, sessionSecret },
+    )
+    expect(blocked).toMatchObject({
+      status: 402,
+      headers: { 'x-devflow-trace-id': 'trace-sr-quota-block' },
+      body: { accepted: false, orgQuota: { reason: 'quota_unavailable' }, traceId: 'trace-sr-quota-block' },
+    })
+    expect(
+      await repository.security.listSecurityEvents('org-demo', { eventType: 'quota_blocked', limit: 5, offset: 0 }),
+    ).toEqual([
+      expect.objectContaining({
+        eventType: 'quota_blocked',
+        projectId: 'p-payments',
+        actorId: projectMemberSession.userId,
+        traceId: 'trace-sr-quota-block',
+      }),
+    ])
+
+    // Live revocation denies new reserve with 403 while permitting settle of the active reservation.
+    vi.spyOn(repository.security, 'activeMember').mockResolvedValueOnce(null)
+    const denied = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: `/api/worker/jobs/${job.id}/budget/reserve`,
+        headers: { authorization: `Bearer ${workerToken}`, 'x-devflow-trace-id': 'trace-sr-revoked' },
+        body: { leaseEpoch: leased.leaseEpoch, quote: { ...quote, id: 'call-sr-revoked' } },
+      },
+      { repository, executionJobRepository, resolveWorkerPrincipal, sessionSecret },
+    )
+    expect(denied).toMatchObject({
+      status: 403,
+      headers: { 'x-devflow-trace-id': 'trace-sr-revoked' },
+      body: { code: 'FORBIDDEN', traceId: 'trace-sr-revoked' },
+    })
+
+    const settled = await resolveApiRouteRequest(
+      {
+        method: 'POST',
+        pathname: `/api/worker/jobs/${job.id}/budget/settle`,
+        headers: { authorization: `Bearer ${workerToken}`, 'x-devflow-trace-id': 'trace-sr-settle' },
+        body: {
+          leaseEpoch: leased.leaseEpoch,
+          settlement: {
+            id: quote.id,
+            projectId: 'spoof',
+            state: 'completed',
+            usage: { inputTokens: 80, outputTokens: 20, cacheReadTokens: 0, cacheMissTokens: 80, cacheStatus: 'complete' },
+          },
+        },
+      },
+      { repository, executionJobRepository, resolveWorkerPrincipal, sessionSecret },
+    )
+    expect(settled).toEqual({
+      status: 200,
+      headers: { 'x-devflow-trace-id': 'trace-sr-settle' },
+      body: { ok: true, traceId: 'trace-sr-settle' },
+    })
+  })
 })

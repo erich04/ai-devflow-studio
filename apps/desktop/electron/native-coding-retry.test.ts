@@ -344,3 +344,81 @@ it('nudges once after repeated identical steps and pauses only when the step rep
     expect(saved.progressNudge).toMatchObject({ delivered: true })
   } finally { await store.close() }
 })
+
+it('applies evaluateToolTimeoutDecision on tool timeouts: retries read_only once, never retries non_idempotent_write', async () => {
+  const { store } = await sessionStore()
+  const calls = { read_file: 0, write_file: 0 }
+  const makeTimeout = (msg: string) => Object.assign(new Error(msg), { name: 'TimeoutError' })
+  const tools: CodingLoopTools = {
+    definitions: [
+      { type: 'function', function: { name: 'read_file', description: '', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } } },
+      { type: 'function', function: { name: 'write_file', description: '', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } } },
+    ],
+    effects: { read_file: 'read', write_file: 'write' },
+    execute: async name => {
+      if (name === 'read_file') {
+        calls.read_file++
+        if (calls.read_file === 1) throw makeTimeout('read timed out')
+        return { content: 'recovered-after-retry' }
+      }
+      if (name === 'write_file') {
+        calls.write_file++
+        throw makeTimeout('write timed out')
+      }
+      throw new Error(`Unexpected tool ${name}`)
+    },
+    reconcile: async () => ({ state: 'unknown' }),
+  }
+  const model = scriptedModel([
+    () => call('read-1', 'read_file', { path: 'a.ts' }),
+    request => {
+      const readOutput = JSON.parse(String(request.messages.find(m => m.role === 'tool' && m.tool_call_id === 'read-1')!.content))
+      expect(readOutput).toMatchObject({ content: 'recovered-after-retry' })
+      return call('write-1', 'write_file', { path: 'a.ts' })
+    },
+  ])
+  try {
+    const loop = new NativeCodingLoop({ store, provider: model.provider, tools })
+    const result = await loop.runBatch('session')
+    expect(calls).toEqual({ read_file: 2, write_file: 1 })
+    expect(result).toMatchObject({ status: 'reconciling', pauseReason: 'tool_effect_unknown' })
+  } finally { await store.close() }
+
+  // Also verify read_only stops after 1 auto-retry and non_idempotent_write records probe_or_confirm when reconciled not_executed.
+  const second = await sessionStore()
+  const secondCalls = { read_file: 0, write_file: 0 }
+  const secondTools: CodingLoopTools = {
+    ...tools,
+    execute: async name => {
+      if (name === 'read_file') { secondCalls.read_file++; throw makeTimeout('read still timed out') }
+      if (name === 'write_file') { secondCalls.write_file++; throw Object.assign(new Error('write delivery unknown'), { deliveryState: 'unknown_delivery' }) }
+      throw new Error(`Unexpected tool ${name}`)
+    },
+    reconcile: async () => ({ state: 'not_executed' }),
+  }
+  const secondModel = scriptedModel([
+    () => call('read-fail', 'read_file', { path: 'b.ts' }),
+    request => {
+      const readErr = JSON.parse(String(request.messages.find(m => m.role === 'tool' && m.tool_call_id === 'read-fail')!.content))
+      expect(readErr).toMatchObject({
+        error: 'read still timed out',
+        timeoutDecision: { retry: false, action: 'probe_or_confirm', sideEffectClass: 'read_only', reason: 'auto_retry_limit_reached' },
+      })
+      return call('write-fail', 'write_file', { path: 'b.ts' })
+    },
+    request => {
+      const writeErr = JSON.parse(String(request.messages.find(m => m.role === 'tool' && m.tool_call_id === 'write-fail')!.content))
+      expect(writeErr).toMatchObject({
+        error: 'write delivery unknown',
+        timeoutDecision: { retry: false, action: 'probe_or_confirm', sideEffectClass: 'non_idempotent_write', reason: 'non_idempotent_timeout_requires_verification' },
+      })
+      return call('stop', 'report_blocked', { reason: 'timeout policy verified' })
+    },
+  ])
+  try {
+    const loop = new NativeCodingLoop({ store: second.store, provider: secondModel.provider, tools: secondTools })
+    const result = await loop.runBatch('session')
+    expect(secondCalls).toEqual({ read_file: 2, write_file: 1 })
+    expect(result).toMatchObject({ status: 'paused', pauseReason: 'timeout policy verified' })
+  } finally { await second.store.close() }
+})

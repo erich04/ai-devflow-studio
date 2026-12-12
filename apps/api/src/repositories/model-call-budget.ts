@@ -2,7 +2,7 @@ import { validModelBudgetContinuation } from './model-budget-continuation'
 import { modelExecutionRollout, modelTaskBudgetBlock, type ModelBudgetContinuation } from '@ai-devflow/shared'
 import { verifiedModelCallBound, evaluateRuntimeBudgetGuard, projectedModelCallCost, settledModelCallCost, parseModelCallSettlement, isFinalModelCallSettlement, type ModelCallAttempt, type ModelCallQuote, type ModelCallSettlement, type ModelCallAdmission } from '@ai-devflow/shared'
 import type { TeamRepository, TeamRepositorySyncContext } from './team-repository'
-import { parseOrgQuotaUpdate, type OrgQuota, type OrgQuotaDecision, type OrgQuotaUsageSnapshot } from '@ai-devflow/shared'
+import { isValidTraceId, parseOrgQuotaUpdate, type OrgQuota, type OrgQuotaDecision, type OrgQuotaUsageSnapshot } from '@ai-devflow/shared'
 import type { SecurityAuditSink } from '../db/tenant-context'
 import type { TeamDbTransactionClient } from '../db/transaction'
 import { readOrgQuota } from './organization-repository'
@@ -44,7 +44,8 @@ export function orgQuotaDecision(quota: OrgQuota, usage: OrgQuotaUsageSnapshot, 
 export async function blockOrgQuota(sink: SecurityAuditSink, context: TeamRepositorySyncContext, projectId: string,
   orgQuota: OrgQuotaDecision, currentSpendUsd = 0, projectedCostUsd = 0): Promise<ModelCallAdmission> {
   await sink.recordSecurityEvent({ eventType: 'quota_blocked', orgId: context.organizationId, projectId, actorId: context.userId,
-    actorKind: 'user', action: 'budget_write', result: 'blocked', reason: orgQuota.reason })
+    actorKind: 'user', action: 'budget_write', result: 'blocked', reason: orgQuota.reason,
+    ...(isValidTraceId(context.traceId) ? { traceId: context.traceId } : {}) })
   return { accepted: false, orgQuota, decision: { status: 'unavailable', blocksRun: true, currentSpendUsd, projectedCostUsd, reason: orgQuota.reason } }
 }
 
