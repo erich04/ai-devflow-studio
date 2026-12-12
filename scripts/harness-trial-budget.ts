@@ -1,4 +1,8 @@
-import type { AgentProvider, NativeConversationRequest } from '../packages/shared/src/agent-review'
+import {
+  AgentProviderRequestError,
+  type AgentProvider,
+  type NativeConversationRequest,
+} from '../packages/shared/src/agent-review'
 
 export const issueLimits = {
   calls: 18,
@@ -66,4 +70,55 @@ export function trialNativeProvider(raw: AgentProvider, consumed?: () => Consump
     validateNativeRequest: (input) => raw.validateNativeRequest!(project(input)),
     completeNativeConversation: (input) => raw.completeNativeConversation!(project(input)),
   }
+}
+
+// Only the transport guard before fetch can prove that nothing was sent.
+// Never convert a socket error or an interrupted response into this result.
+export function checkTrialDispatch(reason: string) {
+  if (reason)
+    throw new AgentProviderRequestError({
+      code: 'unknown_provider_failure',
+      sanitizedCause: 'trial_dispatch_denied',
+      billingState: 'not_incurred',
+      deliveryState: 'not_sent',
+      retryable: false,
+    })
+}
+
+// Count the original paired results once. A provider view can repeat the same
+// page after many later requests or lose it entirely during compaction.
+export function searchOutcomes(messages: NativeConversationRequest['messages']) {
+  const stats = { patterns: 0, empty: 0, emptyTestNames: 0, matched: 0, unknown: 0 }
+  const pending = new Map<string, boolean>()
+  for (const message of messages) {
+    if (message.role !== 'tool') {
+      pending.clear()
+      if (message.role !== 'assistant') continue
+      for (const call of message.tool_calls ?? []) {
+        if (call.function.name !== 'glob_files') continue
+        try {
+          const pattern = JSON.parse(call.function.arguments)?.pattern
+          if (typeof pattern === 'string') pending.set(call.id, /test|spec/iu.test(pattern))
+        } catch {
+          /* not a valid file pattern */
+        }
+      }
+      continue
+    }
+    const test = pending.get(message.tool_call_id)
+    if (test === undefined) continue
+    pending.delete(message.tool_call_id)
+    stats.patterns++
+    try {
+      const value = JSON.parse(message.content)
+      if (!value?.error && value?.totalFiles === 0 && value?.emptyReason === 'no_matching_files') {
+        stats.empty++
+        if (test) stats.emptyTestNames++
+      } else if (!value?.error && Number.isSafeInteger(value?.totalFiles) && value.totalFiles > 0) stats.matched++
+      else stats.unknown++
+    } catch {
+      stats.unknown++
+    }
+  }
+  return stats
 }

@@ -12,7 +12,7 @@ import {
   type AcceptanceReceipt, type AgentProviderUsage, type WorkflowRun,
 } from '../packages/shared/src/index.ts'
 import { mutateNativeCodingSession } from '../apps/desktop/electron/native-coding-session.ts'
-import { trialNativeProvider, issueLimits, fixtureLimits } from './harness-trial-budget.ts'
+import { trialNativeProvider, issueLimits, fixtureLimits, checkTrialDispatch, searchOutcomes } from './harness-trial-budget.ts'
 import { codingTestInputUpdate } from '../apps/desktop/electron/coding-test-inputs.ts'
 import { codingDigest, CodingCandidateWorkspace } from '../apps/desktop/electron/coding-candidate-workspace.ts'
 import { createCodingRuntime } from '../apps/desktop/electron/coding-runtime.ts'
@@ -57,7 +57,7 @@ let objective = baseObjective
 let previousBytes = 0
 type Preflight = { measured:number; fullTools:number; hint:boolean }
 const pendingNative = new Map<string,Preflight>()
-const empty = () => ({ preflight: undefined as Preflight[]|undefined, evidenceViews:undefined as ReturnType<typeof issueEvidence>[] | undefined, readOnlyBindings:0, kitReferenced:false, folds:0, blocked:'', maxWireBytes:0, awaitingTestApproval:false, manifestPaths:undefined as number|undefined, includesTarget:undefined as boolean|undefined, selectedTarget:undefined as boolean|undefined, toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
+const empty = () => ({ searches: undefined as ReturnType<typeof searchOutcomes>[]|undefined, preflight: undefined as Preflight[]|undefined, evidenceViews:undefined as ReturnType<typeof issueEvidence>[] | undefined, readOnlyBindings:0, kitReferenced:false, folds:0, blocked:'', maxWireBytes:0, awaitingTestApproval:false, manifestPaths:undefined as number|undefined, includesTarget:undefined as boolean|undefined, selectedTarget:undefined as boolean|undefined, toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
   planCoverage:[] as { required:number; submitted:number; unknown:number; extraFields:boolean }[], stage:'setup', status:0, steps:undefined as number | undefined, version:'', trace:[] as string[], pause:'' })
 let metrics = empty()
 let activeArm = ''
@@ -81,14 +81,14 @@ const fetcher: typeof fetch = async (url, init) => {
   const preflight = activeArm==='v3' ? pendingNative.get(codingDigest(wire)) : undefined
   if (activeArm === 'v3' && !preflight) {
     metrics.blocked='projection-mismatch'
-    throw new Error('Native preflight differs from dispatch')
+    checkTrialDispatch(metrics.blocked)
   }
-  metrics.maxWireBytes=Math.max(metrics.maxWireBytes,size)
   if (metrics.calls>=modelLimit) metrics.blocked='model-call-cap'
   else if (size>perRequest || (task && metrics.requestBytes+size>issueLimits.bytes)) metrics.blocked='wire-cap'
   else if ((key && wire.includes(key)) || wire.includes(os.homedir()+'/') || inspectHighConfidenceOutboundSecrets(wire).matchCount)
     metrics.blocked='outbound-review'
-  assert(!metrics.blocked)
+  checkTrialDispatch(metrics.blocked)
+  metrics.maxWireBytes=Math.max(metrics.maxWireBytes,size)
   if (task && preflight) (metrics.preflight ??= []).push(preflight)
   if (task && activeArm==='v3' && metrics.stage==='implementation') (metrics.evidenceViews ??= []).push(issueEvidence(task,body.messages))
   metrics.calls++
@@ -254,6 +254,7 @@ async function v3() {
     metrics.stage = 'scope:' + view.status
     if (task) {
       const session=await fixture.store.getNativeCodingSession('native-coding')
+      if (session) (metrics.searches ??= []).push(searchOutcomes(session.transcript))
       const workspace=session?.binding?.workspaceRoot
       assert(workspace && workspace.startsWith(fixture.root+path.sep))
       if (view.status==='waiting_permission') {

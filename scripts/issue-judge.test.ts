@@ -216,3 +216,61 @@ it('measures the exact restricted trial request, including the tool projection a
   expect(small.resolveRequestPolicy!({}).dispatchRemaining).toBeUndefined()
   expect(JSON.parse(small.serializeNativeRequest!(input)).max_tokens).toBe(1536)
 })
+
+it('classifies a local request cap before any model dispatch without inferring charges for network errors', async () => {
+  const { trialNativeProvider, checkTrialDispatch } = await import('./harness-trial-budget')
+  const { createOpenAiCompatibleAgentProvider } = await import('../packages/shared/src/index')
+  let reason = ''
+  let sends = 0
+  const raw = createOpenAiCompatibleAgentProvider({
+    id: 'deepseek',
+    model: 'deepseek-flash',
+    baseUrl: 'https://api.deepseek.com',
+    apiKey: 'fixture',
+    thinking: { mode: 'disabled' },
+    fetcher: async () => {
+      checkTrialDispatch(reason)
+      sends++
+      throw new Error('Transport outcome unknown')
+    },
+  })
+  const input = { systemPrompt: 'Assist', messages: [{ role: 'user' as const, content: 'Hello' }], tools: [] }
+  const run = trialNativeProvider(raw, () => ({ calls: 1, requestBytes: 2000, previousBytes: 2000 }))
+  for (reason of ['wire-cap', 'model-call-cap', 'outbound-review', 'projection-mismatch']) {
+    await expect(run.completeNativeConversation!(input)).rejects.toMatchObject({
+      billingState: 'not_incurred',
+      deliveryState: 'not_sent',
+      retryable: false,
+      sanitizedCause: 'trial_dispatch_denied',
+    })
+  }
+  expect(sends).toBe(0)
+  reason = ''
+  await expect(run.completeNativeConversation!(input)).rejects.toMatchObject({
+    deliveryState: 'possibly_delivered',
+    billingState: 'unknown',
+  })
+  expect(sends).toBe(1)
+})
+
+it('records empty searches from actual matched tool pairs without exposing queries or counting prompts', async () => {
+  const { searchOutcomes } = await import('./harness-trial-budget')
+  const glob = (id: string, pattern: string) => ({
+    id,
+    type: 'function' as const,
+    function: { name: 'glob_files', arguments: JSON.stringify({ pattern }) },
+  })
+  const observations = searchOutcomes([
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [glob('a', '**/*secret.test.ts'), glob('b', '**/secret.json'), glob('c', '*.ts'), glob('d', '*.log')],
+    },
+    { role: 'tool', tool_call_id: 'b', content: '{"totalFiles":1}' },
+    { role: 'tool', tool_call_id: 'a', content: '{"totalFiles":0,"emptyReason":"no_matching_files"}' },
+    { role: 'tool', tool_call_id: 'c', content: '{"error":"private"}' },
+    { role: 'user', content: '{"totalFiles":0,"emptyReason":"no_matching_files"}' },
+    { role: 'tool', tool_call_id: 'other', content: '{"totalFiles":1}' },
+  ])
+  expect(observations).toEqual({ patterns: 3, empty: 1, emptyTestNames: 1, matched: 1, unknown: 1 })
+})
