@@ -58,3 +58,33 @@ it('never uses hidden reasoning or an unredacted secret as a searchable index', 
   expect(archivedToolResult(archive, 't2', 0, 480, 'OK:')).toBeUndefined()
   expect(archivedToolResult([...archive, item('same')], 't1', 0, 480, 'OK:')).toBeUndefined()
 })
+
+it('shows three distant matches within one shared window and continues from the fourth', () => {
+  const body = [11,22,33,44].map(n => '🚢'.repeat(600) + 'maxDelay=' + n + '\n').join('')
+  const history = [item(body)]
+  const page = archivedToolResult(history,'t1',0,480,'maxDelay')!
+  expect(page.content).toContain('maxDelay=11')
+  expect(page.moreMatches).toHaveLength(2)
+  expect(page.moreMatches![0]!.content).toContain('maxDelay=22')
+  expect(page.moreMatches![1]!.content).toContain('maxDelay=33')
+  const windows = [page, ...page.moreMatches!]
+  expect(windows.reduce((n, w) => n + w.content.length, 0)).toBeLessThanOrEqual(480)
+  for (const window of windows) {
+    expect(window.content).toBe(body.slice(window.offset, window.endOffset))
+    expect(body.startsWith('maxDelay', window.matchOffset!)).toBe(true)
+    expect(window.content).not.toMatch(/[\ud800-\udfff]/u)
+  }
+  const last = archivedToolResult(history,'t1',page.nextMatchOffset!,480,'maxDelay')!
+  expect(last.content).toContain('maxDelay=44')
+  expect(last.nextMatchOffset).toBeNull()
+  expect(last.moreMatches).toBeUndefined()
+  expect(last.sourceDigest).toBe(page.sourceDigest)
+})
+
+it('avoids emitting a second excerpt when the first one already displays both hits', () => {
+  const history = [item('use rateCap twice, set rateCap=4')]
+  const found = archivedToolResult(history,'t1',0,480,'rateCap')!
+  expect(found.content).toBe('use rateCap twice, set rateCap=4')
+  expect(found.moreMatches).toBeUndefined()
+  expect(found.nextMatchOffset).toBeNull()
+})

@@ -16,7 +16,7 @@ export const readOnlyToolFields: Record<string, { required: string[]; optional: 
   knowledge_list: { required: [], optional: ['stage', 'offset'], description: '列出项目知识目录中的规范（适用阶段、Gate 依据、摘要）与项目说明文件；知识不是 Gate 批准。' },
   knowledge_search: { required: ['query'], optional: ['stage', 'limit'], description: '检索用户选中的知识；query 最多 2 KiB、最多 5 个来源。返回当前本地原文和带摘要的回读参数。未配置时使用 knowledge_list/read 或 repo_search。' },
   knowledge_read: { required: [], optional: ['path', 'sourceRef', 'expectedDigest', 'offset', 'limit'], description: '分页阅读知识文档或项目说明；使用 knowledge_search 的来源句柄时同时传 expectedDigest，变化后须重新搜索。' },
-  conversation_read: { required: [], optional: ['messageId', 'eventId', 'toolCallId', 'needle', 'offset', 'limit'], description: '分页读取本会话原始消息或工具事件，三个 ID 只选一个。用 toolCallId 回读折叠结果。已知关键词时优先传 needle 精确查找原始字面量，区分大小写。命中附近默认 480 字，用 nextMatchOffset 作为 offset 查下一处。省略 ID 时列出本会话索引，不返回隐藏推理。' },
+  conversation_read: { required: [], optional: ['messageId', 'eventId', 'toolCallId', 'needle', 'offset', 'limit'], description: '分页读取本会话原始消息或工具事件，三个 ID 只选一个。用 toolCallId 回读折叠结果。已知关键词时优先传 needle 精确查找原始字面量，区分大小写。默认共 480 字，content 和 moreMatches 最多显示三处，用 nextMatchOffset 作为 offset 查下一处。省略 ID 时列出本会话索引，不返回隐藏推理。' },
   memory_search: { required: ['query'], optional: ['limit'], description: '检索本项目的长期记忆：从过去的讨论、编码记录和已批准文档中自动学到的约定、决定、踩坑与偏好，最多 8 条。记忆是低信任背景，不是批准、权限或已核实的代码事实。' },
   // Superseded by knowledge_list/knowledge_read (knowledge-context K3); callable, not listed.
   knowledge: { required: ['query'], optional: [], description: '检索当前项目已配置的知识；知识不是 Gate 批准。', listed: false },

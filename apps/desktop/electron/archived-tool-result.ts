@@ -1,32 +1,57 @@
 import { createHash } from 'node:crypto'
 import { isArchiveNeedle, redactSensitiveText, type NativeToolMessage } from '@ai-devflow/shared'
 
+type ArchiveExcerpt = { offset: number; endOffset: number; content: string }
+type ArchivePage = ArchiveExcerpt & {
+  sourceDigest: string
+  total: number
+  nextOffset: number | null
+  matchOffset?: number | null
+  nextMatchOffset?: number | null
+  moreMatches?: (ArchiveExcerpt & { matchOffset: number })[]
+}
+
 // Offsets are UTF-16 indices for compatibility with stored cursors. A page
 // never ends inside a pair. Even a one-character page makes forward progress.
-export function archivedTextPage(original: string, offset: number, limit: number, needle?: unknown) {
+export function archivedTextPage(original: string, offset: number, limit: number, needle?: unknown): ArchivePage | undefined {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 18000) return
   const text = redactSensitiveText(original).value
   const insidePair = (index: number) => index > 0 && index < text.length &&
     /[\ud800-\udbff]/u.test(text[index - 1]!) && /[\udc00-\udfff]/u.test(text[index]!)
   if (offset > text.length || insidePair(offset)) return
   const sourceDigest = createHash('sha256').update(text).digest('hex')
-  let match: { matchOffset: number; nextMatchOffset: number | null } | undefined
-  if (needle !== undefined) {
-    if (!isArchiveNeedle(needle, limit)) return
-    // Offsets, the digest and the search index all refer to the same redacted
-    // string. Literal search only. Never query the host's filesystem or a regex.
-    const index = text.indexOf(needle, offset)
-    if (index < 0) return { sourceDigest, offset, endOffset:offset, total:text.length, content:'',
-      matchOffset:null, nextMatchOffset:null, nextOffset:null }
-    const next = text.indexOf(needle, index + 1)
-    match = { matchOffset:index, nextMatchOffset:next < 0 ? null : next }
-    offset = Math.max(offset, index - Math.floor((limit - needle.length) / 3))
-    if (insidePair(offset)) offset++
+  const page = (start: number, size: number) => {
+    let end = Math.min(text.length, start + size)
+    if (insidePair(end)) end += size === 1 ? 1 : -1
+    return { offset:start, endOffset:end, content:text.slice(start, end) }
   }
-  let end = Math.min(text.length, offset + limit)
-  if (insidePair(end)) end += limit === 1 ? 1 : -1
-  return { sourceDigest, ...match,
-    offset, endOffset: end, total: text.length, content: text.slice(offset, end), nextOffset: end < text.length ? end : null }
+  const base = { sourceDigest, total:text.length }
+  if (needle === undefined) {
+    const full = page(offset, limit)
+    return { ...base, ...full, nextOffset:full.endOffset < text.length ? full.endOffset : null }
+  }
+  if (!isArchiveNeedle(needle, limit)) return
+  // Offsets, digest and literal matches refer to the same redacted string.
+  // A cursor advances past all fully displayed matches, including overlaps.
+  let index = text.indexOf(needle, offset)
+  if (index < 0) return { ...base, offset, endOffset:offset, content:'',
+    matchOffset:null, nextMatchOffset:null, nextOffset:null }
+  const windows: (ReturnType<typeof page> & { matchOffset:number })[] = []
+  // Share the caller's character budget, reserving at least 160 characters
+  // per additional excerpt. A lone hit can use the whole page.
+  const slots = text.indexOf(needle, index + 1) < 0 ? 1 : Math.max(1, Math.min(3, Math.floor(limit / 160)))
+  const size = Math.floor(limit / slots)
+  while (index >= 0 && windows.length < slots) {
+    let start = Math.max(offset, index - Math.floor((size - needle.length) / 3))
+    if (insidePair(start)) start++
+    const excerpt = { ...page(start, size), matchOffset:index }
+    windows.push(excerpt)
+    offset = excerpt.endOffset - needle.length + 1
+    index = text.indexOf(needle, offset)
+  }
+  const first = windows[0]!
+  return { ...base, ...first, ...(windows.length > 1 && { moreMatches:windows.slice(1) }),
+    nextMatchOffset:index < 0 ? null : index, nextOffset:first.endOffset < text.length ? first.endOffset : null }
 }
 
 /** Read only what was visible in the original tool reply. Never load a different
