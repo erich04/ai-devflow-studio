@@ -10,6 +10,7 @@
   "include": [
     "scripts/acceptance-cases.mts",
     "scripts/harness-delivery.test.ts",
+    "scripts/issue-judge.test.ts",
     "scripts/harness-continuity.test.ts",
     "scripts/harness-delivery-live.mts",
     "scripts/recall-coding-pairs.mts",

@@ -1,0 +1,50 @@
+// @vitest-environment node
+import { expect, it } from 'vitest'
+import { issueWorkload, referenceFiles } from './issue-workloads'
+import { judgeIssue } from './issue-judge'
+
+const live = process.env.DEVFLOW_ISSUE_JUDGE === '1'
+it('pins public issue inputs and never places the hidden judge in the model workspace',async()=>{
+  for (const id of ['filter','syntax'] as const) {
+    const task = await issueWorkload(id)
+    expect(Object.keys(task.files).sort()).toEqual(['package.json','src/dom.js','src/store.js','test/remaining.test.js'])
+    expect(task.files).not.toEqual(referenceFiles(task))
+  }
+})
+
+it.skipIf(!live)('runs the frozen #326 provider on real typed errors and preserves honest capacity, delivery and budget details',async()=>{
+  const task = await issueWorkload('transport')
+  expect(Object.keys(task.files).length).toBeGreaterThanOrEqual(400)
+  const before = await judgeIssue(task,task.files)
+  expect(before.failed).toContain('network')
+  expect(before.passed).toContain('capacity')
+  const fixed = await judgeIssue(task,referenceFiles(task))
+  expect(fixed.failed).toEqual([])
+  expect(fixed.passed.length).toBeGreaterThan(6)
+},60000)
+
+it.skipIf(!live)('rejects weak, inverted, always-failing and syntactically invalid test repairs on #314 / #327',async()=>{
+  const task = await issueWorkload('filter')
+  const fixed = referenceFiles(task)
+  const before = await judgeIssue(task,task.files)
+  expect(before.failed).toContain('completed-filter')
+  expect((await judgeIssue(task,fixed)).failed).toEqual([])
+  const key = 'test/remaining.test.js'
+  const weak = await judgeIssue(task,{...fixed,[key]:task.files[key]!})
+  expect(weak.failed).toEqual(['detect-filter-mutation'])
+  for (const test of ["throw new Error('always')",fixed[key]!.replace("'2'", "'0'"),'x }']) {
+    expect((await judgeIssue(task,{...fixed,[key]:test})).failed).toContain('clean-control')
+  }
+  const syntax = await issueWorkload('syntax')
+  expect((await judgeIssue(syntax,syntax.files)).failed).toContain('syntax')
+  expect((await judgeIssue(syntax,referenceFiles(syntax))).failed).toEqual([])
+},90000)
+
+it('rejects removed, added, oversized and out-of-scope changes before executing a candidate',async()=>{
+  const task = await issueWorkload('filter')
+  const {['src/store.js']:ignored, ...removed} = task.files
+  for (const input of [removed,{...task.files,'src/new.js':'x'},{...task.files,'package.json':'{}'},
+    {...task.files,'src/store.js':'x'.repeat(1_048_577)}]) {
+    await expect(judgeIssue(task,input)).rejects.toThrow('Invalid issue snapshot')
+  }
+})
