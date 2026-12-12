@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   resolveApprovedCriteria, selectAcceptanceEvidence, traceAcceptance,
   type AcceptanceBuild, type ApprovedCriteria, type Artifact, type GitHubDeliveryIntent, type TestEvidence, type WorkflowRun,
@@ -18,26 +18,40 @@ type Props = {
 }
 
 export function AcceptanceCoverage({ run, artifacts, tests, freshness, delivery, build, refresh }: Props) {
-  // Keep an in-progress form across unrelated event refreshes. Hide the previous
-  // result immediately if any input to the approval check actually changed.
-  const source = useMemo(() => JSON.stringify([
-    run.id, run.projectId, run.nodes.filter(n => n.stage === 'clarify'),
-    run.nodes.filter(n => n.stage === 'test' || n.stage === 'build').map(n => n.id),
-    artifacts.filter(a => a.runId === run.id && (a.kind === 'clarification' || a.kind === 'raw_request'))
-      .map(a => [a.id, a.nodeId, a.kind, a.title, a.summary, !!a.content.trim(), a.clarificationRevision]),
-  ]), [run, artifacts])
+  // Only the approved subject and the identities used to trace tests matter.
+  // Background changes to progress text or an unlinked draft must not reset
+  // the editor. A different or unverifiable Gate immediately hides the form.
+  const source = useMemo(() => {
+    const gates = run.nodes.filter(n => n.stage === 'clarify' && n.kind === 'gate')
+    if (!gates.some(n => n.status === 'success')) return undefined
+    const gate = gates[0]!
+    const linked = artifacts.filter(a => a.runId === run.id && a.kind === 'clarification' && gate.artifactIds.includes(a.id))
+    const subject = linked[0]
+    if (gates.length !== 1 || linked.length !== 1 || !subject?.clarificationRevision) return null
+    return JSON.stringify([
+      run.id, run.projectId, gate.id,
+      run.nodes.filter(n => n.stage === 'clarify' && n.kind === 'agent').map(n => n.id),
+      run.nodes.filter(n => n.stage === 'test' || n.stage === 'build').map(n => n.id),
+      artifacts.filter(a => a.runId === run.id && a.kind === 'raw_request').map(a => a.id),
+      subject.id, subject.nodeId, subject.title, subject.summary, !!subject.content.trim(), subject.clarificationRevision,
+    ])
+  }, [run, artifacts])
   const [checked, setChecked] = useState<{ source: string; approval: ApprovedCriteria | null }>()
+  const pending = useRef<{ source:string; result:Promise<ApprovedCriteria | null> } | undefined>(undefined)
   useEffect(() => {
-    if (checked?.source === source) return
+    if (!source || checked?.source === source) {
+      pending.current = undefined
+      return
+    }
     let cancelled = false
-    void resolveApprovedCriteria(run, artifacts).then(approval => {
+    if (pending.current?.source !== source) pending.current = { source, result:resolveApprovedCriteria(run, artifacts) }
+    void pending.current.result.then(approval => {
       if (!cancelled) setChecked({ source, approval })
     })
     return () => { cancelled = true }
   }, [run, artifacts, source, checked])
-  if (checked?.source !== source) return null
-  if (!checked.approval) return run.nodes.some(n => n.stage === 'clarify' && n.kind === 'gate' && n.status === 'success')
-    ? <p className="meta">没有可核对的已批准验收标准，请人工核对需求与用例。</p> : null
+  if (source === undefined || (source !== null && checked?.source !== source)) return null
+  if (!source || !checked?.approval) return <p className="meta">没有可核对的已批准验收标准，请人工核对需求与用例。</p>
   const evidence = selectAcceptanceEvidence(run, tests, delivery, build)
   return <AcceptanceSummary refresh={refresh} approval={checked.approval} evidence={evidence} freshness={freshness}
     published={!!run.pullRequestUrl || delivery?.status === 'completed'} />

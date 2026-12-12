@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { proposeNodeExamples, type ApprovedCriteria, type TestEvidence } from '@ai-devflow/shared'
-import { AcceptanceSummary } from './AcceptanceCoverage'
+import { acceptanceTraceFixture } from '@ai-devflow/shared/fixtures'
+import { AcceptanceCoverage, AcceptanceSummary } from './AcceptanceCoverage'
 
 const hash = (char: string) => char.repeat(64)
 const approval: ApprovedCriteria = {
@@ -170,4 +171,38 @@ it('keeps manually entered examples private when specifying a separate list of m
   click('生成测试简报')
   expect(read().criteria[0]).not.toHaveProperty('requiredArgv')
   expect(read().criteria[0].examples[0].argv).toEqual(['desktop'])
+})
+
+it('retains an unsaved brief through unrelated event updates and immediately hides an invalidated approval', async () => {
+  const { run, artifacts, approval } = await acceptanceTraceFixture()
+  const props = { run, artifacts, tests:[], freshness:{}, build:undefined, delivery:undefined }
+  const { rerender } = render(<AcceptanceCoverage {...props} />)
+  await screen.findByText(/验收标准与用例/)
+  click('起草 Node 命令行用例')
+  change('入口文件', 'keep-me.cjs')
+  const updated = structuredClone(props)
+  updated.run.nodes[0]!.subtitle = 'Updated progress'
+  updated.artifacts.push({ ...approval, id:'another-draft', title:'Other draft' })
+  rerender(<AcceptanceCoverage {...updated} />)
+  expect(screen.getByLabelText('入口文件')).toHaveValue('keep-me.cjs')
+
+  const altered = structuredClone(updated)
+  altered.artifacts.find(item => item.id === approval.id)!.clarificationRevision!.acceptanceCriteria[0] = 'Tampered.'
+  rerender(<AcceptanceCoverage {...altered} />)
+  expect(screen.queryByLabelText('入口文件')).toBeNull()
+  expect(await screen.findByText(/没有可核对的已批准验收标准/)).toBeVisible()
+  rerender(<AcceptanceCoverage {...props} />)
+  await screen.findByText(/验收标准与用例/)
+  expect(screen.getByLabelText('入口文件')).toHaveValue('')
+})
+
+it('shows a synchronous manual check for legacy Gates and exposes no editor before approval', async () => {
+  const { run, artifacts, approval } = await acceptanceTraceFixture()
+  const props = { run, artifacts:artifacts.filter(x => x !== approval), tests:[], freshness:{}, build:undefined, delivery:undefined }
+  const { rerender } = render(<AcceptanceCoverage {...props} />)
+  expect(screen.getByText(/没有可核对的已批准验收标准/)).toBeVisible()
+  const pending = structuredClone(run)
+  pending.nodes.find(n => n.stage === 'clarify' && n.kind === 'gate')!.status = 'blocked'
+  rerender(<AcceptanceCoverage {...props} run={pending} artifacts={artifacts} />)
+  expect(screen.queryByText(/没有可核对|起草 Node/)).toBeNull()
 })
