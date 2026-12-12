@@ -64,7 +64,7 @@ export async function stopChild(child: ChildProcess, signal: NodeJS.Signals = 'S
   try { child.kill(signal); await exit } finally { clearTimeout(timer) }
 }
 
-type Settings = { connectionString: string; sessionSecret: string; workerSigningSecret: string }
+type Settings = { webAppUrl?: string; connectionString: string; sessionSecret: string; workerSigningSecret: string }
 export async function startFixtureChild(mode: 'api' | 'lease', settings: Settings | { origin:string; token:string }) {
   const child = fork(fileURLToPath(import.meta.url), [mode], { execArgv:['--import','tsx'], env: host })
   const failure = once(child, 'exit').then(() => { throw new Error('Fixture process exited before ready') })
@@ -81,10 +81,10 @@ if (process.send && process.argv[1] === fileURLToPath(import.meta.url)) {
   process.on('disconnect', () => process.exit(1))
   const [settings] = await once(process, 'message')
   if (process.argv[2] === 'api') {
-    const { connectionString, sessionSecret, workerSigningSecret } = settings as Settings
+    const { connectionString, sessionSecret, workerSigningSecret, webAppUrl } = settings as Settings
     const db = connect(connectionString)
     const server = createTeamApiServer({ repository:createPostgresTeamRepository(db, {multiOrganizationEnabled:true}),
-      executionJobRepository:new PostgresExecutionJobRepository(db), sessionSecret, workerSigningSecret })
+      executionJobRepository:new PostgresExecutionJobRepository(db), sessionSecret, workerSigningSecret, ...(webAppUrl && {webAppUrl}) })
     server.listen(0, '127.0.0.1')
     await once(server,'listening')
     const address = server.address()

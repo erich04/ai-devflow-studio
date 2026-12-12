@@ -2,8 +2,8 @@
 
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { DeliveryOutcome, LessonReview } from './DeliveryEvidence'
-import { executionCompute, executionJobStatuses, type ExecutionJob, type ExecutionJobStatus, type ExecutionObject } from '@ai-devflow/shared'
-import { DevFlowApiError, enqueueExecutionJob, fetchExecutionJobEvents, fetchExecutionJobs, fetchProjectCompute } from './lib/devflow-api'
+import { executionCompute, executionJobStatuses, type ExecutionJob, type ExecutionJobStatus, type ExecutionObject, type WorkRequest, type ProjectCompute } from '@ai-devflow/shared'
+import { DevFlowApiError, enqueueExecutionJob, fetchExecutionJobEvents, fetchExecutionJobs, fetchProjectCompute, fetchWorkRequests } from './lib/devflow-api'
 import { usePanelQuery } from './lib/use-panel-query'
 
 const liveEvents = ['execution_job.updated', 'security_audit.recorded', 'work_request.created'] as const
@@ -62,6 +62,17 @@ function useQueueStream(projectId: string, receive: (type: LiveEvent) => void) {
 const cpu = (v: number | null) => v === null ? '未采集' : (v / 1e6).toFixed(3) + ' s'
 const memory = (v: number | null) => v === null ? '未采集' : (v / 1048576).toFixed(1) + ' MiB'
 
+type MemberUsage = ProjectCompute['members'][number]
+const usageColumns: { label: string; render: (member: MemberUsage) => ReactNode }[] = [
+  { label: '成员', render: row => row.userId ?? '未归属' },
+  { label: '尝试', render: row => row.attempts },
+  { label: '耗时', render: row => row.elapsedMs === null ? '未采集' : (row.elapsedMs / 1000).toFixed(2) + ' s' },
+  { label: 'CPU 时间', render: row => cpu(row.cpuUsec) },
+  { label: '单容器峰值', render: row => memory(row.memoryPeakBytes) },
+  { label: '预热命中', render: row => row.warmStarts },
+  { label: '采样', render: row => row.incomplete ? row.incomplete + ' 次采样不完整' : '完整' },
+]
+
 function ResourceReport({ orgId, projectId, revision }: Scope & { revision: number }) {
   const load = useCallback((signal: AbortSignal) => fetchProjectCompute({ orgId, projectId, signal }), [orgId, projectId])
   const usage = usePanelQuery(load, revision)
@@ -71,15 +82,14 @@ function ResourceReport({ orgId, projectId, revision }: Scope & { revision: numb
   return <div className="control-history">
     <h3>{scope === 'self' ? '我的资源用量' : '项目资源用量'}</h3>
     <p>{truncated && `仅显示最近 ${limit} 次。 `}按已结束的尝试统计，包含失败、重试和独立验收。缺失的读数未计入总量。</p>
-    {members.length ? <div className="control-table-wrap">
-      <table className="control-table" aria-label="执行资源用量">
-        <thead><tr>{['成员', '尝试', '耗时', 'CPU 时间', '单容器峰值', '预热命中', '采样'].map(title =>
-          <th key={title} scope="col">{title}</th>)}</tr></thead>
-        <tbody>{members.map(row => <tr key={row.userId ?? ''}>
-          <td>{row.userId ?? '未归属'}</td><td>{row.attempts}</td>
-          <td>{row.elapsedMs === null ? '未采集' : (row.elapsedMs / 1000).toFixed(2) + ' s'}</td>
-          <td>{cpu(row.cpuUsec)}</td><td>{memory(row.memoryPeakBytes)}</td><td>{row.warmStarts}</td>
-          <td>{row.incomplete ? row.incomplete + ' 次采样不完整' : '完整'}</td>
+    {members.length ? <div className="control-table-wrap queue-records">
+      <table className="control-table" role="table" aria-label="执行资源用量">
+        <thead role="rowgroup"><tr role="row">{usageColumns.map(({label}) =>
+          <th role="columnheader" key={label} scope="col">{label}</th>)}</tr></thead>
+        <tbody role="rowgroup">{members.map(row => <tr className="queue-job" key={row.userId ?? ''} role="row">
+          {usageColumns.map(({label,render}) => <td role="cell" key={label}>
+            <span aria-hidden="true" className="queue-label">{label}</span>{render(row)}
+          </td>)}
         </tr>)}</tbody>
       </table>
     </div> : <p>暂无已结束的尝试。</p>}
@@ -140,6 +150,20 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
   const commandHintId = useId()
   const [command, setCommand] = useState('')
   const [task, setTask] = useState('')
+  const [discovering, setDiscovering] = useState(false)
+  const [requests, setRequests] = useState<WorkRequest[]>()
+  const [requestId, setRequestId] = useState('')
+  const selected = requests?.find(item => item.id === requestId)
+  async function discoverRequests() {
+    setDiscovering(true)
+    setError('')
+    try {
+      const result = await fetchWorkRequests({ projectId, apiBaseUrl: '' })
+      if (result.some(item => item.organizationId !== orgId)) throw new Error('Unexpected organization')
+      setRequests(result)
+    } catch { setError('无法读取本项目的团队请求，请重试。') }
+    finally { setDiscovering(false) }
+  }
   const [plan, setPlan] = useState('')
   const [attempts, setAttempts] = useState('')
   const [key, setKey] = useState('')
@@ -182,6 +206,7 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
     setBusy(true)
     try {
       const result = await enqueueExecutionJob({ input: { orgId, projectId, idempotencyKey: key,
+        ...(kind === 'native' && selected ? { workRequestId: selected.id } : {}),
         executorKind: kind, sandboxMode: sandbox, payload, ...(attempts ? { maxAttempts: Number(attempts) } : {}) } })
       setNotice(`${result.created ? '已创建任务' : '已复用现有任务（幂等去重）'} · ${result.job.id}`)
       onEnqueued()
@@ -192,7 +217,7 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
 
   return <section className="studio-management-panel"><h2>派发云端沙箱任务</h2>
     <form method="post" onSubmit={submit} onChange={edited}>
-      <fieldset className="control-fields" disabled={busy || !key}>
+      <fieldset className="control-fields" disabled={busy || discovering || !key}>
         <label>执行器<select value={kind} onChange={e => setKind(e.target.value as typeof kind)}>
           <option value="command">command</option><option value="native">native</option></select></label>
         <label>沙箱模式<select value={sandbox} onChange={e => setSandbox(e.target.value as typeof sandbox)}>
@@ -205,7 +230,23 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
             placeholder={sandbox === 'local_readonly' ? '["pwd"]' : '["node", "--version"]'} onChange={e => setCommand(e.target.value)} /></label>
           {sandbox === 'local_readonly' && <small id={commandHintId}>local_readonly 仅支持不带参数的 pwd 或 ls。</small>}
         </div> :
-          <><label className="control-wide">任务说明<textarea required value={task} placeholder="描述交给 native 执行器的任务"
+          <><div className="control-wide">
+            {!requests ? <button type="button" onClick={discoverRequests}>{discovering ? '读取中…' : '关联团队请求'}</button> :
+              requests.length === 0 ? <small>本项目还没有团队请求。</small> :
+              <label>团队请求（可选）
+                <select aria-label="团队请求" value={requestId} onChange={event => setRequestId(event.target.value)}>
+                  <option value="">不关联</option>
+                  {requests.map(item => <option key={item.id} value={item.id}>{item.title} · {item.id}</option>)}
+                </select>
+              </label>}
+            {selected && <div className="delivery-detail">
+              <p>仅关联来源，不会领取请求。请核对任务说明，派发后模型将收到其中的内容。</p>
+              <details><summary>查看请求正文</summary><p>{selected.request}</p></details>
+              <button type="button" disabled={Boolean(task.trim())} onClick={() => { edited(); setTask(selected.request) }}>填入请求正文</button>
+              {task.trim() && <small>如需重新填入，请先清空任务说明。</small>}
+            </div>}
+          </div>
+          <label className="control-wide">任务说明<textarea required value={task} placeholder="描述交给 native 执行器的任务"
             onChange={e => setTask(e.target.value)} /><small>需由支持 native 任务的 Worker 领取。</small></label>
           {(sandbox === 'docker' || plan) && <label className="control-wide">验收计划摘要（可选）
             <input value={plan} onChange={e => setPlan(e.target.value)} placeholder="Worker 生成的 SHA-256" />
@@ -262,6 +303,7 @@ function Queue({ orgId, projectId, projectName, onLiveEvent, canReview=false }: 
                 </td>)}
               </tr>
               {expanded === job.id && <tr role="row"><td role="cell" colSpan={queueColumns.length}>
+                {job.workRequestId && <p className="delivery-detail">关联需求 <code>{job.workRequestId}</code></p>}
                 <DeliveryOutcome job={job} />
                 <Timeline job={job} revision={revision} canReview={canReview} refresh={refresh} />
               </td></tr>}

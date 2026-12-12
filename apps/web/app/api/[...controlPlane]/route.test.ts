@@ -119,4 +119,16 @@ describe('control plane browser session forwarding', () => {
     expect((await post('lesson')).status).toBe(200)
     expect(forward).toHaveBeenCalledTimes(1)
   })
+
+  it('limits queue request discovery to an authenticated project GET', async () => {
+    vi.stubEnv('DEVFLOW_INTERNAL_API_BASE_URL','https://api.internal')
+    const fetcher=vi.fn<typeof fetch>().mockResolvedValue(Response.json({workRequests:[]}))
+    vi.stubGlobal('fetch',fetcher)
+    const url=base+'/api/team/projects/p/work-requests'
+    expect((await GET(new NextRequest(url))).status).toBe(401)
+    expect((await POST(new NextRequest(url,{method:'POST',headers:{cookie}}))).status).toBe(404)
+    expect((await GET(new NextRequest(url,{headers:{cookie}}))).status).toBe(200)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher.mock.calls[0]?.[0]).toBe('https://api.internal/api/team/projects/p/work-requests')
+  })
 })

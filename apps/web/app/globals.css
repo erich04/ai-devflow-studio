@@ -2191,3 +2191,22 @@ button {
 @container queue (max-width: 280px) {
   .queue-records .control-table .queue-job { grid-template-columns: minmax(0, 1fr); }
 }
+
+.delivery-evidence {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+  margin: 10px 0;
+}
+.delivery-evidence > section { min-width: 0; padding: 12px 14px; background: var(--surface-2); border-radius: 8px; }
+.delivery-evidence h4 { margin: 0 0 8px; font-size: 13px; }
+.delivery-evidence code { overflow-wrap: anywhere; white-space: normal; }
+.queue-records .delivery-cases li {
+  display: grid;
+  grid-template-columns: minmax(0, 15em) minmax(0, 6em) auto;
+  border-bottom: 1px solid var(--border);
+}
+@container queue (max-width: 560px) {
+  .queue-records .delivery-cases li { grid-template-columns: minmax(0, 1fr) max-content max-content; gap: 10px; }
+  .delivery-evidence > section { padding: 10px; }
+}

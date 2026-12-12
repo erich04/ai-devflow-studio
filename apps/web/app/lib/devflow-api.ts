@@ -1645,7 +1645,8 @@ export async function fetchExecutionJobs(options: ProjectOptions & { orgId: stri
 export async function enqueueExecutionJob(options: ControlPlaneOptions & { input: EnqueueExecutionJobInput }) {
   const result = await controlPlaneRequest<{ job: ExecutionJob; created: boolean }>('/api/worker/jobs', options, 'POST', options.input)
   if (typeof result.created !== 'boolean' || result.job.orgId !== options.input.orgId ||
-      result.job.projectId !== options.input.projectId || result.job.idempotencyKey !== options.input.idempotencyKey ||
+      result.job.projectId !== options.input.projectId || (result.job.workRequestId ?? null) !== (options.input.workRequestId ?? null) ||
+      result.job.idempotencyKey !== options.input.idempotencyKey ||
       typeof result.job.id !== 'string') throw new Error('Invalid enqueue response')
   return result
 }
