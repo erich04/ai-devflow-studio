@@ -139,3 +139,14 @@ it('reconciles every projected request with dispatched bytes without changing fi
     expect(() => summarizeLifecycle(copy)).toThrow()
   }
 })
+
+it('keeps the two search probes separate and rejects inflated or incomplete file counts', () => {
+  const archive = loadArchive()
+  const { discovery } = summarizeLifecycle(archive)
+  expect(discovery['before-scope:v3']).toMatchObject({ total: 1, passed: 0 })
+  expect(discovery['after-scope:v3'].total).toBe(1)
+  const before = archive.discovery.at(-2)
+  expect(before.searches[0]).toMatchObject({ patterns: 10, empty: 7, emptyTestNames: 7, matched: 3 })
+  before.searches[0].matched++
+  expect(() => summarizeLifecycle(archive)).toThrow()
+})

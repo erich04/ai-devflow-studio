@@ -101,6 +101,8 @@ corepack pnpm test:harness-trial --fixture --issue=bank v3
 
 去掉最后的执行器名会依次运行 `v2`、`v3`、`opencode`。`--kit` 只用于 `filter` 和 `syntax`。输出含原始失败、参考实现通过项、每轮判断、调用数及停止原因。`wire-cap` 表示下一次请求将越过字节上限，不能当成模型提交了错误补丁。V3 的 `evidenceViews` 只报告各次实现请求中可见的定位、读取、原片段和提醒信号，计数不能跨请求相加。界面和判分使用不同的状态，验收器只读取暂存候选，不代表已批准合入。
 
+V3 题目演练中，先核对 `preflight[].measured` 总和与 `requestBytes`，再看 `searches` 中实际文件查询数、空结果和 `noExamples`。后者只统计明确提示当前可读快照未识别常规测试或夹具的空结果。命名约定不保证覆盖率。`dispatchRemaining` 是支持累计请求限制的提供方给出的调度提示，按上一请求的大小估算，历史增长时往往偏乐观。真实发送前还会检查摘要和额度。`provider_not_sent` 表示本次未发出，先看 `blocked`，已发出的请求仍计入预算。
+
 ### 记忆与启动
 
 ```sh

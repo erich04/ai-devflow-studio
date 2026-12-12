@@ -120,10 +120,17 @@ function scoreDiscovery(rows, task, limit) {
     'guidance/bank/deepseek-v4-pro/v3/1',
     'dispatch/bank/deepseek-flash/v3/1',
     'dispatch/bank/deepseek-v4-pro/v3/1',
+    'before-scope/bank/deepseek-v4-pro/v3/1',
+    'after-scope/bank/deepseek-v4-pro/v3/1',
   ])
-  for (const { views, calls, cohort, preflight, revision, requestBytes, maxWireBytes } of rows) {
-    if (cohort === 'dispatch') {
-      assert.equal(revision, 'b05a23b4')
+  const revisions = new Map([
+    ['dispatch', 'b05a23b4'],
+    ['before-scope', 'a0f8f8fa'],
+    ['after-scope', '5ba79ce5'],
+  ])
+  for (const { views, calls, cohort, preflight, revision, requestBytes, maxWireBytes, searches, trace } of rows) {
+    if (revisions.has(cohort)) {
+      assert.equal(revision, revisions.get(cohort))
       assert.equal(preflight.length, calls)
       for (const sample of preflight) {
         assert(count(sample.measured) > 0 && sample.measured <= maxWireBytes)
@@ -133,6 +140,17 @@ function scoreDiscovery(rows, task, limit) {
       assert.equal(sum(preflight, 'measured'), requestBytes)
       assert(preflight.some((sample) => sample.hint && sample.fullTools > sample.measured))
     } else assert.equal(preflight, undefined)
+    if (cohort.endsWith('-scope')) {
+      assert(searches.length > 0 && searches.length <= 2)
+      for (const item of searches) {
+        assert.equal(count(item.patterns), count(item.empty) + count(item.matched) + count(item.unknown))
+        assert(count(item.emptyTestNames) <= item.empty)
+        if (cohort === 'after-scope') assert(count(item.noExamples) <= item.empty)
+        else assert.equal(item.noExamples, undefined)
+      }
+      const globs = trace.flatMap((step) => step.split(',')).filter((name) => name === 'glob_files')
+      assert.equal(sum(searches, 'patterns'), globs.length)
+    }
     assert(views.length > 0 && views.length <= calls)
     for (const view of views) {
       count(view.errors)
