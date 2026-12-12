@@ -2508,54 +2508,52 @@ export function createPostgresGitHubDeliveryRepository(
         )
         if (!request) return null
 
-        const [approvalRows, grantRows, publicationRows, pullRequestRows] =
-          await Promise.all([
-            tx.query<DeliveryApprovalRow>(
-              `
-                /* github_delivery:recovery-approval-read */
-                SELECT ${deliveryApprovalColumns}
-                FROM github_delivery_approvals
-                WHERE request_id = $1
-                  AND intent_revision = $2
-                LIMIT 1
-              `,
-              [request.id, request.intent_revision],
-            ),
-            tx.query<CredentialGrantRow>(
-              `
-                /* github_delivery:recovery-grant-read */
-                SELECT ${credentialGrantColumns}
-                FROM github_delivery_credential_grants
-                WHERE request_id = $1
-                  AND intent_revision = $2
-                ORDER BY attempt DESC
-                LIMIT 1
-              `,
-              [request.id, request.intent_revision],
-            ),
-            tx.query<BranchPublicationRow>(
-              `
-                /* github_delivery:recovery-publication-read */
-                SELECT ${branchPublicationColumns}
-                FROM github_branch_publications
-                WHERE request_id = $1
-                  AND intent_revision = $2
-                LIMIT 1
-              `,
-              [request.id, request.intent_revision],
-            ),
-            tx.query<PullRequestOutcomeRow>(
-              `
-                /* github_delivery:recovery-pull-request-read */
-                SELECT ${pullRequestOutcomeColumns}
-                FROM github_pull_request_outcomes
-                WHERE request_id = $1
-                  AND intent_revision = $2
-                LIMIT 1
-              `,
-              [request.id, request.intent_revision],
-            ),
-          ])
+        // A transaction has one pg client. Concurrent queries on that client are unsupported.
+        const approvalRows = await tx.query<DeliveryApprovalRow>(
+          `
+            /* github_delivery:recovery-approval-read */
+            SELECT ${deliveryApprovalColumns}
+            FROM github_delivery_approvals
+            WHERE request_id = $1
+              AND intent_revision = $2
+            LIMIT 1
+          `,
+          [request.id, request.intent_revision],
+        )
+        const grantRows = await tx.query<CredentialGrantRow>(
+          `
+            /* github_delivery:recovery-grant-read */
+            SELECT ${credentialGrantColumns}
+            FROM github_delivery_credential_grants
+            WHERE request_id = $1
+              AND intent_revision = $2
+            ORDER BY attempt DESC
+            LIMIT 1
+          `,
+          [request.id, request.intent_revision],
+        )
+        const publicationRows = await tx.query<BranchPublicationRow>(
+          `
+            /* github_delivery:recovery-publication-read */
+            SELECT ${branchPublicationColumns}
+            FROM github_branch_publications
+            WHERE request_id = $1
+              AND intent_revision = $2
+            LIMIT 1
+          `,
+          [request.id, request.intent_revision],
+        )
+        const pullRequestRows = await tx.query<PullRequestOutcomeRow>(
+          `
+            /* github_delivery:recovery-pull-request-read */
+            SELECT ${pullRequestOutcomeColumns}
+            FROM github_pull_request_outcomes
+            WHERE request_id = $1
+              AND intent_revision = $2
+            LIMIT 1
+          `,
+          [request.id, request.intent_revision],
+        )
 
         return {
           request: mapDeliveryRequestRow(request),

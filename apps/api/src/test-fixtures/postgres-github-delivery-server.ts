@@ -164,4 +164,5 @@ const fakeGitHubFetch: typeof fetch = async (input, init) => {
 }
 
 globalThis.fetch = fakeGitHubFetch
-await import('../server')
+const { startTeamApiServer } = await import('../server')
+await startTeamApiServer()

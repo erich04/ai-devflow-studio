@@ -352,7 +352,7 @@ export function createTeamApiServer(options: TeamApiServerOptions): Server {
   return server
 }
 
-async function startTeamApiServer(): Promise<void> {
+export async function startTeamApiServer(): Promise<void> {
   const {
     devAuthEnabled,
     host,
