@@ -10,3 +10,13 @@ coverage
 .env
 .env.*
 !.env.example
+out
+**/.env
+**/.env.*
+!**/.env.example
+**/*.sqlite
+**/*.sqlite-*
+**/*.log
+**/playwright-report
+**/test-results
+**/.DS_Store

@@ -149,7 +149,7 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   }
 }
 
-export async function runCloudWorkerCli(env = process.env) {
+export function cloudWorkerConfig(env = process.env): CloudWorkerConfig {
   function required(key: string) {
     const value = env[key]
     if (!value?.trim()) throw new Error(key + ' is required')
@@ -185,7 +185,7 @@ export async function runCloudWorkerCli(env = process.env) {
       return value
     } finally { await file.close() }
   } : required('DEVFLOW_WORKER_TOKEN')
-  const daemon = await startCloudWorkerDaemon({
+  return {
     apiBaseUrl: required('DEVFLOW_API_BASE_URL'), workerToken, workerId: required('DEVFLOW_WORKER_ID'),
     signingSecret: required('DEVFLOW_EGRESS_SIGNING_SECRET'), workspaceRoot: required('DEVFLOW_WORKSPACE_ROOT'),
     sandboxMode, provider, model: required('DEVFLOW_MODEL'), maxTurns: integer('DEVFLOW_MAX_TURNS', 12),
@@ -200,7 +200,11 @@ export async function runCloudWorkerCli(env = process.env) {
     allowTunFakeIp: env.DEVFLOW_ALLOW_TUN_FAKE_IP === 'true', pollIntervalMs: integer('DEVFLOW_POLL_INTERVAL_MS', 1000),
     leaseDurationMs: integer('DEVFLOW_LEASE_DURATION_MS', 30_000), taskTimeoutMs: integer('DEVFLOW_TASK_TIMEOUT_MS', 300_000),
     onEvent: event => { if (event.outcome !== 'idle') console.info(JSON.stringify(event)) },
-  })
+  }
+}
+
+export async function runCloudWorkerCli(env = process.env) {
+  const daemon = await startCloudWorkerDaemon(cloudWorkerConfig(env))
   const stop = () => daemon.stop().finally(() => {
     process.off('SIGTERM', shutdown)
     process.off('SIGINT', shutdown)

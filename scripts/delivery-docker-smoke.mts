@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { createServer, type Server } from 'node:http'
+import type { Server } from 'node:http'
+import { createDeliveryModel } from './delivery-test-model.mts'
+import { startDeliveryCompose } from './delivery-compose.mts'
 import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -25,7 +27,10 @@ const live = process.argv.includes('--deepseek')
 const image = process.env.DEVFLOW_SANDBOX_IMAGE || execFileSync('docker',
   ['image','inspect','python:3.13-alpine','--format','{{index .RepoDigests 0}}'], { encoding: 'utf8' }).trim()
 const random = () => randomBytes(32).toString('hex')
-const credential = live ? process.env.DEEPSEEK_API_KEY : random()
+const inCompose = process.argv.includes('--compose')
+if (inCompose && (live || process.argv.includes('--postgres'))) throw new Error('Compose has its own isolated database and synthetic model')
+const credential = live ? process.env.DEEPSEEK_API_KEY : 'fixture-' + random()
+delete process.env.DEEPSEEK_API_KEY
 if (!credential) throw new Error('Provide a DeepSeek credential for the explicit live smoke')
 const servers: Server[] = []
 async function listen(server: Server) {
@@ -39,17 +44,19 @@ async function listen(server: Server) {
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'devflow-verified-')))
 const catalog = path.join(root, 'private'), workspace = path.join(root, 'workspaces')
 const started = Date.now()
+let compose: Awaited<ReturnType<typeof startDeliveryCompose>> | undefined
 let db: ReturnType<typeof createPostgresPoolClient> | undefined
 async function fixture() {
-  if (process.argv.includes('--postgres')) {
-    const connectionString = process.env.DEVFLOW_DELIVERY_TEST_DATABASE_URL ?? ''
+  if (compose || process.argv.includes('--postgres')) {
+    const connectionString = compose?.dbUrl ?? process.env.DEVFLOW_DELIVERY_TEST_DATABASE_URL ?? ''
     const url = new URL(connectionString)
     assert.equal(url.hostname, '127.0.0.1')
-    assert.equal(url.pathname, '/devflow_delivery_test')
+    assert.equal(url.pathname, compose ? '/devflow' : '/devflow_delivery_test')
     db = createPostgresPoolClient({connectionString, statementTimeoutMs:10_000, applicationName:'delivery-smoke'})
-    const rows = await db.query("SELECT 1 FROM pg_tables WHERE schemaname='public' UNION ALL SELECT 1 FROM pg_roles WHERE rolname=current_user AND (rolsuper OR rolbypassrls)")
+    const rows = await db.query("SELECT 1 FROM pg_roles WHERE rolname=current_user AND (rolsuper OR rolbypassrls)")
+    if (!compose) assert.deepEqual(await db.query("SELECT 1 FROM pg_tables WHERE schemaname='public'"), [])
     assert.deepEqual(rows, [], 'Use an empty dedicated database and a non-elevated role')
-    await runTeamMigrations(db, await readTeamMigrationCatalog())
+    if (!compose) await runTeamMigrations(db, await readTeamMigrationCatalog())
     const repository = createPostgresTeamRepository(db, {multiOrganizationEnabled:true})
     const result = await repository.resolveOrBootstrapGitHubIdentity({providerAccountId:'612001',name:'Test operator'})
     assert(result.status === 'created')
@@ -69,12 +76,14 @@ async function fixture() {
 let daemon: Awaited<ReturnType<typeof startCloudWorkerDaemon>> | undefined
 try {
   await mkdir(workspace)
+  await mkdir(catalog, { mode: 0o700 })
+  const sessionSecret = random(), workerSigningSecret = random()
+  if (inCompose) compose = await startDeliveryCompose({ root, workspace, catalog, image, sessionSecret, workerSigningSecret, credential })
   const { repository, owner, session, projectId, queue } = await fixture()
   const orgId = session.organizationId
   await repository.saveRuntimeBudgetPolicy({ projectId, enabled: true, monthlyLimitUsd: 0.50,
     warningThresholdUsd: 0.45, currency: 'USD', updatedAt: new Date().toISOString() }, owner)
-  const sessionSecret = random(), workerSigningSecret = random()
-  const apiBaseUrl = await listen(createTeamApiServer({ repository, executionJobRepository: queue, sessionSecret, workerSigningSecret }))
+  const apiBaseUrl = compose?.apiUrl ?? await listen(createTeamApiServer({ repository, executionJobRepository: queue, sessionSecret, workerSigningSecret }))
   const cookie = createSessionCookie({ authAccountId: session.authAccountId, organizationId: orgId }, sessionSecret).split(';')[0]!
   const deliveryDigest = await publishDeliveryPlan(catalog, {
     version: 1, orgId, projectId, entry: 'src/labels.py', files: { 'src/labels.py': 'import sys\nprint(sys.argv[1])\n' },
@@ -87,32 +96,30 @@ try {
   })
   const request = { orgId, projectId, idempotencyKey:'delivery-smoke', executorKind:'native', sandboxMode:'docker',
     maxAttempts:1, payload:{ prompt:'Fix the small Python label CLI. Read src/labels.py and write the corrected file with write_file. No dependencies.',deliveryDigest } }
+  if (compose) {
+    const refused = await fetch(apiBaseUrl + '/api/worker/jobs', { method:'POST',headers:{ cookie,origin:'https://unrelated.invalid','content-type':'application/json' },body:JSON.stringify(request) })
+    assert.equal(refused.status, 403)
+    assert(!refused.headers.get('access-control-allow-origin'))
+    await refused.body?.cancel()
+  }
   const enqueue = () => fetch(apiBaseUrl + '/api/worker/jobs', {method:'POST',headers:{cookie,'content-type':'application/json'},body:JSON.stringify(request)})
   const created = await enqueue()
   assert.equal(created.status, 201)
   const { job } = await created.json()
   assert.equal((await enqueue()).status, 200)
 
-  let calls = 0
-  const mock = live ? undefined : await listen(createServer(async (req, res) => {
-    const chunks = []
-    for await (const part of req) chunks.push(part)
-    const body = Buffer.concat(chunks).toString()
-    assert.equal(req.headers.authorization, 'Bearer ' + credential)
-    assert(!body.includes('private-label') && !body.includes(credential))
-    // First claim completion without an edit. The host must ask for a repair.
-    const edit = ++calls === 2
-    if (edit) assert(body.includes('AC1.1'))
-    res.writeHead(200, { 'content-type':'application/json' }).end(JSON.stringify({
-      model:'deepseek-v4-flash',usage:{prompt_tokens:30,completion_tokens:15,prompt_cache_hit_tokens:0,prompt_cache_miss_tokens:30},
-      choices:[{finish_reason:edit?'tool_calls':'stop',message:{role:'assistant',content:edit?null:'Complete.',
-        ...(edit && {tool_calls:[{type:'function',id:'edit',function:{name:'write_file',
-          arguments:JSON.stringify({path:'src/labels.py',content:'import sys\nprint(sys.argv[1].strip())\n'})}}]})}}] }))
-  }))
+  const model = live || compose ? undefined : createDeliveryModel(credential)
+  const mock = model ? await listen(model.server) : undefined
   const workerId = 'delivery-smoke'
   const workerToken = mintWorkerToken({workerId,orgIds:[orgId],permissions:['claim','heartbeat','complete','fail','reconcile'],
     exp:Math.floor(Date.now()/1000)+600}, workerSigningSecret)
-  daemon = await startCloudWorkerDaemon({apiBaseUrl, workerToken, workerId, workspaceRoot:workspace,
+  if (compose) {
+    try { compose.runWorker(workerToken) }
+    catch (cause) {
+      const record = await queue.getExecutionJob(job.id)
+      throw new Error('Container worker failed: ' + (record?.failureCode ?? record?.status ?? 'missing'), { cause })
+    }
+  } else daemon = await startCloudWorkerDaemon({apiBaseUrl, workerToken, workerId, workspaceRoot:workspace,
     deliveryRoot:catalog, sandboxMode:'docker', sandboxImage:image, signingSecret:random(), provider:'deepseek',
     model:'deepseek-v4-flash', maxTurns:6, pollIntervalMs:150, taskTimeoutMs:180_000, leaseDurationMs:5000,
     budgetEnabled:true, credentialStore:{getCredential:()=>credential},
@@ -136,16 +143,17 @@ try {
     assert.deepEqual(artifact.cases, receipt.cases)
     assert.deepEqual(Object.keys(artifact.files), ['src/labels.py'])
     assert(!JSON.stringify(record.resultSummary).includes('import sys'))
-    if (!live) assert.equal(calls, 3)
-    await daemon.stop()
+    if (model) assert.equal(model.count(), 3)
+    await daemon?.stop()
     assert.deepEqual(await readdir(workspace), [])
-    console.log(JSON.stringify({ storage: db ? 'postgres' : 'seed', backend: live ? 'deepseek' : 'fixture', image, elapsedMs: Date.now() - started,
+    console.log(JSON.stringify({ storage: compose ? 'compose-tls-postgres' : db ? 'postgres' : 'seed', backend: live ? 'deepseek' : 'fixture', image, elapsedMs: Date.now() - started,
       usage: record.resultSummary!.usage, turns: record.resultSummary!.turns, cases:receipt.cases, cleanup:'ok' }))
     break
   }
 } finally {
   await daemon?.stop()
   await db?.close()
+  await compose?.stop()
   for (const server of servers) { server.close(); server.closeAllConnections() }
   await rm(root, { recursive:true, force:true })
 }
