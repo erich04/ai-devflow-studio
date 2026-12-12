@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { settingsTasks, settingEvidence, scoreSettingQuery, settingBrief } from './project-memory-settings'
+import { verifiedSettingReads, settingsTasks, settingEvidence, scoreSettingQuery, settingBrief } from './project-memory-settings'
 import type { HindsightMemory } from '../apps/desktop/electron/hindsight-client'
 
 it('builds disjoint settings cases without asking the retriever for the answers', () => {
@@ -41,4 +41,22 @@ it('passes only the selected server record to a coding arm without adding an ans
   ])
   expect(settingBrief('gateway.readMs', [])).toEqual([])
   expect(settingBrief('gateway.readMs', [old, { ...old, text:'gateway.readMs = 7200 ms.' }])).toEqual([])
+})
+
+it('accepts only successful reads of both exact input lines before the first attempted edit', () => {
+  const key = 'relay.timeout'
+  const source = 'export const value = 16001\n'
+  const read = (path: string, content: string) => ({
+    name:'read_file', input:{ path }, status:'completed' as const, result:{ content },
+  })
+  const a = read('selected.txt', key + '\n')
+  const b = read('value.ts', source)
+  const write = { name:'apply_patch', input:{}, status:'completed' as const }
+  expect(verifiedSettingReads([b, a, write], key, source)).toBe(true)
+  expect(verifiedSettingReads([a, read('value.ts', source.trim()), write], key, source)).toBe(true)
+  for (const receipts of [[a, write, b], [a, b, write].reverse(), [a, { ...b, error:'failed' }],
+    [a, read('value.ts', '')], [a, read('value.ts', source + 'changed')], [read('selected.txt', key + 'X'), b],
+    [{ ...a, status:'started' as const }, b], [read('unrelated', key), b]]) {
+    expect(verifiedSettingReads(receipts, key, source)).toBe(false)
+  }
 })

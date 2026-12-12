@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { randomInt, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { selectMemoryWithinBudget } from '../packages/shared/src/index.ts'
+import type { CodingToolReceipt } from '../apps/desktop/electron/native-coding-session'
 import type { HindsightClient, HindsightMemory } from '../apps/desktop/electron/hindsight-client'
 import { mergeRecalledMemories, preferNearbyRevision, preferObservationsFor, rankMemoryCandidates, projectMemoryIdentity, projectMemoryStatement } from '../apps/desktop/electron/project-memory-recall'
 
@@ -39,6 +40,25 @@ export function settingEvidence(task: Setting, tasks: Setting[], text: string) {
   if (!names.has(task.key) || tasks.some(t => t.key !== task.key && names.has(t.key))) return false
   const numbers: string[] = text.replace(/(\d),(\d{3})\b/gu, '$1$2').match(/\d+(?:\.\d+)?/gu) ?? []
   return numbers.includes(String(task.current))
+}
+
+// A reread of the edited candidate cannot establish that the model saw the
+// baseline. The fixture files each have one line; a one-line read excludes LF.
+export function verifiedSettingReads(
+  receipts: ReadonlyArray<Pick<CodingToolReceipt, 'name' | 'input' | 'status' | 'result' | 'error'>>,
+  key: string,
+  source: string,
+) {
+  const pending = new Map([['selected.txt', key], ['value.ts', source.replace(/\n$/u, '')]])
+  for (const item of receipts) {
+    if (item.name === 'apply_patch' || item.name === 'write_file') break
+    if (item.name !== 'read_file' || item.status !== 'completed' || item.error) continue
+    const path = item.input.path
+    const content = (item.result as { content?: unknown } | undefined)?.content
+    if (typeof path === 'string' && typeof content === 'string' &&
+        content.replace(/\n$/u, '') === pending.get(path)) pending.delete(path)
+  }
+  return pending.size === 0
 }
 
 /** Top one only. Never append a reference answer or a synthetic correction. */

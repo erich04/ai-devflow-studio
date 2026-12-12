@@ -21,7 +21,7 @@ import { mutateNativeCodingSession } from '../apps/desktop/electron/native-codin
 import { codingHarnessFixture } from '../apps/desktop/electron/native-coding-test-fixture.ts'
 import { createProjectMemoryRecall, projectMemoryIdentity, projectMemoryStatement } from '../apps/desktop/electron/project-memory-recall.ts'
 import { projectMemoryBankId } from '../apps/desktop/electron/project-memory-store.ts'
-import { probeSettings } from './project-memory-settings.ts'
+import { probeSettings, verifiedSettingReads } from './project-memory-settings.ts'
 import { openValidationBudget } from './project-memory-validation-budget.ts'
 
 const env = process.env
@@ -161,7 +161,7 @@ async function runArm(target: typeof targets[number] & { prior?: number; corrobo
         : /selected|value/iu.test(file) ? 'similar-name' : 'other'
       return category + (typeof result?.content === 'string' ? ':read' : ':failed')
     })
-    const readInputs = reads.includes('selected.txt:read') && reads.includes('value.ts:read')
+    const readInputs = verifiedSettingReads(session.toolReceipts, target.label, source)
     const pauses = ['task_limit','no_progress','invalid_tool_batch','model_delivery_unknown']
     let delivered = false
     let outcome: string = view.status
