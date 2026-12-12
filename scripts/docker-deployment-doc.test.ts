@@ -31,6 +31,17 @@ describe('self-hosted Docker deployment files', () => {
     }
   })
 
+  it.each(['Dockerfile', 'docker-compose.cloud.yml', 'scripts/docker-lifecycle-smoke.mjs'])(
+    'caches a bounded package manager bootstrap before loading the lockfile in %s',
+    (name) => {
+      const source = readFileSync(name, 'utf8')
+      const [bootstrap, workspaces] = source.split('COPY pnpm-lock.yaml ')
+      expect(bootstrap).toContain('COPY package.json ./')
+      expect(bootstrap).toContain('RUN corepack install || (sleep 2 && corepack install) || (sleep 5 && corepack install)')
+      expect(workspaces).toContain('RUN corepack pnpm install --frozen-lockfile')
+    },
+  )
+
   it('keeps source changes out of the frozen dependency layer', () => {
     const dockerfile = readFileSync('Dockerfile', 'utf8')
     const [dependencies, code] = dockerfile.split('RUN corepack pnpm install --frozen-lockfile')

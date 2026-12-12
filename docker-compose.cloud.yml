@@ -16,7 +16,9 @@ x-cloud-image: &cloud-image
       ENV CI=1
       RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
       COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
-      COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+      COPY package.json ./
+      RUN corepack install || (sleep 2 && corepack install) || (sleep 5 && corepack install)
+      COPY pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
       COPY packages/shared/package.json ./packages/shared/package.json
       COPY apps/api/package.json ./apps/api/package.json
       COPY apps/worker/package.json ./apps/worker/package.json
