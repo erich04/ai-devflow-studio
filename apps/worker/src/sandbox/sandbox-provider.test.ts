@@ -15,6 +15,35 @@ afterEach(async()=>{await rm(base,{recursive:true,force:true})})
 const success={stdout:'',stderr:'',truncated:false,timedOut:false,exitCode:0}
 const env={DEVFLOW_PROXY_URL:'http://proxy:8080',DEVFLOW_RUN_TOKEN:'payload.' + 'A'.repeat(43)}
 describe('Docker isolation',()=>{
+  it('prepares only disposable offline workers and never lends a spare to a token-bearing attempt', async () => {
+    const image = 'python@sha256:' + 'e'.repeat(64)
+    const run = vi.fn<CommandRunner>(async (_, args) => ({ ...success, stdout: args[0] === 'inspect' ? 'true' : '' }))
+    const proxy = env.DEVFLOW_PROXY_URL
+    for (const options of [{}, { ephemeralWorkspace: true, image: 'python:latest' },
+      { ephemeralWorkspace: true, internalProxyNetwork: 'devflow' }, { readOnlyWorkspace: true }]) {
+      const disabled = new DockerSandboxProvider({ image, ...options, commandRunner: run })
+      await expect(disabled.prewarm(1, proxy)).rejects.toThrow()
+    }
+    expect(run).not.toHaveBeenCalled()
+    const provider = new DockerSandboxProvider({ image, ephemeralWorkspace: true, commandRunner: run })
+    await provider.prewarm(1, proxy)
+    const firstRun = run.mock.calls[0]![1]
+    expect(firstRun).toContain('--network=none')
+    expect(firstRun.join(' ')).not.toMatch(/DEVFLOW_RUN_TOKEN|--mount/)
+    const command = await provider.acquire({ workspacePath, env })
+    expect(command.startMode).toBe('cold')
+    const warm = await provider.acquire({ workspacePath, env: { DEVFLOW_PROXY_URL: proxy } })
+    expect(warm.startMode).toBe('warm')
+    expect(firstRun).toContain(warm.id)
+    expect(command.id).not.toBe(warm.id)
+    await provider.release(command)
+    await provider.release(warm)
+    await provider.closePool()
+    const removed = run.mock.calls.filter(([,args]) => args[0] === 'rm').map(([,args]) => args[2])
+    const started = run.mock.calls.filter(([,args]) => args[0] === 'run')
+    expect(started.length).toBeGreaterThanOrEqual(3)
+    expect(new Set(removed).size).toBe(started.length)
+  })
   it('allows empty cloud attempts to work entirely on bounded tmpfs without mounting their lease directory', async () => {
     const args = buildDockerRunArgs({ ephemeralWorkspace: true }, 'devflow-name', workspacePath, {})
     expect(args).toContain('/workspace:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700')
@@ -203,6 +232,29 @@ it.runIf(cloudImage)('discards nested files with each real Docker attempt and ke
     expect(await readdir(workspacePath)).toEqual([])
   } finally { await provider.release(next) }
 }, 30_000)
+
+it.runIf(cloudImage)('prewarms one-shot containers without carrying workspace contents to the next tenant', async () => {
+  const provider = new DockerSandboxProvider({ image: cloudImage!, ephemeralWorkspace: true })
+  const options = { workspacePath, env: { DEVFLOW_PROXY_URL: env.DEVFLOW_PROXY_URL } }
+  await provider.prewarm(1, env.DEVFLOW_PROXY_URL)
+  try {
+    const first = await provider.acquire(options)
+    try {
+      expect(first.startMode).toBe('warm')
+      await provider.writeFile(first, 'tenant', 'private')
+      const probe = await provider.exec(first, { argv: ['sh', '-c', 'test -z "$DEVFLOW_RUN_TOKEN" && ls -A'] })
+      expect(probe.stdout.trim()).toBe('tenant')
+      const usage = await provider.measure(first)
+      expect(usage?.cpuUsec).toBeGreaterThan(0)
+      expect(usage?.memoryPeakBytes).toBeGreaterThan(0)
+    } finally { await provider.release(first) }
+    const next = await provider.acquire(options)
+    try {
+      expect(next.id).not.toBe(first.id)
+      expect(await provider.exec(next, { argv: ['ls', '-A'] })).toMatchObject({ stdout: '', exitCode: 0 })
+    } finally { await provider.release(next) }
+  } finally { await provider.closePool() }
+}, 30000)
 
 it('detects invalid UTF-8 before the verifier can compare replacement characters, including each stream', () => {
   for (const stream of ['stdout','stderr'] as const) {

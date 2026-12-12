@@ -33,6 +33,7 @@ export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClien
   allowTunFakeIp?: boolean
   /** Only available through explicit programmatic configuration. */
   testUpstreamOverrides?: EgressProxyOptions['testUpstreamOverrides']
+  standbySandboxes?: number
   maxNativeSlots?: number
   maxCommandSlots?: number
   pollIntervalMs?: number
@@ -129,13 +130,19 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
         egressFor: () => ({ allowedHosts: [host], allowedScopes: [modelScope] }),
         taskExecutor: async context => (await native(context)).resultSummary }),
     ]
+    if (config.standbySandboxes) {
+      if (providerSandbox.kind !== 'docker') throw new Error('Only Docker supports standby sandboxes')
+      await providerSandbox.prewarm(config.standbySandboxes, url.origin)
+    }
     let stopping: Promise<void> | undefined
     function stop() {
-      stopping ??= Promise.all(runners.map(runner => runner.stop())).then(async () => {
+      stopping ??= Promise.allSettled([...runners.map(runner => runner.stop()),
+        ...(providerSandbox.kind === 'docker' ? [providerSandbox.closePool()] : []),
+      ]).then(async shutdown => {
         const releases = await Promise.allSettled([...handles.keys()].map(handle => sandbox.release(handle)))
         const active = new Set(handles.values())
         const removals = await Promise.allSettled([...workspaces].filter(lease => !active.has(lease)).map(removeAttempt))
-        const errors = [...releases, ...removals].flatMap(r => r.status === 'rejected' ? [r.reason] : [])
+        const errors = [...shutdown, ...releases, ...removals].flatMap(r => r.status === 'rejected' ? [r.reason] : [])
         if (errors.length) throw new AggregateError(errors, 'Worker sandbox cleanup failed')
       }).finally(() => proxy.close())
       return stopping
@@ -144,7 +151,8 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
     runners.forEach((runner, index) => runner.start({ reconcile: index === 0 }))
     return { proxyUrl: url.origin, stop }
   } catch (error) {
-    await proxy.close()
+    try { if (providerSandbox.kind === 'docker') await providerSandbox.closePool() }
+    finally { await proxy.close() }
     throw error
   }
 }
@@ -190,6 +198,7 @@ export function cloudWorkerConfig(env = process.env): CloudWorkerConfig {
     signingSecret: required('DEVFLOW_EGRESS_SIGNING_SECRET'), workspaceRoot: required('DEVFLOW_WORKSPACE_ROOT'),
     sandboxMode, provider, model: required('DEVFLOW_MODEL'), maxTurns: integer('DEVFLOW_MAX_TURNS', 12),
     budgetEnabled: budgetSetting === 'true',
+    standbySandboxes: integer('DEVFLOW_WORKER_STANDBY_SANDBOXES', 0, 0),
     maxNativeSlots: integer('DEVFLOW_WORKER_MAX_NATIVE_SLOTS', 1),
     maxCommandSlots: integer('DEVFLOW_WORKER_MAX_COMMAND_SLOTS', 1),
     ...(env.DEVFLOW_DELIVERY_ROOT && { deliveryRoot: env.DEVFLOW_DELIVERY_ROOT }),

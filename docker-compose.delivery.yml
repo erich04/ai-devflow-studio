@@ -5,6 +5,7 @@ services:
       DEVFLOW_DELIVERY_ROOT: /delivery
       DEVFLOW_SANDBOX_IMAGE: ${DEVFLOW_SANDBOX_IMAGE:?Pin a Python sandbox image by digest}
       DEVFLOW_WORKER_BUDGET_ENABLED: "true"
+      DEVFLOW_WORKER_STANDBY_SANDBOXES: ${DEVFLOW_WORKER_STANDBY_SANDBOXES:-0}
       DEVFLOW_SANDBOX_MODE: docker
       DEVFLOW_SANDBOX_NETWORK: ""
       # Only the worker itself makes model calls. Verifiers have no network.

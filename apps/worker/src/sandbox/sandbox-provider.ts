@@ -10,7 +10,10 @@ export interface SandboxAcquireOptions {
   env?: Readonly<Record<string, string>>
   signal?: AbortSignal
 }
-export interface SandboxHandle { readonly id: string }
+export interface SandboxHandle {
+  readonly id: string
+  readonly startMode?: 'cold' | 'warm'
+}
 export interface SandboxExecRequest {
   argv: readonly string[]
   /** Keep the sandbox usable for a bounded retry of the host's root listing. */
@@ -28,7 +31,9 @@ export interface SandboxExecResult {
   invalidUtf8?: boolean
 }
 export interface SandboxFileOptions { maxBytes?: number; encoding?: 'utf8' | 'buffer' }
+export type SandboxMeasurement = { cpuUsec: number; memoryPeakBytes: number }
 export interface SandboxProvider {
+  measure?(handle: SandboxHandle): Promise<SandboxMeasurement | null>
   readonly kind: SandboxProviderKind
   /** Some hosts can enumerate a workspace but cannot open files safely. */
   readonly supportsFileRead?: boolean
