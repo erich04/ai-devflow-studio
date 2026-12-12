@@ -1,3 +1,4 @@
+import { testRepairHints, type TestFailureSignal } from '../packages/shared/src/test-repair'
 import assert from 'node:assert/strict'
 import { lstat, readFile } from 'node:fs/promises'
 import { codingDigest, codingFilePath } from '../apps/desktop/electron/coding-candidate-workspace'
@@ -113,24 +114,68 @@ export async function issueControls(task: IssueWorkload) {
   return { baseline: baseline.hash, controls: control.passed, baselineFailures: baseline.failed, image: control.image }
 }
 
-export function repairRequest(failures: string[], diagnostic?: { kind: string; locations: string[] }) {
-  const hints: Record<string, string> = {
-    'module-load': 'the workflow module could not be evaluated',
-    syntax: 'loading the view failed',
-    'clean-control': 'the new tests must pass on a known-good implementation',
-    'detect-filter-mutation': 'the new tests must fail by assertion on the filter bug',
-    'project-tests': 'the submitted tests must pass on the submitted implementation',
+// The host can describe failed public behaviors and the origin of a test
+// signal. Hidden examples, reference implementation and TAP values stay local.
+export function repairRequest(failures: string[], diagnostic?: TestFailureSignal & { locations: string[] }) {
+  const failed = (name: string) => failures.includes(name)
+  const instructions = [
+    'The previous proposal failed. Use the current files, preserve passing behavior and change only what the evidence requires.',
+  ]
+  if (failed('module-load') || failed('syntax')) {
+    instructions.push(
+      'The production module could not be evaluated. Resolve syntax and imports first. Other behavior checks may be blocked by this.',
+    )
+  } else {
+    const behavior = {
+      count: 'count unfinished items',
+      'all-filter': 'all items and global count',
+      'active-filter': 'active rows with global count',
+      'completed-filter': 'completed rows with global count',
+      toggle: 'recompute rows and count on a repeated render after data changes',
+      empty: 'empty state with zero remaining',
+    }
+    const missing = Object.entries(behavior)
+      .filter(([key]) => failed(key))
+      .map(([, label]) => label)
+    if (missing.length) instructions.push('Failed production behavior: ' + missing.join(', ') + '.')
+    const network = ['network', 'dns', 'tls', 'proxy', 'reset'].filter(failed)
+    if (network.length)
+      instructions.push(
+        'Failed mapping for ' +
+          network.join(', ') +
+          '. Network failures must remain network_error even if delivery is not_sent.',
+      )
+    if (failed('capacity'))
+      instructions.push(
+        'The input_capacity_exceeded case still fails. Verify its cause maps to input_limit, separately from transport and output errors.',
+      )
+    if (['budget', 'length', 'size', 'format'].some(failed))
+      instructions.push('Recheck preservation of existing budget, output limit and invalid format behavior.')
+    if (network.length || ['capacity', 'budget', 'length', 'size', 'format'].some(failed))
+      instructions.push('Preserve usage and delivery information on every path.')
+    if (instructions.length === 1 && (failed('clean-control') || failed('detect-filter-mutation')))
+      instructions.push('The implementation passed all behavior probes. Repair the test only.')
   }
-  return (
-    ' The previous proposal did not pass. Repair only these failed checks in the current files. ' +
-    failures.map((name) => hints[name] ?? name).join(', ') +
-    '.' +
-    (diagnostic
-      ? ' The submitted tests reported ' +
-        diagnostic.kind +
-        ' at ' +
-        (diagnostic.locations.join(', ') || 'an unknown location') +
-        '.'
-      : '')
-  )
+  if (failed('clean-control')) {
+    instructions.push(
+      'Your test fails even with a known-good implementation. Check the fixture against the actual component and the type of the asserted public result first. Mutation sensitivity cannot be evaluated yet.',
+    )
+  } else if (failed('project-tests')) {
+    instructions.push(
+      'The tests pass on a known-good implementation but fail on your production code. Check the production behavior before changing the tests.',
+    )
+  }
+  if (!failed('clean-control') && failed('detect-filter-mutation')) {
+    instructions.push(
+      'The test is too weak. Exercise a case that distinguishes the requested behavior from the filtering bug. Verify the visible output so the wrong implementation fails by assertion.',
+    )
+  }
+  if (diagnostic) {
+    const frames = diagnostic.locations
+      .filter((path) => /^(?:src\/(?:dom|store)\.js|test\/remaining\.test\.js):[1-9]\d{0,5}$/u.test(path))
+      .slice(0, 3)
+    if (frames.length) instructions.push('Candidate frames: ' + frames.join(', ') + '.')
+    instructions.push(...testRepairHints(diagnostic))
+  }
+  return '\n' + instructions.join(' ')
 }

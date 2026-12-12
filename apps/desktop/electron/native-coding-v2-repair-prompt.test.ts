@@ -202,3 +202,10 @@ it('narrows repair authority and telemetry to excerpts actually retained under a
   expect(built.excerptCount).toBe(payload.excerpts.length)
   expect(payload.initialChangeSet.paths).toHaveLength(6)
 })
+
+it('provides typed diagnosis for the current failure without adding another raw log to the prompt',async()=>{
+  const result=await buildNativeCodingV2RepairPrompt(input({'src/filter.ts':largeSource},{
+    testFailure:{summary:'Failed',stdout:"ERR_ASSERTION\n expected: 42\n actual: 'text'\n operator: 'strictEqual'",stderr:''},
+  }))
+  expect(JSON.parse(result.prompt).testFailure.hints.join(' ')).toMatch(/number.*string/)
+})

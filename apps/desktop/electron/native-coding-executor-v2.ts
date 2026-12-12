@@ -1,5 +1,5 @@
 import { type CodingLocation, boundedCodingPaths, locateCodingIdentifiers, privateCodingPath, rankCodingPaths } from './coding-repository-focus.js'
-import { buildChangeReviewPayload, parseChangeReviewOutput, parseTestOutput } from '@ai-devflow/shared'
+import { buildChangeReviewPayload, parseChangeReviewOutput, parseTestOutput, testFailureSignal, testRepairHints } from '@ai-devflow/shared'
 import { createHash, randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
@@ -846,6 +846,7 @@ export async function buildNativeCodingV2RepairPrompt(input: NativeCodingV2Repai
   const initialChangeSetPaths = { paths: allowedPaths, bodyOmitted: true }
   const testFailure = {
     summary: safeText(input.testFailure.summary),
+    hints: testRepairHints(testFailureSignal(input.testFailure.stderr+'\n'+input.testFailure.stdout)),
     stdout: safeText(input.testFailure.stdout).slice(-4_000),
     stderr: safeText(input.testFailure.stderr).slice(-4_000),
   }

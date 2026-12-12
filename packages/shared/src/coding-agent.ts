@@ -1,3 +1,4 @@
+import { testFailureSignal, testRepairHints } from './test-repair'
 import { parseBudgetAttemptIds } from './model-call-budget'
 import type {
   Artifact,
@@ -306,6 +307,7 @@ export function buildCodingBrief(input: CodingBriefInput): CodingBrief {
         'Reproduce and diagnose the failure in the new managed worktree before proposing changes; previous changes are not automatically carried over.',
         JSON.stringify({
           evidenceId: latestCanonicalTest.id,
+          hints: testRepairHints(testFailureSignal(latestCanonicalTest.stderr+'\n'+latestCanonicalTest.stdout)),
           createdAt: latestCanonicalTest.createdAt,
           stdoutExcerpt: codingTestDiagnosticExcerpt(latestCanonicalTest.stdout),
           stderrExcerpt: codingTestDiagnosticExcerpt(latestCanonicalTest.stderr),

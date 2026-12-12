@@ -73,6 +73,24 @@ it('reports only the candidate test category and approved frame coordinates for 
       'stack: \n render (file:///repo/src/dom.js:24:8)\nTestContext.<anonymous> (file:///repo/test/remaining.test.js:56:5)\n' +
       'file:///other/private.js:88:5\n',
   )
-  expect(diagnostic).toEqual({ kind: 'TypeError', locations: ['src/dom.js:24', 'test/remaining.test.js:56'] })
+  expect(diagnostic).toEqual({
+    kind: 'TypeError',
+    missingMethod: 'setAttribute',
+    locations: ['src/dom.js:24', 'test/remaining.test.js:56'],
+  })
   expect(testDiagnostic('UnsupportedFailure: credential')).toEqual({ kind: 'test-failure', locations: [] })
+})
+
+it('routes strong, weak and broken candidate checks without revealing raw failure labels or suggesting a solution patch', async () => {
+  const { repairRequest } = await import('./harness-issue')
+  const broken = repairRequest(['project-tests', 'clean-control', 'detect-filter-mutation'])
+  expect(broken).toMatch(/known-good/)
+  expect(broken).toMatch(/test only/i)
+  expect(broken).not.toMatch(/must fail by assertion/)
+  expect(repairRequest(['detect-filter-mutation'])).toMatch(/weak/i)
+  expect(repairRequest(['capacity'])).toContain('input_capacity_exceeded')
+  expect(repairRequest(['project-tests', 'completed-filter'])).toMatch(/production/)
+  expect(repairRequest(['arbitrary private name'], { kind: 'private', locations: ['/root/private:3'] })).not.toMatch(
+    /private|root/,
+  )
 })

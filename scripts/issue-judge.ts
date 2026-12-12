@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { testFailureSignal } from '../packages/shared/src/test-repair'
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
@@ -118,13 +119,9 @@ console.log(JSON.stringify(result))
 
 // Keep untrusted TAP text and private assertions out of implementation prompts.
 export function testDiagnostic(output: string) {
-  const kind =
-    /\b(SyntaxError|TypeError|ReferenceError|AssertionError|RangeError|ERR_ASSERTION|ERR_MODULE_NOT_FOUND)\b/.exec(
-      output,
-    )?.[1] ?? 'test-failure'
   const slots = [...output.matchAll(/\/repo\/(src\/(?:dom|store)\.js|test\/remaining\.test\.js):(\d{1,6})\b/gu)]
   const locations = [...new Set(slots.map((match) => match[1] + ':' + match[2]))].slice(0, 3)
-  return { kind, locations }
+  return { ...testFailureSignal(output), locations }
 }
 
 export async function judgeIssue(task: IssueWorkload, files: IssueFiles) {
@@ -198,6 +195,7 @@ export async function judgeIssue(task: IssueWorkload, files: IssueFiles) {
     const red = await run(argv, mutant)
     const submission = await run(argv)
     if (!green(submission)) diagnostic = testDiagnostic(submission.stdout)
+    else if (!green(clean)) diagnostic = testDiagnostic(clean.stdout)
     check('project-tests', green(submission))
     check('clean-control', green(clean))
     check('detect-filter-mutation', green(clean) && red.exit === 1 && /ERR_ASSERTION/.test(red.stdout))
