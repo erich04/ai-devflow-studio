@@ -222,6 +222,11 @@ function parseStageMetadata(
   }
 }
 
+/** Preserve declared gate scope even when a document cannot be admitted to retrieval. */
+export function sourceGateStages(sourcePath: string, fields: Record<string, KnowledgeFrontMatterValue>) {
+  return parseStageMetadata(fields, parseCategory(stringField(fields, 'category'), sourcePath)).gateStages ?? []
+}
+
 function titleFromMarkdown(body: string, sourcePath: string): string {
   const heading = body
     .split('\n')

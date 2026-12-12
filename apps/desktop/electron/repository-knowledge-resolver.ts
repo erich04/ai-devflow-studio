@@ -1,5 +1,6 @@
 import type {
   LocalProject,
+  NodeStage,
   RepositoryKnowledgeSnapshot,
   WorkflowRun,
 } from '@ai-devflow/shared'
@@ -20,6 +21,11 @@ export type RepositoryKnowledgeResolver = {
     nodeId: string
     projectId: string
   }): Promise<RepositoryKnowledgeSnapshot>
+}
+
+export function requireVerifiedGateSources(snapshot: RepositoryKnowledgeSnapshot, stage: NodeStage) {
+  const blocked = snapshot.sourceChecks?.find(item => item.status !== 'verified' && item.gateStages.includes(stage))
+  if (blocked) throw new Error(`门禁依据 ${blocked.sourcePath} 未通过来源校验。请在知识页检查声明并刷新索引。`)
 }
 
 export function createRepositoryKnowledgeResolver(deps: {
@@ -62,14 +68,17 @@ export function createRepositoryKnowledgeResolver(deps: {
       if (!run) {
         throw new Error(`Run not found: ${input.runId}`)
       }
-      if (!run.nodes.some((candidate) => candidate.id === input.nodeId)) {
+      const node = run.nodes.find(candidate => candidate.id === input.nodeId)
+      if (!node) {
         throw new Error(`Run node not found: ${input.nodeId}`)
       }
       if (run.projectId !== input.projectId) {
         throw new Error('The requested Run does not belong to the selected local project.')
       }
 
-      return loadProject(run.projectId)
+      const snapshot = await loadProject(run.projectId)
+      requireVerifiedGateSources(snapshot, node.stage)
+      return snapshot
     },
   }
 }

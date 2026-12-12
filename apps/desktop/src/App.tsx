@@ -1866,6 +1866,7 @@ export function App() {
             indexedAt={repositoryKnowledge?.indexedAt}
             truncated={repositoryKnowledge?.truncated ?? false}
             warnings={repositoryKnowledge?.warnings ?? []}
+            sourceChecks={repositoryKnowledge?.sourceChecks}
             isLoading={isLoadingRepositoryKnowledge}
             onRefresh={() => void refreshRepositoryKnowledge()}
             onReturnToInspector={returnToInspector}

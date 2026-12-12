@@ -99,7 +99,7 @@ export async function recallScopedMemory(input: {
     ...(input.intents?.length ? { intents: input.intents } : {}),
   })
   if (!projectMemory) return { scope, runtimeId: input.runtimeId, recalledAt: input.now, context: [], memories: [], omittedMemoryCount: 0 }
-  // Hindsight ordered the memory for the query and each ask; the lists were merged in turn.
+  // The project recall port has already combined the Hindsight lists.
   // Keep the most relevant hit first. The short page competes within this entry point's
   // existing byte and item limits, and is never included in the targeted preference search.
   const page = input.includeCompactConventions && !projectMemory.degraded

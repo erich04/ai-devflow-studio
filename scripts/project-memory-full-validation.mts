@@ -52,6 +52,10 @@ if (env.DEVFLOW_MEMORY_LIVE_AUTHORIZED !== '1') throw new Error('Set DEVFLOW_MEM
 const apiKey = env.DEEPSEEK_API_KEY?.trim()
 const token = env.DEVFLOW_MEMORY_RELAY_TOKEN?.trim()
 if (!apiKey || !token) throw new Error('DEEPSEEK_API_KEY and DEVFLOW_MEMORY_RELAY_TOKEN are required.')
+// Only the in-process relay and provider need these. Never inherit them into
+// fixture Git or test subprocesses.
+delete env.DEEPSEEK_API_KEY
+delete env.DEVFLOW_MEMORY_RELAY_TOKEN
 const LEDGER_CAP_USD = Number(env.DEVFLOW_MEMORY_FULL_LEDGER_CAP_USD ?? '2')
 const runCapUsd = Number(env.DEVFLOW_MEMORY_LIVE_MAX_USD ?? '1.2')
 if (!Number.isFinite(LEDGER_CAP_USD) || LEDGER_CAP_USD <= 0) throw new Error('Invalid DEVFLOW_MEMORY_FULL_LEDGER_CAP_USD')
@@ -59,8 +63,7 @@ if (!Number.isFinite(runCapUsd) || runCapUsd <= 0 || runCapUsd > LEDGER_CAP_USD)
 const relayPort = Number(env.DEVFLOW_MEMORY_RELAY_PORT ?? '8899')
 const endpoint = env.HINDSIGHT_ENDPOINT ?? 'http://127.0.0.1:8890'
 const model = env.DEVFLOW_MEMORY_LIVE_MODEL ?? 'deepseek-v4-flash'
-// Agents use the alias that enables DeepSeek's native tools and Native v2, as the desktop does.
-const agentModel = env.DEVFLOW_MEMORY_LIVE_CONVERSATION_MODEL ?? 'deepseek-flash'
+const agentModel = env.DEVFLOW_MEMORY_LIVE_CONVERSATION_MODEL ?? 'deepseek-v4-flash'
 const PHASES = ['seed', 'consolidate', 'recall', 'pages', 'agents', 'review', 'capture', 'lifecycle', 'clear'] as const
 type Phase = typeof PHASES[number]
 const phaseOf = (value: string | undefined, fallback: Phase): Phase => {

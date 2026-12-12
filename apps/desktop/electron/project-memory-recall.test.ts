@@ -190,3 +190,61 @@ it('gives the coding brief the essentials page, whole lines within its limit, an
   expect(await recall.conventions({ projectId: 'project', userId: owner })).toBeNull()
   expect(await recall.conventions({ projectId: 'project', userId: 'someone-else' })).toBeNull()
 })
+
+it('discards a recall, search or conventions page when the bank rotates before the response', async () => {
+  const { recall, client, store, owner } = await fixture()
+  const rotate = async () => { await store.clearProjectMemory('project'); return memories }
+  client.recallMemories.mockImplementation(rotate)
+  const input = { projectId:'project', userId:owner, query:'撤销', budget:CODING_MEMORY_RECALL_BUDGET }
+  expect(await recall.recall(input)).toEqual({ degraded:true, items:[] })
+  expect(await recall.search({...input, limit:2})).toEqual({ degraded:true, items:[] })
+  Object.assign(client, { listMentalModels:async () => {
+    await rotate()
+    return [{ id:PROJECT_MEMORY_ESSENTIALS_ID, content:'old rule', stale:false }]
+  } })
+  expect(await recall.conventions(input)).toBeNull()
+})
+
+it('deduplicates the actual UTF-8 query on the wire and splits one auxiliary allowance across all asks', async () => {
+  const { recall, client, owner } = await fixture()
+  const prefix = '🚢'.repeat(376)
+  await recall.recall({ projectId: 'project', userId: owner, query: prefix + 'four',
+    intents: [prefix + 'other', 'port', 'route', 'policy', 'out-of-budget'], budget: CODING_MEMORY_RECALL_BUDGET })
+  const sent = client.recallMemories.mock.calls.map(call => call[1])
+  expect(sent.map(item => item.query)).toEqual(['🚢'.repeat(375), 'port', 'route', 'policy'])
+  expect(sent.map(item => item.maxTokens)).toEqual([4000, 1334, 1333, 1333])
+  expect(sent.map(item => item.query).join('')).not.toContain('�')
+})
+
+it('preserves unique first hits before rank fusion, discounts repeats and rejects inconsistent revisions', async () => {
+  const { recall, client, owner, config, store } = await fixture()
+  const m = (id: string, text = id): HindsightMemory => ({ id, text, type: 'world' })
+  const lists: Record<string, HindsightMemory[]> = {
+    'combined': [m('all'), m('only'), m('shared'), m('old', 'unverified')],
+    'path': [m('path'), m('copy', ' only '), m('shared'), m('old', 'revised')],
+    'gateway': [m('rare'), m('noise'), m('noise'), m('noise'), m('noise')],
+  }
+  client.recallMemories.mockImplementation(async (_, { query }) => lists[query]!)
+  const result = await recall.recall({ projectId: 'project', userId: owner, query: 'combined', intents: ['path', 'gateway'], budget: CONVERSATION_MEMORY_RECALL_BUDGET })
+  expect(result?.items.map(item => item.id)).toEqual(['pm-all','pm-path','pm-rare','pm-shared','pm-only','pm-noise'])
+  const stats = recall.lastRecall(config)
+  expect(stats).toMatchObject({ queries: 3, tokenLimit: 4000, candidates: 13, uniqueItems: 6, conflictingIds: 1, fitItems: 4, failedQueries: 0 })
+  expect(JSON.stringify(stats)).not.toMatch(/combined|gateway|unverified|pm-|revised/)
+  expect(recall.lastRecall({ ...config, ownerUserId: 'different' })).toBeUndefined()
+  expect(recall.lastRecall({ ...config, endpoint: 'http://127.0.0.1:9900' })).toBeUndefined()
+  const cleared = await store.clearProjectMemory('project')
+  expect(recall.lastRecall(cleared)).toBeUndefined()
+})
+
+it('measures partial retrieval independently from a primary failure and avoids sending credentials', async () => {
+  const { recall, client, owner, config } = await fixture()
+  client.recallMemories.mockRejectedValueOnce(new HindsightError('timeout'))
+  const ask = () => recall.recall({ projectId: 'project', userId: owner,
+    query: 'main sk-abcdefghijklmnopqrstuvwxyz0123456789', intents: ['subquestion'], budget: CONVERSATION_MEMORY_RECALL_BUDGET })
+  expect(await ask()).toEqual({ degraded: true, items: [] })
+  expect(client.recallMemories.mock.calls[0]![1].query).not.toContain('abcdefghijkl')
+  expect(recall.lastRecall(config)).toMatchObject({ queries: 2, failedQueries: 1, primaryFailed: true, fitItems: 0 })
+  client.recallMemories.mockResolvedValueOnce(memories).mockRejectedValueOnce(new HindsightError('timeout'))
+  expect((await ask())?.degraded).toBe(false)
+  expect(recall.lastRecall(config)).toMatchObject({ queries: 2, failedQueries: 1, primaryFailed: false, fitItems: 2 })
+})

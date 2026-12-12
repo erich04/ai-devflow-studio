@@ -1,3 +1,4 @@
+import { createKnowledgeSourceChecker } from './repository-knowledge-requirements'
 import { execFile as execFileCallback } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants as fsConstants, type Stats } from 'node:fs'
@@ -16,6 +17,7 @@ import {
   type KnowledgeDocumentCategory,
   type KnowledgeEntity,
   type KnowledgeRelation,
+  type KnowledgeSourceCheck,
   type KnowledgeSourceFile,
   type LocalProject,
   type ProjectInstructionsSnapshot,
@@ -362,6 +364,20 @@ function sha256Digest(content: Buffer | string): string {
   return `sha256:${createHash('sha256').update(content).digest('hex')}`
 }
 
+function checkerFor(root: string) {
+  return createKnowledgeSourceChecker(async relative => {
+    if (isExcludedPath(relative)) return
+    try {
+      const { stdout } = await execFile('git', ['--literal-pathspecs', 'ls-files', '-sz', '--', relative],
+        { cwd: root, maxBuffer: 16_384, timeout: 5_000, encoding: 'utf8', windowsHide: true })
+      const rows = stdout.split('\0').filter(Boolean)
+      if (rows.length !== 1 || !/^100(?:644|755) [\da-f]+ 0\t/u.test(rows[0]!) || rows[0]!.split('\t')[1] !== relative) return
+      const file = await readSafeRegularFile(root, relative)
+      return file && 'content' in file ? file.content : undefined
+    } catch { return }
+  })
+}
+
 export type SelectedKnowledgeSource =
   | { status: 'current'; markdown: string; contentDigest: string; sourcePath: string }
   | { status: 'missing' | 'untracked' | 'unverified' }
@@ -399,6 +415,8 @@ async function readExactKnowledgeFile(
     const file = await readSafeRegularFile(root, sourcePath)
     if (!file || !('content' in file)) return { status: 'unverified' }
     const markdown = new TextDecoder('utf-8', { fatal: true }).decode(file.content)
+    const check = !model && await checkerFor(root)(sourcePath, markdown)
+    if (check && check.status !== 'verified') return { status: 'unverified' }
     return { status: 'current', sourcePath, markdown, contentDigest: sha256Digest(file.content) }
   } catch (error) {
     // Root disappearance or a Git failure must never be mistaken for a deleted document.
@@ -532,6 +550,8 @@ export function createRepositoryKnowledgeService(options: {
         .sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
       const warnings = new Set<RepositoryKnowledgeWarning>()
       const sources: KnowledgeSourceFile[] = []
+      const checkSource = checkerFor(root)
+      const sourceChecks: KnowledgeSourceCheck[] = []
       const contentDigests = new Map<string, string>()
       let totalBytes = 0
       let totalCharacters = 0
@@ -573,7 +593,7 @@ export function createRepositoryKnowledgeService(options: {
           warnings.add('total_size_limit_exceeded')
           break
         }
-        const markdown = content.toString('utf8')
+        const markdown = content.toString('utf8').replace(/^\uFEFF/u, '')
         const characterCount = Array.from(markdown).length
         if (totalCharacters + characterCount > MAX_TOTAL_CHARACTERS) {
           warnings.add('character_limit_exceeded')
@@ -581,6 +601,11 @@ export function createRepositoryKnowledgeService(options: {
         }
         totalBytes += content.byteLength
         totalCharacters += characterCount
+        const check = await checkSource(sourcePath, markdown)
+        if (check) {
+          sourceChecks.push(check)
+          if (check.status !== 'verified') continue
+        }
         sources.push({
           sourcePath,
           markdown,
@@ -615,6 +640,7 @@ export function createRepositoryKnowledgeService(options: {
       const contentHash = createHash('sha256')
         .update(JSON.stringify({
           knowledgeRoot,
+          ...(sourceChecks.length ? { sourceChecks } : {}),
           sources: sources.map(({ sourcePath, markdown }) => ({ sourcePath, markdown })),
           instructions: projectInstructions
             ? { sourcePath: projectInstructions.sourcePath, contentDigest: projectInstructions.contentDigest }
@@ -628,6 +654,7 @@ export function createRepositoryKnowledgeService(options: {
         knowledgeRoot,
         projectInstructions,
         linkTargets,
+        ...(sourceChecks.length ? { sourceChecks } : {}),
         documents: remappedIndex.documents,
         chunks: remappedIndex.chunks,
         entities: remappedIndex.entities,

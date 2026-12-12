@@ -1132,7 +1132,17 @@ export type RepositoryKnowledgeWarning =
   | 'chunk_limit_exceeded'
   | 'metadata_limit_exceeded'
 
+export type KnowledgeSourceCheck = {
+  sourcePath: string
+  gateStages: NodeStage[]
+  status: 'verified' | 'invalid_requirement' | 'manifest_unavailable' | 'missing_script' | 'dependency_mismatch'
+    | 'package_manager_mismatch' | 'source_unavailable' | 'source_changed'
+  /** Declared relative file or package name only. Never copy command bodies or actual source content. */
+  target?: string
+}
+
 export type RepositoryKnowledgeSnapshot = {
+  sourceChecks?: KnowledgeSourceCheck[]
   projectId: string
   contentHash: string
   documents: KnowledgeDocument[]

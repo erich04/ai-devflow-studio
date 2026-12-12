@@ -408,3 +408,16 @@ describe('KnowledgeView', () => {
     expect(screen.getByTestId('knowledge-index-metadata')).toHaveTextContent('尚未索引')
   })
 })
+
+it('explains which verified source changed and which gates need a refresh', () => {
+  renderView({ sourceChecks: [
+    { sourcePath: 'docs/knowledge/cli.md', status: 'missing_script', target: 'test:cli', gateStages: ['test'] },
+    { sourcePath: 'docs/knowledge/fw.md', status: 'verified', gateStages: [] },
+  ] })
+  const diagnostics = screen.getByTestId('knowledge-source-checks')
+  expect(diagnostics).toHaveTextContent('已核对 2 篇，1 篇暂不使用')
+  expect(diagnostics).toHaveTextContent('docs/knowledge/cli.md')
+  expect(diagnostics).toHaveTextContent('缺少脚本')
+  expect(diagnostics).toHaveTextContent('test:cli')
+  expect(diagnostics).toHaveTextContent('门禁')
+})

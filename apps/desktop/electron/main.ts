@@ -317,7 +317,7 @@ import {
 import { createKnowledgeReviewRuntime } from './knowledge-review-runtime.js'
 import { createReadOnlyLocalKnowledgeReviewProvider } from './knowledge-review-local-agent.js'
 import { createRepositoryKnowledgeCache } from './repository-knowledge-cache.js'
-import { createRepositoryKnowledgeResolver } from './repository-knowledge-resolver.js'
+import { createRepositoryKnowledgeResolver, requireVerifiedGateSources } from './repository-knowledge-resolver.js'
 import { createRepositoryKnowledgeService } from './repository-knowledge.js'
 import { HindsightService, type HindsightScope } from './hindsight-service'
 import { createHindsightContextService } from './hindsight-context'
@@ -775,6 +775,7 @@ async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStat
   if (!(await store.listProjects()).some((project) => project.id === projectId)) throw new Error('本地项目不存在。')
   const configuration = await store.getProjectMemoryConfiguration(projectId)
   const active = await activeProjectMemoryConfiguration(store, projectId)
+  const lastRecall = active ? projectMemoryRecall?.lastRecall(active) : undefined
   const pairedProject = (await store.getDesktopPairingCredential())?.localProjectId === projectId
   const documents = configuration
     ? (await store.listProjectMemoryDocuments(projectId)).filter((document) => document.bankId === configuration.bankId)
@@ -792,7 +793,7 @@ async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStat
     relay: { port: memoryRelayPort, running: Boolean(memoryRelay),
       tokenFile: process.env.DEVFLOW_MEMORY_RELAY_TOKEN?.trim() ? null : memoryRelayTokenFile(),
       hindsightBaseUrl: `http://host.docker.internal:${memoryRelayPort}/v1` },
-    counts,
+    counts, ...(lastRecall ? { lastRecall } : {}),
     recent: recentProjectMemorySources(documents),
     ...(conversationBackfillRemaining.get(projectId) ? { conversationBackfill: { remainingSegments: conversationBackfillRemaining.get(projectId)! } } : {}),
     ...(unavailableReason ? { unavailableReason } : {}),
@@ -2585,6 +2586,7 @@ async function evaluateLocalGateEnforcement(
     throw new Error('Repository knowledge is unavailable for this local project.')
   }
 
+  requireVerifiedGateSources(knowledgeSnapshot, node.stage)
   const policyProjectId = await resolvePolicyProjectId(run.projectId)
   let policyRefreshSucceeded = !options.requireFreshPolicy
   if (options.refreshPolicy) {
