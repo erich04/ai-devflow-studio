@@ -865,6 +865,7 @@ export type LocalStore = {
   appendWorkbenchResponseChunk?(conversationId: string, requestId: string, channel: 'content' | 'reasoning', text: string): Promise<void>
   readWorkbenchResponseReasoning?(conversationId: string, requestId: string): Promise<string | undefined>
   readWorkbenchResponseContent?(conversationId: string, requestId: string): Promise<string | undefined>
+  getWorkbenchConversation(id: string): Promise<WorkbenchConversation | undefined>
   listWorkbenchConversations(projectId?: string): Promise<WorkbenchConversation[]>
   saveWorkbenchConversation(conversation: WorkbenchConversation, expectedVersion: number, artifact?: Artifact): Promise<boolean>
   getSpecialistTaskAuthorityStoreIdentity(): object
@@ -4735,6 +4736,9 @@ class SqlJsLocalStore implements LocalStore {
   async readWorkbenchResponseContent(conversationId: string, requestId: string): Promise<string | undefined> {
     return this.conversationContent.readStream(conversationId, requestId, 'content')
   }
+  async getWorkbenchConversation(id: string): Promise<WorkbenchConversation | undefined> {
+    return this.conversationContent.decode(selectJson<unknown>(this.db, 'select json from workbench_conversations where id = ?', [id])[0])
+  }
   async listWorkbenchConversations(projectId?: string): Promise<WorkbenchConversation[]> {
     const rows = selectJson<unknown>(this.db,
       `select json from workbench_conversations ${projectId ? 'where local_project_id = ?' : ''} order by updated_at desc, id`,
@@ -4743,7 +4747,7 @@ class SqlJsLocalStore implements LocalStore {
   }
 
   async saveWorkbenchConversation(conversation: WorkbenchConversation, expectedVersion: number, artifact?: Artifact): Promise<boolean> {
-    const previous = await this.conversationContent.decode<WorkbenchConversation | undefined>(selectJson<unknown>(this.db, 'select json from workbench_conversations where id = ?', [conversation.id])[0])
+    const previous = await this.getWorkbenchConversation(conversation.id)
     if ((previous?.version ?? 0) !== expectedVersion) return false
     if (conversation.version !== expectedVersion + 1 || (previous && previous.localProjectId !== conversation.localProjectId)) throw new Error('Invalid conversation revision')
     validateConversationContext(conversation, previous)
@@ -14477,6 +14481,7 @@ const LOCAL_STORE_METHOD_EXECUTION = {
   appendWorkbenchResponseChunk: 'direct',
   readWorkbenchResponseReasoning: 'direct',
   readWorkbenchResponseContent: 'direct',
+  getWorkbenchConversation: 'direct',
   listWorkbenchConversations: 'direct',
   saveWorkbenchConversation: 'durable',
   getSpecialistTaskAuthorityStoreIdentity: 'direct',

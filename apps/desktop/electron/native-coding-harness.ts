@@ -802,7 +802,13 @@ function createHarnessService(host: HarnessHost): Harness {
       if (session.binding!.executionGranted) { const core = await loadCore(session, async () => {}); await core.loop.pause(session.id); await core.commands.cancelAll(); await jobs.get(codingRun.id); await core.loop.cancel(session.id) }
       else await mutate(codingRun.id, draft => { draft.status = 'cancelled' })
     },
-    harness: { protocolVersion: 2, async command(value, assertAuthority) {
+    harness: { protocolVersion: 2, async compact(id, assertAuthority) {
+      const session = await read(id)
+      if (!session.binding?.executionGranted || session.privateAcceptanceFor || terminal(session)) throw new Error('Coding session unavailable')
+      await assertAuthority()
+      const core = await loadCore(session, assertAuthority)
+      return core.loop.compact(session.id)
+    }, async command(value, assertAuthority) {
       const command = parseCodingHarnessCommand(value)
       if (command.type === 'get') return executeCommand(command, assertAuthority)
       // Validate the user and checkpoint before interrupting a long verification.

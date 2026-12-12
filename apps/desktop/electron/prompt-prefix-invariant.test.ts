@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { contextEngineeringState } from './context-engineering-state'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -128,7 +129,30 @@ codingTest('preserves each session’s ready spans across a competing /compact s
     if (id === 'alpha') expect(history.at(-1)?.content).toBe('Concurrent clarification')
     validateNativeHistory(history)
   }
+  const recorded = contextEngineeringState.snapshot().recentReceipts.slice(0, 2)
+  expect(recorded).toHaveLength(2)
+  expect(new Set(recorded.map(receipt => receipt.sourceDigest)).size).toBe(2)
   expect(conflicts).toBe(1)
+})
+
+codingTest('uses live collapse settings across batches and returns the durable manual receipt once', async ({ store }) => {
+  const previous = contextEngineeringState.contextCollapseEnabled
+  const loop = new NativeCodingLoop({ store, provider: providerWith(answer), tools: noTools })
+  const id = 'live-collapse'
+  try {
+    contextEngineeringState.setContextCollapseEnabled(false)
+    await seedSession(store, id, evidence('first'))
+    await loop.runBatch(id)
+    contextEngineeringState.setContextCollapseEnabled(true)
+    await loop.runBatch(id)
+    await new Promise<void>(resolve => setImmediate(resolve))
+    const receipt = await loop.compact(id)
+    expect(receipt).toMatchObject({ mode: 'manual', collapsedSpansCommitted: 1, compactedToolResults: 0 })
+    expect((await store.getNativeCodingSession(id))!.compactions.at(-1)?.projection?.receipt).toEqual(receipt)
+    expect(contextEngineeringState.snapshot().recentReceipts[0]).toEqual(receipt)
+    await expect(loop.compact(id)).rejects.toThrow('没有可压缩')
+    expect((await store.getNativeCodingSession(id))!.compactions).toHaveLength(1)
+  } finally { contextEngineeringState.setContextCollapseEnabled(previous) }
 })
 
 codingTest('isolates overflow strikes and the open breaker from a healthy sibling session', async ({ store }) => {
@@ -157,6 +181,7 @@ codingTest('isolates overflow strikes and the open breaker from a healthy siblin
   const recovered = await loop.runBatch('beta')
   expect(recovered.status).toBe('ready')
   expect(recovered.compactions.at(-1)?.projection?.receipt.boundary).toBe('reactive_overflow')
+  expect(contextEngineeringState.snapshot().recentReceipts[0]).toEqual(recovered.compactions.at(-1)?.projection?.receipt)
 })
 
 codingTest('releases a terminal session’s slot and evicts the least recently used of ten idle engines', async ({ store }) => {

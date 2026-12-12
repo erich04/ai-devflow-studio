@@ -1,3 +1,4 @@
+import { contextEngineeringState, triggerManualCompact } from './context-engineering-state.js'
 import { NATIVE_CODING_EXECUTOR_UNAVAILABLE } from '@ai-devflow/shared'
 import { createNativeCodingExecutorV3, shutdownNativeCodingHarnesses } from './native-coding-harness.js'
 import { codingHarnessSnapshot } from './native-coding-projection.js'
@@ -48,7 +49,7 @@ import { chmod, readFile, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   assessAgentReviewFreshness,
   buildKnowledgeGovernanceChecks,
@@ -125,6 +126,8 @@ import {
 } from './local-mcp-runtime.js'
 import {
   ipcChannels,
+  parseContextCollapseEnabled,
+  parseManualCompactInput,
   parseCancelCodingAgentRunInput,
   parseCancelAgentRuntimeInput,
   parseDeleteRunInput,
@@ -2792,7 +2795,38 @@ async function getWorkbenchConversationService() {
 const stageAgentOperations = new StageAgentOperations()
 const reviewOperations = new StageAgentOperations()
 
+const rendererUrls = new WeakMap<Electron.WebContents, string>()
+function assertContextEngineeringSender(event: Electron.IpcMainInvokeEvent) {
+  const frame = event.senderFrame
+  if (!frame || frame !== event.sender.mainFrame || frame.url.split('#')[0] !== rendererUrls.get(event.sender))
+    throw new Error('Untrusted desktop sender')
+}
+
 function registerIpcHandlers() {
+  ipcMain.handle(ipcChannels.getContextEngineeringTelemetry, event => {
+    assertContextEngineeringSender(event)
+    return contextEngineeringState.snapshot()
+  })
+  ipcMain.handle(ipcChannels.setContextCollapseEnabled, (event, payload: unknown) => {
+    assertContextEngineeringSender(event)
+    return contextEngineeringState.setContextCollapseEnabled(parseContextCollapseEnabled(payload))
+  })
+  ipcMain.handle(ipcChannels.triggerManualCompact, (event, payload: unknown) => {
+    assertContextEngineeringSender(event)
+    return triggerManualCompact(parseManualCompactInput(payload), {
+      async coding(id) {
+        const session = await (await getStore()).getNativeCodingSession(id)
+        if (!session) return undefined
+        const runtime = await createCodingRuntimeForRequest(undefined, session.localProjectId)
+        return runtime.compactCodingSession(session)
+      },
+      async conversation(id) {
+        const session = await (await getStore()).getWorkbenchConversation(id)
+        if (!session) return undefined
+        return (await getWorkbenchConversationService()).compact(session.localProjectId, id)
+      },
+    })
+  })
   ipcMain.handle(ipcChannels.modelBudgetContinuation, async (_event, payload: unknown) => {
     const store = await getStore()
     if (!payload || typeof payload !== 'object') throw new Error('无效的预算确认请求。')
@@ -4706,9 +4740,12 @@ function createWindow() {
   })
 
   if (rendererEntry.kind === 'development_url') {
+    rendererUrls.set(window.webContents, new URL(rendererEntry.url).href.split('#')[0]!)
     void window.loadURL(rendererEntry.url)
   } else {
-    void window.loadFile(path.join(__dirname, '../dist/index.html'))
+    const file = path.join(__dirname, '../dist/index.html')
+    rendererUrls.set(window.webContents, pathToFileURL(file).href)
+    void window.loadFile(file)
   }
 }
 

@@ -141,6 +141,22 @@ describe('discussion pane (plan L3, §5.4)', () => {
 })
 
 describe('workbench tabs and independent conversation interaction', () => {
+  it('routes the context control to the selected native session when switching between details and a chat', async () => {
+    const f = fixture()
+    await f.api.workbenchConversation({ type: 'create', projectId: run.projectId, title: 'Native chat' })
+    f.sessions[0]!.nativeProtocolVersion = 2
+    const api = { ...f.api, getContextEngineeringTelemetry: async () => ({ contextCollapseEnabled: false, recentReceipts: [], recentCacheBreaks: [] }),
+      triggerManualCompact: vi.fn(async () => ({ ok: false as const, error: '没有可压缩记录。' })) }
+    render(<WorkbenchWorkspace {...f.props} api={api} codingSessionId="native-coding" />)
+    await screen.findByRole('tab', { name: 'Native chat' })
+    fireEvent.click(screen.getByText('上下文诊断'))
+    fireEvent.click(await screen.findByRole('button', { name: /手动 \/compact/ }))
+    expect(api.triggerManualCompact).toHaveBeenLastCalledWith({ sessionId: 'native-coding', target: 'coding' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Native chat' }))
+    fireEvent.click(await screen.findByRole('button', { name: /手动 \/compact/ }))
+    expect(api.triggerManualCompact).toHaveBeenLastCalledWith({ sessionId: 'chat-1', target: 'conversation' })
+  })
+
   it('opens an inactive tab’s details without remounting the active chat or changing its draft, scroll or calls', async () => {
     const f = fixture()
     await f.api.workbenchConversation({ type: 'create', projectId: run.projectId, title: '第一段对话' })

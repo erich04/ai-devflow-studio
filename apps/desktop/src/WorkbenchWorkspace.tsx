@@ -1,3 +1,5 @@
+import { ContextEngineeringPanel } from './ContextEngineeringPanel'
+import type { ContextEngineeringApi } from '../electron/context-engineering-state'
 import { recordDiscussedCards, discussionPlaceholder } from './app/discussed-cards'
 import type { ChangeChatLink } from './app/build-test/chat'
 import type { ConversationFocus } from '../electron/workbench-conversation-contract'
@@ -51,9 +53,10 @@ const statusCopy: Record<WorkbenchConversation['status'], string> = {
   idle: '可以继续提问', running: '正在调查', awaiting_answer: '等待你的回答', failed: '需要重试', interrupted: '上次调查已中断', cancelled: '已停止',
 }
 
-export function WorkbenchWorkspace({ providerModel = '', buildTestChat, api, projectId, projectName, runs, providerId, providerName, request, onNavigate, onConfigure, children, splitDetails = false, modelReadinessError, viewContext, revisionLinkFor, onOpenRevisionItem, onReAddChatItem, focusMessage }: {
+export function WorkbenchWorkspace({ codingSessionId, providerModel = '', buildTestChat, api, projectId, projectName, runs, providerId, providerName, request, onNavigate, onConfigure, children, splitDetails = false, modelReadinessError, viewContext, revisionLinkFor, onOpenRevisionItem, onReAddChatItem, focusMessage }: {
   buildTestChat?: BuildTestChatBridge | undefined
-  api: Pick<DevFlowDesktopApi, 'workbenchConversation' | 'onWorkbenchConversationUpdated'> | null
+  codingSessionId?: string | undefined
+  api: (Pick<DevFlowDesktopApi, 'workbenchConversation' | 'onWorkbenchConversationUpdated'> & Partial<ContextEngineeringApi>) | null
   projectId: string | undefined
   projectName: string | undefined
   runs: WorkflowRun[]
@@ -79,6 +82,7 @@ export function WorkbenchWorkspace({ providerModel = '', buildTestChat, api, pro
   const [active, setActive] = useState('details')
   const [nativeConversationsEnabled, setNativeConversationsEnabled] = useState(false)
   const [nativeReadOnlyPilotEnabled, setNativeReadOnlyPilotEnabled] = useState(false)
+  const [showContext, setShowContext] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
@@ -304,6 +308,9 @@ export function WorkbenchWorkspace({ providerModel = '', buildTestChat, api, pro
   const projectSessions = sessions.filter((session) => session.localProjectId === projectId)
   const visible = projectSessions.filter((session) => session.isOpen).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
   const session = projectSessions.find((item) => item.id === active)
+  const contextApi = api?.getContextEngineeringTelemetry ? api : window.devflow
+  const compactSessionId = active === 'details' ? codingSessionId :
+    session?.nativeProtocolVersion === 2 && session.status !== 'running' ? session.id : undefined
   const detailsSession = detailsTarget && detailsTarget.projectId === projectId ? visible.find((item) => item.id === detailsTarget.conversationId) : undefined
   const menuSession = tabMenu && tabMenu.projectId === projectId ? visible.find((item) => item.id === tabMenu.conversationId) : undefined
   function openTabMenu(item: WorkbenchConversation, trigger: HTMLElement, point?: { x: number; y: number }) {
@@ -361,6 +368,12 @@ export function WorkbenchWorkspace({ providerModel = '', buildTestChat, api, pro
       <button className="workspace-icon" aria-label="会话历史" title="会话历史" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}><History size={18} /></button>
       {splitDetails && <button className="workspace-icon" aria-label="收起答疑" title="收起答疑；会话、草稿与阅读位置都会保留" onClick={() => rememberDiscussion('closed')}><PanelRightClose size={18} /></button>}
     </div>
+    {contextApi?.getContextEngineeringTelemetry && <details className="context-disclosure" onToggle={event => setShowContext(event.currentTarget.open)}>
+      <summary>上下文诊断</summary>
+      {showContext && <ContextEngineeringPanel api={contextApi} key={session?.id ?? compactSessionId ?? 'empty'}
+        target={active === 'details' ? 'coding' : 'conversation'}
+        sessionId={pendingDraft || showHistory ? undefined : compactSessionId} />}
+    </details>}
     {viewContext && <p className="conversation-context-chip" data-testid="conversation-context-chip">{viewContext.label}{viewContext.readable ? <><br /><span>{viewContext.readable}</span></> : null}</p>}
     {tabMenu && menuSession && <ConversationTabMenu key={menuSession.id} target={tabMenu} onClose={closeMenu} onDetails={() => { setDetailsTarget(tabMenu); setTabMenu(null) }} />}
     {detailsTarget && detailsSession && <ConversationDetailsDialog key={detailsSession.id} session={detailsSession} projectName={projectName ?? '当前项目'} providerName={providerName} statusLabel={statusCopy[detailsSession.status]} returnFocus={detailsTarget.trigger} onClose={() => setDetailsTarget(null)} onRename={(title) => runCommand({ type: 'update', projectId: detailsSession.localProjectId, conversationId: detailsSession.id, title })} />}

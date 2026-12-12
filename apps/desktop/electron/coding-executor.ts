@@ -89,6 +89,7 @@ export type CodingExecutorReviewInput = {
 export type CodingExecutor = {
   harness?: {
     protocolVersion: 2
+    compact?(codingRunId: string, assertAuthority: () => Promise<void>): Promise<import('@ai-devflow/shared').CompactionProvenanceReceipt>
     command(command: CodingHarnessCommand, assertAuthority: () => Promise<void>): Promise<CodingExecutorHarnessResult>
     recover(codingRun: CodingAgentRun, assertAuthority: () => Promise<void>): Promise<CodingExecutorHarnessResult | null>
   }

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentProviderRequestError, createFakeAgentProvider, createWorkflowRunFromRequest, resolveRequestPolicy, type AgentProvider, type NativeConversationRequest, type NativeToolCall } from '@ai-devflow/shared'
 import { createLocalStore, type LocalStore } from './local-store'
 import { WorkbenchConversationService } from './workbench-conversation-service'
+import { contextEngineeringState, NothingToCompact } from './context-engineering-state'
 import { runNativeConversation } from './native-conversation'
 import { beginInvestigationBatch } from './investigation-policy'
 import type { ConversationCheckpoint, WorkbenchConversation } from './workbench-conversation-contract'
@@ -421,6 +422,34 @@ it('shows real semantic findings and records manual continuation without claimin
   expect(saved.content).not.toContain('AI 核对通过')
 })
 
+it('compacts the selected conversation without a model call and records only the committed projection', async () => {
+  const { service, fn } = setup(async () => answer('done'))
+  const id = await create(service)
+  await expect(service.compact(projectId, id)).rejects.toBeInstanceOf(NothingToCompact)
+  const first = await send(service, id)
+  const calls = call('source', 'repo_read', { path: 'app.js' })
+  const nativeTranscript = [...first.nativeTranscript!,
+    { turnId: 'turn', message: calls.assistantMessage },
+    { turnId: 'turn', message: { role: 'tool' as const, tool_call_id: 'source', content: 'private output'.repeat(600) } }]
+  await store.saveWorkbenchConversation({ ...first, nativeTranscript, version: first.version + 1 }, first.version)
+  const previous = contextEngineeringState.contextCollapseEnabled
+  try {
+    contextEngineeringState.setContextCollapseEnabled(true)
+    // A subsequent turn schedules the previously completed pair under the live setting.
+    await send(service, id, '继续')
+    await new Promise<void>(resolve => setImmediate(resolve))
+    const receipt = await service.compact(projectId, id)
+    expect(receipt).toMatchObject({ mode: 'manual', collapsedSpansCommitted: 1 })
+    expect(contextEngineeringState.snapshot().recentReceipts[0]).toEqual(receipt)
+    await expect(service.compact(projectId, id)).rejects.toBeInstanceOf(NothingToCompact)
+    expect((await store.getWorkbenchConversation(id))?.nativeTranscript?.slice(0, nativeTranscript.length)).toEqual(nativeTranscript)
+    expect(fn).toHaveBeenCalledTimes(2)
+    const command = await send(service, id, '/compact')
+    expect(contextEngineeringState.snapshot().recentReceipts[0]).toEqual(JSON.parse(command.messages.at(-1)!.text))
+    expect(fn).toHaveBeenCalledTimes(2)
+  } finally { contextEngineeringState.setContextCollapseEnabled(previous) }
+})
+
 it('compacts a completed native segment without deleting original provider history', async () => {
   let index = 0
   const h = setup(async input => {
@@ -436,6 +465,7 @@ it('compacts a completed native segment without deleting original provider histo
   const second = await send(h.service, id, '继续讨论')
   expect(second.status, second.error).toBe('idle')
   expect(second.compactions).toHaveLength(1)
+  expect(contextEngineeringState.snapshot().recentReceipts[0]).toMatchObject({ boundary: 'window_threshold', reason: 'rolling_summary' })
   expect(second.nativeTranscript?.some(e => e.message.content?.includes('很长的旧回答'.repeat(8000)))).toBe(true)
   expect(second.contextReceipt?.budget?.overflow).toBe(false)
 })

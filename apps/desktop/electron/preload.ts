@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { ipcChannels, type DevFlowDesktopApi } from './ipc-contract.js'
+import type { ContextEngineeringApi } from './context-engineering-state.js'
+import { parseContextCollapseEnabled, parseManualCompactInput, ipcChannels, type DevFlowDesktopApi } from './ipc-contract.js'
 
 function onIpcPayload<T>(channel: string, listener: (payload: T) => void) {
   const handler = (_event: Electron.IpcRendererEvent, payload: T) => listener(payload)
@@ -7,7 +8,13 @@ function onIpcPayload<T>(channel: string, listener: (payload: T) => void) {
   return () => ipcRenderer.removeListener(channel, handler)
 }
 
+const contextEngineeringApi: ContextEngineeringApi = {
+  getContextEngineeringTelemetry: () => ipcRenderer.invoke(ipcChannels.getContextEngineeringTelemetry),
+  setContextCollapseEnabled: async enabled => ipcRenderer.invoke(ipcChannels.setContextCollapseEnabled, parseContextCollapseEnabled(enabled)),
+  triggerManualCompact: async input => ipcRenderer.invoke(ipcChannels.triggerManualCompact, parseManualCompactInput(input)),
+}
 const desktopApi: DevFlowDesktopApi = {
+  ...contextEngineeringApi,
   codingHarness: input => ipcRenderer.invoke(ipcChannels.codingHarness, input),
   onCodingHarnessUpdated: listener => onIpcPayload(ipcChannels.codingHarnessUpdated, listener),
   getCodingChangeHistory: (input) => ipcRenderer.invoke(ipcChannels.getCodingChangeHistory, input),
@@ -176,3 +183,4 @@ const desktopApi: DevFlowDesktopApi = {
 }
 
 contextBridge.exposeInMainWorld('aiDevFlowDesktop', desktopApi)
+contextBridge.exposeInMainWorld('devflow', contextEngineeringApi)

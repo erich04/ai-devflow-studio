@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { McpServerDefinition } from '@ai-devflow/shared'
 import {
   ipcChannels,
+  parseContextCollapseEnabled,
+  parseManualCompactInput,
   parseCreateCodingRuntimeBudgetApprovalInput,
   parseApproveGateInput,
   parseAdvanceAgentRuntimeInput,
@@ -78,6 +80,16 @@ const mcpServer: McpServerDefinition = {
 }
 
 describe('IPC contract parsers', () => {
+  it('accepts only boolean collapse settings and bounded, identifier-only compact commands', () => {
+    for (const value of [true, false]) expect(parseContextCollapseEnabled(value)).toBe(value)
+    for (const value of [1, 0, '1', 'false', null, undefined, {}]) expect(() => parseContextCollapseEnabled(value)).toThrow('enabled')
+    for (const input of [{ sessionId: 'one' }, { sessionId: 'id', target: 'conversation' }, { sessionId: 'x'.repeat(200), target: 'coding' }])
+      expect(parseManualCompactInput(input)).toEqual(input)
+    for (const input of [null, 'id', [], {}, { sessionId: 1 }, { sessionId: '' }, { sessionId: ' ' }, { sessionId: 'x'.repeat(201) },
+      { sessionId: 'bad\nID' }, { sessionId: 'id', target: null }, { sessionId: 'id', target: undefined }, { sessionId: 'id', target: 'other' },
+      { sessionId: 'id', text: 'private' }]) expect(() => parseManualCompactInput(input)).toThrow()
+  })
+
   it('accepts an explicit model scope for non-coding approvals and rejects an empty scope', () => {
     const input = { projectId: 'p', requestedBy: 'u', providerId: 'saved-review', maxAdditionalCostUsd: 1, reason: 'Explicit scoped approval' }
     expect(parseCreateCodingRuntimeBudgetApprovalInput(input)).toEqual(input)

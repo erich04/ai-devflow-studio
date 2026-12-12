@@ -1,3 +1,4 @@
+import { contextEngineeringState } from './context-engineering-state'
 import { createHash } from 'node:crypto'
 import { DEFAULT_CACHE_TTL_MS, type NativeConversationRequest, type PromptCacheBreakCause, type PromptCacheBreakDetectorConfig, type PromptCacheBreakEvent, type PromptPrefixSnapshot } from '@ai-devflow/shared'
 
@@ -66,7 +67,10 @@ export class PromptCacheBreakDetector {
   }
 }
 export const nativeCacheDetector = new PromptCacheBreakDetector({
-  onBreak: event => console.warn('Native prompt cache break', event),
+  onBreak: event => {
+    const safe = contextEngineeringState.recordCacheBreak(event)
+    if (safe) console.warn('Native prompt cache break', safe)
+  },
 })
 
 type WireItem = Record<string, unknown>
