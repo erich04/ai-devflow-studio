@@ -33,6 +33,8 @@ export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClien
   allowTunFakeIp?: boolean
   /** Only available through explicit programmatic configuration. */
   testUpstreamOverrides?: EgressProxyOptions['testUpstreamOverrides']
+  maxNativeSlots?: number
+  maxCommandSlots?: number
   pollIntervalMs?: number
   leaseDurationMs?: number
   taskTimeoutMs?: number
@@ -121,8 +123,8 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
       ...(config.taskTimeoutMs !== undefined && { taskTimeoutMs: config.taskTimeoutMs }),
       ...(config.onEvent && { onEvent: config.onEvent }) } satisfies Omit<JobRunnerOptions, 'egressFor'>
     const runners = [
-      new JobRunner({ ...common, filter: { executorKind: 'command' }, egressFor: () => ({ allowedHosts: [], allowedScopes: [] }) }),
-      new JobRunner({ ...common, filter: { executorKind: 'native' },
+      new JobRunner({ ...common, maxConcurrency: config.maxCommandSlots ?? 1, filter: { executorKind: 'command' }, egressFor: () => ({ allowedHosts: [], allowedScopes: [] }) }),
+      new JobRunner({ ...common, maxConcurrency: config.maxNativeSlots ?? 1, filter: { executorKind: 'native' },
         ...(config.budgetEnabled && { budgetClient: queue.budgetClient }),
         egressFor: () => ({ allowedHosts: [host], allowedScopes: [modelScope] }),
         taskExecutor: async context => (await native(context)).resultSummary }),
@@ -138,7 +140,8 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
       }).finally(() => proxy.close())
       return stopping
     }
-    runners.forEach(runner => runner.start())
+    // Both runners use the same credential and tenant scope. One reconciler suffices.
+    runners.forEach((runner, index) => runner.start({ reconcile: index === 0 }))
     return { proxyUrl: url.origin, stop }
   } catch (error) {
     await proxy.close()
@@ -187,6 +190,8 @@ export function cloudWorkerConfig(env = process.env): CloudWorkerConfig {
     signingSecret: required('DEVFLOW_EGRESS_SIGNING_SECRET'), workspaceRoot: required('DEVFLOW_WORKSPACE_ROOT'),
     sandboxMode, provider, model: required('DEVFLOW_MODEL'), maxTurns: integer('DEVFLOW_MAX_TURNS', 12),
     budgetEnabled: budgetSetting === 'true',
+    maxNativeSlots: integer('DEVFLOW_WORKER_MAX_NATIVE_SLOTS', 1),
+    maxCommandSlots: integer('DEVFLOW_WORKER_MAX_COMMAND_SLOTS', 1),
     ...(env.DEVFLOW_DELIVERY_ROOT && { deliveryRoot: env.DEVFLOW_DELIVERY_ROOT }),
     ...(env.DEVFLOW_SANDBOX_IMAGE && { sandboxImage: env.DEVFLOW_SANDBOX_IMAGE }),
     credentialStore: { getCredential: (_org, requested) => requested === provider ? key ?? null : null },

@@ -39,6 +39,7 @@ export interface JobRunnerOptions {
   taskTimeoutMs?: number
   pollIntervalMs?: number
   reconcileIntervalMs?: number
+  maxConcurrency?: number
   filter?: ExecutionJobFilter
   taskExecutor?(context: TaskExecutionContext): Promise<ExecutionObject>
   onEvent?(event: RunnerEvent): void
@@ -58,6 +59,7 @@ async function executeCommand({ job, sandbox, handle, signal, timeoutMs, toolTim
 function isFenced(error: unknown) { return error instanceof ExecutionJobError && error.code === 'FENCED' }
 
 export class JobRunner {
+  private readonly maxConcurrency: number
   private readonly duration: number
   private readonly timeout: number
   private readonly pollMs: number
@@ -65,6 +67,8 @@ export class JobRunner {
   private service: AbortController | undefined
   private loops: Promise<void[]> | undefined
   constructor(private readonly options: JobRunnerOptions) {
+    this.maxConcurrency = boundedInteger(options.maxConcurrency ?? 1, 32, 'worker concurrency')
+    if (this.maxConcurrency > 1 && !options.queue.claimableExecutionJobs) throw new Error('Queue does not support demand')
     this.duration = boundedInteger(options.leaseDurationMs ?? 30_000, 86_400_000, 'lease duration')
     this.timeout = boundedInteger(options.taskTimeoutMs ?? 300_000, (maxTokenLifetimeSeconds - 2) * 1000, 'task timeout')
     this.pollMs = boundedInteger(options.pollIntervalMs ?? 1000, 3_600_000, 'poll interval')
@@ -76,12 +80,19 @@ export class JobRunner {
     this.options.onEvent?.(event)
     return event
   }
-  async runOnce(stop?: AbortSignal): Promise<RunnerEvent> {
-    const { queue, workerId, sandbox, proxyUrl } = this.options
+  private async claim(stop?: AbortSignal) {
+    const { queue, workerId, sandbox, filter } = this.options
     stop?.throwIfAborted()
     const traceId = randomUUID()
-    const job = await queue.claimNextExecutionJob(workerId, this.duration, { ...this.options.filter, sandboxMode: sandbox.kind }, traceId)
-    if (!job) return this.emit('idle')
+    const job = await queue.claimNextExecutionJob(workerId, this.duration, { ...filter, sandboxMode: sandbox.kind }, traceId)
+    return job && { job, traceId }
+  }
+  async runOnce(stop?: AbortSignal): Promise<RunnerEvent> {
+    const claim = await this.claim(stop)
+    return claim ? this.execute(claim, stop) : this.emit('idle')
+  }
+  private async execute({ job, traceId }: { job: ExecutionJob; traceId: string }, stop?: AbortSignal): Promise<RunnerEvent> {
+    const { queue, workerId, sandbox, proxyUrl } = this.options
     const trace = new RunTrace(job, traceId)
     const toolTimeoutDecisions: ExecutionObject[] = []
     const fence = { jobId: job.id, workerId, leaseEpoch: job.leaseEpoch, inputDigest: job.inputDigest, traceId }
@@ -164,7 +175,7 @@ export class JobRunner {
     const orgs = filter?.orgId ? [filter.orgId].filter(org => !filter.allowedOrgIds || filter.allowedOrgIds.includes(org)) : filter?.allowedOrgIds
     return this.options.queue.reconcileExpiredLeases(now, orgs)
   }
-  start() {
+  start({ reconcile = true } = {}) {
     if (this.service) return
     this.service = new AbortController()
     const signal = this.service.signal
@@ -179,7 +190,26 @@ export class JobRunner {
         })
       }
     }
-    this.loops = Promise.all([loop(() => this.runOnce(signal), this.pollMs), loop(() => this.runReconcileOnce(), this.reconcileMs)])
+    const active = new Set<Promise<void>>()
+    const fill = async () => {
+      const free = this.maxConcurrency - active.size
+      if (!free) return
+      const { queue, filter, sandbox } = this.options
+      const demand = await queue.claimableExecutionJobs!({ ...filter, sandboxMode: sandbox.kind })
+      // Claim sequentially so a burst does not contend for the same tenant lock.
+      // Reducing demand prevents new claims. It never interrupts a running job.
+      for (let i = 0; i < Math.min(free, demand) && !signal.aborted; i++) {
+        const claim = await this.claim(signal)
+        if (!claim) break
+        const task = this.execute(claim, signal).then(() => {}, () => {
+          if (!signal.aborted) this.emit('worker_error')
+        }).finally(() => active.delete(task))
+        active.add(task)
+      }
+    }
+    const work = loop(this.maxConcurrency === 1 ? () => this.runOnce(signal) : fill, this.pollMs)
+      .then(async () => { await Promise.all(active) })
+    this.loops = Promise.all([work, ...(reconcile ? [loop(() => this.runReconcileOnce(), this.reconcileMs)] : [])])
   }
   async stop() {
     this.service?.abort()

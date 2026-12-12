@@ -57,15 +57,22 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
     return { job: structuredClone(job), created: true }
   }
 
-  async claimNextExecutionJob(workerId: string, leaseDurationMs: number, filter: ExecutionJobFilter = {}) {
-    validateLease(workerId, leaseDurationMs)
-    const candidates = [...this.jobs.values()].filter(job => job.status === 'queued' &&
+  private candidates(filter: ExecutionJobFilter) {
+    return [...this.jobs.values()].filter(job => job.status === 'queued' &&
       (filter.orgId === undefined || filter.orgId === job.orgId) &&
       (filter.projectId === undefined || filter.projectId === job.projectId) &&
       (filter.sandboxMode === undefined || filter.sandboxMode === job.sandboxMode) &&
       (filter.executorKind === undefined || filter.executorKind === job.executorKind) &&
       (!filter.allowedOrgIds || filter.allowedOrgIds.includes(job.orgId)))
-    const job = candidates.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))[0]
+  }
+
+  async claimableExecutionJobs(filter: ExecutionJobFilter) {
+    return Math.min(32, this.candidates(filter).length)
+  }
+
+  async claimNextExecutionJob(workerId: string, leaseDurationMs: number, filter: ExecutionJobFilter = {}) {
+    validateLease(workerId, leaseDurationMs)
+    const job = this.candidates(filter).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))[0]
     if (!job) return null
     const now = this.now()
     job.status = 'leased'

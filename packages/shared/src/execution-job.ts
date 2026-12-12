@@ -4,14 +4,14 @@ export const executionJobStatuses = ['queued', 'leased', 'completed', 'failed', 
 export const executionExecutorKinds = ['native', 'opencode', 'command'] as const
 export const sandboxProviderKinds = ['docker', 'local_readonly', 'e2b', 'daytona', 'microvm'] as const
 export const executionEventTypes = ['enqueued', 'claimed', 'heartbeat', 'fenced_rejection', 'requeued_expired', 'requeued_failure', 'failed_timeout', 'completed', 'failed', 'cancelled'] as const
-export const executionRejectionCodes = ['FENCED', 'NOT_FOUND', 'INVALID_STATE', 'IDEMPOTENCY_CONFLICT', 'FORBIDDEN', 'INVALID_INPUT'] as const
+export const executionRejectionCodes = ['FENCED', 'NOT_FOUND', 'INVALID_STATE', 'IDEMPOTENCY_CONFLICT', 'FORBIDDEN', 'INVALID_INPUT', 'QUEUE_RATE_LIMIT', 'QUEUE_FULL'] as const
 export type ExecutionJobStatus = typeof executionJobStatuses[number]
 export type ExecutionExecutorKind = typeof executionExecutorKinds[number]
 export type SandboxProviderKind = typeof sandboxProviderKinds[number]
 export type ExecutionRejectionCode = typeof executionRejectionCodes[number]
 export type ExecutionEventType = typeof executionEventTypes[number]
 export class ExecutionJobError extends Error {
-  constructor(readonly code: ExecutionRejectionCode, message: string = code) { super(message) }
+  constructor(readonly code: ExecutionRejectionCode, message: string = code, readonly retryAfterSeconds?: number) { super(message) }
 }
 
 const transitions: Record<ExecutionJobStatus, readonly ExecutionJobStatus[]> = {
@@ -188,6 +188,8 @@ export interface LeaseReconciliation {
   processedCount: number
 }
 export interface ExecutionJobQueue {
+  /** Advisory demand for one worker poll, saturated at 32. Claims still enforce capacity. */
+  claimableExecutionJobs?(filter: ExecutionJobFilter): Promise<number>
   claimNextExecutionJob(workerId: string, leaseDurationMs: number, filter?: ExecutionJobFilter, traceId?: string): Promise<ExecutionJob | null>
   heartbeatExecutionJob(jobId: string, workerId: string, leaseEpoch: number, leaseDurationMs: number, now?: Date, traceId?: string): Promise<ExecutionJob>
   reconcileExpiredLeases(now: Date, allowedOrgIds?: readonly string[]): Promise<LeaseReconciliation>

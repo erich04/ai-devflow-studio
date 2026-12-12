@@ -80,6 +80,7 @@ function readHeaderValue(
 
 const statuses: Record<ExecutionRejectionCode, number> = {
   FENCED: 409, FORBIDDEN: 403, IDEMPOTENCY_CONFLICT: 409, NOT_FOUND: 404, INVALID_INPUT: 400, INVALID_STATE: 409,
+  QUEUE_RATE_LIMIT: 429, QUEUE_FULL: 429,
 }
 function forbidden(): never { throw new ExecutionJobError('FORBIDDEN') }
 function filterFromBody(body: Record<string, unknown>, worker: WorkerPrincipal): ExecutionJobFilter {
@@ -116,11 +117,11 @@ export async function resolveWorkerJobRoute(method: string, pathname: string, re
   const result = await handleWorkerJobRoute(method, match, query, repo, options, traceId)
   if (!result || !traceId) return result
   const principal = options.principal
-  const operation = match[2] ?? (match[1] === 'claim' || match[1] === 'reconcile' ? match[1] :
+  const operation = match[2] ?? (match[1] === 'claim' || match[1] === 'reconcile' || match[1] === 'demand' ? match[1] :
     match[1] ? 'read' : method === 'POST' ? 'enqueue' : 'list')
   options.onAudit?.({ traceId, method, operation, status: result.status,
     ...(principal && 'kind' in principal && { workerId: principal.workerId }) })
-  return { status: result.status, body: { ...result.body, traceId }, headers: { [DEVFLOW_TRACE_HEADER]: traceId } }
+  return { status: result.status, body: { ...result.body, traceId }, headers: { ...('headers' in result && result.headers), [DEVFLOW_TRACE_HEADER]: traceId } }
 }
 
 async function handleWorkerJobRoute(method: string, match: RegExpExecArray, query: string | undefined, repo: ExecutionJobRepository,
@@ -129,7 +130,7 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
   const budgetAction = verb === 'budget/reserve' || verb === 'budget/settle'
   if (budgetAction && !options.budget) return null
   const collection = !segment
-  const globalAction = !verb && (segment === 'claim' || segment === 'reconcile') ? segment : null
+  const globalAction = !verb && (segment === 'claim' || segment === 'reconcile' || segment === 'demand') ? segment : null
   const reading = !collection && !globalAction && (!verb || verb === 'events')
   const listing = collection && method === 'GET'
   if (method !== (reading || listing ? 'GET' : 'POST')) return null
@@ -184,7 +185,7 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
       const result = await repo.enqueueExecutionJob(input)
       return { status: result.created ? 201 : 200, body: result }
     }
-    const action = reading ? 'read' : globalAction ?? verb
+    const action = reading ? 'read' : globalAction === 'demand' ? 'claim' : globalAction ?? verb
     const permitted = budgetAction ? worker?.permissions.some(p => p === 'heartbeat' || p === 'complete')
       : worker?.permissions.includes(action as WorkerAction)
     if (worker && (!worker.orgIds.length || !permitted ||
@@ -192,6 +193,10 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
     if (!worker && !reading) forbidden()
     if (worker && globalAction) {
       const filter = filterFromBody(body, worker)
+      if (globalAction === 'demand') {
+        if (!repo.claimableExecutionJobs) return { status: 503, body: { error: 'queue_unavailable' } }
+        return { status: 200, body: { claimable: await repo.claimableExecutionJobs(filter) } }
+      }
       if (globalAction === 'reconcile') {
         return { status: 200, body: await repo.reconcileExpiredLeases(new Date(), filter.orgId ? [filter.orgId] : filter.allowedOrgIds!) }
       }
@@ -231,7 +236,8 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
       ...(body.resultSummary === undefined ? {} : { resultSummary: executionObject(body.resultSummary) }) }) } }
   } catch (error) {
     if (!(error instanceof ExecutionJobError)) throw error
-    return { status: statuses[error.code], body: { error: error.code.toLowerCase(), code: error.code } }
+    return { status: statuses[error.code], body: { error: error.code.toLowerCase(), code: error.code },
+      ...(error.retryAfterSeconds && { headers: { 'retry-after': String(error.retryAfterSeconds) } }) }
   }
 }
 

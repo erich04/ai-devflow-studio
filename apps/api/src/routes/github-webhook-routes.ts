@@ -339,8 +339,6 @@ async function cloudIngressCli() {
     if (process.argv[2] === 'migrate') {
       const { runTeamMigrations, readTeamMigrationCatalog } = await import('../db/migrate')
       const migrations = await readTeamMigrationCatalog()
-      if (!migrations.some(m => m.version === 35)) migrations.push({ version: 35, name: '0035_ingress_webhooks',
-        sql: await readFile(new URL('../db/migrations/0035_ingress_webhooks.sql', import.meta.url), 'utf8') })
       const result = await runTeamMigrations(db, migrations)
       console.info('Cloud schema version', result.schemaVersion)
       await db.close()
@@ -358,7 +356,7 @@ async function cloudIngressCli() {
       signingSecret: process.env.DEVFLOW_GITHUB_WEBHOOK_SECRET ?? '', deliveries: new PostgresGitHubDeliveryStore(db), bus: new TenantEventBus(),
       resolveAssignment: webhookAssignments(process.env.DEVFLOW_GITHUB_WEBHOOK_ASSIGNMENTS ?? '[]'),
       async checkReadiness() {
-        const [ready] = await db.query("SELECT 1 FROM team_schema_migrations WHERE version=35 AND name='0035_ingress_webhooks'")
+        const [ready] = await db.query("SELECT 1 FROM team_schema_migrations WHERE version=36 AND name='0036_execution_queue_limits'")
         if (!ready) throw new Error('Cloud schema unavailable')
       } })
     const server = createServer({ ...ingressOptions, cert: await readFile(process.env.DEVFLOW_TLS_CERT ?? '/tls/public/api.crt'),

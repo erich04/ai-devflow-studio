@@ -38,6 +38,12 @@ export class HttpExecutionJobQueue implements ExecutionJobQueue {
     if (response.status === 401) throw new ExecutionJobError('FORBIDDEN', 'Worker authentication required')
     throw new ExecutionJobError(executionChoice(rejection.code,executionRejectionCodes,'server rejection'))
   }
+  async claimableExecutionJobs(filter: ExecutionJobFilter) {
+    const { claimable } = await this.post('demand', { filter })
+    if (typeof claimable !== 'number' || !Number.isSafeInteger(claimable) || claimable < 0 || claimable > 32)
+      throw new Error('Invalid queue demand')
+    return claimable
+  }
   async claimNextExecutionJob(workerId: string, leaseDurationMs: number, filter: ExecutionJobFilter = {}, traceId?: string) {
     const response = await this.post('claim', { workerId, leaseDurationMs, filter }, traceId)
     if (response.job === null) return null

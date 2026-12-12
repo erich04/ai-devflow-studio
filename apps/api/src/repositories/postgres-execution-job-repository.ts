@@ -5,6 +5,7 @@ import {
   type FailExecutionJobInput, type LeaseReconciliation,
 } from '@ai-devflow/shared'
 import type { TeamDbRepositoryClient } from '../db/client'
+import { admitExecution, claimableExecutionJobs, takeExecutionTurn } from './execution-queue-policy'
 import { withTenantTransaction } from '../db/tenant-context'
 import { withTeamDbTransaction, type TeamDbTransactionClient } from '../db/transaction'
 import {
@@ -68,6 +69,7 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
           return replayJob(fromRow(existing!), p, digestMismatch)
         }
         if (digestMismatch) throw new ExecutionJobError('INVALID_INPUT')
+        await admitExecution(db, p.orgId)
         await record(db, row, 'enqueued', null)
         return { job: fromRow(row), created: true }
       })
@@ -77,15 +79,14 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
     }
   }
 
+  claimableExecutionJobs(filter: ExecutionJobFilter) {
+    return claimableExecutionJobs(this.db, filter)
+  }
+
   async claimNextExecutionJob(worker: string, duration: number, filter: ExecutionJobFilter = {}) {
     validateLease(worker, duration)
     return withTeamDbTransaction(this.db, async db => {
-      const [candidate] = await db.query<{ id: string }>(`SELECT id FROM execution_jobs WHERE status = 'queued'
-        AND ($1::text IS NULL OR org_id=$1) AND ($2::text IS NULL OR project_id=$2)
-        AND ($3::text IS NULL OR executor_kind=$3) AND ($4::text IS NULL OR sandbox_mode=$4)
-        AND ($5::text[] IS NULL OR org_id=ANY($5))
-        ORDER BY created_at ASC, id ASC FOR UPDATE SKIP LOCKED LIMIT 1`,
-        [filter.orgId ?? null, filter.projectId ?? null, filter.executorKind ?? null, filter.sandboxMode ?? null, filter.allowedOrgIds ?? null])
+      const candidate = await takeExecutionTurn(db, filter)
       if (!candidate) return null
       const [row] = await db.query<JobRow>(`UPDATE execution_jobs SET status = 'leased', lease_epoch = lease_epoch + 1,
         attempt_count = attempt_count + 1, lease_owner=$2, lease_expires_at=clock_timestamp() + $3 * interval '1 millisecond',
@@ -148,13 +149,13 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
   reconcileExpiredLeases(now: Date, allowedOrgIds?: readonly string[]) {
     return withTeamDbTransaction(this.db, async db => {
       const expired = await db.query<JobRow>(`SELECT ${columns} FROM execution_jobs WHERE status='leased'
-        AND lease_expires_at <= $1 AND ($2::text[] IS NULL OR org_id=ANY($2))
-        ORDER BY lease_expires_at, id FOR UPDATE SKIP LOCKED`, [now, allowedOrgIds ?? null])
+        AND lease_expires_at <= LEAST($1::timestamptz, statement_timestamp()) AND ($2::text[] IS NULL OR org_id=ANY($2))
+        ORDER BY lease_expires_at, id FOR UPDATE SKIP LOCKED LIMIT 128`, [now, allowedOrgIds ?? null])
       const report: LeaseReconciliation = { processedCount: expired.length, requeuedJobIds: [], timedOutJobIds: [] }
       for (const job of expired) {
         const timeout = job.attemptCount >= job.maxAttempts
         await db.query(`UPDATE execution_jobs SET status=$2, lease_owner=NULL, lease_expires_at=NULL,
-          updated_at=$3, failure_code=$4, failure_message=$5 WHERE id=$1`,
+          updated_at=LEAST($3::timestamptz, statement_timestamp()), failure_code=$4, failure_message=$5 WHERE id=$1`,
           [job.id, timeout ? 'failed_timeout' : 'queued', now, timeout ? 'LEASE_EXPIRED' : null, timeout ? 'Lease expired on final attempt' : null])
         await record(db, job, timeout ? 'failed_timeout' : 'requeued_expired', job.leaseOwner)
         if (timeout) report.timedOutJobIds.push(job.id)

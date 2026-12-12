@@ -176,6 +176,7 @@ describe('team database migration runner', () => {
       { version: 33, name: '0033_multi_tenant_rls_quotas_audit', fileName: '0033_multi_tenant_rls_quotas_audit.sql' },
       { version: 34, name: '0034_execution_jobs_and_leases', fileName: '0034_execution_jobs_and_leases.sql' },
       { version: 35, name: '0035_ingress_webhooks', fileName: '0035_ingress_webhooks.sql' },
+      { version: 36, name: '0036_execution_queue_limits', fileName: '0036_execution_queue_limits.sql' },
     ])
 
     const [
