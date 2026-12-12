@@ -3350,13 +3350,18 @@ describe('App', () => {
     openSettingsSection('模型与执行方式')
     const provider = await screen.findByLabelText('Coding Agent Provider')
     await waitFor(() => expect(provider).toHaveValue(agentProvider.id))
+    const mode = screen.getByRole('combobox', { name: 'Native 执行模式' })
+    expect(mode).toHaveValue('auto')
+    expect(screen.queryByLabelText('Native 版本')).not.toBeInTheDocument()
+    fireEvent.change(mode, { target: { value: 'fast' } })
+    expect(mode).toHaveValue('fast')
     fireEvent.click(screen.getByRole('button', { name: '保存并用于当前项目' }))
 
     await waitFor(() => expect(api.saveCodingRuntimeConfiguration).toHaveBeenCalledWith({
       projectId: localProject.id,
       executor: 'native-model',
       providerId: agentProvider.id,
-      nativeVersion: 3,
+      nativeMode: 'fast',
     }))
   })
 

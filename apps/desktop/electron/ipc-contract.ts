@@ -6,6 +6,7 @@ import type { CodingQuestionReceipt, CodingQuestionReply } from '@ai-devflow/sha
 import type { WorkbenchConversationApi } from './workbench-conversation-contract.js'
 import type { CredentialAccessRecord } from './credential-access.js'
 import {
+  isNativeCodingMode,
   AGENT_MEMORY_CANDIDATE_TEXT_MAX_BYTES,
   requireAgentProviderName,
   resolveAgentProviderDisplayName,
@@ -586,6 +587,7 @@ export type SaveCodingRuntimeConfigurationInput =
   | {
       projectId: string
       executor: 'native-model'
+      nativeMode?: import('@ai-devflow/shared').NativeCodingMode
       nativeVersion?: 2 | 3
       providerId: string
     }
@@ -2092,15 +2094,17 @@ export function parseSaveCodingRuntimeConfigurationInput(
   rejectUnexpectedFields(
     value,
     executor === 'native-model'
-      ? ['projectId', 'executor', 'providerId', 'nativeVersion']
+      ? ['projectId', 'executor', 'providerId', 'nativeVersion', 'nativeMode']
       : ['projectId', 'executor', 'providerId', 'binaryPath', 'modelId', 'detectedVersion'],
     'Coding Runtime configuration payload',
   )
   const projectId = readRequiredString(value, 'projectId')
   const providerId = readRequiredString(value, 'providerId')
+  const nativeMode = value['nativeMode']
+  if (executor === 'native-model' && nativeMode !== undefined && (!isNativeCodingMode(nativeMode) || value['nativeVersion'] !== undefined)) throw new Error('Invalid Native coding mode')
   if (executor === 'native-model' && value['nativeVersion'] !== undefined && value['nativeVersion'] !== 2 && value['nativeVersion'] !== 3) throw new Error('Invalid Native executor version')
   return executor === 'native-model'
-    ? { projectId, executor, providerId, ...(value['nativeVersion'] ? { nativeVersion: value['nativeVersion'] as 2 | 3 } : {}) }
+    ? { projectId, executor, providerId, ...(isNativeCodingMode(nativeMode) ? { nativeMode } : {}), ...(value['nativeVersion'] ? { nativeVersion: value['nativeVersion'] as 2 | 3 } : {}) }
     : {
         projectId,
         executor,

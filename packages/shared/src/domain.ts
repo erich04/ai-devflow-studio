@@ -1385,6 +1385,8 @@ type CodingRuntimeConfigurationBase = {
 export type CodingRuntimeConfiguration =
   | (CodingRuntimeConfigurationBase & {
       executor: 'native-model'
+      nativeMode?: import('./coding-harness').NativeCodingMode
+      /** Read older project configurations without rewriting running tasks. */
       nativeVersion?: 2 | 3
     })
   | (CodingRuntimeConfigurationBase & {

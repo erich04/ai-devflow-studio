@@ -1,5 +1,6 @@
 /** Compare a synthetic task with either a local replay or an explicit paid provider. No access to the developer's project.
- * Only the precomputed exact solution can pass the lab approval step.
+ * Live runs only approve the precomputed exact solution. The offline repair
+ * fixture also admits two precomputed near misses to exercise rollback.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -7,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  createOpenAiCompatibleAgentProvider, inspectHighConfidenceOutboundSecrets,
+  acceptancePlanPath, createOpenAiCompatibleAgentProvider, inspectHighConfidenceOutboundSecrets,
   type AcceptanceReceipt, type AgentProviderUsage, type WorkflowRun,
 } from '../packages/shared/src/index.ts'
 import { codingDigest } from '../apps/desktop/electron/coding-candidate-workspace.ts'
@@ -25,22 +26,38 @@ import { seed, savedCheck, instruction, errorInstruction } from './harness-deliv
 
 const [flag, ...options] = process.argv.slice(2)
 const errors = options[0] === '--errors'
-const [only, ...extra] = options.slice(errors ? 1 : 0)
+const linked = options[0] === '--linked'
+const repair = options[0] === '--repair'
+const [only, ...extra] = options.slice(errors || linked || repair ? 1 : 0)
+if (repair && (flag !== '--fixture' || only !== 'auto')) throw new Error('Use --fixture --repair auto to exercise two known failed revisions offline')
 const replay = flag === '--fixture'
 const key = flag === '--deepseek' ? process.env.DEEPSEEK_API_KEY : undefined
 delete process.env.DEEPSEEK_API_KEY
 const image = process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''
 const arms = ['v2','v3','opencode']
-if ((!replay && !key) || (only !== undefined && !arms.includes(only)) || extra.length)
-  throw new Error('Choose --fixture or --deepseek [--errors] [v2|v3|opencode]. Only the latter requires DEEPSEEK_API_KEY.')
+if ((!replay && !key) || (only !== undefined && ![...arms, 'fast', 'agent', 'auto'].includes(only)) || extra.length || linked && !['auto', 'agent'].includes(only ?? ''))
+  throw new Error('Choose --fixture or --deepseek, then [--errors] [v2|v3|fast|agent|auto|opencode] or --linked auto|agent. Only --deepseek requires DEEPSEEK_API_KEY.')
 if (!/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(image)) throw new Error('Set DEVFLOW_ACCEPTANCE_IMAGE')
 const model = 'deepseek-v4-flash', baseUrl = 'https://api.deepseek.com'
-const { files, fixed } = await seed(errors)
+const baseline = await seed(errors)
+const palette = "module.exports = { pc: 'Blue' }\n"
+const nextPalette = "module.exports = { desktop: 'Green' }\n"
+const files = linked ? { ...baseline.files, 'palette.cjs': palette,
+  [acceptancePlanPath]: JSON.stringify({ ...JSON.parse(baseline.files[acceptancePlanPath]), files: ['color.cjs', 'palette.cjs'] }),
+  'color.cjs': baseline.files['color.cjs'].replace("'Blue'", "require('./palette.cjs').pc") } : baseline.files
+const fixed = linked ? files['color.cjs'].replace('.pc', '.desktop') : baseline.fixed
+// Both near misses satisfy the public CLI contract while violating the exact
+// source assertion. The checker and expected final bytes stay frozen.
+const repairTargets = repair ? [fixed.replace("desktop = 'Green'", "desktop='Green'"),
+  fixed.replace("desktop = 'Green'", 'desktop = "Green"'), fixed] : undefined
 const file = 'color.cjs'
 const maxOutputTokens = 1536
 const modelLimit = 10
-const objective = (errors ? errorInstruction : instruction) + ' Use the minimal edit. Do not run commands, create files or delegate. The host runs all checks.'
+const objective = (linked ? 'In color.cjs and palette.cjs rename the pc property to desktop everywhere and set its value to Green. Preserve the Blue fallback, formatting and every other byte.' : errors ? errorInstruction : instruction) +
+  ' Use the minimal edit. Do not run commands, create files or delegate. The host runs all checks.'
 const empty = () => ({ toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
+  policy:undefined as import('../packages/shared/src/index.ts').NativeCodingPolicy | undefined, implementationCalls:0, acceptanceCalls:0,
+  approvals:[] as { revision:string; status:string; independent?:string; acceptance?:string; checkDigest?:string; failedCriteria?:number }[],
   planCoverage:[] as { required:number; submitted:number; unknown:number; extraFields:boolean }[], stage:'setup', status:0, steps:undefined as number | undefined, version:'', trace:[] as string[], pause:'' })
 let metrics = empty()
 let activeArm = ''
@@ -66,7 +83,7 @@ const fetcher: typeof fetch = async (url, init) => {
   // Keep the real adapter, capability checks and request format for replay.
   // Intercept before the network boundary. A key can exist only in paid mode.
   if (replay) {
-    const response = deliveryFixtureResponse(activeArm, metrics.stage, body, fixed, errors ? files[file] : undefined)
+    const response = deliveryFixtureResponse(activeArm, metrics.stage, body, fixed, errors ? files[file] : undefined, linked ? nextPalette : undefined, repairTargets)
     metrics.status = response.status
     return response
   }
@@ -113,6 +130,7 @@ async function v2(root: string) {
     const executor = createNativeCodingExecutorV2({store,configVersion:1,runSavedTest:check,decisionProvider:{
       ...provider, async complete(input) {
         metrics.stage = input.phase
+        metrics.implementationCalls++
         const result = await provider.complete({ ...input, maxOutputTokens })
         meter(result.usage)
         // V2 proposes typed decisions rather than making model tool calls.
@@ -139,12 +157,16 @@ async function v2(root: string) {
   } finally { await store.close() }
 }
 
-async function v3() {
+async function native(mode: 'fast' | 'agent' | 'auto' | 'v3') {
   const raw = agent()
   const complete: NonNullable<typeof raw.completeNativeConversation> = async input => {
     const author = input.nativeOperation?.purpose === 'coding-acceptance-plan'
     metrics.stage = author ? 'independent-author' : 'implementation'
-    const tools = input.tools.filter(t => ['read_file','write_file','apply_patch','propose_changeset','submit_independent_checks'].includes(t.function.name))
+    // Keep the original constrained V3 arm for historical comparisons. New
+    // modes use the actual product tool set, including the strategy controls.
+    const tools = mode === 'v3' ? input.tools.filter(t => ['read_file','write_file','apply_patch','propose_changeset','submit_independent_checks'].includes(t.function.name)) : input.tools
+    if (author) metrics.acceptanceCalls++
+    else metrics.implementationCalls++
     const result = await raw.completeNativeConversation!({ ...input, tools, maxOutputTokens })
     meter(result.usage)
     metrics.toolRequests = (metrics.toolRequests ?? 0) + (result.kind === 'tools' ? result.toolCalls.length : 0)
@@ -163,24 +185,51 @@ async function v3() {
   }
   const fixture = await codingHarnessFixture(complete, 'npm test',
     { ...raw, resolveRequestPolicy: input => raw.resolveRequestPolicy!({ ...input, maxOutputTokens }) }, complete,
-    { containerImage:image, userInstruction:objective, omitSampleSource:true, baselineFiles:files, taskTokens:100000 })
+    { mode:mode === 'v3' ? 'agent' : mode, containerImage:image, userInstruction:objective, omitSampleSource:true, baselineFiles:files, taskTokens:100000 })
   try {
     await fixture.authorize({profile:'container'})
-    await fixture.executor.settled('coding')
-    const view = (await fixture.get()).snapshot
-    metrics.steps = view.steps
-    if (view.pauseReason && /^[a-z_]{1,60}$/u.test(view.pauseReason)) metrics.pause = view.pauseReason
-    metrics.stage = 'scope:' + view.status
-    const edit = view.revision?.files[0]
-    assert(view.status === 'review' && view.revision?.files.length === 1 && view.revisionPage?.total === 1 &&
-      edit?.path === file && edit.beforeHash === codingDigest(files[file]) && edit.afterHash === codingDigest(fixed))
-    metrics.stage = 'verify'
-    const result = await fixture.executor.harness!.command({protocolVersion:2,type:'approve',codingRunId:'coding',commandId:'approve-fixture',
-      expectedVersion:view.version, objectiveVersion:view.objectiveVersion, revisionDigest:view.revision.digest,
-      confirmedCriteria:view.acceptance?.map(item => item.id) ?? []},async () => {})
-    assert(result.snapshot.status === 'completed')
-    assert(await readFile(path.join(fixture.delivery,file),'utf8') === fixed)
-    return result.completion?.testEvidence?.execution?.acceptance
+    const sessionId = (await fixture.get()).snapshot.sessionId
+    for (let attempt = 0; attempt < 3; attempt++) {
+      // A failed approval can already have scheduled a repair. Wait for the
+      // next checkpoint before judging the task, including a pause or refusal.
+      await fixture.executor.settled('coding')
+      const view = (await fixture.get()).snapshot
+      assert.equal(view.sessionId, sessionId)
+      metrics.policy = view.policy
+      metrics.steps = view.steps
+      metrics.pause = view.pauseReason && /^[a-z_]{1,60}$/u.test(view.pauseReason) ? view.pauseReason : ''
+      metrics.stage = 'scope:' + view.status
+      const count = linked ? 2 : 1
+      assert(view.status === 'review' && view.revision?.files.length === count && view.revisionPage?.total === count)
+      assert(!metrics.approvals.some(a => a.revision === view.revision!.digest))
+      const edit = view.revision.files.find(item => item.path === file)
+      assert(edit?.beforeHash === codingDigest(files[file]) && edit.afterHash === codingDigest(repairTargets?.[attempt] ?? fixed))
+      if (linked) {
+        const other = view.revision.files.find(item => item.path === 'palette.cjs')
+        assert(other?.beforeHash === codingDigest(palette) && other.afterHash === codingDigest(nextPalette))
+        if (mode === 'auto') assert(view.policy?.escalation && view.policy.strategy === 'agent')
+      }
+      metrics.stage = 'verify'
+      const result = await fixture.executor.harness!.command({protocolVersion:2,type:'approve',codingRunId:'coding',commandId:'approve-fixture-' + attempt,
+        expectedVersion:view.version, objectiveVersion:view.objectiveVersion, revisionDigest:view.revision.digest,
+        confirmedCriteria:view.acceptance?.map(item => item.id) ?? []},async () => {})
+      const latest = (await fixture.store.getNativeCodingSession(sessionId))?.deliveryEvidence.at(-1)
+      assert(latest?.revisionDigest === view.revision.digest)
+      const independent = latest.result?.independentVerification
+      metrics.approvals.push({ revision:latest.revisionDigest, status:latest.status,
+        ...(independent && { independent:independent.status, checkDigest:independent.planDigest, failedCriteria:independent.failedCriteria.length }),
+        ...(latest.result?.execution?.acceptance && { acceptance:latest.result.execution.acceptance.status }) })
+      if (result.snapshot.status === 'completed') {
+        assert(await readFile(path.join(fixture.delivery,file),'utf8') === fixed)
+        if (linked) assert(await readFile(path.join(fixture.delivery,'palette.cjs'),'utf8') === nextPalette)
+        return result.completion?.testEvidence?.execution?.acceptance
+      }
+      metrics.stage = 'verify:' + result.snapshot.status
+      assert.equal(latest.status, 'test_failed')
+      assert.equal(await readFile(path.join(fixture.delivery,file),'utf8'), files[file])
+      if (linked) assert.equal(await readFile(path.join(fixture.delivery,'palette.cjs'),'utf8'), palette)
+    }
+    throw new Error('No accepted revision within the task repair limit')
   } finally {
     await fixture.executor.shutdown()
     await fixture.store.close()
@@ -263,7 +312,8 @@ for (const arm of only ? [only] : arms) {
   let receipt: AcceptanceReceipt | undefined
   let ok = false
   try {
-    receipt = await (arm === 'v2' ? v2(root) : arm === 'v3' ? v3() : opencode(root))
+    assert(arm === 'v2' || arm === 'v3' || arm === 'opencode' || arm === 'fast' || arm === 'agent' || arm === 'auto')
+    receipt = await (arm === 'v2' ? v2(root) : arm === 'opencode' ? opencode(root) : native(arm))
     assert(receipt?.status === 'passed')
     assert.deepEqual(receipt.cases.map(test => [test.id, test.baseline, test.candidate]),
       (errors ? ['AC1.1','AC2.1','AC2.2','AC3.1','AC3.2'] : ['AC1.1','AC2.1','AC3.1']).map(id => [id,'matched','passed']))
@@ -273,9 +323,20 @@ for (const arm of only ? [only] : arms) {
     assert(metrics.calls > 0 && metrics.reported === metrics.calls)
     if (replay) {
       if (arm === 'v2') assert(metrics.proposedReads === 1 && metrics.proposedEdits === 1 && metrics.toolRequests === null)
-      else assert.equal(metrics.toolRequests, arm === 'v3' ? 4 : 2)
-      assert.deepEqual(metrics.trace, arm === 'v2' ? ['analysis','initial'] : arm === 'v3'
-        ? ['submit_independent_checks','read_file','write_file','propose_changeset'] : ['read','edit'])
+      if (repair) {
+        assert(metrics.policy?.escalation?.reason === 'repair_limit' && metrics.policy.strategy === 'agent')
+        assert.deepEqual(metrics.approvals.map(a => a.independent), ['failed','failed','passed'])
+        assert(!metrics.pause && metrics.approvals.every(a => a.acceptance === 'passed' && a.checkDigest))
+        assert.equal(new Set(metrics.approvals.map(a => a.checkDigest)).size, 1)
+      }
+      const trace = repair ? ['submit_independent_checks', 'read_file','write_file','read_file','write_file','read_file','write_file','propose_changeset']
+        : arm === 'v2' ? ['analysis','initial'] : arm === 'opencode' ? ['read','edit'] : [
+        'submit_independent_checks', 'read_file',
+        ...(linked ? [...(arm === 'auto' ? ['request_agent'] : []), 'read_file', 'write_file'] : []),
+        'write_file', ...(linked || arm === 'v3' || arm === 'agent' ? ['propose_changeset'] : []),
+      ]
+      if (arm !== 'v2') assert.equal(metrics.toolRequests, trace.length)
+      assert.deepEqual(metrics.trace, trace)
     }
     ok = true
   } catch (error) {
@@ -287,7 +348,7 @@ for (const arm of only ? [only] : arms) {
     // Hide synthetic usage to keep replay reports out of cost comparisons.
     const { inputTokens, cacheReadTokens, outputTokens, ...trace } = metrics
     console.log(JSON.stringify({
-      arm, scenario:errors ? 'errors' : 'color', provider:replay ? 'fixture' : 'deepseek', model:replay ? 'synthetic' : model, ok, ...trace,
+      arm, scenario:repair ? 'repair' : linked ? 'linked' : errors ? 'errors' : 'color', provider:replay ? 'fixture' : 'deepseek', model:replay ? 'synthetic' : model, ok, ...trace,
       ...(!replay && { inputTokens, cacheReadTokens, outputTokens }),
       elapsedMs: Math.round(performance.now() - started), receipt,
     }))

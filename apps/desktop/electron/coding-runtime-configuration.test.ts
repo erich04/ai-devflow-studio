@@ -505,3 +505,34 @@ describe('project Coding Runtime configuration', () => {
     }
   })
 })
+
+it('maps each project setting to the shared Native harness and reserves the old protocol for existing approvals', async () => {
+  const { nativeModeForConfiguration } = await import('@ai-devflow/shared')
+  const { needsLegacyNativeContinuation } = await import('./coding-runtime-configuration')
+  const dbPath = path.join(await temporaryDirectory('devflow-native-mode'), 'modes.sqlite')
+  const store = await createLocalStore({ dbPath })
+  const projectId = 'modes'
+  const updatedAt = new Date().toISOString()
+  try {
+    await store.upsertProject({ id: projectId, name: 'Modes', path: path.dirname(dbPath), packageManager: 'npm',
+      testCommand: 'node --test', createdAt: updatedAt, updatedAt })
+    const base = { projectId, executor: 'native-model' as const, providerId: 'saved', updatedAt }
+    const cases = [
+      [{}, 'fast'], [{ nativeVersion: 2 }, 'fast'], [{ nativeVersion: 3 }, 'agent'],
+      [{ nativeMode: 'auto' }, 'auto'], [{ nativeMode: 'agent' }, 'agent'], [{ nativeMode: 'fast' }, 'fast'],
+    ] as const
+    for (const [index, [setting, expected]] of cases.entries()) {
+      await store.saveCodingRuntimeConfiguration({ ...base, version: index + 1, ...setting })
+      const selection = await resolveCodingRuntimeSelection({ store, projectId, env: {} })
+      if (selection.source !== 'project' || selection.configuration.executor !== 'native-model') throw new Error('Wrong executor')
+      expect(nativeModeForConfiguration(selection.configuration)).toBe(expected)
+      expect(needsLegacyNativeContinuation(undefined)).toBe(false)
+    }
+    await expect(store.saveCodingRuntimeConfiguration({ ...base, version: 7, nativeMode: 'fast', nativeVersion: 3 })).rejects.toThrow()
+    const legacy = { engine: 'native' as const, changeSetId: 'existing' }
+    expect(needsLegacyNativeContinuation(legacy)).toBe(true)
+    expect(needsLegacyNativeContinuation({ engine: 'native' })).toBe(false)
+    expect(needsLegacyNativeContinuation({ ...legacy, engine: 'opencode-http' })).toBe(false)
+    expect(needsLegacyNativeContinuation({ ...legacy, harness: { protocolVersion: 2, status: 'running', version: 1, sessionId: 'session' } })).toBe(false)
+  } finally { await store.close() }
+})

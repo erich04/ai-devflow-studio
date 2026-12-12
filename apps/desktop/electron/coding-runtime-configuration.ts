@@ -23,6 +23,11 @@ export const NATIVE_CODING_MAX_PROMPT_CHARS = 30_000
 export const CODING_BRIEF_MAX_BYTES = 24_000
 export const NATIVE_CODING_MAX_OUTPUT_TOKENS = 4_096
 
+/** Only an existing V2 Change Set can be continued. New starts never enter this path. */
+export function needsLegacyNativeContinuation(run?: Pick<import('@ai-devflow/shared').CodingAgentRun, 'engine' | 'changeSetId' | 'harness'>): boolean {
+  return Boolean(run && run.engine === 'native' && run.changeSetId && !run.harness)
+}
+
 export type ResolvedCodingRuntimeSelection =
   | {
       source: 'environment'

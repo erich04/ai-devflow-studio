@@ -5,6 +5,8 @@ import { ArrowLeft, Code2, Save, Settings2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
   formatUsd,
+  nativeModeForConfiguration,
+  type NativeCodingMode,
   type AgentProviderConfig,
   type BudgetGuardDecision,
   type CodingAgentRun,
@@ -22,6 +24,13 @@ import { buildCodingReadinessDisplay } from '../app/coding-runtime-readiness-vie
 import { formatLocalTime } from '../app/desktop-view-model'
 import type { ProjectRuntimeBudget } from '../app/useProjectRuntimeBudget'
 import { ipcErrorMessage } from '../app/ipc-error'
+
+const modeNames = { auto: 'Auto', fast: 'Fast', agent: 'Agent' }
+const modeHelp: Record<NativeCodingMode, string> = {
+  auto: '先按 Fast 做局部修改。需要进一步调查或一次返修仍未通过时，转入 Agent，沿用原有授权和预算。',
+  fast: '只做单文件修改，最多返修一次。超出范围时暂停，不自动转入 Agent。',
+  agent: '从第一轮开始按需查代码、用工具、跑测试。每次交付都要审查和验证。',
+}
 
 /** Plain Chinese for a budget check; English check results are replaced, never shown raw (#227). */
 const budgetStatusCopy: Record<BudgetGuardDecision['status'], string> = {
@@ -122,7 +131,7 @@ export function ModelSettings({
 }) {
   const [codingConfiguration, setCodingConfiguration] = useState<CodingRuntimeConfiguration | null>(null)
   const [codingExecutor, setCodingExecutor] = useState<'native-model' | 'opencode-http'>('native-model')
-  const [nativeVersion, setNativeVersion] = useState<2 | 3>(3)
+  const [nativeMode, setNativeMode] = useState<NativeCodingMode>('auto')
   const [codingProviderId, setCodingProviderId] = useState('')
   const [providerRemovalTarget, setProviderRemovalTarget] = useState<AgentProviderConfig | null>(null)
   const [newProviderThinking, setNewProviderThinking] = useState<ProviderThinkingConfiguration>({ mode: 'default' })
@@ -157,7 +166,7 @@ export function ModelSettings({
       opencodeDraftEdited.current = false
       setCodingConfiguration(configuration)
       setCodingExecutor(configuration?.executor ?? 'native-model')
-      setNativeVersion(configuration?.executor === 'native-model' ? configuration.nativeVersion ?? 2 : 3)
+      setNativeMode(configuration?.executor === 'native-model' ? nativeModeForConfiguration(configuration) : 'auto')
       setCodingProviderId(configuration?.providerId ?? selectedProviderId)
       if (configuration?.executor === 'opencode-http') {
         setOpencodeProviderId(configuration.providerId)
@@ -216,7 +225,7 @@ export function ModelSettings({
               projectId: localProjectId,
               executor: 'native-model',
               providerId: codingProviderId,
-              nativeVersion,
+              nativeMode,
             }
           : {
               projectId: localProjectId,
@@ -231,7 +240,7 @@ export function ModelSettings({
       const savedProviderName = providers.find((provider) => provider.id === saved.providerId)?.name
       setCodingConfigurationStatus(
         saved.executor === 'native-model'
-          ? `已保存 DevFlow Native · ${savedProviderName ?? '已保存 Provider'} · 配置修订 ${saved.version}`
+          ? `已保存 DevFlow Native · ${modeNames[nativeModeForConfiguration(saved)]} · ${savedProviderName ?? '已保存 Provider'} · 配置修订 ${saved.version}`
           : `已确认 OpenCode · ${saved.detectedVersion} · ${savedProviderName ?? saved.providerId} / ${saved.modelId} · 配置修订 ${saved.version}`,
       )
       onSettingsSaved?.()
@@ -381,11 +390,13 @@ export function ModelSettings({
               <strong>{codingExecutor === 'native-model' ? 'DevFlow Native（内置编码执行器）' : 'OpenCode'}</strong>
             </div>
             <p>只影响开发实现；需求澄清、方案设计和讨论栏在各自位置选择模型。</p>
-            {codingExecutor === 'native-model' ? <label className="field-label">Native 版本
-              <select aria-label="Native 版本" value={nativeVersion} onChange={event => setNativeVersion(Number(event.target.value) as 2 | 3)}>
-                <option value={3}>v3 · 多轮调查、候选编辑与最终审查</option>
-                <option value={2}>v2 · 旧版有限修改流程</option>
+            {codingExecutor === 'native-model' ? <label className="field-label">Native 执行模式
+              <select aria-label="Native 执行模式" aria-describedby="native-mode-help" value={nativeMode} onChange={event => setNativeMode(event.target.value as NativeCodingMode)}>
+                <option value="auto">Auto · 按需升级</option>
+                <option value="fast">Fast · 快速修改</option>
+                <option value="agent">Agent · 多轮调查</option>
               </select>
+              <span className="empty-note" id="native-mode-help">{modeHelp[nativeMode]} 仅影响新任务。</span>
             </label> : null}
             <label>
               执行工具
@@ -459,7 +470,7 @@ export function ModelSettings({
             </button>
             <p className="empty-note">当前：{codingConfiguration
               ? codingConfiguration.executor === 'native-model'
-                ? `Native · ${codingConfigurationProviderName} · v${codingConfiguration.version}`
+                ? `Native · ${modeNames[nativeModeForConfiguration(codingConfiguration)]} · ${codingConfigurationProviderName} · 配置修订 ${codingConfiguration.version}`
                 : `OpenCode ${codingConfiguration.detectedVersion} · ${codingConfigurationProviderName === '旧版 Provider' ? codingConfiguration.providerId : codingConfigurationProviderName} / ${codingConfiguration.modelId} · v${codingConfiguration.version}`
               : '未配置'}</p>
           </article>

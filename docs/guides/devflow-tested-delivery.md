@@ -20,7 +20,7 @@ corepack pnpm test:context-scheduling
 1. 用 `corepack pnpm dev:electron` 打开一个有读取权限的测试仓库。渲染预览没有宿主授权和本机历史。打开工作台「答疑」，使用支持原生工具调用的直连模型，让它读取几份较长的文件。可先问「查看配置文件，找出 retryBackoffMs 的声明位置」。
 2. 打开「上下文诊断」，勾选「Context Collapse 后台预折叠」。开关默认关闭，作用于本次桌面进程。如希望启动时直接启用，可在启动进程前设置 `DEVFLOW_CONTEXT_COLLAPSE_ENABLED=1`。这会影响该进程中其他原生会话。关闭只影响之后的压缩。
 3. 等工具全部返回，使用「手动 /compact」。对比估算 token、折叠段数、按需重建数、匹配源码行数和改用索引的结果数。没有可缩短的历史时不计为节省。面板只展示汇总，原始工具正文留在本地。
-4. 继续追问文件中部没有展示的细节，要求从此前读到的结果中核对。答疑工具使用 `conversation_read`，Native v3 使用 `read_history`。传入原 `toolCallId`，从 `offset: 0` 开始，下一页使用响应中的 `nextOffset`。如果知道要找的字面量，可请求 `read_history({"toolCallId":"read_3","needle":"retryBackoffMs"})`，用实际的调用 ID 替换示例值。搜索区分大小写，只查这条已脱敏的结果。`content` 和 `moreMatches` 默认合用 480 个字符，最多显示三处。`nextMatchOffset` 用于下一批命中，`nextOffset` 用于从第一段末尾继续读，后者要省略 `needle`。这里使用 UTF-16 索引。`read_command` 使用脱敏输出的 UTF-8 字节偏移，两者不要互换。
+4. 继续追问文件中部没有展示的细节，要求从此前读到的结果中核对。答疑工具使用 `conversation_read`，Native Coding 使用 `read_history`。传入原 `toolCallId`，从 `offset: 0` 开始，下一页使用响应中的 `nextOffset`。如果知道要找的字面量，可请求 `read_history({"toolCallId":"read_3","needle":"retryBackoffMs"})`，用实际的调用 ID 替换示例值。搜索区分大小写，只查这条已脱敏的结果。`content` 和 `moreMatches` 默认合用 480 个字符，最多显示三处。`nextMatchOffset` 用于下一批命中，`nextOffset` 用于从第一段末尾继续读，后者要省略 `needle`。这里使用 UTF-16 索引。`read_command` 使用脱敏输出的 UTF-8 字节偏移，两者不要互换。
 5. `node scripts/workbench-conversation-electron-smoke.mjs` 覆盖实际 Electron 面板操作及回读。`test:context-collapse` 在独立 SQLite 会话内校验关闭重开前后的原始记录。`--record` 使用带路径、摘要和起始行的工具返回，`--visible` 把目标放在开头，`--ambiguous` 放入重复名字，`--cold` 保留最新四条工具结果，`--reverse` 反转顺序。模型开启推理并主动回读时，首包变小仍可能增加总用量。
 
 ### 验证 V3 如何从摘要继续编码
@@ -152,7 +152,7 @@ Electron 进程从用户数据目录 `app.getPath('userData')` 下读取 `native
 先打开「设置 → 本地项目 → 测试环境预览」，查看执行方式、容器镜像可用性、当前提交是否有验收计划以及工作区版本有无变化。修改后点「刷新测试环境」。预览只读，不会执行命令或下载镜像。
 
 1. 使用上例的 `repo` 时，先检查工作区改动。要体验模型自己修复，可另建一份以 `reviewed` 提交为起点的干净测试仓库。保存一条项目命令，例如 `node --check color.cjs`。它只检查语法，验收用例才能识别改错颜色。用已审核提交创建托管编码工作区。
-2. Native v2 与 OpenCode 在托管工作区执行保存的命令时，宿主会从编码基线取计划。Native v3 还需在授权时选离线容器和自动测试。已有项目请核对「模型设置」中的 Native 版本。v3 可以另外生成、预检并运行独立验收项，失败时检查对应修订、返修记录及重新批准的版本。
+2. 宿主从编码基线读取计划。使用 DevFlow Native 时，在授权时选离线容器和自动测试。Fast 和 Agent 共用独立验收，失败时检查对应修订、返修记录及重新批准的版本。已有项目可在[执行模式](native-coding-harness-v3.md)中核对旧配置的映射。
 3. 在任务的测试步骤运行检查。展开执行记录，核对执行方式、基线、计划与候选摘要、每条变化和回归结果。旧证据可能不再适用于当前代码。没有托管工作区基线时，普通项目命令不能证明完成了上述独立用例。
 4. 保存的隔离命令在快照中执行，不共享宿主 `node_modules`、Git 元数据与凭证。需要依赖的项目必须另行准备离线运行条件。`os_sandbox` 取决于平台支持，只覆盖普通命令。OpenCode 受管服务本身仍在宿主运行，使用本机回环地址、按会话生成的认证和受限工具。离线验证只隔离执行检查的进程。
 
@@ -163,11 +163,20 @@ export DEVFLOW_ACCEPTANCE_IMAGE=node@sha256:115c0283a4266dd3efe6c0cd3841738842d8
 corepack pnpm test:harness-delivery
 corepack pnpm test:harness-trial --fixture
 corepack pnpm test:harness-trial --fixture --errors
+corepack pnpm test:harness-trial --fixture fast
+corepack pnpm test:harness-trial --fixture --errors auto
+corepack pnpm test:harness-trial --fixture --linked auto
+corepack pnpm test:harness-trial --fixture --linked agent
+corepack pnpm test:harness-trial --fixture --repair auto
 corepack pnpm test:recall-coding
 corepack pnpm test:recall-coding --top-one --reverse
 ```
 
-`test:harness-delivery` 包含 OpenCode 子任务、提问与权限、Native v3 未通过时撤回及修复后重新审批。`test:harness-trial --fixture` 在模型接口提供固定回复，使用真实运行时、OpenCode 程序和宿主离线验收。需要单独排查时，在命令末尾加 `v2`、`v3` 或 `opencode`。不指定时还会强制核对三条路线的计划、基线、候选三项摘要一致。结果中的 `trace` 只展示步骤名称，`calls` 统计模型请求，`toolRequests` 统计 v3 的工具请求或 OpenCode 会话里的工具记录。v2 返回结构化决策，单独统计请求读取与建议修改的文件数。模拟用量只为跑通计量流程，不列入 token 消耗。
+单选 `fast`、`agent`、`auto` 使用当前桌面端的工具集合。无额外选项时修改一个常量，`--errors` 同时修改默认值和错误处理，`--linked` 要求改动两个文件并核对两份摘要，适用于 Auto 和 Agent。真实模型对照只批准与预期文件逐字节一致的修订。模型请求总数包含独立验收，分别查看 `implementationCalls`、`acceptanceCalls` 和 `policy`。
+
+`--fixture --repair auto` 仅用于离线演练。脚本按预设摘要依次批准两份故意保留格式错误的修订和一份正确修订。前两份通过公开 CLI 检查，但独立断言失败。脚本逐次检查交付文件已还原、候选文件仍保留、原验收摘要未变，并确认第二次失败后已转入 Agent。日志中的 `approvals` 可以区分每份修订的公开验收和独立检查。见[实测与开发记录](../validation/2026-12-12-native-runtime/README.md)。
+
+`test:harness-delivery` 包含 OpenCode 子任务、提问与权限，以及 Native 验证未通过时撤回及修复后重新审批。`test:harness-trial --fixture` 在模型接口提供固定回复，使用真实运行时、OpenCode 程序和宿主离线验收。需要单独排查时，在命令末尾加 `v2`、`v3` 或 `opencode`。不指定时还会强制核对三条路线的计划、基线、候选三项摘要一致。结果中的 `trace` 只展示步骤名称，`calls` 统计模型请求，`toolRequests` 统计 v3 的工具请求或 OpenCode 会话里的工具记录。v2 返回结构化决策，单独统计请求读取与建议修改的文件数。模拟用量只为跑通计量流程，不列入 token 消耗。
 
 ## 部署和检查云端验收
 
@@ -229,7 +238,7 @@ requires_sources: [src/api.ts@sha256:<64位小写十六进制>]
 
 ## 按需查询项目记忆
 
-按[项目记忆说明](../engineering/project-memory.md)配对、配置项目模型、中继和 Hindsight。核对当前归属用户，在记忆页检查需要引用的项目决定。可在项目讨论中记录一条后续实现用到的配置决定。等待提取完成后，让 Native v3 从仓库中找出当前配置名，再查询对应的历史决定，要求不足时明确报告阻塞。在任务的工具记录查看是否实际使用了 `memory_search`，再核对改动的文件、测试和修订摘要。
+按[项目记忆说明](../engineering/project-memory.md)配对、配置项目模型、中继和 Hindsight。核对当前归属用户，在记忆页检查需要引用的项目决定。可在项目讨论中记录一条后续实现用到的配置决定。等待提取完成后，让 Native Coding 从仓库中找出当前配置名，再查询对应的历史决定，要求不足时明确报告阻塞。在任务的工具记录查看是否实际使用了 `memory_search`，再核对改动的文件、测试和修订摘要。
 
 主动查询只开放给获授权的根编码任务，单次查询最多 500 字符，默认取 4 条，上限 8 条、4,000 字节。不要在查询中附代码或凭证。4 次额度属于整次任务。命中只作为背景。编辑、删除、换归属、换配对和清空会触发重新核对。失效时先检查项目配置，再以当前资料新建任务。停用记忆不影响未使用该来源的新任务。
 
@@ -260,7 +269,7 @@ corepack pnpm test:delivery-docker --deepseek
 
 `--summary` 组对摘要路径设定了较小的输入窗口，每个路径最多四个请求，每次至多 96 KiB。常规试验输出上限为 768 token。`--summary-only --wide` 把摘要组所有请求的额度改为 4096，`--summary-only --stress-summary` 仅把摘要请求压到 64，便于观察截断处理。模型也有可能在额度内完成，以实际的 `lengthStops` 和 `fallbacks` 为准。
 
-`test:harness-trial` 也支持在 `--deepseek` 后单选 `v2`、`v3` 或 `opencode`。云端 Docker 的付费模型与使用模拟模型的 `--compose` 演练分开运行。以下记忆实验还需要本地 Docker 引擎、可访问宿主回环中继的 Docker Desktop 网络和预构建的 Hindsight。容器使用独立项目、随机端口和临时卷，不连接桌面原有的 bank。Linux 上先核对 `host.docker.internal` 到宿主回环中继的连通性。
+`test:harness-trial` 也支持在 `--deepseek` 后单选 `fast`、`agent`、`auto`、`v2`、`v3` 或 `opencode`。`v2` 和精简工具集的 `v3` 仅作历史基线。云端 Docker 的付费模型与使用模拟模型的 `--compose` 演练分开运行。以下记忆实验还需要本地 Docker 引擎、可访问宿主回环中继的 Docker Desktop 网络和预构建的 Hindsight。容器使用独立项目、随机端口和临时卷，不连接桌面原有的 bank。Linux 上先核对 `host.docker.internal` 到宿主回环中继的连通性。
 
 ```sh
 docker compose --env-file /dev/null -f deploy/hindsight/compose.yaml build hindsight

@@ -12,11 +12,11 @@
 
 _系统与进程边界动态拓扑图：动态箭头与脉冲光点表示运行时进程通信方向与本地/跨边界访问；本机 Hindsight 为可选模块，不持有模型密钥，其抽取与知识页整理调用经桌面中继（`:8891`）计入团队预算。各层次职责与代码入口详见[系统与进程边界](#system-and-process-boundaries)。_
 
-> **发布与路线图状态**：最新已发布版本是 [`v2.3.0`](https://github.com/erich04/ai-devflow-studio/releases/tag/v2.3.0)，发布时间为 2026 年 9 月 14 日。当前 `main` 源码包括此后完成的工作台决定页改版（UX 第 1 批与第 2a 批）、Hindsight 项目记忆（ADR 0030）、常驻阶段知识上下文（ADR 0025）、OpenCode 问答与有界子任务、模型设置与定价治理，以及多组织改动。使用这些改动需要从源码构建，已发布安装包不会自动包含后续源码变化。当前源码可以选择[多轮 Native Coding v3](docs/guides/native-coding-harness-v3.md)。详见 [V2.3 发布说明](docs/releases/v2.3.0/notes.md)与[路线图](docs/roadmap.md)。候选版本验证、正式验收和已发布安装包分别记录。
+> **发布与路线图状态**：最新已发布版本是 [`v2.3.0`](https://github.com/erich04/ai-devflow-studio/releases/tag/v2.3.0)，发布时间为 2026 年 9 月 14 日。当前 `main` 源码包括此后完成的工作台决定页改版（UX 第 1 批与第 2a 批）、Hindsight 项目记忆（ADR 0030）、常驻阶段知识上下文（ADR 0025）、OpenCode 问答与有界子任务、模型设置与定价治理，以及多组织改动。使用这些改动需要从源码构建，已发布安装包不会自动包含后续源码变化。本分支的 [Native Coding](docs/guides/native-coding-harness-v3.md) 支持 Fast 和 Agent，也可选择 Auto 按需升级。详见 [V2.3 发布说明](docs/releases/v2.3.0/notes.md)与[路线图](docs/roadmap.md)。候选版本验证、正式验收和已发布安装包分别记录。
 
 <a id="from-request-to-acceptance"></a>
 
-这份源码中的[可复现演练](docs/guides/devflow-tested-delivery.md)演示如何从需求写出会失败的用例，用 Native v2、v3 或 OpenCode 实现变更，并核验最终文件。也可以从[上下文折叠与记忆检索实测](docs/validation/2026-12-12-devflow/README.md)开始，查看每组的输入量、失败和限制。
+这份源码中的[可复现演练](docs/guides/devflow-tested-delivery.md)演示如何从需求写出会失败的用例，用 Native 的 Fast、Agent 策略或 OpenCode 实现变更，并核验最终文件。[编码模式对照](docs/validation/2026-12-12-native-runtime/README.md)和[上下文折叠与记忆检索实测](docs/validation/2026-12-12-devflow/README.md)记录了每组的输入量、失败和限制。
 
 ## 从需求到验收
 
@@ -26,7 +26,7 @@ _系统与进程边界动态拓扑图：动态箭头与脉冲光点表示运行�
 | --- | --- | --- |
 | **需求澄清** | 将请求整理为需求、验收标准和非目标；在门禁决定页审阅原文、处理审查意见与待确认问题，并通过修订清单生成新版本或确认需求 Gate。 | 版本化澄清产物、修订记录与人工决策。 |
 | **方案设计** | 结合常驻项目知识与上下文提出实现方案；在同一套门禁决定页按版本审阅、汇总修订清单生成新版或批准方案 Gate。 | 版本化设计产物、参考依据与开发批准。 |
-| **开发实现** | 在受管理的 Git 工作树中运行 Native Coding（v2）或 OpenCode；在决定页审阅精确行级差异、权限/问答/自检卡片，支持 Native 按清单修订与手动自检。 | 可审查的不可变变更修订、执行轨迹与用量记录。 |
+| **开发实现** | 在受管理的 Git 工作树中运行 Native Coding 或 OpenCode。在决定页审阅改动、权限请求和验证记录。历史 V2 改动单仍支持按清单修订与手动自检。 | 可审查的不可变变更修订、执行轨迹与用量记录。 |
 | **测试证据** | 执行项目保存的测试命令，将通过结果绑定精确已批准改动指纹，并由用户显式确认测试证据后再进入交付。 | 绑定 Run、节点与精确改动指纹的测试证据（Test Evidence）。 |
 | **PR 交付** | 准备交付包，取得独立的 Web 批准后发布获准的提交。 | 经核验的分支头与 Draft pull request。 |
 | **业务验收** | 对照需求目标，核对交付结果与证据。 | 明确的业务验收结论。 |
@@ -76,7 +76,7 @@ _在历史步骤上的操作不会改变实际进度。「材料与版本」按�
 | --- | --- |
 | **澄清与设计** | Direct Provider 或只读 OpenCode 分析生成正式阶段产物；支持基于修订清单生成需求与方案新版本，并记录实际送出的知识与记忆回执。 |
 | **独立对话（答疑）** | Direct Provider 或 OpenCode 可查询 Run、节点、产物、仓库文件、知识、项目记忆（`memory_search`）以及待批准改动与受管工作区。每个会话分别保存历史、草稿、问题和执行方式。 |
-| **编码** | 共享编码执行器（Coding Executor）契约同时支持 **OpenCode** 与 **Native Coding**。OpenCode（核对版本 1.18.15）支持命令输入绑定授权、交互式[问答](docs/engineering/opencode-question-protocol.md)、单层串行[有界子任务](docs/engineering/opencode-bounded-tasks.md)（`devflow-worker`）和白名单只读[公开文档读取](docs/engineering/opencode-public-documents.md)（`devflow_document`）。Native v2 支持仓库调查、多文件变更集、明确批准、按清单修订（最多 3 次）与手动自检（最多 2 次）、受管理工作树修改、已保存测试命令及有限次数修复。[Native v3](docs/guides/native-coding-harness-v3.md) 增加多轮工具、阶段中断与恢复、独立验收和按需查询项目记忆。 |
+| **编码** | 共享编码执行器（Coding Executor）契约同时支持 **OpenCode** 与 **Native Coding**。OpenCode（核对版本 1.18.15）支持命令输入绑定授权、交互式[问答](docs/engineering/opencode-question-protocol.md)、单层串行[有界子任务](docs/engineering/opencode-bounded-tasks.md)（`devflow-worker`）和白名单只读[公开文档读取](docs/engineering/opencode-public-documents.md)（`devflow_document`）。[Native Coding](docs/guides/native-coding-harness-v3.md) 由同一运行时执行。Fast 处理局部修改，Agent 支持多轮工具与调查。Auto 先用 Fast，需要时在原会话转入 Agent。两者共用人工审查、独立验收、预算、项目记忆和中断恢复。 |
 | **门禁审查（Gate Review）** | 支持内置仓库只读审查（无需 OpenCode）或 Direct Provider；依据常驻阶段知识与已有证据提出带级别标记的意见、证据缺口、建议测试和策略建议，并可与待确认问题合并呈现。模型不会批准 Gate。 |
 | **有界协作** | 高级 Supervisor/Specialist 运行时采用预先定义的任务依赖图、共享预算、限定能力和工作区单写入者租约。详见 [V2.2 契约与评估范围](docs/product/prd/v2.2-multi-agent-execution-tenancy-prd.md)。 |
 
@@ -184,7 +184,7 @@ DevFlow 是采用 TypeScript/pnpm 的单一仓库，围绕**本地执行、团�
 | 子系统 | 在架构中的作用 | 实现入口 |
 | --- | --- | --- |
 | **阶段生成、决定页与对话** | 澄清/设计生成正式产物；纯函数投影驱动 01–04 统一决定页与本机修订清单；「答疑」通过受限只读工具调查流程、产物、仓库文件、知识、项目记忆与待批准改动。Direct Provider 与只读 OpenCode 是两种执行选择。 | [`workflow-agent.ts`](packages/shared/src/workflow-agent.ts)、[`gate-decision/`](apps/desktop/src/app/gate-decision)、[`build-test/`](apps/desktop/src/app/build-test)、[`workbench-conversation-service.ts`](apps/desktop/electron/workbench-conversation-service.ts) |
-| **编码编排** | `coding-runtime` 准备受管理工作树和 Coding Brief，检查权限与预算，调用选定执行器，归档不可变变更修订、自检历史、差异、测试、用量和结果（桌面 schema 42）。Native Coding（v2、v3）与 OpenCode（支持问答、有界子任务与公开文档工具）共用 Coding Executor 契约。 | [`coding-runtime.ts`](apps/desktop/electron/coding-runtime.ts)、[`coding-executor.ts`](apps/desktop/electron/coding-executor.ts)、[`native-coding-executor-v2.ts`](apps/desktop/electron/native-coding-executor-v2.ts)、[`native-coding-harness.ts`](apps/desktop/electron/native-coding-harness.ts) |
+| **编码编排** | `coding-runtime` 准备受管理工作树和 Coding Brief，检查权限与预算，调用选定执行器，归档不可变变更修订、自检历史、差异、测试、用量和结果（桌面 schema 42）。Native Coding（Fast、Agent）与 OpenCode（支持问答、有界子任务与公开文档工具）共用 Coding Executor 契约。 | [`coding-runtime.ts`](apps/desktop/electron/coding-runtime.ts)、[`coding-executor.ts`](apps/desktop/electron/coding-executor.ts)、[`native-coding-policy.ts`](apps/desktop/electron/native-coding-policy.ts)、[`native-coding-harness.ts`](apps/desktop/electron/native-coding-harness.ts) |
 | **有界运行时与协作** | 观察、行动、评估、检查点保存组成有明确限制及恢复能力的执行循环。Supervisor/Specialist 协作增加预定义任务依赖、限定权限、共享预算与工作区归属；与单次阶段生成或审查调用分别建模。 | [`agent-runtime-runtime.ts`](apps/desktop/electron/agent-runtime-runtime.ts)、[`specialist-runtime-coordinator.ts`](apps/desktop/electron/specialist-runtime-coordinator.ts) |
 | **知识与项目记忆** | `AGENTS.md` 与 `docs/knowledge/` 按阶段常驻组装（ADR 0025）。Hindsight 项目记忆由本地采集队列自动写入，经桌面中继计入项目预算，并向编码简报、阶段、评审和答疑提供多语言召回与知识页（ADR 0030）。私有会话历史、工具事件和派生摘要单独保存。 | [`repository-knowledge.ts`](apps/desktop/electron/repository-knowledge.ts)、[`project-memory-service.ts`](apps/desktop/electron/project-memory-service.ts)、[`memory-model-relay.ts`](apps/desktop/electron/memory-model-relay.ts)、[`coding-context.ts`](apps/desktop/electron/coding-context.ts) |
 | **工具与 MCP** | 主进程管理的注册表校验工具定义与执行权限。可信本地 stdio MCP 安装与 OpenCode 对话临时只读 MCP 桥接各有边界。 | [`native-tool-registry.ts`](apps/desktop/electron/native-tool-registry.ts)、[`local-mcp-client.ts`](apps/desktop/electron/local-mcp-client.ts)、[`workbench-mcp-bridge.ts`](apps/desktop/electron/workbench-mcp-bridge.ts) |
@@ -370,9 +370,9 @@ corepack pnpm verify
 | `corepack pnpm test:delivery-docker --compose --browser` | Chromium、Web、TLS、API、独立 Postgres 和真实 Docker Worker，通过模拟模型验证派发、有限修复与产物。 |
 | `corepack pnpm test:e2e` | 使用隔离演示服务验证浏览器工作台与 Web 交互。 |
 | `corepack pnpm test:electron-smoke` | 真实 Electron 主进程/preload、本地 SQLite 与流程操作。 |
-| `corepack pnpm test:native-coding-electron-smoke` | 通过受控本地模型服务验证 Native Coding 批准、工作树修改、测试与证据。 |
-| `node scripts/native-coding-electron-smoke.mjs --harness-v3` | 多轮 Native v3 的真实 Electron 问答、修订审批、独立验证与工作流；本地模拟模型。另加 `--manual-acceptance` 检查无自动测试的人工验收。实现与发布验收分开，见 [Native v3 指南](docs/guides/native-coding-harness-v3.md)。 |
-| `corepack pnpm test:build-test-electron-smoke` | 通过本机模型替身与真实 Electron 验证开发/测试决定页、修订清单、自动修复、证据失效与显式确认。 |
+| `corepack pnpm test:native-coding-electron-smoke` | 使用受控本地模型在真实 Electron 中验证 Auto 从 Fast 转入 Agent、问答、批准、工作树修改与测试证据。加 `--fast` 验证固定 Fast。 |
+| `node scripts/native-coding-electron-smoke.mjs --harness-v3` | 从旧版 v3 配置进入 Agent，使用本地模拟模型验证真实 Electron 问答、修订审批、独立验证与工作流。另加 `--manual-acceptance` 检查无自动测试的人工验收。实现与发布验收分开，见 [Native 指南](docs/guides/native-coding-harness-v3.md)。 |
+| `corepack pnpm test:build-test-electron-smoke` | 用独立测试应用生成历史 V2 改动单，验证兼容审批、修订清单、自动修复、证据失效与显式确认。 |
 | `corepack pnpm test:workbench-conversation-electron-smoke` | 真实 Electron 中验证答疑对话、逐步骤恢复、预算继续、原生工具、候选人工确认保存与重启历史；模型端点为本地模拟。 |
 | `corepack pnpm test:native-conversation-live` | 显式选择既有授权凭证，在隔离 Electron 中验证官方 flash 的原生协议和提案；会真实计费，配置与证据见 [#231 验证记录](docs/validation/issue-231-native-conversation-20261010.md)。 |
 | `corepack pnpm test:stage-agent-design-electron` | 真实 OpenCode 与 Electron 生成及修订方案、取消、重试和重启；模型端点为本地模拟。 |
@@ -416,7 +416,7 @@ CLI 默认创建随机命名的临时 bank。自定义 `--bank-id` 必须以 `de
 - 本地执行由 Electron 负责。Web 批准不提供远程 Shell 能力，答疑对话也不能绕过流程权限。
 - 项目记忆由已配对项目在 Hindsight 中的独立 bank 自动采集并经本机中继计入团队预算（ADR 0030），未配对项目暂不启用项目记忆；记忆仅作低信任背景，不能满足 Gate 条件或授权操作。会话历史与项目记忆分别保存。
 - 已实现常驻阶段知识、经过评估的混合检索路径、本机 Hindsight 接入与可信本地 stdio MCP 执行；外部托管向量服务集成和远程 MCP 传输仍延期处理。
-- 任务页 01–04 阶段已统一为决定页，05 PR 交付与 06 业务验收的决定页改造留待后续 UX 第 2b 批。多轮 Native Coding v3 的验证范围见[使用指南](docs/guides/native-coding-harness-v3.md)。
+- 任务页 01–04 阶段已统一为决定页，05 PR 交付与 06 业务验收的决定页改造留待后续 UX 第 2b 批。Native 编码模式的验证范围见[使用指南](docs/guides/native-coding-harness-v3.md)。
 - 有界协作具备明确限制。草稿 PR 交付和业务验收不包含自动合并、生产部署或生产运维。
 - macOS 已有真实窗口验证和未签名试用包。常规 CI 不验证 Windows 兼容性。签名安装包与完整平台发布验收仍需单独完成。
 
