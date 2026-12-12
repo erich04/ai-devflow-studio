@@ -439,8 +439,8 @@
           {
             "targetPath": "packages/shared/src/node/context-collapse.ts",
             "lineRange": {
-              "startLine": 135,
-              "endLine": 142
+              "startLine": 148,
+              "endLine": 155
             },
             "anchorSha256": "e4095d94e48a9b801fa11c9cf18d0f9039933bea742966fa7ba20d4785f1ad97",
             "expectedSymbols": [
