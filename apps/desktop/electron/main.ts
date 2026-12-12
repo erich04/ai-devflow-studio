@@ -22,6 +22,7 @@ import { governAgentProvider, type ModelCallGovernance } from './governed-provid
 import { createDesktopModelCostRecovery } from './model-cost-recovery.js'
 import { canonicalFinancialValue, type ModelCallAccountingScope } from '@ai-devflow/shared'
 import { resolveDesignClarificationInput, resolveDesignRevisionInput, StageAgentExecutionError } from '@ai-devflow/shared'
+import { recoverOversizedBrief } from './brief-recovery.js'
 import { commitDesignRevision } from './design-revision-completion.js'
 import { StageAgentOperations } from './stage-agent-operations.js'
 import { requireCurrentClarificationRevision } from './gate-approval-revision.js'
@@ -199,6 +200,7 @@ import {
   parseRunKnowledgeReviewInput,
   parseRunProjectTestsInput,
   parseApproveGateInput,
+  parseBriefRecoveryInput,
   parseEvaluateGateEnforcementInput,
   parseListGateOverridesInput,
   parseLoadEnforcementPolicyInput,
@@ -4112,6 +4114,14 @@ function registerIpcHandlers() {
       event,
       state: await store.loadState(),
     }
+  })
+
+  ipcMain.handle(ipcChannels.recoverOversizedBrief, async (_, payload:unknown) => {
+    const input = parseBriefRecoveryInput(payload)
+    const store = await getStore()
+    const result = await recoverOversizedBrief(store,input,new Date().toISOString())
+    wakeRemoteSyncOutbox()
+    return { ...result,state:await store.loadState() }
   })
 
   ipcMain.handle(ipcChannels.approveGate, async (_, payload: unknown) => {

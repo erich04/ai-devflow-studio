@@ -291,6 +291,7 @@ export const ipcChannels = {
     'devflow:github-delivery:revocation:verify',
   createAcceptanceBundle: 'devflow:acceptance-bundle:create',
   approveGate: 'devflow:gate:approve',
+  recoverOversizedBrief: 'devflow:gate:recover-oversized-brief',
   saveGateOverride: 'devflow:gate:override:save',
   listGateOverrides: 'devflow:gate:overrides:list',
   saveSettings: 'devflow:settings:save',
@@ -387,6 +388,8 @@ export type ApproveGateInput = {
   /** Required on the design-review Gate: the design version the approver saw (plan S4, Z2). */
   expectedDesignRevision?: DesignRevisionIdentity
 }
+
+export type BriefRecoveryInput = { runId:string; nodeId:string; expectedRunVersion:number; expectedDesignRevision:DesignRevisionIdentity }
 
 export type ApproveGateResult = {
   run: WorkflowRun
@@ -841,6 +844,7 @@ export type DevFlowDesktopApi = BuildTestDesktopApi & ContextEngineeringApi & {
     input: CreateAcceptanceBundleInput,
   ) => Promise<CreateAcceptanceBundleResult>
   approveGate: (input: ApproveGateInput) => Promise<ApproveGateResult>
+  recoverOversizedBrief?: (input: BriefRecoveryInput) => Promise<ApproveGateResult>
   saveGateOverride: (input: SaveGateOverrideInput) => Promise<GateOverrideDecision>
   listGateOverrides: (input?: ListGateOverridesInput) => Promise<GateOverrideDecision[]>
   saveSettings: (settings: Partial<LocalSettings>) => Promise<LocalSettings>
@@ -1796,6 +1800,13 @@ export function parseCreateAcceptanceBundleInput(
     value,
     'create acceptance bundle payload',
   )
+}
+
+export function parseBriefRecoveryInput(value:unknown):BriefRecoveryInput {
+  if (!isRecord(value)) throw new Error('Invalid recovery request')
+  rejectUnexpectedFields(value,['runId','nodeId','expectedRunVersion','expectedDesignRevision'],'recovery request')
+  return { runId:readExactRequiredIdentifier(value,'runId'), nodeId:readExactRequiredIdentifier(value,'nodeId'),
+    expectedRunVersion:readExactPositiveVersion(value,'expectedRunVersion'), expectedDesignRevision:readDesignInputIdentity(value.expectedDesignRevision) }
 }
 
 export function parseApproveGateInput(value: unknown): ApproveGateInput {

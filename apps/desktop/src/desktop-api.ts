@@ -400,6 +400,7 @@ export type DevFlowDesktopApi = Partial<ContextEngineeringApi> & Partial<BuildTe
     input: CreateAcceptanceBundleInput,
   ) => Promise<CreateAcceptanceBundleResult>
   approveGate: (input: ApproveGateInput) => Promise<ApproveGateResult>
+  recoverOversizedBrief?: (input:import('../electron/ipc-contract').BriefRecoveryInput) => Promise<ApproveGateResult>
   saveGateOverride: (input: SaveGateOverrideInput) => Promise<GateOverrideDecision>
   listGateOverrides: (input?: { runId?: string }) => Promise<GateOverrideDecision[]>
   saveSettings: (settings: Partial<LocalSettings>) => Promise<LocalSettings>

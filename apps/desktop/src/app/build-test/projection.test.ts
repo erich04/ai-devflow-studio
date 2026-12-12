@@ -95,3 +95,21 @@ describe('build/test decision lifecycle', () => {
   })
 
 })
+
+it('offers a confirmed return to review only before a first attempt with the required role', async () => {
+  const {designRevisionFixture}=await import('../../testing/design-revision')
+  const {advanceWorkflowAfterGateApproval,oversizedBuildTarget}=await import('@ai-devflow/shared')
+  const {run,artifacts,design}=await designRevisionFixture()
+  design.content = '存档'.repeat(5000)
+  const f = buildTestFacts()
+  f.run=advanceWorkflowAfterGateApproval({run,approvedNodeId:run.currentNodeId,now:run.updatedAt}).run
+  f.buildNode=f.run.nodes.find(n=>n.stage==='build')!
+  f.testNode=f.run.nodes.find(n=>n.stage==='test')!
+  f.briefRecovery=oversizedBuildTarget(f.run,artifacts)
+  f.canReturnToDesign=true
+  const view=project({facts:f,stage:'build'})
+  expect(button(view,'startCoding')).toBeUndefined()
+  expect(button(view,'returnToDesign')?.confirmBefore).toContain('重新确认')
+  expect(view.bar.notes.map(n=>n.text).join('')).toContain('30,000')
+  expect(button(project({facts:{...f,canReturnToDesign:false},stage:'build'}),'returnToDesign')?.enabled).toBe(false)
+})

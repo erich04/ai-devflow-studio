@@ -8,7 +8,7 @@ import { claimed, effectiveCodingRun, taskCodingRuns, type BuildTestFacts, type 
 import { buildChangeVersions } from './build-test/versions'
 import { buildTestReports } from './build-test/reports'
 import { describeBuildTestError } from './build-test/errors'
-import { validateTestCommandSafety } from '@ai-devflow/shared'
+import { buildDesignRevisionIdentity, validateTestCommandSafety } from '@ai-devflow/shared'
 import { ipcErrorMessage } from './ipc-error'
 
 export type BuildTestBaseFacts = Omit<BuildTestFacts, 'history' | 'historyError' | 'costs' | 'costsError' | 'writes' | 'stopping' | 'writeResult' | 'budgetContinuations'>
@@ -91,6 +91,14 @@ export function useBuildTestController(input: { api: DevFlowDesktopApi | null; b
       setWriteResult({ tone: 'warn', text: '当前改动内容还没核对完成，请稍候。' }); return false
     }
     if (['approveChange', 'approveWithout', 'approveRepair', 'rejectChange', 'rejectRepair'].includes(id) && request) return permission(request, id.startsWith('reject') ? 'rejected' : 'approved', 'once', extra?.reason ?? (view.bar.list.count ? `修订清单中 ${view.bar.list.count} 项未提交，直接批准当前改动。` : ''))
+    if (id === 'returnToDesign') return write('返回方案评审',`design:${f.run.id}`,undefined,async (api,latest)=>{
+      if (!api.recoverOversizedBrief || !latest.briefRecovery || !latest.canReturnToDesign ||
+        view.identity.returnVersion !== latest.run.version) throw new Error('请重新读取当前方案和任务版本。')
+      const result = await api.recoverOversizedBrief({runId:latest.run.id,nodeId:latest.buildNode.id,expectedRunVersion:latest.run.version,
+        expectedDesignRevision:await buildDesignRevisionIdentity(latest.briefRecovery.design)})
+      current.current.applyState(result.state)
+      if (current.current.facts?.run.id === latest.run.id) current.current.selectNode(result.run.currentNodeId)
+    },false)
     if (id === 'startCoding' || id === 'redevelop' || id === 'refix') return write(id === 'refix' ? '重新修复' : id === 'redevelop' ? '重新开发' : '开始开发', `start:${f.run.id}`, { kind: 'start', existing: taskCodingRuns(f).map(r => r.id) }, async (api, latest) => {
       const previous = effectiveCodingRun(latest), failed = buildTestReports(latest).filter(r => r.report.codingRunId === previous?.id && r.report.evidence.status !== 'passed').at(-1)
       const change = buildChangeVersions(latest).filter(v => v.codingRunId === previous?.id).at(-1)

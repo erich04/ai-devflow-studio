@@ -255,6 +255,7 @@ export type LocalStoreOptions = {
 
 export type WorkflowMutation = {
   expectedRun: WorkflowRun
+  requireUnstartedBuild?: true
   /** Source snapshots checked inside the serialized commit, before any writes. */
   expectedArtifacts?: readonly Artifact[]
   run: WorkflowRun
@@ -11790,6 +11791,11 @@ class SqlJsLocalStore implements LocalStore {
     if (JSON.stringify(currentRun) !== JSON.stringify(expectedRun)) {
       return { committed: false, reason: 'stale_run' }
     }
+
+    if (mutation.requireUnstartedBuild && this.db.exec(
+      'select 1 from coding_agent_runs where run_id = ? union all select 1 from test_evidence where run_id = ? limit 1',
+      [expectedRun.id,expectedRun.id],
+    ).length) return { committed: false, reason: 'stale_run' }
 
     for (const expected of mutation.expectedArtifacts ?? []) {
       const current = selectJson<Artifact>(this.db, 'select json from artifacts where id = ? limit 1', [expected.id])[0]

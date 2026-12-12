@@ -123,6 +123,7 @@ const desktopApi: DevFlowDesktopApi = {
   createAcceptanceBundle: (input) =>
     ipcRenderer.invoke(ipcChannels.createAcceptanceBundle, input),
   approveGate: (input) => ipcRenderer.invoke(ipcChannels.approveGate, input),
+  recoverOversizedBrief: (input) => ipcRenderer.invoke(ipcChannels.recoverOversizedBrief,input),
   saveGateOverride: (input) => ipcRenderer.invoke(ipcChannels.saveGateOverride, input),
   listGateOverrides: (input) => ipcRenderer.invoke(ipcChannels.listGateOverrides, input),
   saveSettings: (settings) => ipcRenderer.invoke(ipcChannels.saveSettings, settings),

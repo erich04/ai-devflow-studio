@@ -1,7 +1,7 @@
 import { buildTestChatContext, changeRevisionLinkForMessage, type BuildTestChatPage } from './app/build-test/chat'
 import { useBuildTestController } from './app/useBuildTestController'
 import { displayCurrentStage } from './app/build-test/facts'
-import { canDecideCodingPermission, numberDesignVersions } from '@ai-devflow/shared'
+import { canReturnOversizedBuild, canDecideCodingPermission, numberDesignVersions, oversizedBuildTarget } from '@ai-devflow/shared'
 import { DiscussionToggle, WorkbenchWorkspace, type AddedRevisionLink, type ReAddRevisionLink, type WorkbenchOpenRequest } from './WorkbenchWorkspace'
 import type { ConversationMessage } from '../electron/workbench-conversation-contract'
 import { chatPageFactsFromRecords, revisionLinkForDraft, type GateChatFacts, type RevisionLink } from './app/gate-decision/chat-link'
@@ -776,10 +776,14 @@ export function App() {
   })
   const buildNode = selectedRun?.nodes.find(n => n.stage === 'build' && n.kind === 'task')
   const testNode = selectedRun?.nodes.find(n => n.stage === 'test' && n.kind === 'test') ?? selectedRun?.nodes.find(n => n.stage === 'test')
+  const briefRecovery = selectedRun && oversizedBuildTarget(selectedRun, artifacts)
+  const canReturnToDesign = Boolean(selectedRun && briefRecovery &&
+    canReturnOversizedBuild(selectedRun, briefRecovery.gate, desktopPairing, Date.now()))
   const buildTest = useBuildTestController({ api: desktopApi, requestedBy: currentUser?.id, otherWriteBusy: Boolean(pendingInspectorAction || isStartingCodingAgent || isRunningTests || isRunningAgentReview), runtimeBudgetApprovalId,
     applyState: applyLocalExecutionState, reloadReadiness: codingRuntime.refresh, reloadFreshness: testEvidenceFreshness.retry, selectNode: setSelectedNodeId,
     base: selectedRun && buildNode && testNode ? { run: selectedRun, buildNode, testNode, codingRuns, codingEvents, codingPermissionRequests, codingPermissionDecisions, managedCodingWorkspaces, codingDiffArtifacts, testEvidence: scopedTestEvidence,
       events: scopedEvents, members: teamMembers, preview: codingChangeSetPreview, freshness: testEvidenceFreshness, testCommand: selectedLocalProject?.testCommand, testBlockedReason: buildTestRunReadiness({ project: selectedLocalProject, run: selectedRun }).blockedReason, readiness: codingRuntime.readiness, readinessError: codingRuntime.error, canDecide: canDecideCodingPermission(desktopPairing, selectedRun.projectId),
+      briefRecovery, canReturnToDesign,
       designLabel: `方案 v${numberDesignVersions(selectedRun.id, artifacts).size || 1}`, now: codingRuntimeNow, observedAt: selectedRun.updatedAt,
     } : undefined,
   })

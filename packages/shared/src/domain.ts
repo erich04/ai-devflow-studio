@@ -441,6 +441,13 @@ export type AgentEvent = {
   clarificationAudit?: ClarificationAuditRecord
   /** Which design version a design-review approval confirmed (plan S4, Z2). */
   designAudit?: DesignAuditRecord
+  /** A return to review never overwrites the earlier signature. */
+  briefRecovery?: {
+    actorId: string
+    fromVersion: number
+    design: DesignRevisionIdentity
+    size: import('./coding-brief-capacity').CodingBriefFootprint
+  }
 }
 
 /** Design material identity: designs have no revision number (plan §9.1, S4 Z1). */

@@ -42,7 +42,7 @@ import {
 } from './revision-list'
 // ---- View types (design §5.2, amendment 33) ----
 export type GateBarRow = `B${1|2|3|4|5|6|7|8|9|10|11|12|13}` | `T${1|2|3|4|5|6|7|8|9|10|11|12}` | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '7a' | '7b' | '8' | '8a' | '9' | '10' | '11' | '12' | '13' | '14' | '15'
-export type GateButtonId = 'startCoding' | 'redevelop' | 'approveChange' | 'approveWithout' | 'reviseChange' | 'rejectChange' | 'approveRepair' | 'rejectRepair' | 'reviseRepair' | 'refix' | 'rerunSelfCheck' | 'confirmEvidence' | 'rerunTests' | 'runTests' | 'review' | 'submit' | 'confirmWithout' | 'confirm' | 'regenerate' | 'syncTeam'
+export type GateButtonId = 'startCoding' | 'returnToDesign' | 'redevelop' | 'approveChange' | 'approveWithout' | 'reviseChange' | 'rejectChange' | 'approveRepair' | 'rejectRepair' | 'reviseRepair' | 'refix' | 'rerunSelfCheck' | 'confirmEvidence' | 'rerunTests' | 'runTests' | 'review' | 'submit' | 'confirmWithout' | 'confirm' | 'regenerate' | 'syncTeam'
   | 'reloadPolicy' /* → gateEnforcement.refresh() */ | 'recheck' /* → retry() of the failed digest hooks */
   | 'returnToCurrent' /* → showCurrentVersion(), view only */
 export type NoteLink = { label: string; action: 'openProjectSettings' | 'openTeamSettings' | 'stopSelfCheck' | 'reload'; busy?: boolean } | { label: string; action: 'openVersion'; artifactId: string }

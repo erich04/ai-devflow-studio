@@ -1,4 +1,4 @@
-import { testEvidenceFreshnessRule } from '@ai-devflow/shared'
+import { briefCapacityMessage, testEvidenceFreshnessRule } from '@ai-devflow/shared'
 import { describeCodingRunFailure } from './errors'
 import { composeRevisionText, measureRevisionText, numberItems } from '../gate-decision/revision-list'
 import type { GateButton, GateButtonId, GateNote, ListView } from '../gate-decision/projection'
@@ -98,7 +98,19 @@ export function projectBuildTestDecision(input: { facts: BuildTestFacts; stage: 
   }
   else if (run?.revisionInFlight) { bar.row = 'B9'; bar.title = `正在生成${nextLabel}`; stop('revision', `${exec} · ${costText(f.costs, current?.repair ? 'repairRevise' : 'revise')}`); bar.notes.push(note(run.revisionInFlight.previousExpired ? `${label} 已经过期；生成没成功时这次开发结束。` : `${label} 在生成期间不能批准或拒绝。生成没成功时，原改动还能在期限内批准。`)) }
   else if (stage === 'build') {
-    if (!run) { bar.row = 'B3'; bar.title = '还没开始开发'; bar.notes.push(note(`按${f.designLabel} 写改动。写好后先给你看，你批准后才会应用和测试。`)); startButton('startCoding', '开始开发') }
+    if (!run && f.briefRecovery) {
+      bar.row = 'B3'
+      bar.title = '已确认的材料超出编码简报上限'
+      bar.notes.push(note(briefCapacityMessage(f.briefRecovery.size), 'block'))
+      const back = add('returnToDesign','返回方案评审',true)
+      view.identity.returnVersion = f.run.version
+      back.confirmBefore = '保留原方案和签核记录。精简方案后需要重新确认。再点一次返回评审。'
+      if (!f.canReturnToDesign || f.testEvidence.some(item => item.runId === f.run.id) || f.codingRuns.some(item => item.runId === f.run.id)) {
+        back.enabled = false
+        back.disabledReason = !f.canReturnToDesign ? '需要方案审批权限。' : '已有开发或测试记录，不能退回。'
+        bar.notes.push(note(back.disabledReason,'block'))
+      }
+    } else if (!run) { bar.row = 'B3'; bar.title = '还没开始开发'; bar.notes.push(note(`按${f.designLabel} 写改动。写好后先给你看，你批准后才会应用和测试。`)); startButton('startCoding', '开始开发') }
     else if (run.status === 'completed') { bar.row = 'B1'; bar.mode = 'finished'; bar.title = '开发实现已完成'; bar.notes.push(note('可以在执行记录里查看这次开发。')) }
     else if (run.status === 'waiting_input') { bar.row = 'B5'; bar.title = `开发暂停：等你回答问题 ${cards.find(c => c.kind === 'coding_question' && c.actionable)?.number ?? 1}`; stop('coding', `${exec} · ${start}`); bar.mode = 'paused'; bar.notes.push(note('在「问题」卡片或标记上回答。')); if (run.question) bar.meta.deadline = deadlineMeta(run.question.expiresAt, f.now, '问题', start) }
     else if (run.permissionPause) { bar.row = 'B7'; bar.title = `开发暂停：权限请求 ${cards.find(c => c.permission?.id === run.permissionPause?.requestId)?.number ?? 1} 已过期`; stop('coding', `${exec} · ${start}`); bar.mode = 'paused'; bar.notes.push(note('在权限请求卡片上重新核验并请求审批。')) }
