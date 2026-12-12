@@ -364,6 +364,7 @@ corepack pnpm verify
 
 | 命令 | 范围 |
 | --- | --- |
+| `corepack pnpm report:delivery` | 离线核算[长任务、摘要、记忆和执行器对照](docs/validation/2026-12-12-devflow/README.md)，不调用模型。 |
 | `corepack pnpm test:context-collapse --locate` / `corepack pnpm test:context-scheduling` | 断开并重开 SQLite 后查找长记录，再测分批准备时的事件循环间隔。两条命令都不访问模型服务。 |
 | `corepack pnpm test:harness-delivery` / `corepack pnpm test:recall-coding` | [配置离线 Node 镜像](docs/guides/devflow-tested-delivery.md)后运行三类执行器验收和冻结候选的召回对照。前者需要本地 OpenCode。 |
 | `corepack pnpm test:delivery-docker --compose --browser` | Chromium、Web、TLS、API、独立 Postgres 和真实 Docker Worker，通过模拟模型验证派发、有限修复与产物。 |

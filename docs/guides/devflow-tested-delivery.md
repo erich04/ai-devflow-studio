@@ -5,6 +5,7 @@
 ```sh
 node --version
 corepack pnpm install --frozen-lockfile
+corepack pnpm report:delivery
 corepack pnpm test:context-collapse --record
 corepack pnpm test:context-collapse --record --cold --thinking --reverse
 corepack pnpm test:context-collapse --record --ambiguous

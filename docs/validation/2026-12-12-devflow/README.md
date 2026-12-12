@@ -4,6 +4,17 @@
 
 所有模型实验只使用合成数据。模型是 DeepSeek V4 Flash。单次任务用独立目录和数据库，开发代码、用户资料和个人项目记忆不属于试验数据。下文中「写对」由宿主检查文件或执行验收用例判定。模型回复完成、测试命令退出 0、召回中出现关键词，这三件事单独都不足以证明任务完成。
 
+## 离线核算
+
+使用 Node.js 24 和本仓库依赖，不需要模型密钥或 Docker。
+
+```sh
+corepack pnpm report:delivery
+corepack pnpm --silent report:delivery --json
+```
+
+[统计脚本](../../../scripts/delivery-evidence.mjs)从本目录的五份表格重算长任务、摘要、主动召回、设置修订和跨执行器结果。保留失败的运行，先检查实验组是否配对。出现缺失用量时，相关总量显示为 `null`。缓存只比较双方全部请求都有缓存计量的组。统计复核不会重放模型或证明原始记录来自哪家提供方。每组采用的任务与条件见下文。
+
 ## 1. 旧工具结果能否恢复
 
 在 Native v3 里模拟已经下线的文件，只保留它曾经返回过的工具消息。12 次读取各 80 行，第 4 份有目标值，随机生成，提问中没有答案。宿主只允许 `read_history` 和 `write_file`。手动压缩后关闭 SQLite 再打开，冷缓存组在打开后强制 TTL 到期。逐条核对原始历史未改，并把 `queue.txt` 去掉首尾空白后的内容与目标值比较。原始数据见 [context.csv](context.csv)，脚本见 [context-collapse-probe.mts](../../../scripts/context-collapse-probe.mts)。
