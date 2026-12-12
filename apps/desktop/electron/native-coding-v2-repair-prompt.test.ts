@@ -190,3 +190,15 @@ describe('Native v2 repair excerpts are redacted before windowing (ADR 0024 §6)
     }
   })
 })
+
+it('narrows repair authority and telemetry to excerpts actually retained under a tight request cap', async () => {
+  const files = Object.fromEntries(Array.from({length:6},(_,i)=>['src/f'+i+'.ts',largeSource]))
+  const initialChanges=Object.keys(files).map(path=>({path,replacements:[{oldText:'return old',newText:'return fixed'}]}))
+  const built=await buildNativeCodingV2RepairPrompt(input(files,{maxPromptChars:1500,initialChanges,
+    testFailure:{summary:'failure',stdout:'',stderr:''}}))
+  const payload = JSON.parse(built.prompt)
+  expect(payload.excerpts.length).toBeLessThan(6)
+  expect(payload.allowedPaths).toEqual(payload.excerpts.map((item: {path:string})=>item.path))
+  expect(built.excerptCount).toBe(payload.excerpts.length)
+  expect(payload.initialChangeSet.paths).toHaveLength(6)
+})

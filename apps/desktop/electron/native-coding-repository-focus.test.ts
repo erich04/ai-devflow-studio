@@ -58,7 +58,7 @@ it('ranks co-located identifiers without forwarding source text, reading private
       return 'firstLine\nif (trialRun === "not_sent") return "input_limit" // ONLY_IN_SOURCE'
     return 'trialRun()\n'.repeat(10) + 'throw Error("not_sent")'
   })
-  expect(hits[0]).toEqual({ path: 'src/delivery.ts', line: 2, matches: 3 })
+  expect(hits[0]).toEqual({ path: 'src/delivery.ts', line: 2, matches: 3, identifiers: ['trialRun','not_sent','input_limit'] })
   expect(hits.length).toBeLessThanOrEqual(6)
   expect(JSON.stringify(hits)).not.toContain('ONLY_IN_SOURCE')
   expect(read).not.toContain('.env.ts')

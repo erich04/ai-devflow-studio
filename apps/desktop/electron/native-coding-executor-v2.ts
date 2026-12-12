@@ -1,4 +1,4 @@
-import { boundedCodingPaths, locateCodingIdentifiers, privateCodingPath, rankCodingPaths } from './coding-repository-focus.js'
+import { type CodingLocation, boundedCodingPaths, locateCodingIdentifiers, privateCodingPath, rankCodingPaths } from './coding-repository-focus.js'
 import { buildChangeReviewPayload, parseChangeReviewOutput, parseTestOutput } from '@ai-devflow/shared'
 import { createHash, randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
@@ -410,9 +410,15 @@ function parseSearchPlan(value: unknown, manifest: readonly string[]): SearchPla
   }
 }
 
+/** Derive authority from the final bounded request. Paths dropped while fitting cannot be edited by guessing. */
+function editableEvidence(prompt: string) {
+  const { excerpts } = JSON.parse(prompt) as { excerpts: Excerpt[] }
+  return new Map(excerpts.map(({ path, content }) => [path, content]))
+}
+
 function parseChangeProposal(
   value: unknown,
-  allowedPaths: ReadonlySet<string>,
+  evidence: ReadonlyMap<string, string>,
   allowUnrepairable = false,
 ): ChangeProposal {
   if (!isPlainRecord(value)) {
@@ -454,7 +460,8 @@ function parseChangeProposal(
     ) {
       throw new Error('DevFlow Native v2 Change Set path is invalid')
     }
-    if (!allowedPaths.has(entry.path)) {
+    const visible = evidence.get(entry.path)
+    if (visible === undefined) {
       throw new Error('DevFlow Native v2 Change Set path is not in context')
     }
     const parsed = entry.replacements.flatMap((replacement) => {
@@ -473,6 +480,7 @@ function parseChangeProposal(
       if (replacement.oldText === replacement.newText) {
         return []
       }
+      if (!visible.includes(replacement.oldText)) throw new Error('DevFlow Native v2 exact replacement oldText is invalid')
       replacements += 1
       return [{ oldText: replacement.oldText, newText: replacement.newText }]
     })
@@ -535,7 +543,7 @@ export const NATIVE_CODING_V2_SYSTEM_PROMPT = [
   ],
   [
     'Phase "analysis" selects repository evidence.',
-    'Optional identifierLocations show lines with identifiers from the request. Include the strongest hits in files and use path-specific literal searches. Prefer two or three focused files over unrelated evidence.',
+    'Optional identifierLocations list the exact request identifiers found together on one line. When fixing a mapping, prioritize where the reported wrong value is selected over where an input value is produced. Include the strongest matching paths in files and use path-specific literal searches.',
     'Use exactly this shape: {"stateVersion":2,"files":["path/from/repositoryManifest"],"searches":[{"query":"literal text","path":"path/from/repositoryManifest"}],"summary":"bounded repository analysis"}.',
     'The top-level keys are exactly stateVersion, files, searches, summary. Do not add extra keys.',
     'stateVersion must be the number 2. Every files item and optional searches.path must exactly equal one file path from repositoryManifest; do not use directories or globs.',
@@ -623,6 +631,7 @@ async function collectExcerpts(input: {
   worktreePath: string
   manifest: string[]
   plan: SearchPlan
+  hits?: CodingLocation[]
 }): Promise<Excerpt[]> {
   const excerpts: Excerpt[] = []
   const seen = new Set<string>()
@@ -631,15 +640,25 @@ async function collectExcerpts(input: {
   async function add(filePath: string, reason: Excerpt['reason'], required?:string): Promise<boolean> {
     if (excerpts.length>=MAX_EXCERPTS || seen.has(filePath) || remaining<=0 || privateCodingPath.test(filePath)) return false
     let content:string
+    let anchor: string | undefined
     try {
       const raw = await readCodingWorkspaceTextFile(input.worktreePath,filePath)
       if (required && !raw.includes(required)) return false
       // Window boundaries must never split a secret (ADR 0024 §6).
-      content=redactFileForExcerpts(raw).content
+      const redacted = redactFileForExcerpts(raw)
+      content = redacted.content
+      const hit = input.hits?.find(item => item.path === filePath && item.matches >= 2)
+      // Identifiers may also occur in an unrelated import/header. Prefer their co-occurrence
+      // inside an already selected file. A locator never authorizes another file or raw text.
+      const line = hit && redacted.lineAligned ? content.split('\n')[hit.line - 1]?.trim() : undefined
+      if (hit && line && Buffer.byteLength(line) <= 512 && hit.identifiers.every(term => line.includes(term))) {
+        anchor = line
+      }
     } catch { return false }
     const local=input.plan.searches.find(q=>q.path===filePath && content.includes(q.query))
     const global=input.plan.searches.find(q=>!q.path && content.includes(q.query))
-    const query=required ?? local?.query ?? global?.query
+    const requested = required ?? local?.query ?? global?.query
+    const query = anchor && (!requested || anchor.includes(requested)) ? anchor : requested
     const excerpt=excerptAround(content,query,Math.min(MAX_EXCERPT_BYTES,remaining))
     if (!excerpt || (query && !excerpt.includes(query))) return false
     excerpts.push({path:filePath,content:excerpt,reason,...(query?{focus:query}:{})})
@@ -671,7 +690,8 @@ function nativePromptBudget(prompt: string, provider: NativePromptBudget = { id:
 function fitChangePrompt(input: Record<string, unknown> & { excerpts: Excerpt[] }, maxChars = MAX_PROMPT_CHARS, provider?: NativePromptBudget): string {
   const excerpts = input.excerpts.map((excerpt) => ({ ...excerpt }))
   while (excerpts.length > 0) {
-    const serialized = JSON.stringify({ ...input, excerpts:excerpts.map(({focus,...row})=>row) })
+    const serialized = JSON.stringify({ ...input, excerpts: excerpts.map(({focus,...row})=>row),
+      allowedPaths: excerpts.map(item => item.path) })
     if (serialized.length <= maxChars && !nativePromptBudget(serialized, provider).overflow) return serialized
     const longest = excerpts.reduce((current, excerpt) =>
       excerpt.content.length > current.content.length ? excerpt : current,
@@ -866,7 +886,7 @@ export async function buildNativeCodingV2RepairPrompt(input: NativeCodingV2Repai
     if (prompt.length <= maxChars && !budget.overflow) return { prompt, excerptCount, failureLocations, budget }
   }
   const prompt = fitChangePrompt(assemble(3, editableExcerpts(256)), maxChars, provider)
-  return { prompt, excerptCount, failureLocations, budget: nativePromptBudget(prompt, provider) }
+  return { prompt, excerptCount: editableEvidence(prompt).size, failureLocations, budget: nativePromptBudget(prompt, provider) }
 }
 
 function assertStartAuthority(
@@ -1387,7 +1407,7 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
       const excerpts = await collectExcerpts({
         worktreePath: context.workspace.worktreePath,
         manifest,
-        plan,
+        plan, hits,
       })
       const initialPrompt = fitChangePrompt({
         stateVersion: 2,
@@ -1402,6 +1422,7 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
         phase: 'initial',
         limits: { existingUtf8Files: true, maxFiles: 6, maxReplacements: 12 },
       }, MAX_PROMPT_CHARS, { id: input.decisionProvider.id, model: input.decisionProvider.modelId })
+      const initialEvidence = editableEvidence(initialPrompt)
       const initialResult = await runProviderCall({
         assertContextCurrent: context.assertContextCurrent,
         codingRunId: request.id,
@@ -1413,11 +1434,8 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
         userPrompt: initialPrompt,
         maxOutputTokens: MAX_OUTPUT_TOKENS,
         manifestPathCount: manifest.length,
-        excerptCount: excerpts.length,
-        parse: (value) => parseChangeProposal(
-          value,
-          new Set(excerpts.map((excerpt) => excerpt.path)),
-        ),
+        excerptCount: initialEvidence.size,
+        parse: (value) => parseChangeProposal(value, initialEvidence),
       })
       const proposal = initialResult.value
       await context.assertContextCurrent?.()
@@ -1508,7 +1526,7 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
           timestamp: requestedAt,
           metadata: {
             requestId: permissionRequest.id,
-            excerptPaths: excerpts.map(excerpt => excerpt.path),
+            excerptPaths: [...initialEvidence.keys()],
             changeSetId: changeSet.id,
             changeSetDigest: changeSet.changeSetDigest,
             observableSummaries: {
@@ -1571,10 +1589,11 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
         ...(failed ? { testFailure: parseTestOutput(failed.stdout + '\n' + failed.stderr, failed.status).keyLines } : {}),
         excerpts, allowedPaths: excerpts.map(e => e.path), phase: 'revision', limits: { existingUtf8Files: true, maxFiles: 6, maxReplacements: 12 },
       }, MAX_PROMPT_CHARS, { id: input.decisionProvider.id, model: input.decisionProvider.modelId })
+      const revisionEvidence = editableEvidence(prompt)
       const result = await runProviderCall({ codingRunId: context.codingRun.id, assertContextCurrent: context.assertContextCurrent,
         reportProviderCall: context.reportProviderCall, phase: 'revision', systemPrompt: NATIVE_CODING_V2_SYSTEM_PROMPT, userPrompt: prompt,
-        maxOutputTokens: MAX_OUTPUT_TOKENS, manifestPathCount: paths.length, excerptCount: excerpts.length,
-        parse: value => parseChangeProposal(value, new Set(excerpts.map(e => e.path))),
+        maxOutputTokens: MAX_OUTPUT_TOKENS, manifestPathCount: paths.length, excerptCount: revisionEvidence.size,
+        parse: value => parseChangeProposal(value, revisionEvidence),
       })
       await context.assertContextCurrent()
       const requestedAt = canonicalNow(clock)
@@ -1593,7 +1612,7 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
       return { kind: 'waiting_permission', changeSet, turn, permissionRequest,
         codingRun: { ...context.codingRun, status: 'waiting_permission', changeSetId: changeSet.id, summary: '新版本已生成，请查看后决定。' },
         events: [{ id: createId('coding-event'), codingRunId: context.codingRun.id, runId: context.codingRun.runId, nodeId: context.codingRun.nodeId, sequence: 1, kind: 'permission', message: '已按修订清单生成新版本，等待批准。', timestamp: requestedAt, redacted: true,
-          metadata: { requestId: permissionRequest.id, changeSetId: changeSet.id, changeSetDigest: changeSet.changeSetDigest, excerptPaths: excerpts.map(e => e.path),
+          metadata: { requestId: permissionRequest.id, changeSetId: changeSet.id, changeSetDigest: changeSet.changeSetDigest, excerptPaths: [...revisionEvidence.keys()],
             ...(observable?.analysis ? { observableSummaries: { stateVersion: 1, changeSetId: changeSet.id, changeSetDigest: changeSet.changeSetDigest, analysis: observable.analysis, initial: { requestId: result.requestId, summary: result.value.summary } } } : {}) } }],
       }
     },
@@ -1681,6 +1700,8 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
           readFile: (filePath) => readCodingWorkspaceTextFile(workspace.worktreePath, filePath),
         })
         const repairPrompt = repair.prompt
+        const repairEvidence = editableEvidence(repairPrompt)
+        if ([...repairEvidence.keys()].some(path => !initialPaths.has(path))) throw new Error('Repair exceeded original file scope')
         const repairResult = await runProviderCall({
           assertContextCurrent: context.assertContextCurrent,
           codingRunId: codingRun.id,
@@ -1693,7 +1714,7 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
           maxOutputTokens: MAX_OUTPUT_TOKENS,
           manifestPathCount: 0,
           excerptCount: repair.excerptCount,
-          parse: (value) => parseChangeProposal(value, initialPaths, true),
+          parse: (value) => parseChangeProposal(value, repairEvidence, true),
         })
         const repairProposal = repairResult.value
         if (repairProposal.changes.length === 0) {

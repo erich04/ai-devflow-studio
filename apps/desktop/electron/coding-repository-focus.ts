@@ -1,4 +1,4 @@
-import { rankMemoryByRelevance } from '@ai-devflow/shared'
+import { rankMemoryByRelevance, redactSensitiveText } from '@ai-devflow/shared'
 
 export const privateCodingPath =
   /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.ssh|\.aws|credentials|\.npmrc)(?:\/|$)|\.(?:pem|key|p12|pfx)$/iu
@@ -47,7 +47,7 @@ export function codingIdentifiers(objective: string) {
     .slice(0, 24)
 }
 
-export type CodingLocation = { path: string; line: number; matches: number }
+export type CodingLocation = { path: string; line: number; matches: number; identifiers: string[] }
 
 /** An advisory locator for identifiers supplied by the user. No code or
  * previously unknown tokens from the file enter the result. The model must
@@ -57,7 +57,7 @@ export async function locateCodingIdentifiers(
   objective: string,
   read: (path: string) => Promise<string>,
 ) {
-  const terms = codingIdentifiers(objective)
+  const terms = codingIdentifiers(redactSensitiveText(objective).value)
   const results: CodingLocation[] = []
   if (!terms.length) return results
   let remaining = 8 * 1024 * 1024
@@ -81,19 +81,19 @@ export async function locateCodingIdentifiers(
     if (remaining < 0 || source.includes('\0')) continue
     const found = terms.filter((term) => source.includes(term))
     if (!found.length) continue
-    let score = 0
+    let identifiers: string[] = []
     let line = 0
     let index = 0
     for (const row of source.split('\n')) {
       index++
-      const hits = found.filter((term) => row.includes(term)).length
-      if (hits > score) {
-        score = hits
+      const hits = found.filter((term) => row.includes(term))
+      if (hits.length > identifiers.length) {
+        identifiers = hits
         line = index
       }
-      if (score === found.length) break
+      if (identifiers.length === found.length) break
     }
-    results.push({ path: name, line, matches: score })
+    results.push({ path: name, line, matches: identifiers.length, identifiers: identifiers.slice(0, 4) })
   }
   return results.sort((a, b) => b.matches - a.matches).slice(0, 6)
 }
