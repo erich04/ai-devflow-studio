@@ -120,29 +120,13 @@ export function createTeamApiServer(options: TeamApiServerOptions): Server {
     }
   }
 
-  const server = createServer(ingressOptions, async (request, response) => {
+  const server = createServer(ingressOptions, gateway.handle(async (request, response, url) => {
     const controller = new AbortController()
     activeRequests.add(controller)
     response.once('close', () => {
       if (!response.writableEnded) controller.abort()
       activeRequests.delete(controller)
     })
-    let url: URL
-    try {
-      url = new URL(request.url ?? '/', 'http://localhost')
-    } catch {
-      sendJson(response, 400, {
-        error: 'bad_request',
-        message: 'Invalid request URL',
-      })
-      return
-    }
-
-    const rejected = gateway(request, response, url.pathname)
-    if (rejected) {
-      sendJson(response, rejected.status, { error: rejected.error }, { connection: 'close' })
-      return
-    }
     if (request.method === 'OPTIONS') {
       response.writeHead(204, createCorsPreflightHeaders())
       response.end()
@@ -336,7 +320,7 @@ export function createTeamApiServer(options: TeamApiServerOptions): Server {
       },
     })
     sendJson(response, route.status, route.body, route.headers)
-  })
+  }))
 
   const originalClose = server.close.bind(server)
   server.close = ((callback?: (err?: Error) => void) => {

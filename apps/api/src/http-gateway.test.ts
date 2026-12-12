@@ -8,12 +8,10 @@ it('keeps lease settlement and probes available during request saturation and re
   const gateway = createHttpGateway(undefined, { request: 1, stream: 1, lease: 1 })
   let notify!: (response: ServerResponse) => void
   const entered = new Promise<ServerResponse>(resolve => { notify = resolve })
-  const server = createServer((req, res) => {
-    const rejected = gateway(req, res, req.url!)
-    if (rejected) { res.writeHead(rejected.status).end(); return }
+  const server = createServer(gateway.handle((req, res) => {
     if (req.url === '/hold') notify(res)
     else res.end()
-  })
+  }))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const address = server.address()
@@ -31,6 +29,52 @@ it('keeps lease settlement and probes available during request saturation and re
     await Promise.all([closed, pending])
     expect((await fetch(base + '/api/team')).ok).toBe(true)
   } finally { server.closeAllConnections(); server.close() }
+})
+
+it.each(['abort', 'complete'])('retains admission until the handler settles after an early client %s', async (mode) => {
+  const gateway = createHttpGateway(undefined, { request: 1, stream: 1, lease: 1 })
+  let notify!: (response: ServerResponse) => void
+  let release!: () => void
+  const entered = new Promise<ServerResponse>(resolve => { notify = resolve })
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const server = createServer(gateway.handle(async (_request, response, url) => {
+    if (url.pathname === '/pending') {
+      notify(response)
+      // A transaction can outlive its socket, even when the response was sent.
+      await pending
+      // A route may still attempt to send its result after the peer left.
+      if (mode === 'abort') response.end()
+      return
+    }
+    if (url.pathname === '/failure') throw new Error('private data')
+    response.end()
+  }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('TCP required')
+  const base = 'http://127.0.0.1:' + address.port
+  try {
+    const controller = new AbortController()
+    const first = fetch(base + '/pending', { signal: controller.signal }).catch(() => undefined)
+    const held = await entered
+    const closed = once(held, 'close')
+    if (mode === 'abort') controller.abort()
+    else held.end()
+    await Promise.all([first, closed])
+    expect((await fetch(base + '/normal')).status).toBe(503)
+    expect(gateway.snapshot().request).toMatchObject({ active: 1, admitted: 1, rejected: 1 })
+    expect((await fetch(base + '/api/worker/jobs/a/heartbeat', { method: 'POST' })).status).toBe(200)
+    release()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect((await fetch(base + '/normal')).status).toBe(200)
+    const failed = await fetch(base + '/failure')
+    expect(failed.status).toBe(500)
+    expect(await failed.json()).toEqual({ error: 'internal_error' })
+    expect(gateway.snapshot().request).toMatchObject({
+      active: 0, peak: 1, admitted: 3, disconnected: mode === 'abort' ? 1 : 0, serverErrors: 1,
+    })
+  } finally { release(); server.closeAllConnections(); server.close() }
 })
 
 it('coalesces concurrent database probes and fails closed without piling up timed-out queries', async () => {
@@ -69,12 +113,10 @@ it('accounts for overlapping requests and streams without publishing identifying
   const held = new Promise<void>(resolve => {
     notify = () => { if (admitted.length === 10) resolve() }
   })
-  const server = createServer((req, res) => {
-    const rejected = gateway(req, res, new URL(req.url!, 'http://localhost').pathname)
-    if (rejected) { res.writeHead(rejected.status).end(); return }
+  const server = createServer(gateway.handle((req, res) => {
     if (req.url?.includes('?hold')) { admitted.push(res); notify(); return }
     res.end()
-  })
+  }))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const address = server.address()

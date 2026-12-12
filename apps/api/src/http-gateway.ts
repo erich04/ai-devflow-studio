@@ -75,16 +75,62 @@ export function createHttpGateway(webUrl?: string, capacity = { stream: 64, requ
     lane.active++
     lane.admitted++
     lane.peak = Math.max(lane.peak, lane.active)
-    response.once('close', () => {
+    return (finished: boolean) => {
       lane.active--
-      if (response.writableFinished) {
+      if (finished) {
         lane.completed++
         if (response.statusCode >= 500) lane.serverErrors++
       } else lane.disconnected++
-    })
-    return
+    }
   }
-  return Object.assign(admit, { snapshot: () => structuredClone(stats) })
+
+  function handle(handler: (request: IncomingMessage, response: ServerResponse, url: URL) => void | Promise<void>) {
+    return async (request: IncomingMessage, response: ServerResponse) => {
+      const reject = (status: number, error: string) => {
+        if (response.destroyed || response.writableEnded) return
+        if (response.headersSent) { response.destroy(); return }
+        response.writeHead(status, {
+          connection: 'close',
+          'cache-control': 'no-store',
+          'content-type': 'application/json; charset=utf-8',
+        })
+        response.end(JSON.stringify({ error }))
+      }
+      let url: URL
+      try { url = new URL(request.url ?? '/', 'http://localhost') }
+      catch { reject(400, 'bad_request'); return }
+
+      const admission = admit(request, response, url.pathname)
+      if (admission && typeof admission !== 'function') {
+        reject(admission.status, admission.error)
+        return
+      }
+
+      // A late response.end() after disconnect can change writableFinished.
+      // Snapshot it at socket close, even when the route is still running.
+      let finished: boolean | undefined
+      let settled = false
+      if (admission) {
+        response.once('close', () => {
+          finished = response.writableFinished
+          if (settled) admission(finished)
+        })
+      }
+      try {
+        await handler(request, response, url)
+      } catch {
+        reject(500, 'internal_error')
+      } finally {
+        // A closed socket cannot cancel an already-running transaction. Conversely,
+        // SSE handlers may return while the response remains open. Charge the lane
+        // until both the handler and the response have finished, exactly once.
+        settled = true
+        if (admission && finished !== undefined) admission(finished)
+      }
+    }
+  }
+
+  return { handle, snapshot: () => structuredClone(stats) }
 }
 
 /** Process-lifetime totals. No path, user, peer, payload, or unbounded labels. */

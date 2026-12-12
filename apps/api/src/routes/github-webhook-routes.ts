@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import type { IncomingMessage, Server } from 'node:http'
 import { createServer } from 'node:https'
 import { basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -180,16 +180,13 @@ export function createCloudIngressHandler(options: CloudIngressOptions) {
     if (!session || (claims.v === 2 && session.organizationId !== claims.organizationId)) return null
     return { session, authentication: { kind: 'session_cookie', tokenRecordId: null } }
   }
-  return async (req: IncomingMessage, res: ServerResponse) => {
+  return gateway.handle(async (req, res, url) => {
     const send = (status: number, body: unknown, headers?: Record<string, string | string[]>) => {
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers,
         ...(status === 413 && { connection: 'close' }) })
       res.end(status === 204 ? undefined : JSON.stringify(body))
     }
     try {
-      const url = new URL(req.url ?? '/', 'http://localhost')
-      const rejected = gateway(req, res, url.pathname)
-      if (rejected) { send(rejected.status, { error: rejected.error }, { connection: 'close' }); return }
       const method = req.method ?? ''
       if (Number(req.headers['content-length']) > MAX_JSON_BODY_BYTES) throw new RequestBodyTooLargeError()
       if (method === 'OPTIONS') { send(204, null, createCorsPreflightHeaders()); return }
@@ -277,7 +274,7 @@ export function createCloudIngressHandler(options: CloudIngressOptions) {
       else if (error instanceof SyntaxError) send(400, { error: 'bad_request' })
       else send(500, { error: 'internal_error' })
     }
-  }
+  })
 }
 
 export function webhookAssignments(raw: string) {
