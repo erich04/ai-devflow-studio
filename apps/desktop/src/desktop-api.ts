@@ -5,6 +5,7 @@ import type {
   AgentEvent,
   ConfigureProjectMemoryInput,
   ProjectMemoryStatus,
+  ProjectMemoryRetrievalSettings,
   ClearProjectMemoryInput,
   ProjectKnowledgePages,
   RefreshProjectKnowledgePageInput,
@@ -364,6 +365,7 @@ export type DevFlowDesktopApi = Partial<ContextEngineeringApi> & Partial<BuildTe
   deleteAgentMemory: (
     input: DeleteAgentMemoryInput,
   ) => Promise<AgentMemoryLifecycleSnapshot>
+  inspectProjectMemoryRetrieval?: (input: { projectId: string }) => Promise<ProjectMemoryRetrievalSettings>
   getProjectMemoryStatus?: (input: { projectId: string }) => Promise<ProjectMemoryStatus>
   configureProjectMemory?: (input: ConfigureProjectMemoryInput) => Promise<ProjectMemoryStatus>
   listProjectMemories?: (input: ListProjectMemoriesInput) => Promise<ProjectMemoryPage>

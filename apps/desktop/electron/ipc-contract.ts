@@ -29,6 +29,7 @@ import type {
   AgentMemoryRendererSnapshot,
   ConfigureProjectMemoryInput,
   ProjectMemoryStatus,
+  ProjectMemoryRetrievalSettings,
   ClearProjectMemoryInput,
   ProjectKnowledgePages,
   RefreshProjectKnowledgePageInput,
@@ -269,6 +270,7 @@ export const ipcChannels = {
   reviseAgentMemory: 'devflow:agent-memory:revise',
   deleteAgentMemory: 'devflow:agent-memory:delete',
   getProjectMemoryStatus: 'devflow:project-memory:status',
+  inspectProjectMemoryRetrieval: 'devflow:project-memory:inspect-retrieval',
   configureProjectMemory: 'devflow:project-memory:configure',
   listProjectMemories: 'devflow:project-memory:list',
   setStandingAgreement: 'devflow:project-memory:standing',
@@ -808,6 +810,7 @@ export type DevFlowDesktopApi = BuildTestDesktopApi & ContextEngineeringApi & {
   deleteAgentMemory: (
     input: DeleteAgentMemoryInput,
   ) => Promise<AgentMemoryLifecycleSnapshot>
+  inspectProjectMemoryRetrieval?: (input: { projectId: string }) => Promise<ProjectMemoryRetrievalSettings>
   getProjectMemoryStatus?: (input: { projectId: string }) => Promise<ProjectMemoryStatus>
   configureProjectMemory?: (input: ConfigureProjectMemoryInput) => Promise<ProjectMemoryStatus>
   listProjectMemories?: (input: ListProjectMemoriesInput) => Promise<ProjectMemoryPage>

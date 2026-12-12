@@ -133,6 +133,13 @@ export function createHindsightClient(input: {
       const config = object(response.config)
       if (response.bank_id !== bank || Object.entries(updates).some(([key, value]) => config[key] !== value)) throw new HindsightError('protocol')
     },
+    async memoryRetrieval(bank: string) {
+      const response = await request('GET', `${bankPath(bank)}/config`)
+      const config = object(response.config)
+      if (response.bank_id !== bank || typeof config.enable_graph_retrieval !== 'boolean' ||
+          typeof config.enable_reranking !== 'boolean') throw new HindsightError('protocol')
+      return { graph: config.enable_graph_retrieval, reranking: config.enable_reranking }
+    },
     /** One source document per call. The same document id replaces its earlier revision. */
     async retainDocument(bank: string, item: {
       documentId: string; operationId: string; content: string; context: string; timestamp: string

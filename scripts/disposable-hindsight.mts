@@ -29,12 +29,10 @@ const options = {
 }
 
 /** No project mounts, saved endpoints, LLM, relay, persisted database or access to an existing bank. */
-export async function withRecallBank<T>(
-  items: { document_id: string; content: string }[],
-  test: (bank: { endpoint: string; id: string; count: number; imageId: string }) => Promise<T>,
+export async function withIsolatedHindsight<T>(
+  test: (server: { endpoint: string; imageId: string }) => Promise<T>,
 ): Promise<T> {
   const name = 'devflow-recall-' + randomUUID()
-  const id = 'synthetic'
   const args = Object.entries(options).flatMap(([k, v]) => ['-e', k + '=' + v])
   const docker = async (...args: string[]) => (await run('docker', args, { timeout: 30_000 })).stdout.trim()
   const container = await docker(
@@ -77,6 +75,18 @@ export async function withRecallBank<T>(
       }
       await delay(750)
     }
+    return await test({ endpoint, imageId })
+  } finally {
+    await docker('rm', '--force', container)
+  }
+}
+
+export async function withRecallBank<T>(
+  items: { document_id: string; content: string }[],
+  test: (bank: { endpoint: string; id: string; count: number; imageId: string }) => Promise<T>,
+): Promise<T> {
+  return withIsolatedHindsight(async ({ endpoint, imageId }) => {
+    const id = 'synthetic'
     const client = createHindsightClient({ endpoint, timeoutMs: 10_000 })
     const request = async (path: string, method = 'GET', body?: unknown) => {
       const response = await fetch(endpoint + '/v1/default/banks/' + id + path, {
@@ -114,7 +124,5 @@ export async function withRecallBank<T>(
     const count = (await request('/memories/list?limit=1')).total
     assert.equal(count, items.length)
     return await test({ endpoint, id, count, imageId })
-  } finally {
-    await docker('rm', '--force', container)
-  }
+  })
 }

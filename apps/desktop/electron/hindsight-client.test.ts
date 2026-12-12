@@ -268,3 +268,24 @@ it('does not overwrite explicit project retrieval switches when the desktop star
   await expect(client.configureMemoryBank('project', missions)).rejects.toThrow('protocol')
   expect(patch).toHaveBeenCalledTimes(2)
 })
+
+it('reads only the effective bank retrieval flags and rejects absent, malformed or foreign settings', async () => {
+  let restored: unknown = {
+    bank_id: 'mem',
+    config: { enable_graph_retrieval: true, enable_reranking: false, unrelated: 'secret' },
+    overrides: {},
+  }
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(restored))
+  const client = createHindsightClient({ endpoint: 'http://127.0.0.1:8888', fetcher })
+  await expect(client.memoryRetrieval('mem')).resolves.toEqual({ graph: true, reranking: false })
+  expect(fetcher.mock.calls[0]?.[0]).toBe('http://127.0.0.1:8888/v1/default/banks/mem/config')
+  expect(fetcher.mock.calls[0]?.[1]?.method).toBe('GET')
+  for (const row of [
+    { bank_id: 'other', config: { enable_graph_retrieval: true, enable_reranking: true } },
+    { bank_id: 'mem', config: {} },
+    { bank_id: 'mem', config: { enable_graph_retrieval: true, enable_reranking: 'true' } },
+  ]) {
+    restored = row
+    await expect(client.memoryRetrieval('mem')).rejects.toThrow('protocol')
+  }
+})

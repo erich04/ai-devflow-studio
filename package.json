@@ -54,6 +54,7 @@
     "test:context-collapse": "tsx scripts/context-collapse-probe.mts",
     "test:pr-review-decisions": "tsx scripts/pr-design-review-live.mts",
     "test:standing-agreements": "tsx scripts/standing-agreement-live.mts",
+    "test:memory-settings-electron": "corepack pnpm --filter @ai-devflow/desktop build && tsx scripts/memory-settings-electron.mts",
     "test:memory-ranking": "node scripts/build-memory-similarity.mjs && tsx scripts/project-memory-rerank-eval.mts",
     "test:harness-trial": "tsx scripts/harness-delivery-live.mts",
     "test:harness-delivery": "tsx scripts/opencode-task-contract.mts --delivery && vitest run scripts/harness-delivery.test.ts scripts/harness-continuity.test.ts apps/desktop/electron/acceptance-verification.test.ts",

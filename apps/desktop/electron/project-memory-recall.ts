@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { validateStandingText, PROJECT_MEMORY_ESSENTIALS_MAX_BYTES, RECALL_INTENTS_MAX, redactSensitiveText, selectMemoryWithinBudget, type ProjectMemoryRecallStats, type MemoryRecallBudget, type ProjectMemoryConfiguration } from '@ai-devflow/shared'
+import { validateStandingText, PROJECT_MEMORY_ESSENTIALS_MAX_BYTES, RECALL_INTENTS_MAX, redactSensitiveText, selectMemoryWithinBudget, type ProjectMemoryRetrievalSettings, type ProjectMemoryRecallStats, type MemoryRecallBudget, type ProjectMemoryConfiguration } from '@ai-devflow/shared'
 import { HindsightError, type HindsightClient, type HindsightMemory } from './hindsight-client'
 import { RECALL_DEADLINE_MS, rerankMemoryLanes, type RerankStrategy } from './project-memory-rerank'
 import type { LocalStore } from './local-store'
@@ -334,6 +334,14 @@ export function createProjectMemoryRecall(deps: {
     }
   }
   return {
+    async inspectRetrieval(projectId: string): Promise<ProjectMemoryRetrievalSettings> {
+      const configuration = await active(projectId)
+      if (!configuration) throw new Error('当前项目记忆未启用或归属已更改。')
+      const client = await deps.client(configuration)
+      const { graph, reranking } = await client.memoryRetrieval(configuration.bankId)
+      if (!await stillCurrent(configuration, [])) throw new Error('查询期间项目记忆已变更。')
+      return { graph, reranking, local: deps.reranker === 'lexical' ? 'lexical' : deps.reranker ? 'apple' : 'off' }
+    },
     async standing(input: { projectId: string; userId: string }) {
       const agreement = (await active(input.projectId, input.userId))?.standingAgreement
       if (!agreement?.text) return null

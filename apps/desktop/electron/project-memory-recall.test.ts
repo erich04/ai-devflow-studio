@@ -592,3 +592,24 @@ it('shares one 16-candidate reordering cap across intents while guarding the fir
   expect(result?.items.slice(0,4).map(item=>item.id)).toEqual(['pm-views-0','pm-invoices-0','pm-backups-0','pm-payments-0'])
   expect(result?.items.length).toBe(96)
 })
+
+it('binds a retrieval settings read to the active bank and drops results if it changed while reading', async () => {
+  const { config, store } = await fixture()
+  const memoryRetrieval = vi.fn(async (_bank: string) => ({ graph: true, reranking: false }))
+  const port = createProjectMemoryRecall({
+    store,
+    transportAvailable: true,
+    reranker: 'lexical',
+    client: async () => ({ memoryRetrieval }) as unknown as HindsightClient,
+  })
+  const inspect = () => port.inspectRetrieval('project')
+  await expect(inspect()).resolves.toEqual({ graph: true, reranking: false, local: 'lexical' })
+  expect(memoryRetrieval).toHaveBeenCalledWith(config.bankId)
+  memoryRetrieval.mockImplementationOnce(async () => {
+    await store.configureProjectMemory({ ...config, enabled: false })
+    return { graph: true, reranking: true }
+  })
+  await expect(inspect()).rejects.toThrow()
+  await expect(inspect()).rejects.toThrow()
+  expect(memoryRetrieval).toHaveBeenCalledTimes(2)
+})

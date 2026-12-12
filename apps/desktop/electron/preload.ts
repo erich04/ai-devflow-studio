@@ -92,6 +92,7 @@ const desktopApi: DevFlowDesktopApi = {
     ipcRenderer.invoke(ipcChannels.reviseAgentMemory, input),
   deleteAgentMemory: (input) =>
     ipcRenderer.invoke(ipcChannels.deleteAgentMemory, input),
+  inspectProjectMemoryRetrieval: (input) => ipcRenderer.invoke(ipcChannels.inspectProjectMemoryRetrieval, input),
   getProjectMemoryStatus: (input) => ipcRenderer.invoke(ipcChannels.getProjectMemoryStatus, input),
   configureProjectMemory: (input) => ipcRenderer.invoke(ipcChannels.configureProjectMemory, input),
   listProjectMemories: (input) => ipcRenderer.invoke(ipcChannels.listProjectMemories, input),

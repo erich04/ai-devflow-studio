@@ -110,6 +110,13 @@ export type ProjectMemoryRecallStats = {
   fitItems: number
   elapsedMs: number
 }
+/** Only the active project's effective switches. Never forward a bank configuration or connection string. */
+export type ProjectMemoryRetrievalSettings = {
+  graph: boolean
+  reranking: boolean
+  local: 'off' | 'lexical' | 'apple'
+}
+
 export type ProjectMemoryStatus = {
   standingAgreement?: StandingAgreement
   lastRecall?: ProjectMemoryRecallStats

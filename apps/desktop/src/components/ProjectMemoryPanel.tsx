@@ -3,14 +3,14 @@ import {
   STANDING_AGREEMENT_BYTES, type StandingAgreement,
   PROJECT_KNOWLEDGE_PAGES,
   type AgentProviderConfig, type ProjectKnowledgePageId, type ProjectKnowledgePages, type ProjectMemoryDocumentStatus, type ProjectMemoryKind,
-  type ProjectMemoryPage, type ProjectMemorySourceKind, type ProjectMemoryStatus,
+  type ProjectMemoryPage, type ProjectMemorySourceKind, type ProjectMemoryStatus, type ProjectMemoryRetrievalSettings,
 } from '@ai-devflow/shared'
 import { getDesktopApi, type DevFlowDesktopApi } from '../desktop-api'
 import { ConversationBody } from '../ConversationBody'
 
 type Api = Pick<DevFlowDesktopApi, 'getProjectMemoryStatus' | 'configureProjectMemory' | 'listProjectMemories' | 'updateProjectMemory' |
   'forgetProjectMemory' | 'forgetProjectMemorySource' | 'clearProjectMemory'> &
-  Partial<Pick<DevFlowDesktopApi, 'setStandingAgreement' | 'listAgentProviders' | 'listProjectKnowledgePages' | 'refreshProjectKnowledgePage'>>
+  Partial<Pick<DevFlowDesktopApi, 'inspectProjectMemoryRetrieval' | 'setStandingAgreement' | 'listAgentProviders' | 'listProjectKnowledgePages' | 'refreshProjectKnowledgePage'>>
 
 const KINDS: Array<{ kind: ProjectMemoryKind; label: string; empty: string }> = [
   { kind: 'observation', label: '观察', empty: '还没有归纳出观察。写入几次讨论或编码记录后会出现。' },
@@ -27,7 +27,32 @@ const FIRST_KNOWLEDGE_PAGE = PROJECT_KNOWLEDGE_PAGES[0]!.id
 const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { hour12: false })
 const message = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message.replace(/^Error invoking remote method '[^']+': (Error: )?/u, '') : fallback
 
-/** ADR 0030: one place to switch project memory on or off and to see, edit, delete or clear what it learned. */
+function RetrievalInspector({ projectId, inspect, busy }: {
+  projectId: string
+  inspect: NonNullable<Api['inspectProjectMemoryRetrieval']>
+  busy: boolean
+}) {
+  const [reading, setReading] = useState(false)
+  const [settings, setSettings] = useState<ProjectMemoryRetrievalSettings | 'unavailable'>()
+  async function read() {
+    setSettings(undefined)
+    setReading(true)
+    try { setSettings(await inspect({ projectId })) }
+    catch { setSettings('unavailable') }
+    finally { setReading(false) }
+  }
+  return <div>
+    <button type="button" className="ghost-button" disabled={busy || reading} onClick={() => void read()}>
+      {reading ? '正在读取…' : '查看检索设置'}
+    </button>
+    {settings && <p role="status" className="project-memory-meta">{settings === 'unavailable'
+      ? '暂时无法读取检索设置，请检查记忆服务和当前项目归属。'
+      : `查询时的设置 · 图检索${settings.graph ? '开启' : '关闭'} · 服务端重排${settings.reranking ? '开启' : '关闭'} · 本机重排${{
+        lexical: '使用关键词', apple: '使用 Apple 语义相似度', off: '关闭',
+      }[settings.local]}`}</p>}
+  </div>
+}
+
 function StandingEditor({ agreement, busy, save }: { agreement: StandingAgreement; busy: boolean; save: (text: string) => void }) {
   const [draft, setDraft] = useState(agreement.text)
   const bytes = new TextEncoder().encode(draft).byteLength
@@ -45,6 +70,7 @@ function StandingEditor({ agreement, busy, save }: { agreement: StandingAgreemen
   </section>
 }
 
+/** ADR 0030: one place to switch project memory on or off and to see, edit, delete or clear what it learned. */
 export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: string; api?: Api }) {
   const api = injected ?? getDesktopApi()
   const [status, setStatus] = useState<ProjectMemoryStatus>()
@@ -158,6 +184,9 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
         </div>
       </div>
     </details>}
+    {status?.projectId === projectId && status.enabled && api.inspectProjectMemoryRetrieval &&
+      <RetrievalInspector key={JSON.stringify([projectId, status.bankId, status.endpoint])} projectId={projectId}
+        inspect={api.inspectProjectMemoryRetrieval} busy={busy} />}
     {status?.enabled && <div className="project-memory-actions">
       <button type="button" className="ghost-button" disabled={busy} onClick={() => void configure(false)}>关闭项目记忆</button>
       <button type="button" className="ghost-button" disabled={busy} onClick={() => setConfirmClear(true)}>清空记忆…</button>

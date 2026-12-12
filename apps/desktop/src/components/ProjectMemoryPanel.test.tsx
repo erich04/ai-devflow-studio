@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { PROJECT_KNOWLEDGE_PAGES, type AgentProviderConfig, type ProjectKnowledgePages, type ProjectMemoryPage, type ProjectMemoryStatus } from '@ai-devflow/shared'
 import { ProjectMemoryPanel } from './ProjectMemoryPanel'
@@ -172,4 +172,27 @@ it('distinguishes a first-pass timeout from retaining usable results after a loc
   fireEvent.click(await screen.findByText(/最近一次自动召回/))
   expect(screen.getByText(/句向量.*超时，已回退初排.*16 条候选/)).toBeVisible()
   expect(screen.queryByText(/主查询超时/)).toBeNull()
+})
+
+it('shows live bank and local settings only on demand and never leaves stale values after an error', async () => {
+  const inspect = vi.fn(async (_input: { projectId: string }) => ({
+    graph: true,
+    reranking: false,
+    local: 'lexical' as const,
+  }))
+  const memory = { ...api(status()), inspectProjectMemoryRetrieval: inspect }
+  const { rerender } = render(<ProjectMemoryPanel projectId="project-1" api={memory} />)
+  const button = await screen.findByRole('button', { name: '查看检索设置' })
+  expect(inspect).not.toHaveBeenCalled()
+  fireEvent.click(button)
+  expect(await screen.findByText(/图检索开启.*服务端重排关闭.*本机重排使用关键词/)).toBeVisible()
+  expect(inspect).toHaveBeenCalledWith({ projectId: 'project-1' })
+  inspect.mockRejectedValueOnce(new Error('private response'))
+  fireEvent.click(button)
+  expect(await screen.findByText(/暂时无法读取检索设置/)).toBeVisible()
+  expect(screen.queryByText(/图检索开启|private response/)).toBeNull()
+  fireEvent.click(button)
+  await screen.findByText(/图检索开启/)
+  await act(async () => rerender(<ProjectMemoryPanel projectId="project-2" api={memory} />))
+  expect(screen.queryByText(/图检索开启/)).toBeNull()
 })

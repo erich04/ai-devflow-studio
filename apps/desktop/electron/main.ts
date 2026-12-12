@@ -2925,6 +2925,12 @@ function registerIpcHandlers() {
     return status
   })
 
+  ipcMain.handle(ipcChannels.inspectProjectMemoryRetrieval, async (_, payload: unknown) => {
+    const { projectId } = parseProjectMemoryProjectInput(payload)
+    await getStore()
+    if (!projectMemoryRecall) throw new Error('项目记忆服务未启动。')
+    return projectMemoryRecall.inspectRetrieval(projectId)
+  })
   ipcMain.handle(ipcChannels.getProjectMemoryStatus, async (_, payload: unknown) =>
     projectMemoryStatus(parseProjectMemoryProjectInput(payload).projectId))
   ipcMain.handle(ipcChannels.configureProjectMemory, async (_, payload: unknown) => writeCredential('provider', async () => {
