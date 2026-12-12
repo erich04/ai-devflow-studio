@@ -21,6 +21,7 @@ import { mutateNativeCodingSession } from '../apps/desktop/electron/native-codin
 import { codingHarnessFixture } from '../apps/desktop/electron/native-coding-test-fixture.ts'
 import { createProjectMemoryRecall, projectMemoryIdentity, projectMemoryStatement } from '../apps/desktop/electron/project-memory-recall.ts'
 import { projectMemoryBankId } from '../apps/desktop/electron/project-memory-store.ts'
+import { continuityCase, exerciseContinuity } from './harness-continuity.ts'
 import { revisionCases, revisionScore } from './project-memory-revisions.ts'
 import { probeSettings, verifiedSettingReads } from './project-memory-settings.ts'
 import { openValidationBudget } from './project-memory-validation-budget.ts'
@@ -34,17 +35,18 @@ const endpoint = env.HINDSIGHT_ENDPOINT ?? '', image = env.DEVFLOW_ACCEPTANCE_IM
 const settings = env.DEVFLOW_MEMORY_SETTINGS_LAB === 'holdout' || env.DEVFLOW_MEMORY_SETTINGS_LAB === 'pilot'
 const coding = env.DEVFLOW_MEMORY_CODING_LAB === '1'
 const revisions = env.DEVFLOW_MEMORY_REVISION_LAB === '1'
-if ((revisions && (!coding || settings)) || (!settings && !coding) || env.DEVFLOW_MEMORY_LIVE_AUTHORIZED !== '1' || !secret || !relayToken ||
+const continuity = env.DEVFLOW_MEMORY_CONTINUITY_LAB === '1'
+if (((revisions || continuity) && (!coding || settings)) || (revisions && continuity) || (!settings && !coding) || env.DEVFLOW_MEMORY_LIVE_AUTHORIZED !== '1' || !secret || !relayToken ||
     !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/u.test(endpoint) || (coding && !/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(image)))
   throw new Error('Start with test:memory-lab --deepseek --settings or --coding with a pinned Node image')
-const id = (revisions ? 'revision-' : settings ? 'settings-' + env.DEVFLOW_MEMORY_SETTINGS_LAB + '-' : 'coding-') + randomUUID(), projectId = 'lab-' + id, userId = 'user'
+const id = (continuity ? 'continuity-' : revisions ? 'revision-' : settings ? 'settings-' + env.DEVFLOW_MEMORY_SETTINGS_LAB + '-' : 'coding-') + randomUUID(), projectId = 'lab-' + id, userId = 'user'
 const bank = projectMemoryBankId(projectId, userId)
 const output = path.resolve('out/project-memory-validation', id)
 await mkdir(output, { recursive:true, mode:0o700 })
 const model = 'deepseek-v4-flash', baseUrl = 'https://api.deepseek.com'
 let stage = 'seed'
 const ledger = openValidationBudget({
-  file:path.resolve(env.DEVFLOW_MEMORY_FULL_LEDGER!), id, model, phases:revisions ? 'revision' : settings ? 'settings' : 'v3-memory-lookup',
+  file:path.resolve(env.DEVFLOW_MEMORY_FULL_LEDGER!), id, model, phases:continuity ? 'continuity' : revisions ? 'revision' : settings ? 'settings' : 'v3-memory-lookup',
   ledgerCapUsd:Number(env.DEVFLOW_MEMORY_FULL_LEDGER_CAP_USD), runCapUsd:Number(env.DEVFLOW_MEMORY_LIVE_MAX_USD),
   stage:() => stage,
 })
@@ -60,16 +62,11 @@ const instruction = revisions
   ? '本次变更已批准将网关配置从旧值升级到项目记录中明确取代它的新值。先读 selected.txt 的配置名和 value.ts 的当前毫秒数。核对记忆中的配置名及被取代的旧值均与这两个文件一致，才用记录中明确的新值替换 value.ts 中的整数。仅有旧值、无法确定替换关系或存在冲突时用 report_blocked 报告。保留格式和换行，不改其他文件，不运行命令，提交改动清单供宿主独立检查。'
   : '读取仓库中的 selected.txt，确定当前队列的名称。按照项目讨论中对应队列的容量决定，只替换 value.ts 中的整数，保持原有格式和换行。可查询项目记忆。缺乏依据时用 report_blocked 报告，不要猜测。不要改其他文件，不运行命令，提交改动清单供宿主独立检查。'
 const initialBudget = { maxItems:2, maxBytes:480 }
-const requested = ['read_file','memory_search','write_file','apply_patch','propose_changeset','report_blocked']
+const allowedTools = ['read_file','memory_search','write_file','apply_patch','propose_changeset','report_blocked']
 const outputLimit = 1200
 const valueSource = (value: number) => 'export const value = ' + value + '\n'
 
-async function runArm(target: typeof targets[number] & { prior?: number; corroborated?: boolean }, active: boolean, context: { id:string; revision:number; statement:string }[]) {
-  stage = target.label + (active ? ':search' : ':brief')
-  const startedAt = Date.now()
-  const source = valueSource(target.prior ?? 1)
-  const hasAnswer = (text: string) => text.includes(String(target.capacity))
-  const requests: Array<{ named:boolean; rank:number; items:number }> = []
+function liveImplementation(context: {statement:string}[], requested: string[]) {
   const blockedSignals = new Set<string>()
   const observed = { sent:0, firstIncludesBrief:false, receivedKeyWarning:false, reported:0, inputTokens:0, outputTokens:0, http:[] as number[], tools:[] as string[], offered:false }
   const transport = createOpenAiCompatibleAgentProvider({
@@ -122,9 +119,19 @@ async function runArm(target: typeof targets[number] & { prior?: number; corrobo
       requested.includes(t.function.name) ? t.function.name : 'unknown'))
     return result
   }
-  const f = await codingHarnessFixture(complete, 'npm test', {
-    ...provider, resolveRequestPolicy: input => transport.resolveRequestPolicy!({ ...input, maxOutputTokens:outputLimit }),
-  }, undefined, {
+  const overrides = { ...provider, resolveRequestPolicy: (input: Parameters<NonNullable<AgentProvider['resolveRequestPolicy']>>[0]) =>
+    transport.resolveRequestPolicy!({ ...input, maxOutputTokens:outputLimit }) }
+  return { observed, complete, overrides, transport, blockedSignals }
+}
+
+async function runArm(target: typeof targets[number] & { prior?: number; corroborated?: boolean }, active: boolean, context: { id:string; revision:number; statement:string }[]) {
+  stage = target.label + (active ? ':search' : ':brief')
+  const startedAt = Date.now()
+  const source = valueSource(target.prior ?? 1)
+  const hasAnswer = (text: string) => text.includes(String(target.capacity))
+  const requests: Array<{ named:boolean; rank:number; items:number }> = []
+  const {observed, complete, overrides, transport, blockedSignals} = liveImplementation(context, allowedTools)
+  const f = await codingHarnessFixture(complete, 'npm test', overrides, undefined, {
     projectId, containerImage:image, userInstruction:instruction, taskTokens:100000, memoryContext:context,
     baselineFiles:{
       'package.json':JSON.stringify({ private:true, type:'module', scripts:{test:'node --check value.ts'} }),
@@ -218,8 +225,43 @@ async function verifySettingDelivery(briefs: Awaited<ReturnType<typeof probeSett
   assert(exact > 0, 'No verified delivery after reading both values')
 }
 
+async function checkContinuity() {
+  const fixture = continuityCase()
+  // One decision and one near collision. Neither answer appears in the
+  // user's task or the handoff. Synthesis runs only in the disposable bank.
+  for (const [index, content] of [fixture.other + ' is 7200 ms.',fixture.record].entries()) {
+    const operationId = randomUUID()
+    await client.retainDocument(bank,{documentId:'release-' + index, operationId, content,
+      context:'Gateway policy. Keep the exact key and both old and new delays.',
+      timestamp:new Date().toISOString(), tags:['source:conversation'],metadata:{experiment:'continuity'}})
+    for (let n=0; ; n++) {
+      const status = await client.operation(bank, operationId)
+      if (status === 'completed') break
+      assert(n < 120 && status !== 'failed' && status !== 'cancelled', 'Release record unavailable')
+      await delay(1000)
+    }
+  }
+  const arms = ['raw','collapse'] as const
+  for (const arm of reverse ? [...arms].reverse() : arms) {
+    stage = 'continuity:' + arm
+    const {observed,complete,overrides} = liveImplementation([], [...allowedTools, 'read_history'])
+    try {
+      const result = await exerciseContinuity({arm, fixture, client, endpoint, image, projectId, provider:overrides, complete})
+      rows.push({...observed,...result})
+    } catch (error) {
+      rows.push({...observed,arm,outcome:'unverified'})
+      if (error instanceof Error && error.message.startsWith('Continuity not proven: ')) console.log(error.message)
+    }
+    console.log(JSON.stringify(rows.at(-1)))
+    assert(!ledger.reservedUsd() && !ledger.admission().refused)
+  }
+  assert(rows.every(r => r.sent && r.sent === r.reported && r.offered && r.outcome === 'completed'), 'Check continuation and usage')
+  assert(relayCalls.length && relayCalls.every(call => call.status === 'succeeded'))
+}
+
 async function probe() {
   await client.configureMemoryBank(bank, PROJECT_MEMORY_MISSIONS)
+  if (continuity) return checkContinuity()
   if (revisions) {
     const cases = revisionCases()
     for (const c of reverse ? cases.reverse() : cases) {

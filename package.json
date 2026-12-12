@@ -50,7 +50,7 @@
     "test:context-scheduling": "tsx scripts/context-collapse-scheduling.mts",
     "test:context-collapse": "tsx scripts/context-collapse-probe.mts",
     "test:harness-trial": "tsx scripts/harness-delivery-live.mts",
-    "test:harness-delivery": "tsx scripts/opencode-task-contract.mts --delivery && vitest run scripts/harness-delivery.test.ts apps/desktop/electron/acceptance-verification.test.ts",
+    "test:harness-delivery": "tsx scripts/opencode-task-contract.mts --delivery && vitest run scripts/harness-delivery.test.ts scripts/harness-continuity.test.ts apps/desktop/electron/acceptance-verification.test.ts",
     "test:delivery-docker": "tsx scripts/delivery-docker-smoke.mts",
     "test:docker-smoke": "tsx scripts/docker-smoke.mjs",
     "test:docker-lifecycle-smoke": "node scripts/docker-lifecycle-smoke.mjs",
