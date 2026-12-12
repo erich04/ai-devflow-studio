@@ -19,6 +19,7 @@
     "scripts/context-window-probe.mts",
     "scripts/context-collapse-scheduling.mts",
     "scripts/queue-scale.mts",
+    "scripts/worker-load.mts",
     "scripts/labels-lifecycle.mts",
     "scripts/sandbox-startup.mts",
     "scripts/worker-browser.mts",
