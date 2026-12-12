@@ -83,6 +83,7 @@ export function WorkbenchWorkspace({ codingSessionId, providerModel = '', buildT
   const [nativeConversationsEnabled, setNativeConversationsEnabled] = useState(false)
   const [nativeReadOnlyPilotEnabled, setNativeReadOnlyPilotEnabled] = useState(false)
   const [showContext, setShowContext] = useState(false)
+  const [preferredCompactTarget, setPreferredCompactTarget] = useState<'coding' | 'conversation'>('conversation')
   const [showHistory, setShowHistory] = useState(false)
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
@@ -309,8 +310,10 @@ export function WorkbenchWorkspace({ codingSessionId, providerModel = '', buildT
   const visible = projectSessions.filter((session) => session.isOpen).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
   const session = projectSessions.find((item) => item.id === active)
   const contextApi = api?.getContextEngineeringTelemetry ? api : window.devflow
-  const compactSessionId = active === 'details' ? codingSessionId :
-    session?.nativeProtocolVersion === 2 && session.status !== 'running' ? session.id : undefined
+  const compactCodingId = splitDetails || (active === 'details' && !pendingDraft && !showHistory) ? codingSessionId : undefined
+  const compactConversationId = !pendingDraft && !showHistory && session?.isOpen && session.nativeProtocolVersion === 2 && session.status !== 'running' ? session.id : undefined
+  const compactTarget = compactCodingId && (!compactConversationId || preferredCompactTarget === 'coding') ? 'coding' : 'conversation'
+  const compactSessionId = compactTarget === 'coding' ? compactCodingId : compactConversationId
   const detailsSession = detailsTarget && detailsTarget.projectId === projectId ? visible.find((item) => item.id === detailsTarget.conversationId) : undefined
   const menuSession = tabMenu && tabMenu.projectId === projectId ? visible.find((item) => item.id === tabMenu.conversationId) : undefined
   function openTabMenu(item: WorkbenchConversation, trigger: HTMLElement, point?: { x: number; y: number }) {
@@ -370,9 +373,13 @@ export function WorkbenchWorkspace({ codingSessionId, providerModel = '', buildT
     </div>
     {contextApi?.getContextEngineeringTelemetry && <details className="context-disclosure" onToggle={event => setShowContext(event.currentTarget.open)}>
       <summary>上下文诊断</summary>
-      {showContext && <ContextEngineeringPanel api={contextApi} key={session?.id ?? compactSessionId ?? 'empty'}
-        target={active === 'details' ? 'coding' : 'conversation'}
-        sessionId={pendingDraft || showHistory ? undefined : compactSessionId} />}
+      {discussionOpen && showContext && <>
+        {compactCodingId && compactConversationId && <label>压缩目标 <select value={compactTarget}
+          onChange={event => setPreferredCompactTarget(event.target.value === 'coding' ? 'coding' : 'conversation')}>
+          <option value="conversation">当前对话</option><option value="coding">编码会话</option>
+        </select></label>}
+        <ContextEngineeringPanel api={contextApi} key={`${compactTarget}:${compactSessionId ?? ''}`} target={compactTarget} sessionId={compactSessionId} />
+      </>}
     </details>}
     {viewContext && <p className="conversation-context-chip" data-testid="conversation-context-chip">{viewContext.label}{viewContext.readable ? <><br /><span>{viewContext.readable}</span></> : null}</p>}
     {tabMenu && menuSession && <ConversationTabMenu key={menuSession.id} target={tabMenu} onClose={closeMenu} onDetails={() => { setDetailsTarget(tabMenu); setTabMenu(null) }} />}

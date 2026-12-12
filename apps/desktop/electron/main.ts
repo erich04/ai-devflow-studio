@@ -282,7 +282,7 @@ import {
   isSupportedOpencodeVersion,
 } from './opencode-discovery.js'
 import { stopOpencodeWithRetry } from './opencode-shutdown.js'
-import { resolveTrustedCodingPermissionReply } from './coding-permission-authority.js'
+import { resolveSessionAuthority, resolveTrustedCodingPermissionReply } from './coding-permission-authority.js'
 import { resolveTrustedCodingRequest } from './coding-request-authority.js'
 import { runDependencyBootstrap } from './dependency-bootstrap-runner.js'
 import {
@@ -1895,6 +1895,10 @@ function scheduleCodingRunTimeout(codingRunId: string, expire: () => Promise<voi
   codingRunTimeouts.set(codingRunId, timer)
 }
 
+async function sessionAuthority(localProjectId: string) {
+  return resolveSessionAuthority(localProjectId, await (await getStore()).getDesktopPairingCredential())
+}
+
 async function createCodingRuntimeForRequest(
   knowledgeSnapshot?: RepositoryKnowledgeSnapshot,
   projectId?: string,
@@ -1912,15 +1916,7 @@ async function createCodingRuntimeForRequest(
     ...(selected.configVersion === undefined ? {} : { executorConfigVersion: selected.configVersion }),
     prepareRetrievedKnowledge,
     assertRetrievedKnowledgeCurrent,
-    sessionAuthority: async (localProjectId) => {
-      const pairing = await store.getDesktopPairingCredential()
-      const trusted = resolveTrustedCodingPermissionReply({
-        input: { requestId: 'session', codingRunId: 'session', decidedBy: '', decision: 'approved', comment: '' },
-        projectId: localProjectId, pairing,
-      })
-      if (pairing?.expiresAt && Date.parse(pairing.expiresAt) <= Date.now()) throw new Error('Project pairing expired.')
-      return { actorId: trusted.decidedBy, key: JSON.stringify([pairing?.organizationId, pairing?.projectId, pairing?.tokenId, localProjectId, trusted.decidedBy]) }
-    },
+    sessionAuthority,
     // Managed worktrees survive approval waits and restarts within the selected data profile.
     worktreeRoot: path.join(app.getPath('userData'), 'coding-worktrees'),
     ...(knowledgeSnapshot
@@ -2814,16 +2810,16 @@ function registerIpcHandlers() {
   ipcMain.handle(ipcChannels.triggerManualCompact, (event, payload: unknown) => {
     assertContextEngineeringSender(event)
     return triggerManualCompact(parseManualCompactInput(payload), {
-      async coding(id) {
+      async getSessionProjectId(target, id) { return (await getStore()).getCompactionSessionProjectId(target, id) },
+      authorizeProject: sessionAuthority,
+      async coding(id, projectId) {
         const session = await (await getStore()).getNativeCodingSession(id)
-        if (!session) return undefined
-        const runtime = await createCodingRuntimeForRequest(undefined, session.localProjectId)
+        if (!session || session.localProjectId !== projectId) throw new Error('Coding session unavailable')
+        const runtime = await createCodingRuntimeForRequest(undefined, projectId)
         return runtime.compactCodingSession(session)
       },
-      async conversation(id) {
-        const session = await (await getStore()).getWorkbenchConversation(id)
-        if (!session) return undefined
-        return (await getWorkbenchConversationService()).compact(session.localProjectId, id)
+      async conversation(id, projectId) {
+        return (await getWorkbenchConversationService()).compact(projectId, id, sessionAuthority)
       },
     })
   })

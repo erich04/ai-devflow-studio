@@ -218,7 +218,8 @@ export class NativeCodingLoop {
       const prior = session.commands.find(item => item.id === commandId)
       if (prior) { if (prior.digest !== digest) throw new Error('Conflicting coding command'); return }
       if (terminal(session)) throw new Error('Terminal coding session cannot resume')
-      if (requireReduction && (['reconciling', 'applying', 'verifying'].includes(session.status) ||
+      if (requireReduction && (this.acquiring.has(id) || session.writer ||
+          ['running', 'reconciling', 'applying', 'verifying'].includes(session.status) ||
           session.attempts.at(-1)?.status === 'started')) throw new Error('Coding session is busy')
       const active = codingHistory(session)
       try { validateNativeHistory(active) } catch { throw new Error('Finish the pending tool batch before /compact') }

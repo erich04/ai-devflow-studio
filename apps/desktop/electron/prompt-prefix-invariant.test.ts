@@ -155,6 +155,34 @@ codingTest('uses live collapse settings across batches and returns the durable m
   } finally { contextEngineeringState.setContextCollapseEnabled(previous) }
 })
 
+codingTest('refuses manual compaction while a writer is reserving its first step', async ({ store }) => {
+  const id = 'reserving'
+  await seedSession(store, id, evidence('read'))
+  expect(await store.getCompactionSessionProjectId('coding', id)).toBe('project')
+  let enterReservation!: () => void, releaseReservation!: () => void
+  const entered = new Promise<void>(resolve => { enterReservation = resolve })
+  const released = new Promise<void>(resolve => { releaseReservation = resolve })
+  const host = { store, provider: providerWith(answer), tools: noTools }
+  const loop = new NativeCodingLoop({ ...host, reserveRootStep: async () => { enterReservation(); await released; return true } })
+  const batch = loop.runBatch(id)
+  try {
+    await entered
+    const running = await store.getNativeCodingSession(id)
+    expect(running).toMatchObject({ status: 'running', attempts: [], compactions: [], writer: { processId: process.pid } })
+    await expect(loop.compact(id)).rejects.toThrow('Coding session is busy')
+    // A separate loop sees only the durable writer, even if the owner has already paused.
+    const peer = new NativeCodingLoop(host)
+    await expect(peer.compact(id)).rejects.toThrow('Coding session is busy')
+    expect(await store.getNativeCodingSession(id)).toEqual(running)
+    await loop.pause(id)
+    await expect(peer.compact(id)).rejects.toThrow('Coding session is busy')
+  } finally {
+    releaseReservation()
+    await batch
+  }
+  await expect(loop.compact(id)).resolves.toMatchObject({ mode: 'manual', compactedToolResults: 1 })
+})
+
 codingTest('isolates overflow strikes and the open breaker from a healthy sibling session', async ({ store }) => {
   await seedSession(store, 'alpha')
   await seedSession(store, 'beta', evidence('beta-read'))

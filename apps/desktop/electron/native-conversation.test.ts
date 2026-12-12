@@ -425,7 +425,9 @@ it('shows real semantic findings and records manual continuation without claimin
 it('compacts the selected conversation without a model call and records only the committed projection', async () => {
   const { service, fn } = setup(async () => answer('done'))
   const id = await create(service)
-  await expect(service.compact(projectId, id)).rejects.toBeInstanceOf(NothingToCompact)
+  const authorizeProject = vi.fn(async (_projectId: string) => {})
+  expect(await store.getCompactionSessionProjectId('conversation', id)).toBe(projectId)
+  await expect(service.compact(projectId, id, authorizeProject)).rejects.toBeInstanceOf(NothingToCompact)
   const first = await send(service, id)
   const calls = call('source', 'repo_read', { path: 'app.js' })
   const nativeTranscript = [...first.nativeTranscript!,
@@ -438,10 +440,15 @@ it('compacts the selected conversation without a model call and records only the
     // A subsequent turn schedules the previously completed pair under the live setting.
     await send(service, id, '继续')
     await new Promise<void>(resolve => setImmediate(resolve))
-    const receipt = await service.compact(projectId, id)
+    const before = await store.getWorkbenchConversation(id)
+    authorizeProject.mockRejectedValueOnce(new Error('Pairing revoked'))
+    await expect(service.compact(projectId, id, authorizeProject)).rejects.toThrow('Pairing revoked')
+    expect(authorizeProject).toHaveBeenLastCalledWith(projectId)
+    expect(await store.getWorkbenchConversation(id)).toEqual(before)
+    const receipt = await service.compact(projectId, id, authorizeProject)
     expect(receipt).toMatchObject({ mode: 'manual', collapsedSpansCommitted: 1 })
     expect(contextEngineeringState.snapshot().recentReceipts[0]).toEqual(receipt)
-    await expect(service.compact(projectId, id)).rejects.toBeInstanceOf(NothingToCompact)
+    await expect(service.compact(projectId, id, authorizeProject)).rejects.toBeInstanceOf(NothingToCompact)
     expect((await store.getWorkbenchConversation(id))?.nativeTranscript?.slice(0, nativeTranscript.length)).toEqual(nativeTranscript)
     expect(fn).toHaveBeenCalledTimes(2)
     const command = await send(service, id, '/compact')

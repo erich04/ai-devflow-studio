@@ -393,8 +393,10 @@ export class WorkbenchConversationService {
     try { return await operation } finally { if (this.queues.get(id) === operation) this.queues.delete(id) }
   }
 
-  async compact(projectId: string, id: string) {
-    return compactNativeConversation(transform => this.update(projectId, id, current => {
+  async compact(projectId: string, id: string, authorizeProject: (projectId: string) => Promise<unknown>) {
+    return compactNativeConversation(transform => this.update(projectId, id, async current => {
+      // The pairing can change while this edit waits behind an earlier conversation save.
+      await authorizeProject(current.localProjectId)
       const enabled = current.executor === 'native-tools' ? this.deps.nativeReadOnlyPilotEnabled : this.deps.nativeConversationsEnabled
       if (!enabled || this.controllers.has(id) || current.status === 'running' || current.nativeProtocolVersion !== 2)
         throw new Error('Conversation unavailable')

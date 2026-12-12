@@ -836,6 +836,7 @@ export type LocalProjectMemoryPrincipalResult =
 
 export type LocalStore = {
   getNativeCodingSession(id: string): Promise<NativeCodingSession | undefined>
+  getCompactionSessionProjectId(target: 'coding' | 'conversation', id: string): Promise<string | undefined>
   listNativeCodingSessions(projectId: string): Promise<NativeCodingSession[]>
   saveNativeCodingSession(session: NativeCodingSession, expectedVersion: number): Promise<boolean>
   resolveLocalProjectMemoryPrincipal(projectId: string): Promise<LocalProjectMemoryPrincipalResult>
@@ -4702,6 +4703,11 @@ class SqlJsLocalStore implements LocalStore {
   }
 
   private get conversationContent() { return new ConversationContentStore(`${this.dbPath}.contents`) }
+
+  async getCompactionSessionProjectId(target: 'coding' | 'conversation', id: string): Promise<string | undefined> {
+    const table = target === 'coding' ? 'native_coding_sessions' : 'workbench_conversations'
+    return selectStringColumn(this.db, `select local_project_id from ${table} where id = ?`, [id])[0]
+  }
 
   async getNativeCodingSession(id: string): Promise<NativeCodingSession | undefined> {
     const row = selectJson<unknown>(this.db, 'select json from native_coding_sessions where id = ?', [id])[0]
@@ -14451,6 +14457,7 @@ class SqlJsLocalStore implements LocalStore {
 // durable because it also records expiry and retrieval audit state.
 const LOCAL_STORE_METHOD_EXECUTION = {
   getNativeCodingSession: 'direct',
+  getCompactionSessionProjectId: 'direct',
   listNativeCodingSessions: 'direct',
   saveNativeCodingSession: 'durable',
 
