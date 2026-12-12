@@ -65,7 +65,8 @@ export async function stopChild(child: ChildProcess, signal: NodeJS.Signals = 'S
 }
 
 type Settings = { webAppUrl?: string; connectionString: string; sessionSecret: string; workerSigningSecret: string }
-export async function startFixtureChild(mode: 'api' | 'lease', settings: Settings | { origin:string; token:string }) {
+type WorkerSettings = { origin:string; token:string; workspaceRoot:string; sandboxImage:string; workerId:string; slots:number }
+export async function startFixtureChild(mode: 'api' | 'lease' | 'worker', settings: Settings | { origin:string; token:string } | WorkerSettings) {
   const child = fork(fileURLToPath(import.meta.url), [mode], { execArgv:['--import','tsx'], env: host })
   const failure = once(child, 'exit').then(() => { throw new Error('Fixture process exited before ready') })
   try {
@@ -94,6 +95,16 @@ if (process.send && process.argv[1] === fileURLToPath(import.meta.url)) {
       server.closeAllConnections()
     })
     process.send('http://127.0.0.1:' + address.port)
+  } else if (process.argv[2] === 'worker') {
+    const { startCloudWorkerDaemon } = await import('../apps/worker/src/daemon.ts')
+    const { origin, token, workspaceRoot, sandboxImage, workerId, slots } = settings as WorkerSettings
+    const daemon = await startCloudWorkerDaemon({
+      apiBaseUrl:origin, workerToken:token, workspaceRoot, sandboxMode:'docker', sandboxImage, workerId,
+      maxCommandSlots:slots, provider:'openai', model:'synthetic', signingSecret:secret(), pollIntervalMs:75,
+      credentialStore:{ getCredential:() => { throw new Error('No model in worker benchmark') } },
+    })
+    process.once('SIGTERM', () => { void daemon.stop().then(() => process.exit(), () => process.exit(1)) })
+    process.send('ready')
   } else if (process.argv[2] === 'lease') {
     const { HttpExecutionJobQueue } = await import('../apps/worker/src/runner/http-execution-job-queue.ts')
     const queue = new HttpExecutionJobQueue(settings.origin, () => settings.token)
