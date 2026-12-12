@@ -14,7 +14,9 @@
 
 ## 云端执行任务与租约（Execution Job and Lease）
 
-`0034_execution_jobs_and_leases.sql` 定义可重试的执行任务及只追加的租约事件。独立的 `apps/worker` 守护进程经 API 领取允许范围内的任务。Postgres 以 `FOR UPDATE SKIP LOCKED` 选取待办任务，每次领取递增 `lease_epoch`。心跳和结算须匹配当前持有者、代次与有效期，旧 Worker 的迟到结果会被拒绝。`DockerSandboxProvider` 为任务挂载独立工作区，容器通过短期令牌访问 `EgressCredentialProxy`，提供方密钥由代理持有。`DEVFLOW_WORKER_BUDGET_ENABLED=true` 启用 Worker 按次调用预算预留/结算与实时成员访问校验；`x-devflow-trace-id` 串联 API 响应、配额审计与阶段计时（[`distributed-trace.ts`](packages/shared/src/distributed-trace.ts)），工具超时按副作用分类决定是否重试（[`tool-side-effect.ts`](packages/shared/src/tool-side-effect.ts)）。[云端部署](docker-compose.cloud.yml) 统一编排 Postgres、迁移、API、Web（`web` 服务）和 Worker。[队列实现](apps/api/src/repositories/postgres-execution-job-repository.ts) · [云端部署](docker-compose.cloud.yml)
+[任务与事件](apps/api/src/db/migrations/0034_execution_jobs_and_leases.sql)记录执行身份和每次租约。[队列策略](apps/api/src/repositories/execution-queue-policy.ts)在 Postgres 内为组织共享速率、突发、在途和活跃租约上限。领取方先锁定合格组织，再用 `FOR UPDATE SKIP LOCKED` 选择可执行的队首。领取递增 `lease_epoch`。心跳和结算要与当前持有者、代次及有效期匹配。旧 Worker 的迟到结果无法覆盖新状态。
+
+[云端部署](docker-compose.cloud.yml)编排 Postgres、迁移、API、Web 和 Worker。Worker 管理不同类型的执行槽位。可选的 Docker 备用池只交出尚未执行任务的临时容器。`EgressCredentialProxy` 管理出站令牌和提供方密钥。`DEVFLOW_WORKER_BUDGET_ENABLED=true` 开启模型调用预留、结算及成员权限核验。[追踪 ID](packages/shared/src/distributed-trace.ts)串联 API、配额审计与阶段计时。[副作用分类](packages/shared/src/tool-side-effect.ts)决定超时后的处理。
 
 GitHub Webhook 入口对原始字节验签，按运营方配置的仓库与安装映射找到组织、项目和服务身份，再按投递 ID 去重。Web「云端执行队列」展示项目任务和租约时间线，通过按租户和项目权限过滤的 SSE `/api/events/stream` 接收更新。[Webhook 入口](apps/api/src/routes/github-webhook-routes.ts) · [事件流](apps/api/src/routes/event-stream-routes.ts)
 
@@ -22,7 +24,11 @@ GitHub Webhook 入口对原始字节验签，按运营方配置的仓库与安�
 
 ## 云端验收计划摘要（Delivery Digest）
 
-由运营方审核的种子文件、命令行用例与组织和项目范围共同确定的 SHA-256。Native Worker 只从受控目录解析计划。成功产物的摘要另行记录，绑定本次租约和实际通过检查的文件。具体格式见[云端验收演练](docs/guides/devflow-tested-delivery.md#部署和检查云端验收)。
+组织、项目、种子文件、验收要求、用例和可选参考资料共同确定的 SHA-256。受控目录内的计划支持 CLI 或受限 Python 服务。Worker 先复现基线，再从候选的重点检查进入全量回归。成功产物另有摘要，绑定租约和实际通过检查的文件。参见[完整演练](docs/guides/devflow-task-lifecycle.zh-CN.md)。
+
+## 交付经验（Delivery Lesson）
+
+在明确启用时，从项目先前通过验收的产物中提取的有限线索。来源、验收条件及摘要需要重新匹配。组织所有者可按版本隔离或恢复。[纠正事件](apps/api/src/db/migrations/0037_delivery_lesson_reviews.sql)不改写历史结果。
 
 <a id="run"></a>
 
@@ -290,7 +296,11 @@ Agent 在 Run 期间可以调用的本地或远程工具连接器，受团队策
 
 ## 项目记忆（Project Memory）
 
-一个已配对项目和记忆归属用户在 Hindsight 中的独立 bank，也是 DevFlow 当前唯一的活跃记忆系统。DevFlow 自动写入公开讨论（长讨论按 46 KiB 分段）、结束的 Coding Run 记录（非 `fake`）、已批准的流程产物、Gate 评审结果，以及当前分支最近 30 天的 Git 提交信息（开启时一次性迁移旧版本地有效记忆 `legacy:agent-memory`），由 Hindsight 抽取事实、归纳观察并维护五张知识页；没有候选，也不逐条审批。抽取与知识页整理的模型调用经桌面端本机中继计入团队项目预算。召回采用多语言 embedding 与多意图子句拆分，标注事实日期与距今天数，并将「每个任务都适用的约定」知识页注入编码简报（简版注入答疑、阶段与评审）；答疑另提供只读 `memory_search` 工具。项目记忆是低信任背景，不能授权，不覆盖当前请求或已批准产物，也不是 Gate 证据。参见 [ADR 0030](docs/adr/0030-hindsight-project-memory.md)。
+每个已配对项目与记忆归属用户在 Hindsight 中有独立 bank。开启后，DevFlow 脱敏写入公开讨论、非演示的编码记录、已批准材料、评审和近期提交。抽取与知识页整理的模型调用经桌面端中继计入项目预算。服务端检索设置按 bank 保留。本机在有限候选内重排和检查修订。答疑与 Native Coding v3 根任务可以主动查询。背景记忆不能授权、批准 Gate 或覆盖当前需求。参见[项目记忆](docs/engineering/project-memory.md)。
+
+## 讨论常驻约定（Standing Agreement）
+
+由归属用户显式确认、带版本的讨论设置。本轮要求优先，删除或修改后需要核对新版本。它和自动整理的 `devflow-essentials` 知识页分别维护。
 
 <a id="memory-candidate"></a>
 
@@ -314,25 +324,25 @@ Agent 在 Run 期间可以调用的本地或远程工具连接器，受团队策
 
 ## 上下文压缩（Context Compaction）
 
-在 UTF-8 字节预算内，以确定性方式缩减历史材料。当前请求、用户指令、召回记忆、处理建议和最新测试诊断不可拆分。过长原文由产物摘要和可识别的显式约束行替代。回执记录每份来源的表示方式和大小。必要内容放不下时，在调用服务商之前停止执行。这是抽取式压缩，不是语义概括。
+在任务预算中保留必要信息。编码简报按 UTF-8 字节核算，必要内容放不下时停止并提示修订。长会话可将早期内容转成带来源记录的摘要。Native v3 的语义摘要有单独调用和用量记录，摘要不能提供工具权限。
 
 <a id="context-collapse"></a>
 
 ## 上下文折叠（Context Collapse）
 
-将一组已闭合的工具调用和结果投影成较短的历史证据。宿主在压缩时检查来源摘要，保留调用 ID，原始记录仍在本地。需要原文时可在同一会话内按 ID、字面量和游标查找。任何摘录都没有工具授权效力。与从工作区读取当前版本、语义摘要、模型缓存命中分开记录。
+将一组已闭合的工具调用与结果投影成短记录。宿主检查来源摘要，保留调用 ID。桌面可在同一会话内按 ID、字面量和游标回读。Native Worker 的原文只保存在当前租约的有界缓存中。折叠与摘要、重新读取工作区、模型缓存命中分别计量。
 
 <a id="memory-revision"></a>
 
 ## 记忆版本（Memory Revision）
 
-持久 Agent 记忆的一个不可变版本。更新时必须指定准确的当前版本，并创建通过 `supersedes` 关联的新版本；冲突版本明确保留，不采用静默的后写覆盖。记忆可见范围取交集，不能通过回退扩大范围。
+旧版本地记忆机制中的版本术语。持久 Agent 记忆的一个不可变版本。更新时必须指定准确的当前版本，并创建通过 `supersedes` 关联的新版本；冲突版本明确保留，不采用静默的后写覆盖。记忆可见范围取交集，不能通过回退扩大范围。
 
 <a id="memory-tombstone"></a>
 
 ## 记忆删除标记（Memory Tombstone）
 
-针对一个持久记忆身份的单调删除记录。它将所有版本排除出检索，驱动衍生索引条目的清理，在重启和过期同步重放后仍有效，旧记录不能把它恢复为有效记忆。
+旧版本地记忆机制中的删除术语。针对一个持久记忆身份的单调删除记录。它将所有版本排除出检索，驱动衍生索引条目的清理，在重启和过期同步重放后仍有效，旧记录不能把它恢复为有效记忆。
 
 <a id="knowledge-reference"></a>
 
@@ -446,7 +456,7 @@ Run、节点、产物、测试证据或 Gate 决策与知识文档之间的关�
 
 ## 编码执行器（Coding Executor）
 
-对限定范围的仓库读取/修改、获批命令/测试、权限事件、取消和结构化代码差异/测试证据实施治理的边界。OpenCode 是首个外部执行器；V2.0 在相同契约后增加了一个能力范围较窄、由 DevFlow 管理的 Coding Agent。执行器不拥有工作流、Gate 或交付权限。
+管理限定范围内仓库读写、获批命令、工具权限、取消与差异证据的接口。Native V2 按授权摘录提出精确替换，Native V3 在隔离候选中多轮使用工具，OpenCode 通过受控适配器接入。执行器不能替人批准工作流、Gate 或交付。
 
 Native v3 在同一权威边界后增加持续多轮 Harness：调查、编辑、测试、问答与隔离子任务可以交替进行。模型请求冻结候选修订，宿主生成真实 ChangeSet；人工批准和独立验证仍由 DevFlow 控制。新旧运行按显式版本解释，见 [ADR 0029](docs/adr/0029-native-coding-harness-v3.md)。
 

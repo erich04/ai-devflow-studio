@@ -75,6 +75,8 @@ Compose 将 API 固定为 `DEVFLOW_DEPLOYMENT_PROFILE=pilot`、`DEVFLOW_REQUIRE_
 
 反向代理应设置请求体、连接和读取上限，保留真实 Web Origin 和长连接。服务器不用不受信任的转发头按人分配配对额度。若所有请求来自同一个代理，需要为该入口安排配对容量，并在受信任边缘单独实施跨副本配额。试点 Compose 与 [云端 Worker 的独立验收部署](devflow-tested-delivery.md#部署和检查云端验收)使用不同的服务组合。
 
+云端任务另有[组织队列配额](../../apps/api/src/db/migrations/0036_execution_queue_limits.sql)。使用同一 Postgres 的 API 进程共享入队令牌、在途任务数和活跃租约上限。新任务超限返回 429 和 `Retry-After`。同一个合法幂等请求重放不会重复扣减额度。这些上限不控制配对请求或其他 HTTP 流量，模型调用费用也另行结算。双进程演练与指标口径见[队列和容器](devflow-task-lifecycle.zh-CN.md#队列和容器)。
+
 <a id="configure-github-delivery"></a>
 
 ## 配置 GitHub 交付
