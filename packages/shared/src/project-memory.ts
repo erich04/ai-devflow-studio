@@ -83,6 +83,7 @@ export type ProjectMemoryRecallStats = {
   candidates: number
   uniqueItems: number
   conflictingIds: number
+  revisionPromotions?: number
   fitItems: number
   elapsedMs: number
 }

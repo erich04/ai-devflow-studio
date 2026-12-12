@@ -91,6 +91,26 @@ export function projectMemoryStatement(memory: HindsightMemory, now: Date = new 
   const kind = memory.type === 'observation' ? 'observation' : `fact${date ? ` ${date}，${memoryAge(date, now)}` : ''}`
   return `[${kind}] ${redactSensitiveText(memory.text).value.replace(/\s+/gu, ' ').trim()}`
 }
+/**
+ * Only break a close tie at the head of a lane. An isolated, week-old fact can
+ * outrank the observation describing its replacement. Keep the fact immediately
+ * after it as evidence. This is a relevance hint, never a validity judgement.
+ */
+export function preferNearbyRevision(query: string, hits: readonly HindsightMemory[], now = Date.now()) {
+  const [fact, revision] = hits
+  if (!fact?.occurredAt || fact.type === 'observation' || revision?.type !== 'observation' ||
+      !(now - Date.parse(fact.occurredAt) >= 7 * DAY_MS) ||
+      /原来|之前|曾经|最初|历史|当时|以前|上次|为什么|\b(?:history|historical|before|previous(?:ly)?|original(?:ly)?|why|when|used to)\b/iu.test(query)) return hits
+  if (revision.occurredAt && Date.parse(revision.occurredAt) < Date.parse(fact.occurredAt)) return hits
+  const text = redactSensitiveText(revision.text).value.toLowerCase()
+  if (!/取代|替代|推翻|改为|改成|调整为|变更为|不再|现行|\b(?:replac(?:es?|ed|ing)|supersed(?:es?|ed|ing)|changed to|now uses?|no longer)\b/iu.test(text)) return hits
+  const terms = query.toLowerCase().matchAll(/(?=([\p{Script=Han}]{2}))|\b([a-z][a-z0-9_-]{3,})\b/gu)
+  for (const [, pair, word] of terms) {
+    if (word && /^(?:this|that|with|what|does|many|from|have|current|should|which|will)$/u.test(word)) continue
+    if (text.includes((pair ?? word)!)) return [revision, fact, ...hits.slice(2)]
+  }
+  return hits
+}
 /** Keep each intent's first result ahead of reciprocal-rank fusion. Otherwise
  * consensus on a generic hit can hide the one fact unique to a sub-question.
  * Only an exact ID votes across queries. Repeated text does not create votes. */
@@ -186,7 +206,8 @@ export function createProjectMemoryRecall(deps: {
       const results = await Promise.all(plan.map(item => query(configuration, item.query, item.maxTokens, input.signal)))
       const all = results.flatMap(item => item.memories)
       const primaryFailed = results[0]!.degraded
-      const { memories, conflictingIds } = fuseRecalledMemories(results.map(item => item.memories))
+      const lanes = results.map((item, index) => preferNearbyRevision(plan[index]!.query, item.memories))
+      const { memories, conflictingIds } = fuseRecalledMemories(lanes)
       const items = primaryFailed ? [] : memories.map(memory => projectMemoryIdentity(memory, projectMemoryStatement(memory)))
       if (!await stillCurrent(configuration, all.map(memory => memory.id))) return { degraded: true, items: [] }
       input.signal?.throwIfAborted()
@@ -195,7 +216,9 @@ export function createProjectMemoryRecall(deps: {
       if (recent.size >= 64) recent.delete(recent.keys().next().value!)
       recent.set(key, { queries: plan.length, failedQueries: results.filter(item => item.degraded).length, primaryFailed,
         tokenLimit: plan.reduce((sum, item) => sum + item.maxTokens, 0), candidates: all.length,
-        uniqueItems: memories.length, conflictingIds, fitItems: selectMemoryWithinBudget(items, item => item.statement, input.budget).length,
+        uniqueItems: memories.length, conflictingIds,
+        revisionPromotions: lanes.filter((lane, index) => lane !== results[index]!.memories).length,
+        fitItems: selectMemoryWithinBudget(items, item => item.statement, input.budget).length,
         elapsedMs: Math.round(performance.now() - start) })
       return { degraded: primaryFailed, items }
     },
@@ -235,7 +258,7 @@ export function createProjectMemoryRecall(deps: {
       if (!await stillCurrent(configuration, memories.map(memory => memory.id))) return { degraded: true as const, items: [] }
       input.signal?.throwIfAborted()
       return {
-        items: mergeRecalledMemories([memories]).slice(0, Math.min(PROJECT_MEMORY_SEARCH_MAX_ITEMS, input.limit)).map((memory) => ({
+        items: mergeRecalledMemories([preferNearbyRevision(clipQuery(input.query), memories)]).slice(0, Math.min(PROJECT_MEMORY_SEARCH_MAX_ITEMS, input.limit)).map((memory) => ({
           id: `${PROJECT_MEMORY_IDENTITY_PREFIX}${memory.id}`, kind: memory.type === 'observation' ? 'observation' : 'fact',
           text: redactSensitiveText(memory.text).value, ...(memory.occurredAt ? { date: memory.occurredAt.slice(0, 10) } : {}),
         })),

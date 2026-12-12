@@ -5,7 +5,7 @@
 // protocols and memory_search), conversation compaction forced by a smaller input limit,
 // automatic capture of the new work, and edit / forget / forget source / clear.
 //
-// Phases: seed, consolidate, recall, pages, agents, capture, lifecycle, clear. A later phase can be re-run
+// Phases: seed, consolidate, recall, pages, agents, review, capture, lifecycle, clear. A later phase can be re-run
 // against the same work directory and bank (DEVFLOW_MEMORY_FULL_RESUME + _FROM), so a failure
 // late in the run does not pay for extraction again. All spend is admitted against its own
 // cumulative ledger; the API key comes from the environment only and is never written or logged.
@@ -86,8 +86,12 @@ const log = (message: string, detail?: unknown) =>
 // ---- Ledger: its own cap; reservations are worst case and unknown outcomes keep them.
 type Ledger = { capUsd: number; runs: Array<{ id: string; at: string; spentUsd: number; calls: number; model: string; phases: string }> }
 const ledgerPath = path.resolve(env.DEVFLOW_MEMORY_FULL_LEDGER ?? path.join(outDir, 'ledger-full.json'))
-const ledger: Ledger = await readFile(ledgerPath, 'utf8').then((text) => JSON.parse(text) as Ledger, () => ({ capUsd: LEDGER_CAP_USD, runs: [] }))
+const ledger: Ledger = await readFile(ledgerPath, 'utf8').then((text) => JSON.parse(text) as Ledger, (error: NodeJS.ErrnoException) => {
+  if (error.code !== 'ENOENT') throw error
+  return { capUsd: LEDGER_CAP_USD, runs: [] }
+})
 if (ledger.capUsd !== LEDGER_CAP_USD) throw new Error('Ledger cap differs from the authorized total')
+if (!Array.isArray(ledger.runs) || ledger.runs.some(run => !Number.isFinite(run.spentUsd) || run.spentUsd < 0)) throw new Error('Invalid validation ledger')
 const priorSpentUsd = ledger.runs.reduce((sum, run) => sum + run.spentUsd, 0)
 const capUsd = Math.min(runCapUsd, LEDGER_CAP_USD - priorSpentUsd)
 if (capUsd <= 0.05) throw new Error(`Authorized budget exhausted: ${priorSpentUsd.toFixed(4)} of ${LEDGER_CAP_USD} USD spent`)
@@ -100,7 +104,7 @@ async function saveJson(file: string, value: unknown) {
 }
 await mkdir(path.dirname(ledgerPath), { recursive: true })
 await saveJson(ledgerPath, ledger)
-const outstanding = new Map<string, { bound: number; model: string }>()
+const outstanding = new Map<string, { bound: number; agent: boolean }>()
 let phase: Phase = fromPhase
 let stage = 'setup'
 const stageSpend: Record<string, { usd: number; calls: number }> = {}
@@ -122,8 +126,8 @@ const governance: ModelCallGovernance = {
     const tariff = price(quote.model, quote.createdAt, true)
     const bound = (quote.inputTokens * tariff.cacheMissInputUsdPerMillion + (quote.maxOutputTokens ?? 8_192) * tariff.outputUsdPerMillion) / 1_000_000
     const committed = thisRun.spentUsd + [...outstanding.values()].reduce((sum, value) => sum + value.bound, 0)
-    if (committed + bound > capUsd) return { accepted: false, decision: { blocksRun: true, reason: `验证预算不足：已用 ${committed.toFixed(4)} USD，本次上限 ${capUsd.toFixed(4)} USD` } as never }
-    outstanding.set(quote.id, { bound, model: quote.model })
+    if (committed + bound > capUsd) return { accepted: false, decision: { blocksRun: true, reason: `验证预算不足：已用和在途 ${committed.toFixed(4)} USD，请求需预留 ${bound.toFixed(4)} USD，本次上限 ${capUsd.toFixed(4)} USD` } as never }
+    outstanding.set(quote.id, { bound, agent: Boolean(quote.operation) })
     return { accepted: true, decision: { blocksRun: false, reason: 'within validation budget' } as never }
   },
   async persist() {},
@@ -135,8 +139,8 @@ const governance: ModelCallGovernance = {
     const cost = settlement.state === 'not_sent' ? 0 : usageCost(reserved.model, settlement.usage, new Date().toISOString()) ?? reserved.bound
     thisRun.spentUsd += cost
     thisRun.calls += 1
-    // Hindsight's calls come through the relay with the memory model; agent calls use the agent model.
-    const entry = stageSpend[`${stage}:${reserved.model === agentModel && agentModel !== model ? 'agent' : 'hindsight'}`] ??= { usd: 0, calls: 0 }
+    // Only the wrapped agents have a logical operation. Both paths can use the same model.
+    const entry = stageSpend[`${stage}:${reserved.agent ? 'agent' : 'hindsight'}`] ??= { usd: 0, calls: 0 }
     entry.usd += cost; entry.calls += 1
     await saveJson(ledgerPath, ledger)
   },
@@ -902,8 +906,9 @@ async function reviewPhase() {
     check('the saved Gate review result was captured automatically', captured?.status === 'queued' && captured.tags.includes('kind:agent_review'), { status: captured?.status })
   })
   await step('gate approval', async () => {
-    const stored = (await store.getRun(stageRunId))!
-    const clarification = (await store.listArtifacts(stageRunId)).find((item) => item.id === state!.clarificationId)!
+    const stored = await store.getRun(stageRunId)
+    const clarification = (await store.listArtifacts(stageRunId)).find((item) => item.id === state!.clarificationId)
+    if (!stored || !clarification || !state!.gateNodeId) throw new Error('Stage agent did not produce a clarification and Gate to approve')
     const approved = approveClarificationRevision({ artifact: clarification, actorId: owner(), now: now(), sequence: (await store.listEvents(stageRunId)).length + 1, gateNodeId: state!.gateNodeId! })
     const advanced = advanceWorkflowAfterGateApproval({ run: stored, approvedNodeId: state!.gateNodeId!, now: now() })
     const committed = await store.commitWorkflowMutation({ expectedRun: stored, run: advanced.run, artifacts: [approved.artifact], events: [approved.event] })
@@ -1141,4 +1146,5 @@ try {
   }
   store.close()
   console.log(JSON.stringify(summary, null, 2))
+  if (!summary.passed) process.exitCode = 1
 }

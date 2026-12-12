@@ -248,3 +248,26 @@ it('measures partial retrieval independently from a primary failure and avoids s
   expect((await ask())?.degraded).toBe(false)
   expect(recall.lastRecall(config)).toMatchObject({ queries: 2, failedQueries: 1, primaryFailed: false, fitItems: 2 })
 })
+
+it('lets a nearby explicit revision precede an old single fact without hiding the original evidence', async () => {
+  const { recall, client, owner } = await fixture()
+  const query = 'How many jobs can a worker accept?'
+  const old = { id: 'then', type: 'world' as const, text: 'A worker accepts 2 jobs', occurredAt: '2020-01-01T00:00:00Z' }
+  const changed = { id: 'now', type: 'observation' as const, text: 'Workers now accept 4 jobs, replacing the original limit of 2.' }
+  const result = async (q = query, first: HindsightMemory = old, second: HindsightMemory = changed) => {
+    client.recallMemories.mockResolvedValue([first, second])
+    const selected = await recall.recall({ projectId: 'project', userId: owner, query: q, budget: CONVERSATION_MEMORY_RECALL_BUDGET })
+    const searched = await recall.search({ projectId: 'project', query: q, limit: 2 })
+    const ids = selected?.items.map(item => item.id)
+    expect(searched?.items.map(item => item.id)).toEqual(ids)
+    return ids
+  }
+  expect(await result()).toEqual(['pm-now', 'pm-then'])
+  expect(await result('每页加载多少条任务？', { ...old, text: '每页 20 条' },
+    { ...changed, text: '分页从早先的加载更多改为虚拟滚动，现在加载 50 条。' })).toEqual(['pm-now', 'pm-then'])
+  expect(await result('What was the previous limit for jobs?')).toEqual(['pm-then', 'pm-now'])
+  expect(await result('原来每次加载多少？', old, { ...changed, text: '加载改为 4 条。' })).toEqual(['pm-then', 'pm-now'])
+  expect(await result(query, { ...old, occurredAt: new Date().toISOString() })).toEqual(['pm-then', 'pm-now'])
+  expect(await result(query, old, { ...changed, text: 'Font color changed to green.' })).toEqual(['pm-then', 'pm-now'])
+  expect(await result(query, old, { ...changed, text: 'A worker belongs to a pool.' })).toEqual(['pm-then', 'pm-now'])
+})
