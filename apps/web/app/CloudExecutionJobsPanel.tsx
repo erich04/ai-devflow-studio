@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { deliveryReceipt, executionJobStatuses, type ExecutionJob, type ExecutionJobStatus, type ExecutionObject } from '@ai-devflow/shared'
 import { DevFlowApiError, enqueueExecutionJob, fetchExecutionJobEvents, fetchExecutionJobs } from './lib/devflow-api'
 import { usePanelQuery } from './lib/use-panel-query'
@@ -10,6 +10,20 @@ type LiveEvent = typeof liveEvents[number]
 type Scope = { orgId: string; projectId: string }
 type Props = Scope & { projectName?: string; onLiveEvent?: (type: LiveEvent) => void }
 const pageSize = 20
+
+// Use the same labels above the table and beside values in narrow panels.
+const queueColumns: { label: string; render: (job: ExecutionJob, open: boolean, toggle: () => void) => ReactNode }[] = [
+  { label: '任务 ID', render: (job, open, toggle) =>
+    <button className="control-job" aria-expanded={open} onClick={toggle}>{job.id}</button> },
+  { label: '执行器', render: job => job.executorKind },
+  { label: '沙箱', render: job => job.sandboxMode },
+  { label: '状态', render: job => <span className="control-badge" data-status={job.status}>{job.status}</span> },
+  { label: 'Fencing Token', render: job => job.leaseEpoch },
+  { label: '尝试 / 上限', render: job => job.attemptCount + ' / ' + job.maxAttempts },
+  { label: '租约持有者', render: job => job.leaseOwner ?? '—' },
+  { label: '输入摘要', render: job => <code title={job.inputDigest}>{job.inputDigest.slice(0, 12)}</code> },
+  { label: '更新时间', render: job => <time dateTime={job.updatedAt}>{new Date(job.updatedAt).toLocaleString()}</time> },
+]
 
 function useQueueStream(projectId: string, receive: (type: LiveEvent) => void) {
   const [status, setStatus] = useState('手动刷新')
@@ -207,16 +221,24 @@ function Queue({ orgId, projectId, projectName, onLiveEvent }: Props) {
       {jobs.state === 'loading' ? <p>正在查询任务…</p> : jobs.state === 'error' ?
         <p className="control-notice" role="alert">{unavailable ? '队列列表暂不可用。请检查部署是否已启用云端 Worker 和任务列表接口。' :
           jobs.error instanceof DevFlowApiError && jobs.error.status === 403 ? '当前账号没有读取项目队列的权限。' : '读取队列失败，请刷新重试。'}</p> :
-        jobs.data.length ? <div className="control-table-wrap" tabIndex={0} role="region" aria-label="云端任务记录"><table className="control-table" aria-label="云端任务记录">
-          <thead><tr>{['任务 ID', '执行器', '沙箱', '状态', 'Fencing Token', '尝试 / 上限', '租约持有者', '输入摘要', '更新时间'].map(label =>
-            <th scope="col" key={label}>{label}</th>)}</tr></thead>
-          <tbody>{jobs.data.slice(0, pageSize).map(job => <Fragment key={job.id}><tr>
-            <td><button className="control-job" aria-expanded={expanded === job.id} onClick={() => setExpanded(expanded === job.id ? '' : job.id)}>{job.id}</button></td>
-            <td>{job.executorKind}</td><td>{job.sandboxMode}</td><td><span className="control-badge" data-status={job.status}>{job.status}</span></td>
-            <td>{job.leaseEpoch}</td><td>{job.attemptCount} / {job.maxAttempts}</td><td>{job.leaseOwner ?? '—'}</td>
-            <td><code title={job.inputDigest}>{job.inputDigest.slice(0, 12)}</code></td><td><time dateTime={job.updatedAt}>{new Date(job.updatedAt).toLocaleString()}</time></td>
-          </tr>{expanded === job.id && <tr><td colSpan={9}><DeliveryOutcome job={job} /><Timeline jobId={job.id} orgId={orgId} revision={revision} /></td></tr>}</Fragment>)}</tbody>
-        </table></div> : <p>当前筛选条件下暂无任务。</p>}
+        jobs.data.length ? <div className="control-table-wrap queue-records" tabIndex={0} role="region" aria-label="云端任务记录">
+          <table className="control-table" role="table" aria-label="云端任务记录">
+            <thead role="rowgroup"><tr role="row">{queueColumns.map(({ label }) =>
+              <th role="columnheader" scope="col" key={label}>{label}</th>)}</tr></thead>
+            <tbody role="rowgroup">{jobs.data.slice(0, pageSize).map(job => <Fragment key={job.id}>
+              <tr role="row" className="queue-job">
+                {queueColumns.map(({ label, render }) => <td key={label} role="cell">
+                  <span aria-hidden="true" className="queue-label">{label}</span>
+                  {render(job, expanded === job.id, () => setExpanded(expanded === job.id ? '' : job.id))}
+                </td>)}
+              </tr>
+              {expanded === job.id && <tr role="row"><td role="cell" colSpan={queueColumns.length}>
+                <DeliveryOutcome job={job} />
+                <Timeline jobId={job.id} orgId={orgId} revision={revision} />
+              </td></tr>}
+            </Fragment>)}</tbody>
+          </table>
+        </div> : <p>当前筛选条件下暂无任务。</p>}
       <div className="control-pages"><span>第 {offset / pageSize + 1} 页</span>
         <button disabled={!offset} onClick={() => { setExpanded(''); setOffset(offset - pageSize) }}>上一页</button>
         <button disabled={jobs.state !== 'ready' || jobs.data.length <= pageSize} onClick={() => { setExpanded(''); setOffset(offset + pageSize) }}>下一页</button></div>

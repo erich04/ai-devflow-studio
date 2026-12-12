@@ -28,6 +28,9 @@ const image = process.env.DEVFLOW_SANDBOX_IMAGE || execFileSync('docker',
   ['image','inspect','python:3.13-alpine','--format','{{index .RepoDigests 0}}'], { encoding: 'utf8' }).trim()
 const random = () => randomBytes(32).toString('hex')
 const inCompose = process.argv.includes('--compose')
+const browser = process.argv.includes('--browser')
+if (browser && !inCompose) throw new Error('Web smoke requires --compose --browser')
+let web: Awaited<ReturnType<typeof import('./delivery-web.mts').openDeliveryWeb>> | undefined
 if (inCompose && (live || process.argv.includes('--postgres'))) throw new Error('Compose has its own isolated database and synthetic model')
 const credential = live ? process.env.DEEPSEEK_API_KEY : 'fixture-' + random()
 delete process.env.DEEPSEEK_API_KEY
@@ -78,7 +81,7 @@ try {
   await mkdir(workspace)
   await mkdir(catalog, { mode: 0o700 })
   const sessionSecret = random(), workerSigningSecret = random()
-  if (inCompose) compose = await startDeliveryCompose({ root, workspace, catalog, image, sessionSecret, workerSigningSecret, credential })
+  if (inCompose) compose = await startDeliveryCompose({ browser, root, workspace, catalog, image, sessionSecret, workerSigningSecret, credential })
   const { repository, owner, session, projectId, queue } = await fixture()
   const orgId = session.organizationId
   await repository.saveRuntimeBudgetPolicy({ projectId, enabled: true, monthlyLimitUsd: 0.50,
@@ -102,11 +105,19 @@ try {
     assert(!refused.headers.get('access-control-allow-origin'))
     await refused.body?.cancel()
   }
-  const enqueue = () => fetch(apiBaseUrl + '/api/worker/jobs', {method:'POST',headers:{cookie,'content-type':'application/json'},body:JSON.stringify(request)})
-  const created = await enqueue()
-  assert.equal(created.status, 201)
-  const { job } = await created.json()
-  assert.equal((await enqueue()).status, 200)
+  async function dispatch() {
+    if (compose?.webUrl) {
+      web = await (await import('./delivery-web.mts')).openDeliveryWeb({ webUrl: compose.webUrl, projectId, cookie })
+      return { id: await web.dispatch(request.payload.prompt, deliveryDigest) }
+    }
+    const enqueue = () => fetch(apiBaseUrl + '/api/worker/jobs', {method:'POST',headers:{cookie,'content-type':'application/json'},body:JSON.stringify(request)})
+    const created = await enqueue()
+    assert.equal(created.status, 201)
+    const { job } = await created.json()
+    assert.equal((await enqueue()).status, 200)
+    return { id: job.id as string }
+  }
+  const job = await dispatch()
 
   const model = live || compose ? undefined : createDeliveryModel(credential)
   const mock = model ? await listen(model.server) : undefined
@@ -146,11 +157,13 @@ try {
     if (model) assert.equal(model.count(), 3)
     await daemon?.stop()
     assert.deepEqual(await readdir(workspace), [])
-    console.log(JSON.stringify({ storage: compose ? 'compose-tls-postgres' : db ? 'postgres' : 'seed', backend: live ? 'deepseek' : 'fixture', image, elapsedMs: Date.now() - started,
+    const browserEvidence = await web?.verify(job.id, receipt.artifactDigest)
+    console.log(JSON.stringify({ browserEvidence, storage: compose ? 'compose-tls-postgres' : db ? 'postgres' : 'seed', backend: live ? 'deepseek' : 'fixture', image, elapsedMs: Date.now() - started,
       usage: record.resultSummary!.usage, turns: record.resultSummary!.turns, cases:receipt.cases, cleanup:'ok' }))
     break
   }
 } finally {
+  await web?.close()
   await daemon?.stop()
   await db?.close()
   await compose?.stop()
