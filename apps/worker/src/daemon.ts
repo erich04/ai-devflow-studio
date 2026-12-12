@@ -46,6 +46,7 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   if (Buffer.byteLength(signingSecret) < 32 || (typeof token !== 'function' && !token?.trim()) ||
       !['docker', 'local_readonly'].includes(sandboxMode) || !path.isAbsolute(config.workspaceRoot)) throw new Error('Invalid worker configuration')
   const root = await realpath(config.workspaceRoot)
+  if (config.deliveryRoot && !path.isAbsolute(config.deliveryRoot)) throw new Error('Use an absolute delivery catalog path')
   if (config.sandboxImage && !/^[a-z0-9][a-zA-Z0-9._:/-]*@sha256:[0-9a-f]{64}$/.test(config.sandboxImage))
     throw new Error('Pin the configured sandbox image by digest')
   const catalog = config.deliveryRoot && await realpath(config.deliveryRoot)

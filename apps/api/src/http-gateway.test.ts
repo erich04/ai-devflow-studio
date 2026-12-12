@@ -2,7 +2,7 @@
 import { once } from 'node:events'
 import { createServer, type ServerResponse } from 'node:http'
 import { expect, it, vi } from 'vitest'
-import { createHttpGateway, createReadinessProbe } from './http-gateway'
+import { createHttpGateway, createReadinessProbe, reportGatewayStats } from './http-gateway'
 
 it('keeps lease settlement and probes available during request saturation and releases slots on disconnect', async () => {
   const gateway = createHttpGateway(undefined, { request: 1, stream: 1, lease: 1 })
@@ -107,4 +107,23 @@ it('accounts for overlapping requests and streams without publishing identifying
     expect(gateway.snapshot().request).toMatchObject({ admitted: 9, active: 0, completed: 9 })
     expect(JSON.stringify(gateway.snapshot())).not.toMatch(/private-name|secret-id|example|127\.0\.0\.1|hold/)
   } finally { server.closeAllConnections(); server.close(); await batch }
+})
+
+it('emits aggregates once per minute, then once at shutdown and never after shutdown', () => {
+  vi.useFakeTimers()
+  const sink = vi.spyOn(console,'info').mockImplementation(() => {})
+  try {
+    const controller = new AbortController()
+    const gateway = createHttpGateway()
+    reportGatewayStats(gateway, controller.signal)
+    vi.advanceTimersByTime(59_999)
+    expect(sink).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(JSON.parse(sink.mock.calls[0]![0])).toEqual({ event:'gateway_stats', ...gateway.snapshot() })
+    controller.abort()
+    reportGatewayStats(gateway, controller.signal)
+    vi.advanceTimersByTime(60_000)
+    expect(sink).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally { sink.mockRestore(); vi.useRealTimers() }
 })

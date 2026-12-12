@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
-import { link, open, rm, writeFile } from 'node:fs/promises'
+import { readPlan } from './read-plan.ts'
+import { link, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createOpenAiCompatibleAgentProvider } from '../packages/shared/src/index.ts'
 import { draftNodeAcceptance, type ExampleProposer } from '../apps/desktop/electron/acceptance-drafting.ts'
@@ -13,25 +13,6 @@ delete process.env.DEEPSEEK_API_KEY
 if (!input || !target || !['generate','verify','draft'].includes(action ?? '') ||
     rest.length !== (action === 'draft' ? live ? 3 : 2 : 0)) {
   throw new Error('delivery:tests draft <brief.json> <output.draft.json> <checkout> <full-base-commit> [--deepseek] | generate <plan.json> <output.test.cjs> | verify <checkout> <full-base-commit>')
-}
-
-async function readPlan(filename: string): Promise<unknown> {
-  const file = await open(filename, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
-  try {
-    const info = await file.stat()
-    const max = 256 * 1024
-    if (!info.isFile() || !info.size || info.size > max) throw new Error('Expected a bounded plan file')
-    const bytes = Buffer.alloc(info.size + 1)
-    let offset = 0
-    while (offset < bytes.length) {
-      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset)
-      if (!bytesRead) break
-      offset += bytesRead
-    }
-    if (offset !== info.size) throw new Error('Plan changed during read')
-    try { return JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(bytes.subarray(0, offset))) }
-    catch { throw new Error('Invalid plan JSON') }
-  } finally { await file.close() }
 }
 
 const image = process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''

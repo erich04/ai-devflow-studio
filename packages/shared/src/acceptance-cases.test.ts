@@ -32,6 +32,7 @@ describe('reviewed acceptance examples', () => {
       expect(() => compileNodeAcceptancePlan({ ...plan, files: [name], entry: name })).toThrow()
     }
     for (const patch of [{ files: ['missing.js'] }, { files: [plan.entry, plan.entry.toUpperCase()] },
+      { files: [plan.entry, plan.entry + '/nested.js'] },
       { shell: 'other' }, { files: [plan.entry, '../config.json'] }, { version: 2 }]) {
       expect(() => compileNodeAcceptancePlan({ ...plan, ...patch })).toThrow()
     }

@@ -19,7 +19,14 @@ export function dockerDelivery(root: string, workspaceRoot: string, image?: stri
         await chmod(dir, 0o755)
         for (const [name, content] of Object.entries(files)) {
           const file = path.join(dir, name)
-          await mkdir(path.dirname(file), { recursive: true, mode: 0o755 })
+          // Keep parent directories traversable for the verifier's unprivileged UID
+          // even when the worker process has a restrictive umask.
+          let parentDir = dir
+          for (const part of name.split('/').slice(0,-1)) {
+            parentDir = path.join(parentDir, part)
+            await mkdir(parentDir, { recursive:true })
+            await chmod(parentDir, 0o755)
+          }
           await writeFile(file, content, { flag: 'wx' })
           await chmod(file, 0o444)
         }

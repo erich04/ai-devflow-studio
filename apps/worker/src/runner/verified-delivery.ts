@@ -1,9 +1,9 @@
 import { constants } from 'node:fs'
-import { link, mkdir, open, rm, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdir, open, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import {
-  canonicalExecutionJson, compileAcceptanceCases, digestExecutionJson, executionDigest, executionIdentifier, executionRecord, type ExecutionJob,
+  canonicalExecutionJson, compileAcceptanceCases, digestExecutionJson, executionDigest, executionIdentifier, executionRecord, sha256Text, type ExecutionJob,
 } from '@ai-devflow/shared'
 import type { SandboxExecResult } from '../sandbox/sandbox-provider'
 
@@ -25,9 +25,12 @@ function boundedString(value: unknown, max: number) {
 function fileSet(raw: unknown) {
   const rows = Object.entries(executionRecord(raw))
   if (!rows.length || rows.length > 32) throw new Error('Invalid delivery file count')
+  const names = rows.map(([name]) => name.toLowerCase())
+  if (new Set(names).size !== rows.length || names.some(name => names.some(other => other.startsWith(name + '/'))))
+    throw new Error('Conflicting delivery paths')
   let bytes = 0
   return Object.fromEntries(rows.map(([name, text]) => {
-    if (name.length > 180 || !name.split('/').every(part => /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(part)))
+    if (name.length > 180 || !name.split('/').every(part => /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(part) && !part.endsWith('.')))
       throw new Error('Invalid delivery path')
     const content = boundedString(text, 128 * 1024)
     bytes += Buffer.byteLength(content)
@@ -41,6 +44,8 @@ function fileSet(raw: unknown) {
  */
 export function compileDeliveryPlan(value: unknown) {
   const plan = executionRecord(value)
+  if (Object.keys(plan).some(key => !['version','orgId','projectId','files','entry','criteria'].includes(key)))
+    throw new Error('Unexpected delivery plan field')
   const files = fileSet(plan.files)
   const entry = boundedString(plan.entry, 180)
   if (plan.version !== 1 || !Object.hasOwn(files, entry) || !entry.endsWith('.py'))
@@ -52,8 +57,16 @@ export function compileDeliveryPlan(value: unknown) {
 
 // The operator owns this private directory. Jobs can select only a content digest,
 // never a local path. Publish atomically and never overwrite an earlier attempt.
+async function collectionDirectory(root: string, collection: 'plans' | 'artifacts', create = false) {
+  const directory = path.join(root, collection)
+  if (create) await mkdir(directory, { recursive:true, mode:0o700 })
+  if (!(await lstat(directory)).isDirectory()) throw new Error('Invalid delivery collection')
+  return directory
+}
+
 async function readObject(root: string, collection: 'plans' | 'artifacts', digest: string) {
-  const file = await open(path.join(root, collection, executionDigest(digest) + '.json'),
+  const directory = await collectionDirectory(root, collection)
+  const file = await open(path.join(directory, executionDigest(digest) + '.json'),
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const info = await file.stat()
@@ -64,12 +77,13 @@ async function readObject(root: string, collection: 'plans' | 'artifacts', diges
   } finally { await file.close() }
 }
 async function publish(root: string, collection: 'plans' | 'artifacts', data: unknown) {
-  const digest = await digestExecutionJson(data)
-  const directory = path.join(root, collection)
-  await mkdir(directory, { recursive: true, mode: 0o700 })
+  const bytes = canonicalExecutionJson(data)
+  if (collection === 'plans') compileDeliveryPlan(JSON.parse(bytes))
+  const digest = await sha256Text(bytes)
+  const directory = await collectionDirectory(root, collection, true)
   const temp = path.join(directory, randomUUID() + '.tmp')
   try {
-    await writeFile(temp, canonicalExecutionJson(data), { flag: 'wx', mode: 0o600 })
+    await writeFile(temp, bytes, { flag: 'wx', mode: 0o600 })
     try { await link(temp, path.join(directory, digest + '.json')) }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -80,7 +94,6 @@ async function publish(root: string, collection: 'plans' | 'artifacts', data: un
 }
 
 export async function publishDeliveryPlan(root: string, value: unknown) {
-  compileDeliveryPlan(value)
   return publish(root, 'plans', value)
 }
 export async function readDeliveryArtifact(root: string, digest: string) {

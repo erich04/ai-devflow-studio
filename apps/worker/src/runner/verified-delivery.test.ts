@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { afterEach, expect, it } from 'vitest'
@@ -61,4 +61,26 @@ it('rejects drift, path changes, duplicate inputs and access by another project 
   const file = path.join(root, 'plans', digest + '.json')
   await writeFile(file, (await readFile(file, 'utf8')).replace('original', 'modified'))
   await expect(prepareDelivery(root, job, digest, run)).rejects.toThrow(/digest/)
+})
+
+it('publishes the validated bytes even when a caller edits its object during a concurrent publish', async () => {
+  const root = await directory()
+  const mutable = structuredClone(plan)
+  const expected = await digestExecutionJson(plan)
+  const first = publishDeliveryPlan(root, mutable)
+  mutable.files['main.py'] = 'unreviewed bytes'
+  expect(await first).toBe(expected)
+  const raw = await readFile(path.join(root,'plans', expected + '.json'),'utf8')
+  expect(JSON.parse(raw)).toEqual(plan)
+  expect(await Promise.all([publishDeliveryPlan(root, plan), publishDeliveryPlan(root, plan)])).toEqual([expected, expected])
+})
+
+it('refuses ambiguous paths, ignored fields and linked collections instead of writing elsewhere', async () => {
+  const root = await directory()
+  const outside = await directory()
+  await expect(publishDeliveryPlan(root,{...plan, extra:false})).rejects.toThrow()
+  await expect(publishDeliveryPlan(root,{...plan, files:{...plan.files,'main.py/nested': 'x'}})).rejects.toThrow()
+  await expect(publishDeliveryPlan(root,{...plan, files:{...plan.files,'MAIN.py': 'x'}})).rejects.toThrow()
+  await symlink(outside, path.join(root,'plans'), process.platform === 'win32' ? 'junction' : 'dir')
+  await expect(publishDeliveryPlan(root,plan)).rejects.toThrow(/collection/i)
 })

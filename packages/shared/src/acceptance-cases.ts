@@ -70,7 +70,9 @@ export function nodeAcceptanceTarget(plan: Record<string, unknown>) {
     return name
   }).sort()
   const entry = boundedString(plan.entry, 180)
-  if (new Set(files.map(file => file.toLowerCase())).size !== files.length || !files.includes(entry) || !/\.[cm]?js$/u.test(entry))
+  const names = files.map(file => file.toLowerCase())
+  if (new Set(names).size !== files.length || names.some(name => names.some(other => other.startsWith(name + '/'))) ||
+      !files.includes(entry) || !/\.[cm]?js$/u.test(entry))
     throw new Error('Invalid Node acceptance entry')
   return { entry, files }
 }
