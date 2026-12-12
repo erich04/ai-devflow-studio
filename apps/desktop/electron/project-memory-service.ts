@@ -22,7 +22,12 @@ const PAGE_WRITE_SPACING_MS = 10 * 60_000
 const PAGE_FAILURE_PAUSE_MS = 60 * 60_000
 /** Empties every knowledge page of a bank, without a model call, so none shows memory that was just removed. */
 export async function clearKnowledgePages(client: HindsightClient, bankId: string): Promise<void> {
-  for (const page of KNOWLEDGE_PAGE_MODELS) await client.clearMentalModel(bankId, page.id)
+  const failures: unknown[] = []
+  for (const page of KNOWLEDGE_PAGE_MODELS) {
+    try { await client.clearMentalModel(bankId, page.id) }
+    catch (error) { failures.push(error) }
+  }
+  if (failures.length) throw failures[0]
 }
 
 export type ProjectMemoryServiceStore = {
@@ -140,11 +145,19 @@ export class ProjectMemoryService {
         for (const page of KNOWLEDGE_PAGE_MODELS) {
           const current = pages.get(page.id)
           const key = `${config.bankId}:${page.id}`
-          if (!current || current.content.trim() || (current.refreshedAt && Date.parse(current.refreshedAt) >= changedAt) ||
+          if (!current || currentKnowledgePageText(config, current).trim()) continue
+          // A late remote write can land after a clear. Do not feed the hidden
+          // value to a delta refresh, even when its timestamp equals the edit.
+          const clearedAt = config.changedMemories?.[knowledgePageModelId('essentials')]
+          const hidden = clearedAt && !(current.refreshedAt && Date.parse(current.refreshedAt) > Date.parse(clearedAt))
+          if ((!hidden && current.refreshedAt && Date.parse(current.refreshedAt) >= changedAt) ||
               (current.failedAt && now - Date.parse(current.failedAt) < PAGE_FAILURE_PAUSE_MS) ||
               now - (this.pageWrites.get(key) ?? Number.NEGATIVE_INFINITY) < PAGE_WRITE_SPACING_MS) continue
           this.pageWrites.set(key, now)
-          await client.refreshMentalModel(config.bankId, page.id)
+          try {
+            if (current.content.trim()) await client.clearMentalModel(config.bankId, page.id)
+            await client.refreshMentalModel(config.bankId, page.id)
+          } catch { /* Retry just this page after the write cooldown. */ }
         }
       } catch { /* Hindsight unavailable: try again on the next cycle. */ }
     }

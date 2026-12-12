@@ -9,6 +9,7 @@
 // against the same work directory and bank (DEVFLOW_MEMORY_FULL_RESUME + _FROM), so a failure
 // late in the run does not pay for extraction again. All spend is admitted against its own
 // cumulative ledger; the API key comes from the environment only and is never written or logged.
+import { openValidationBudget } from './project-memory-validation-budget.ts'
 import { execFile } from 'node:child_process'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -19,9 +20,9 @@ import {
   AgentProviderRequestError, CODING_MEMORY_RECALL_BUDGET, CONVERSATION_MEMORY_RECALL_BUDGET, PROJECT_KNOWLEDGE_PAGES,
   PROJECT_MEMORY_MAX_DOCUMENT_BYTES, PROJECT_MEMORY_MISSIONS, STAGE_AGENT_MEMORY_RECALL_BUDGET, advanceWorkflowAfterGateApproval, approveClarificationRevision,
   buildCodingBrief, completeWorkflowAgentNode, createOpenAiCompatibleAgentProvider, createWorkflowRunFromRequest, governAgentProvider,
-  redactSensitiveText, resolveDeepSeekPricingSnapshot, runWorkflowStageAgent, selectMemoryWithinBudget, splitRecallIntents,
-  type AgentProvider, type AgentProviderUsage, type Artifact, type LocalProject, type MemoryRecallBudget, type ModelCallGovernance,
-  type ModelCallQuote, type ModelCallSettlement, type NativeConversationRequest, type ProjectMemoryConfiguration, type ProjectMemoryDocumentInput,
+  redactSensitiveText, runWorkflowStageAgent, selectMemoryWithinBudget, splitRecallIntents,
+  type AgentProvider, type Artifact, type LocalProject, type MemoryRecallBudget,
+  type NativeConversationRequest, type ProjectMemoryConfiguration, type ProjectMemoryDocumentInput,
   type WorkflowRun,
 } from '../packages/shared/src/index.ts'
 import { assertCodingContextCurrent, buildCodingMemoryQuery, recallCodingMemory, recallScopedMemory, registerProjectMemoryRecall } from '../apps/desktop/electron/coding-context.js'
@@ -84,68 +85,17 @@ const log = (message: string, detail?: unknown) =>
   console.log(`[${new Date().toISOString().slice(11, 19)}] ${phase}: ${message}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`)
 
 // ---- Ledger: its own cap; reservations are worst case and unknown outcomes keep them.
-type Ledger = { capUsd: number; runs: Array<{ id: string; at: string; spentUsd: number; calls: number; model: string; phases: string }> }
-const ledgerPath = path.resolve(env.DEVFLOW_MEMORY_FULL_LEDGER ?? path.join(outDir, 'ledger-full.json'))
-const ledger: Ledger = await readFile(ledgerPath, 'utf8').then((text) => JSON.parse(text) as Ledger, (error: NodeJS.ErrnoException) => {
-  if (error.code !== 'ENOENT') throw error
-  return { capUsd: LEDGER_CAP_USD, runs: [] }
+let phase: Phase = fromPhase
+let stage = 'setup'
+const { governance, priorSpentUsd, capUsd, thisRun, reservedUsd, stageSpend, close: closeBudget } = openValidationBudget({
+  file: path.resolve(env.DEVFLOW_MEMORY_FULL_LEDGER ?? path.join(outDir, 'ledger-full.json')),
+  ledgerCapUsd: LEDGER_CAP_USD, runCapUsd, id: runId, model, phases: `${fromPhase}..${toPhase}`, stage: () => stage,
 })
-if (ledger.capUsd !== LEDGER_CAP_USD) throw new Error('Ledger cap differs from the authorized total')
-if (!Array.isArray(ledger.runs) || ledger.runs.some(run => !Number.isFinite(run.spentUsd) || run.spentUsd < 0)) throw new Error('Invalid validation ledger')
-const priorSpentUsd = ledger.runs.reduce((sum, run) => sum + run.spentUsd, 0)
-const capUsd = Math.min(runCapUsd, LEDGER_CAP_USD - priorSpentUsd)
-if (capUsd <= 0.05) throw new Error(`Authorized budget exhausted: ${priorSpentUsd.toFixed(4)} of ${LEDGER_CAP_USD} USD spent`)
-const thisRun = { id: runId, at: new Date().toISOString(), spentUsd: 0, calls: 0, model, phases: `${fromPhase}..${toPhase}` }
-ledger.runs.push(thisRun)
 async function saveJson(file: string, value: unknown) {
   const temporary = `${file}.tmp`
   await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
   await rename(temporary, file)
 }
-await mkdir(path.dirname(ledgerPath), { recursive: true })
-await saveJson(ledgerPath, ledger)
-const outstanding = new Map<string, { bound: number; agent: boolean }>()
-let phase: Phase = fromPhase
-let stage = 'setup'
-const stageSpend: Record<string, { usd: number; calls: number }> = {}
-function price(callModel: string, at: string, worstCase: boolean) {
-  const snapshot = resolveDeepSeekPricingSnapshot({ providerId: 'deepseek', model: callModel, timestamp: at, worstCase })
-  if (!snapshot) throw new Error(`No verified DeepSeek price for ${callModel}`)
-  return snapshot
-}
-function usageCost(callModel: string, usage: AgentProviderUsage | undefined, at: string): number | null {
-  if (!usage || !Number.isSafeInteger(usage.inputTokens) || !Number.isSafeInteger(usage.outputTokens)) return null
-  const tariff = price(callModel, at, false)
-  const hit = usage.cacheStatus === 'complete' && Number.isSafeInteger(usage.cacheReadTokens) ? Number(usage.cacheReadTokens) : 0
-  const miss = Number(usage.inputTokens) - hit
-  return (hit * tariff.cacheHitInputUsdPerMillion + miss * tariff.cacheMissInputUsdPerMillion +
-    Number(usage.outputTokens) * tariff.outputUsdPerMillion) / 1_000_000
-}
-const governance: ModelCallGovernance = {
-  async reserve(quote: ModelCallQuote) {
-    const tariff = price(quote.model, quote.createdAt, true)
-    const bound = (quote.inputTokens * tariff.cacheMissInputUsdPerMillion + (quote.maxOutputTokens ?? 8_192) * tariff.outputUsdPerMillion) / 1_000_000
-    const committed = thisRun.spentUsd + [...outstanding.values()].reduce((sum, value) => sum + value.bound, 0)
-    if (committed + bound > capUsd) return { accepted: false, decision: { blocksRun: true, reason: `验证预算不足：已用和在途 ${committed.toFixed(4)} USD，请求需预留 ${bound.toFixed(4)} USD，本次上限 ${capUsd.toFixed(4)} USD` } as never }
-    outstanding.set(quote.id, { bound, agent: Boolean(quote.operation) })
-    return { accepted: true, decision: { blocksRun: false, reason: 'within validation budget' } as never }
-  },
-  async persist() {},
-  async pending() { return [] },
-  async settle(settlement: ModelCallSettlement) {
-    const reserved = outstanding.get(settlement.id)
-    if (reserved === undefined) return
-    outstanding.delete(settlement.id)
-    const cost = settlement.state === 'not_sent' ? 0 : usageCost(reserved.model, settlement.usage, new Date().toISOString()) ?? reserved.bound
-    thisRun.spentUsd += cost
-    thisRun.calls += 1
-    // Only the wrapped agents have a logical operation. Both paths can use the same model.
-    const entry = stageSpend[`${stage}:${reserved.agent ? 'agent' : 'hindsight'}`] ??= { usd: 0, calls: 0 }
-    entry.usd += cost; entry.calls += 1
-    await saveJson(ledgerPath, ledger)
-  },
-}
-
 // ---- Work directory: state for later phases and a report merged across runs.
 type State = {
   version: 1; createdBy: string; baseTime: string; projectId: string; ownerUserId: string; repo: string; dbPath: string; initialBankId: string
@@ -1036,15 +986,17 @@ async function lifecyclePhase() {
   // The worker writes the emptied pages again, from the remaining memory only.
   await step('pages rewritten', async () => {
     let all = await pages(bankId)
-    const done = () => PROJECT_KNOWLEDGE_PAGES.every((page) => all.get(knowledgePageModelId(page.id))?.content.trim() || all.get(knowledgePageModelId(page.id))?.failedAt)
+    const afterCuration = await config()
+    const readable = (id: (typeof PROJECT_KNOWLEDGE_PAGES)[number]['id']) => currentKnowledgePageText(afterCuration, all.get(knowledgePageModelId(id)))
+    const done = () => PROJECT_KNOWLEDGE_PAGES.every((page) => readable(page.id).trim())
     const started = Date.now()
     while (!done() && Date.now() - started < 25 * 60_000) { await cycle(); await delay(15_000); all = await pages(bankId) }
     await settleBank(bankId, 10 * 60_000)
     all = await pages(bankId)
     const text = pageText(all)
-    lifecycle.pages = PROJECT_KNOWLEDGE_PAGES.map((page) => ({ id: page.id, chars: all.get(knowledgePageModelId(page.id))?.content.length ?? 0,
-      refreshedAt: all.get(knowledgePageModelId(page.id))?.refreshedAt, content: (all.get(knowledgePageModelId(page.id))?.content ?? '').slice(0, 2_000) }))
-    check('pages are written again after edit and forget', done() && PROJECT_KNOWLEDGE_PAGES.every((page) => all.get(knowledgePageModelId(page.id))?.content.trim()), { ms: Date.now() - started })
+    lifecycle.pages = PROJECT_KNOWLEDGE_PAGES.map((page) => ({ id: page.id, chars: readable(page.id).length,
+      refreshedAt: all.get(knowledgePageModelId(page.id))?.refreshedAt, content: readable(page.id).slice(0, 2_000) }))
+    check('pages are written again after edit and forget', done(), { ms: Date.now() - started })
     check('rewritten pages do not contain the forgotten source', !text.includes(MARKERS.forgotten) && !/连接池上限|pool limit/iu.test(text))
     observe('rewritten pages reflect the edited date rule', /YYYY\/MM\/DD|用户编辑/u.test(text))
   })
@@ -1124,19 +1076,17 @@ try {
     await saveJson(reportPath, report)
   }
 } finally {
+  await relay.close()
   const summary = {
     passed: report.checks.length > 0 && report.checks.every((item) => item.passed),
     failed: report.checks.filter((item) => !item.passed).map((item) => `${item.phase}: ${item.name}`),
     checks: report.checks.length, stageSpend, spentUsd: +thisRun.spentUsd.toFixed(4),
-    unsettledReservationsUsd: [...outstanding.values()].reduce((sum, value) => sum + value.bound, 0),
+    unsettledReservationsUsd: reservedUsd(),
     relayCalls: relayCalls.length, relayFailures: relayCalls.filter((call) => call.status !== 'succeeded').map((call) => call.reason ?? call.status),
-    ledgerSpentUsd: +(priorSpentUsd + thisRun.spentUsd).toFixed(4),
+    ledgerSpentUsd: +(priorSpentUsd + thisRun.spentUsd + reservedUsd()).toFixed(4),
   }
   ;(report as Report & { lastRun?: unknown }).lastRun = { runId, phases: `${fromPhase}..${toPhase}`, finishedAt: new Date().toISOString(), ...summary }
-  await relay.close()
-  // Conservative: anything still reserved counts as spent.
-  thisRun.spentUsd += summary.unsettledReservationsUsd
-  await saveJson(ledgerPath, ledger)
+  closeBudget()
   await saveJson(reportPath, report)
   if (toPhase === 'clear' && env.DEVFLOW_MEMORY_LIVE_KEEP_BANK !== '1' && state) {
     const current = await store.getProjectMemoryConfiguration(projectId)

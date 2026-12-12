@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { PROJECT_MEMORY_MISSIONS, PROJECT_MEMORY_POLICY_VERSION, type ProjectMemoryDocumentInput } from '@ai-devflow/shared'
 import { HindsightError, type HindsightClient, type HindsightMentalModel, type HindsightOperation } from './hindsight-client'
 import { createLocalStore, type LocalStore } from './local-store'
-import { KNOWLEDGE_PAGE_MODELS, ProjectMemoryService } from './project-memory-service'
+import { clearKnowledgePages, KNOWLEDGE_PAGE_MODELS, ProjectMemoryService } from './project-memory-service'
 
 const directories: string[] = []
 const stores: LocalStore[] = []
@@ -189,4 +189,32 @@ it('leaves an empty page written after the last change, and writes it again once
     refreshedAt: new Date(Date.parse(edited) - 1_000).toISOString() })))
   advance(1_000); await service.process()
   expect(client.refreshMentalModel).toHaveBeenCalledTimes(KNOWLEDGE_PAGE_MODELS.length)
+})
+
+it('tries all pages on remote clear failure and keeps the failure observable', async () => {
+  const { client } = await fixture()
+  client.clearMentalModel.mockRejectedValueOnce(new Error('temporarily unavailable'))
+  await expect(clearKnowledgePages(client as unknown as HindsightClient, 'bank')).rejects.toThrow('temporarily unavailable')
+  expect(client.clearMentalModel.mock.calls.map(([, id]) => id)).toEqual(KNOWLEDGE_PAGE_MODELS.map(page => page.id))
+})
+
+it('re-clears hidden nonempty pages before refresh, isolates failures and preserves a fresh page', async () => {
+  const { store, client, service, advance, config } = await fixture()
+  const changed = await store.markProjectMemoryChanged('project', 'devflow-essentials')
+  const editTime = Date.parse(changed.changedMemories!['devflow-essentials']!)
+  client.listMentalModels.mockImplementation(async () => KNOWLEDGE_PAGE_MODELS.map((page, i) => ({
+    id: page.id, content: 'remote page', stale: false,
+    refreshedAt: new Date(editTime + (i === 1 ? 1 : 0)).toISOString(),
+  })))
+  client.clearMentalModel.mockRejectedValueOnce(new Error('first clear unavailable'))
+  await service.process()
+  expect(client.clearMentalModel.mock.calls.map(([, id]) => id)).toEqual(KNOWLEDGE_PAGE_MODELS.filter((_, i) => i !== 1).map(page => page.id))
+  expect(client.refreshMentalModel.mock.calls).toEqual(KNOWLEDGE_PAGE_MODELS.slice(2).map(page => [config.bankId, page.id]))
+  expect(client.clearMentalModel.mock.invocationCallOrder[1]).toBeLessThan(client.refreshMentalModel.mock.invocationCallOrder[0]!)
+  advance(1_000)
+  await service.process()
+  expect(client.clearMentalModel).toHaveBeenCalledTimes(KNOWLEDGE_PAGE_MODELS.length - 1)
+  advance(600_000)
+  await service.process()
+  expect(client.refreshMentalModel).toHaveBeenCalledWith(config.bankId, KNOWLEDGE_PAGE_MODELS[0]!.id)
 })
