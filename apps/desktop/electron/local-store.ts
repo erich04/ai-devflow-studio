@@ -18,7 +18,7 @@ import { appendCodingCallCost, retainRecordedCodingCost } from './coding-call-co
 import { constants, existsSync } from 'node:fs'
 import * as hindsight from './hindsight-store'
 import * as projectMemory from './project-memory-store'
-import { captureApprovalProjectMemory, captureCodingRunProjectMemory, captureConversationProjectMemory, captureReviewResultProjectMemory } from './project-memory-capture'
+import { activeProjectMemoryConfiguration, captureApprovalProjectMemory, captureCodingRunProjectMemory, captureConversationProjectMemory, captureReviewResultProjectMemory } from './project-memory-capture'
 import * as automaticMemory from './automatic-memory-store'
 import type { HindsightConfiguration, HindsightConfigurationInput, HindsightProjection, HindsightSourceInput, HindsightClaim, HindsightSettlement } from './hindsight-store'
 import { assertOpenCodeAttemptReservation } from '@ai-devflow/shared'
@@ -850,6 +850,7 @@ export type LocalStore = {
   settleProjectMemoryDocument(id: string, leaseToken: string, result: projectMemory.ProjectMemorySettlement, now: string, error?: string): Promise<void>
   forgetProjectMemoryDocument(projectId: string, id: string): Promise<ProjectMemoryDocument>
   recoverProjectMemoryDocuments(): Promise<void>
+  setStandingAgreement(input: import('@ai-devflow/shared').SetStandingAgreementInput): Promise<ProjectMemoryConfiguration>
   markProjectMemoryChanged(projectId: string, memoryId: string): Promise<ProjectMemoryConfiguration>
   clearProjectMemory(projectId: string): Promise<ProjectMemoryConfiguration>
   completeProjectMemoryBankDeletion(projectId: string, bankId: string): Promise<void>
@@ -4686,6 +4687,12 @@ class SqlJsLocalStore implements LocalStore {
   async recoverProjectMemoryDocuments() {
     projectMemory.recoverProjectMemoryDocuments(this.db)
     await this.persist()
+  }
+  async setStandingAgreement(input: import('@ai-devflow/shared').SetStandingAgreementInput) {
+    if (!await activeProjectMemoryConfiguration(this, input.projectId)) throw new Error('当前用户未启用此项目记忆。')
+    const config = projectMemory.setStandingAgreement(this.db, input)
+    await this.persist()
+    return config
   }
   async markProjectMemoryChanged(projectId: string, memoryId: string) {
     const config = projectMemory.markProjectMemoryChanged(this.db, projectId, memoryId, new Date().toISOString())
@@ -14472,6 +14479,7 @@ const LOCAL_STORE_METHOD_EXECUTION = {
   settleProjectMemoryDocument: 'durable',
   forgetProjectMemoryDocument: 'durable',
   recoverProjectMemoryDocuments: 'durable',
+  setStandingAgreement: 'durable',
   markProjectMemoryChanged: 'durable',
   clearProjectMemory: 'durable',
   completeProjectMemoryBankDeletion: 'durable',

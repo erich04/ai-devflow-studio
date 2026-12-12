@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { PROJECT_MEMORY_ESSENTIALS_MAX_BYTES, RECALL_INTENTS_MAX, redactSensitiveText, selectMemoryWithinBudget, type ProjectMemoryRecallStats, type MemoryRecallBudget, type ProjectMemoryConfiguration } from '@ai-devflow/shared'
+import { validateStandingText, PROJECT_MEMORY_ESSENTIALS_MAX_BYTES, RECALL_INTENTS_MAX, redactSensitiveText, selectMemoryWithinBudget, type ProjectMemoryRecallStats, type MemoryRecallBudget, type ProjectMemoryConfiguration } from '@ai-devflow/shared'
 import { HindsightError, type HindsightClient, type HindsightMemory } from './hindsight-client'
 import type { LocalStore } from './local-store'
 import { activeProjectMemoryConfiguration } from './project-memory-capture'
@@ -9,6 +9,7 @@ import { currentKnowledgePageText, knowledgePageModelId } from './project-memory
  * Recalled project memory is identified in receipts as `pm-<Hindsight id>`, revision 1, with a
  * digest of the exact text sent (ADR 0030). Hindsight owns the memory; local Memory heads do not.
  */
+const STANDING_ID_PREFIX = 'devflow-standing-'
 export const PROJECT_MEMORY_IDENTITY_PREFIX = 'pm-'
 export const isProjectMemoryIdentity = (id: string) => id.startsWith(PROJECT_MEMORY_IDENTITY_PREFIX)
 /**
@@ -42,6 +43,8 @@ export type ProjectMemoryRecallItem = { id: string; statement: string; contentDi
 export type ProjectMemoryRecall = { items: ProjectMemoryRecallItem[]; degraded: boolean }
 /** Registered by Main for the coding brief, stage Agents, Gate review and the discussion bar. */
 export type ProjectMemoryRecallPort = {
+  /** Explicit editor only. Remote memories never populate this slot. */
+  standing?(input: { projectId: string; userId: string }): Promise<ProjectMemoryRecallItem | null>
   /** Stable for an active bank and pairing. Changes to individual memories are checked separately. */
   scopeDigest?(projectId: string, userId: string): Promise<string | null>
   /**
@@ -289,7 +292,7 @@ export function createProjectMemoryRecall(deps: {
     try {
       const client = await deps.client(configuration)
       const memories = await client.recallMemories(configuration.bankId, { ...ask, ...(signal ? { signal } : {}) })
-      return { memories, degraded: false }
+      return { memories: memories.filter(item => !item.id.startsWith(STANDING_ID_PREFIX)), degraded: false }
     } catch (error) {
       signal?.throwIfAborted()
       // Memory is background: an unavailable Hindsight never blocks the work that asked for it.
@@ -298,6 +301,12 @@ export function createProjectMemoryRecall(deps: {
     }
   }
   return {
+    async standing(input: { projectId: string; userId: string }) {
+      const agreement = (await active(input.projectId, input.userId))?.standingAgreement
+      if (!agreement?.text) return null
+      validateStandingText(agreement.text)
+      return projectMemoryIdentity({ id: STANDING_ID_PREFIX + agreement.revision }, agreement.text)
+    },
     async scopeDigest(projectId: string, userId: string) {
       const c = await active(projectId, userId)
       return c ? bindingDigest(c) : null
@@ -337,6 +346,11 @@ export function createProjectMemoryRecall(deps: {
     async assertCurrent(input: Parameters<ProjectMemoryRecallPort['assertCurrent']>[0]): Promise<void> {
       const configuration = await active(input.projectId, input.userId)
       if (!configuration) throw new Error('Project memory was turned off or changed owner')
+      const agreement = configuration.standingAgreement
+      if (input.ids.some(id => id.startsWith(PROJECT_MEMORY_IDENTITY_PREFIX + STANDING_ID_PREFIX) &&
+          (!agreement?.text || id !== PROJECT_MEMORY_IDENTITY_PREFIX + STANDING_ID_PREFIX + agreement.revision))) {
+        throw new Error('Standing agreement was edited or deleted')
+      }
       const recalledAt = Date.parse(input.recalledAt)
       if (!Number.isFinite(recalledAt)) throw new Error('Project memory recall time is unknown')
       const changedSince = (time: string | undefined) => time !== undefined && Date.parse(time) >= recalledAt

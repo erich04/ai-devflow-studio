@@ -13,6 +13,7 @@ import type {
   ListProjectMemoriesInput,
   ProjectMemoryPage,
   UpdateProjectMemoryInput,
+  SetStandingAgreementInput,
   DesignRevisionIdentity,
   DesignRevisionRequest,
   AgentProviderConfig,
@@ -366,6 +367,7 @@ export type DevFlowDesktopApi = Partial<ContextEngineeringApi> & Partial<BuildTe
   getProjectMemoryStatus?: (input: { projectId: string }) => Promise<ProjectMemoryStatus>
   configureProjectMemory?: (input: ConfigureProjectMemoryInput) => Promise<ProjectMemoryStatus>
   listProjectMemories?: (input: ListProjectMemoriesInput) => Promise<ProjectMemoryPage>
+  setStandingAgreement?: (input: SetStandingAgreementInput) => Promise<ProjectMemoryStatus>
   updateProjectMemory?: (input: UpdateProjectMemoryInput) => Promise<ProjectMemoryStatus>
   forgetProjectMemory?: (input: ForgetProjectMemoryInput) => Promise<ProjectMemoryStatus>
   forgetProjectMemorySource?: (input: ForgetProjectMemorySourceInput) => Promise<ProjectMemoryStatus>

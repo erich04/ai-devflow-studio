@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Database } from 'sql.js'
 import {
+  validateStandingText, type SetStandingAgreementInput, type StandingAgreement,
   isValidProjectMemoryDocumentInput, PROJECT_MEMORY_MAX_RETAIN_ATTEMPTS, redactSensitiveText,
   type ProjectMemoryConfiguration, type ProjectMemoryDocument, type ProjectMemoryDocumentInput,
 } from '@ai-devflow/shared'
@@ -36,7 +37,26 @@ export function listProjectMemoryDocuments(db: Database, projectId?: string): Pr
     ? rows(db, 'select json from project_memory_documents where project_id = ? order by rowid', [projectId])
     : rows(db, 'select json from project_memory_documents order by rowid')
 }
-export type ProjectMemoryConfigurationInput = Omit<ProjectMemoryConfiguration, 'bankId' | 'createdAt' | 'updatedAt'>
+/** Also bind empty editors to a bank. A stale panel cannot publish into a new pairing or cleared generation. */
+export function standingEditor(config: ProjectMemoryConfiguration): StandingAgreement {
+  return {
+    revision: digest(JSON.stringify([config.bankId, config.pairingBinding, config.endpoint, config.standingAgreement?.revision])),
+    text: config.standingAgreement?.text ?? '',
+  }
+}
+export function setStandingAgreement(db: Database, input: SetStandingAgreementInput): ProjectMemoryConfiguration {
+  const config = getProjectMemoryConfiguration(db, input.projectId)
+  if (!config?.enabled || standingEditor(config).revision !== input.expectedRevision) {
+    throw new Error('项目记忆或常驻约定已变化，请重新打开项目记忆查看后再修改。')
+  }
+  if (input.confirm !== 'user-authored') throw new Error('请本人确认常驻约定。')
+  validateStandingText(input.text)
+  // Even deletion gets a fresh revision. Retrying an older edit cannot resurrect removed text.
+  config.standingAgreement = { revision: randomUUID(), text: input.text.trim() }
+  writeConfiguration(db, config)
+  return config
+}
+export type ProjectMemoryConfigurationInput = Omit<ProjectMemoryConfiguration, 'bankId' | 'createdAt' | 'updatedAt' | 'standingAgreement'>
 export function configureProjectMemory(db: Database, input: ProjectMemoryConfigurationInput, now: string): ProjectMemoryConfiguration {
   if (!input.projectId || !input.ownerUserId || !input.providerId || input.providerId.length > 200 ||
       (input.encryptedApiKey !== null && (typeof input.encryptedApiKey !== 'string' || !input.encryptedApiKey))) {
@@ -57,6 +77,12 @@ export function configureProjectMemory(db: Database, input: ProjectMemoryConfigu
     ...(changedMemories && Object.keys(changedMemories).length ? { changedMemories } : {}),
     ...(pendingBankDeletions?.length ? { pendingBankDeletions } : {}),
     createdAt: previous?.bankId === bankId ? previous.createdAt : now, updatedAt: now }
+  // Configuration snapshots may be stale. Only the explicit editor can write a preference.
+  delete config.standingAgreement
+  if (previous?.bankId === bankId && previous.endpoint === config.endpoint &&
+      JSON.stringify(previous.pairingBinding) === JSON.stringify(config.pairingBinding) && previous.standingAgreement) {
+    config.standingAgreement = previous.standingAgreement
+  }
   writeConfiguration(db, config)
   return config
 }
@@ -213,6 +239,7 @@ export function clearProjectMemory(db: Database, projectId: string, now: string)
   const next: ProjectMemoryConfiguration = { ...config, generation, bankId, clearedAt: now,
     pendingBankDeletions: [...new Set([...(config.pendingBankDeletions ?? []), config.bankId])], updatedAt: now }
   delete next.changedMemories
+  delete next.standingAgreement
   writeConfiguration(db, next)
   return next
 }

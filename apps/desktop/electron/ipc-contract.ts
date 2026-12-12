@@ -13,6 +13,7 @@ import {
   PROJECT_KNOWLEDGE_PAGES,
   PROJECT_MEMORY_KINDS,
   PROJECT_MEMORY_MAX_EDIT_BYTES,
+  validateStandingText,
   WORK_REQUEST_ID_MAX_LENGTH,
 } from '@ai-devflow/shared'
 import type { GitHubDeliveryProcessorResult } from './github-delivery-processor.js'
@@ -36,6 +37,7 @@ import type {
   ListProjectMemoriesInput,
   ProjectMemoryPage,
   UpdateProjectMemoryInput,
+  SetStandingAgreementInput,
   Artifact,
   CommandSafetyResult,
   CodingAgentEvent,
@@ -269,6 +271,7 @@ export const ipcChannels = {
   getProjectMemoryStatus: 'devflow:project-memory:status',
   configureProjectMemory: 'devflow:project-memory:configure',
   listProjectMemories: 'devflow:project-memory:list',
+  setStandingAgreement: 'devflow:project-memory:standing',
   updateProjectMemory: 'devflow:project-memory:update',
   forgetProjectMemory: 'devflow:project-memory:forget',
   forgetProjectMemorySource: 'devflow:project-memory:forget-source',
@@ -805,6 +808,7 @@ export type DevFlowDesktopApi = BuildTestDesktopApi & ContextEngineeringApi & {
   getProjectMemoryStatus?: (input: { projectId: string }) => Promise<ProjectMemoryStatus>
   configureProjectMemory?: (input: ConfigureProjectMemoryInput) => Promise<ProjectMemoryStatus>
   listProjectMemories?: (input: ListProjectMemoriesInput) => Promise<ProjectMemoryPage>
+  setStandingAgreement?: (input: SetStandingAgreementInput) => Promise<ProjectMemoryStatus>
   updateProjectMemory?: (input: UpdateProjectMemoryInput) => Promise<ProjectMemoryStatus>
   forgetProjectMemory?: (input: ForgetProjectMemoryInput) => Promise<ProjectMemoryStatus>
   forgetProjectMemorySource?: (input: ForgetProjectMemorySourceInput) => Promise<ProjectMemoryStatus>
@@ -1423,6 +1427,14 @@ export function parseListProjectMemoriesInput(value: unknown): ListProjectMemori
   return { projectId: readExactRequiredIdentifier(value, 'projectId'), kind: value.kind as ListProjectMemoriesInput['kind'],
     ...(typeof value.query === 'string' && value.query.trim() ? { query: value.query.trim() } : {}),
     ...(value.offset === undefined ? {} : { offset: Number(value.offset) }) }
+}
+export function parseSetStandingAgreementInput(value: unknown): SetStandingAgreementInput {
+  if (!isRecord(value) || value.confirm !== 'user-authored' || typeof value.expectedRevision !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(value.expectedRevision)) throw new Error('请本人确认当前项目的常驻约定。')
+  rejectUnexpectedFields(value, ['projectId', 'confirm', 'expectedRevision', 'text'], 'standing agreement')
+  validateStandingText(value.text)
+  return { projectId: readExactRequiredIdentifier(value, 'projectId'), expectedRevision: value.expectedRevision,
+    text: value.text.trim(), confirm: 'user-authored' }
 }
 export function parseUpdateProjectMemoryInput(value: unknown): UpdateProjectMemoryInput {
   if (!isRecord(value)) throw new Error('Invalid project Memory update payload')

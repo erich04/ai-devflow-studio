@@ -1,4 +1,5 @@
 import { utf8ByteLength } from './knowledge-context'
+import { redactSensitiveText } from './redaction'
 
 /**
  * Project memory stored in Hindsight (ADR 0030). Hindsight owns extraction, consolidation and
@@ -20,7 +21,23 @@ export type ProjectMemoryDocumentStatus = 'queued' | 'submitted' | 'retained' | 
 export type ProjectMemoryPairingBinding = {
   organizationId: string; projectId: string; userId: string; authAccountId?: string; localProjectId: string
 }
+/** Local, owner-authored presentation and work habits. Never inferred from Hindsight or sent for consolidation. */
+export const STANDING_AGREEMENT_BYTES = 800
+export type SetStandingAgreementInput = {
+  projectId: string
+  expectedRevision: string
+  text: string
+  confirm: 'user-authored'
+}
+export function validateStandingText(text: unknown): asserts text is string {
+  if (typeof text !== 'string' || utf8ByteLength(text) > STANDING_AGREEMENT_BYTES ||
+      /[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(text) || redactSensitiveText(text).redacted) {
+    throw new Error('常驻约定最多 800 字节，请移除控制符、密钥或本机路径。')
+  }
+}
+export type StandingAgreement = { revision: string; text: string }
 export type ProjectMemoryConfiguration = {
+  standingAgreement?: StandingAgreement
   projectId: string
   /** The memory owner: the paired user, or the local project's principal. */
   ownerUserId: string
@@ -89,6 +106,7 @@ export type ProjectMemoryRecallStats = {
   elapsedMs: number
 }
 export type ProjectMemoryStatus = {
+  standingAgreement?: StandingAgreement
   lastRecall?: ProjectMemoryRecallStats
   projectId: string
   configured: boolean

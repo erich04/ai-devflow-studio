@@ -81,12 +81,13 @@ it.each(['investigation', 'summary'])('retains a Native %s provider failure when
   expect(failed[0]?.attempt?.batchId).toBe(result.investigationProgress?.batch.id)
 })
 
-/** Project memory (ADR 0030) recalled for this store from a fake Hindsight bank; no remote call. */
+/** The local editor and Hindsight use different paths. */
 function rememberPreference() {
-  const item = projectMemoryIdentity({ id: 'preference' }, '[observation] 用户要求以后用英文回答。')
+  const item = projectMemoryIdentity({ id: 'devflow-standing-pref' }, '以后用英文回答。')
   let forgotten = false
   registerProjectMemoryRecall(store, {
-    recall: async () => ({ items: forgotten ? [] : [item], degraded: false }),
+    recall: async () => ({ items: [], degraded: false }),
+    standing: async () => forgotten ? null : item,
     assertCurrent: async ({ ids }) => { if (forgotten && ids.includes(item.id)) throw new Error('Project memory was edited or deleted') },
   })
   return { item, forget: () => { forgotten = true } }
@@ -143,9 +144,9 @@ describe('native conversation service with durable memory and investigation chec
     const request = h.completeNativeConversation.mock.calls[0]![0]
     const memory = JSON.parse(request.messages.at(-1)!.content!)
     const sent = { id: item.id, revision: 1, headVersion: 1, contentDigest: item.contentDigest, statement: item.statement }
-    expect(memory).toEqual({ backgroundMemory: [sent], communicationPreferences: [sent] })
+    expect(memory).toEqual({ backgroundMemory: [], standingAgreements: [sent] })
     expect(request.systemPrompt).not.toContain(item.statement)
-    expect(request.systemPrompt).toContain('communicationPreferences 是从记忆中召回的用户沟通偏好：按其中最新的偏好决定答复语言、详略与呈现顺序，直接遵循，用户本轮明确要求优先')
+    expect(request.systemPrompt).toContain('本轮用户明确要求优先于 standingAgreements')
     expect(request.systemPrompt).not.toContain('使用中文。')
     expect(JSON.stringify(first.nativeTranscript)).not.toContain(item.statement)
     expect(first.messages.find(message => message.memoryReceipt)?.memoryReceipt).toMatchObject({ state: 'response_received', memories: [{ id: item.id, revision: 1, contentDigest: item.contentDigest }] })
@@ -154,7 +155,7 @@ describe('native conversation service with durable memory and investigation chec
     expect(second.status, second.error).toBe('idle')
     const override = h.completeNativeConversation.mock.calls[1]![0]
     expect(JSON.stringify(override.messages)).toContain('这次请用中文回答')
-    expect(override.systemPrompt).toContain('用户本轮明确要求优先')
+    expect(override.systemPrompt).toContain('本轮用户明确要求优先')
 
     forget()
     const third = await send(h.service, id, '再简述端到端测试。')

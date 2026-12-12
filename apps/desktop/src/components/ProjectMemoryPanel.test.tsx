@@ -139,3 +139,27 @@ it('explains recall coverage and an auxiliary failure without claiming prompt in
   expect(screen.getByText(/1 个子查询失败/)).toBeVisible()
   expect(screen.getByText(/1 个查询.*完整标识符/)).toBeVisible()
 })
+
+it('only writes an explicitly confirmed local agreement and clears by its returned revision without refreshing Hindsight', async () => {
+  const agreement = { text: '', revision: '1'.repeat(64) }
+  const initial = api(status({ standingAgreement: agreement }))
+  const setStandingAgreement = vi.fn(async ({ text }: { text: string }) =>
+    status({ standingAgreement: { text, revision: '2'.repeat(64) } }))
+  render(<ProjectMemoryPanel projectId="project-1" api={{ ...initial, setStandingAgreement }} />)
+  const field = await screen.findByRole('textbox', { name: '讨论常驻约定' })
+  const button = screen.getByRole('button', { name: '确认并保存约定' })
+  expect(button).toBeDisabled()
+  fireEvent.change(field, { target: { value: '先列清单，再解释原因' } })
+  expect(setStandingAgreement).not.toHaveBeenCalled()
+  fireEvent.click(button)
+  await waitFor(() => expect(setStandingAgreement).toHaveBeenCalledWith({
+    projectId: 'project-1', expectedRevision: agreement.revision, text: '先列清单，再解释原因', confirm: 'user-authored',
+  }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '确认并保存约定' })).toBeDisabled())
+  fireEvent.change(screen.getByRole('textbox', { name: '讨论常驻约定' }), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: '确认移除约定' }))
+  await waitFor(() => expect(setStandingAgreement).toHaveBeenLastCalledWith({
+    projectId: 'project-1', expectedRevision: '2'.repeat(64), text: '', confirm: 'user-authored',
+  }))
+  expect(initial.listProjectMemories).toHaveBeenCalledTimes(1)
+})

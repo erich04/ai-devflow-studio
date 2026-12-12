@@ -188,6 +188,7 @@ import {
   parseForgetProjectMemoryInput,
   parseForgetProjectMemorySourceInput,
   parseListProjectMemoriesInput,
+  parseSetStandingAgreementInput,
   parseUpdateProjectMemoryInput,
   parseReplyCodingPermissionInput,
   parseReplyCodingQuestionInput,
@@ -328,6 +329,7 @@ import { createHindsightContextService } from './hindsight-context'
 import { createCodingModelContext } from './coding-model-context'
 import { createHindsightClient, HINDSIGHT_PROTOCOL, normalizeHindsightEndpoint, type HindsightClient } from './hindsight-client'
 import { registerProjectMemoryRecall } from './coding-context'
+import { standingEditor } from './project-memory-store'
 import { resolveProjectMemoryScope } from './project-memory-capture'
 import { emptyKnowledgePages, currentKnowledgePageText, knowledgePageModelId, ProjectMemoryService } from './project-memory-service'
 import { captureCommitProjectMemory } from './project-memory-commits'
@@ -797,6 +799,7 @@ async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStat
     relay: { port: memoryRelayPort, running: Boolean(memoryRelay),
       tokenFile: process.env.DEVFLOW_MEMORY_RELAY_TOKEN?.trim() ? null : memoryRelayTokenFile(),
       hindsightBaseUrl: `http://host.docker.internal:${memoryRelayPort}/v1` },
+    ...(active ? { standingAgreement: standingEditor(active) } : {}),
     counts, ...(lastRecall ? { lastRecall } : {}),
     recent: recentProjectMemorySources(documents),
     ...(conversationBackfillRemaining.get(projectId) ? { conversationBackfill: { remainingSegments: conversationBackfillRemaining.get(projectId)! } } : {}),
@@ -2958,6 +2961,12 @@ function registerIpcHandlers() {
     return projectMemoryStatus(input.projectId)
   }))
   ipcMain.handle(ipcChannels.listProjectMemories, async (_, payload: unknown) => listProjectMemories(parseListProjectMemoriesInput(payload)))
+  ipcMain.handle(ipcChannels.setStandingAgreement, async (_, payload: unknown) => {
+    const input = parseSetStandingAgreementInput(payload)
+    const store = await getStore()
+    await store.setStandingAgreement(input)
+    return projectMemoryStatus(input.projectId)
+  })
   ipcMain.handle(ipcChannels.updateProjectMemory, async (_, payload: unknown) => {
     const input = parseUpdateProjectMemoryInput(payload)
     const { store, configuration, client } = await ownedProjectMemory(input.projectId)

@@ -400,3 +400,49 @@ it('chooses consolidated settings for bare identifiers, preserving explicit evid
   const options = client.recallMemories.mock.calls.map(([, input]) => 'preferObservations' in input ? input.preferObservations : true)
   expect(options).toEqual([true, true, true, true, false, false, false, false])
 })
+
+it('accepts only explicit, scoped standing agreements, and invalidates replaced and cleared versions even after a restart', async () => {
+  const { store, config, owner, recall, client } = await fixture()
+  const { standingEditor } = await import('./project-memory-store')
+  const subject = { projectId: config.projectId, userId: owner }
+  const input = { projectId: config.projectId, expectedRevision: standingEditor(config).revision, confirm: 'user-authored' as const,
+    text: '先列验收条件，接着给风险。每段用日文。' }
+  expect(await recall.standing(subject)).toBeNull()
+  const first = await store.setStandingAgreement(input)
+  const original = (await recall.standing(subject))!
+  expect(original.statement).toBe(input.text)
+  expect(await recall.standing({ ...subject, userId: 'other' })).toBeNull()
+  const check = () => recall.assertCurrent({ ...subject, recalledAt: new Date().toISOString(), ids: [original.id] })
+  await check()
+  await expect(store.setStandingAgreement(input)).rejects.toThrow(/变化/)
+  await store.configureProjectMemory({ ...config, providerId: 'another' })
+  expect(await recall.standing(subject)).toEqual(original)
+  expect(client.recallMemories).not.toHaveBeenCalled()
+  const edited = await store.setStandingAgreement({ ...input, expectedRevision: standingEditor(first).revision, text: '不列风险，只写验收条件。' })
+  await expect(check()).rejects.toThrow()
+  const reopened = await createLocalStore({ dbPath: path.join(directories.at(-1)!, 'db.sqlite') }); stores.push(reopened)
+  expect((await reopened.getProjectMemoryConfiguration('project'))?.standingAgreement).toEqual(edited.standingAgreement)
+  const next = (await recall.standing(subject))!
+  expect(next.statement).toBe('不列风险，只写验收条件。')
+  await store.clearProjectMemory('project')
+  expect(await recall.standing(subject)).toBeNull()
+  await expect(recall.assertCurrent({ ...subject, recalledAt: new Date().toISOString(), ids: [next.id] })).rejects.toThrow()
+  await expect(store.setStandingAgreement({ ...input, expectedRevision: standingEditor(edited).revision })).rejects.toThrow()
+})
+
+it('does not accept an agreement via normal configuration, another owner, oversize text, credentials or implicit confirmation', async () => {
+  const { store, config } = await fixture()
+  const { standingEditor } = await import('./project-memory-store')
+  const { parseSetStandingAgreementInput } = await import('./ipc-contract')
+  const input = { projectId: config.projectId, expectedRevision: standingEditor(config).revision, confirm: 'user-authored' as const, text: '先给代码片段' }
+  expect(parseSetStandingAgreementInput(input)).toEqual(input)
+  for (const extra of [{ text: '长'.repeat(267) }, { text: 'Authorization: Bearer ' + 'x'.repeat(42) },
+    { text: 'x\u0000' }, { confirm: undefined }, { sourceId: 'tool' }, { text: '你好\u202e' }]) {
+    expect(() => parseSetStandingAgreementInput({ ...input, ...extra })).toThrow()
+  }
+  const set = await store.setStandingAgreement(input)
+  const other = await store.configureProjectMemory({ ...set, ownerUserId: 'other' })
+  expect(other.standingAgreement).toBeUndefined()
+  const original = await store.configureProjectMemory(set)
+  expect(original.standingAgreement).toBeUndefined()
+})

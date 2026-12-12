@@ -17,6 +17,7 @@ import {
   type AgentProviderUsage, type Artifact, type CodingAgentRun, type ModelCallGovernance, type ModelCallQuote, type ModelCallSettlement,
 } from '../packages/shared/src/index.ts'
 import { createHindsightClient } from '../apps/desktop/electron/hindsight-client.js'
+import { standingEditor } from '../apps/desktop/electron/project-memory-store.js'
 import { createLocalStore } from '../apps/desktop/electron/local-store.js'
 import { createMemoryModelRelay, type MemoryRelayCall } from '../apps/desktop/electron/memory-model-relay.js'
 import { registerProjectMemoryRecall } from '../apps/desktop/electron/coding-context.js'
@@ -252,7 +253,9 @@ try {
       failedAt: value?.failedAt, chars: content.length, content: content.slice(0, 1_500) }
   })
 
-  // ---- 4. A real discussion. The question is in Chinese; the remembered, newer preference is English.
+  // Simulate the explicit editor action. Consolidated facts alone cannot set a language.
+  await store.setStandingAgreement({ projectId, expectedRevision: standingEditor(config).revision,
+    confirm: 'user-authored', text: '请用英文回答。' })
   stage = 'discussion'
   registerProjectMemoryRecall(store, recall)
   const provider = governAgentProvider(createOpenAiCompatibleAgentProvider({ id: 'deepseek-validation', name: 'DeepSeek validation',
