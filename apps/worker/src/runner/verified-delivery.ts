@@ -12,7 +12,7 @@ import { lineCoverage, type LineTrace, type Observation } from './service-probe'
 
 export type FileSet = Record<string, string>
 export type Binding = Pick<ExecutionJob, 'id' | 'orgId' | 'projectId' | 'leaseEpoch' | 'inputDigest'>
-type RunExample = (files: FileSet, entry: string, argv: string[], probe?: ServiceProbe) => Promise<Observation>
+export type RunExample = (files: FileSet, entry: string, argv: string[], probe?: ServiceProbe) => Promise<Observation>
 export type DeliveryAttempt = Awaited<ReturnType<typeof prepareDelivery>>
 export class DeliveryError extends Error {
   constructor(readonly code: 'TURN_LIMIT' | 'NO_PROGRESS' | 'MODEL_REQUEST_FAILED' | 'MODEL_NOT_SENT' | 'CONTEXT_LIMIT' | 'PLAN_UNAVAILABLE' | 'BASELINE_MISMATCH' | 'VERIFICATION_FAILED' | 'VERIFIER_ERROR',
@@ -50,13 +50,18 @@ export function compileDeliveryPlan(value: unknown) {
   if (Object.keys(plan).some(key => !(key === 'knowledge' && plan.version === 2) &&
       !['version','orgId','projectId','files','entry','criteria'].includes(key)))
     throw new Error('Unexpected delivery plan field')
+  if (plan.version !== 1 && plan.version !== 2) throw new Error('Invalid delivery plan')
+  const target = deliveryTarget(plan)
+  const { requirements, statements, cases } = compileChecks(plan.version, plan.criteria, Object.keys(target.files))
+  return { version:plan.version, ...target, requirements, statements, cases }
+}
+
+export function deliveryTarget(plan:Record<string,unknown>) {
   const files = fileSet(plan.files)
   const entry = boundedString(plan.entry, 180)
-  if ((plan.version !== 1 && plan.version !== 2) || !Object.hasOwn(files, entry) || !entry.endsWith('.py'))
-    throw new Error('Invalid delivery plan')
-  const { requirements, statements, cases } = compileChecks(plan.version, plan.criteria, Object.keys(files))
-  return { version:plan.version, orgId: executionIdentifier(plan.orgId, 'orgId'), projectId: executionIdentifier(plan.projectId, 'projectId'),
-    files, entry, requirements, statements, cases, knowledge:reviewedKnowledge(plan.knowledge) }
+  if (!Object.hasOwn(files, entry) || !entry.endsWith('.py')) throw new Error('Invalid delivery plan')
+  return { orgId: executionIdentifier(plan.orgId, 'orgId'), projectId:executionIdentifier(plan.projectId,'projectId'),
+    files, entry, knowledge:reviewedKnowledge(plan.knowledge) }
 }
 
 // The operator owns this private directory. Jobs can select only a content digest,
@@ -153,7 +158,7 @@ export async function prepareDelivery(root: string, job: Binding, deliveryDigest
     files: { ...plan.files }, steps,
     recall:(query:string,load?:()=>Promise<DeliveryHistory>)=>recallDelivery(plan,query,ref=>readAcceptedDelivery(root,job,ref),load),
     brief: [...plan.requirements, 'Deliver only these files: ' + Object.keys(plan.files).join(', ')].join('\n'),
-    async check(candidate: FileSet) {
+    async check(candidate: FileSet, mode:'focus-first'|'complete'='focus-first') {
       const files = fileSet(candidate)
       if (canonicalExecutionJson(Object.keys(files).sort()) !== canonicalExecutionJson(Object.keys(plan.files).sort()))
         throw new DeliveryError('VERIFICATION_FAILED', 'Unexpected delivery paths')
@@ -167,12 +172,13 @@ export async function prepareDelivery(root: string, job: Binding, deliveryDigest
         else failed.add(row.id)
         return { id:row.id, criterionId:row.criterionId, kind:row.kind, passed,
           ...(row.probe && { layer:row.probe.layer }),
-          ...(!passed && { reason:typeof actual !== 'string' && actual.exitCode !== 0 ? 'application_exit' : 'unexpected_result',
+          ...(!passed && { reason:typeof actual !== 'string' && (row.probe || actual.exitCode !== 0) ? 'application_exit' : 'unexpected_result',
             inspect:row.paths }) }
       }
       const cases = []
       for (const row of focus) cases.push(await test(row))
-      const skipped = failed.size ? remaining.map(row => row.id) : []
+      // Offline test-quality checks need all signals even when a focused check failed.
+      const skipped = failed.size && mode !== 'complete' ? remaining.map(row => row.id) : []
       if (!skipped.length) for (const row of remaining) cases.push(await test(row))
       const coverage = { lines:lineCoverage(traces), total:plan.cases.length, executed:cases.length, focused:focus.map(row => row.id),
         skipped, unmapped, criteria:new Set(plan.cases.map(row => row.criterionId)).size }

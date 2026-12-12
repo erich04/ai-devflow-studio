@@ -21,7 +21,7 @@ function requestPath(value: unknown) {
       /%(?![A-F0-9]{2})|%(?:0[0-9a-f]|1[0-9a-f]|2f|5c|2e)/i.test(path)) throw new Error('Expected a relative application route')
   return path
 }
-function checkProbe(value: unknown, files: string[]): ServiceProbe {
+export function checkProbe(value: unknown, files: string[]): ServiceProbe {
   const row = executionRecord(value)
   const layer = executionChoice(row.layer, layers, 'check layer')
   if (layer === 'unit') {
@@ -49,7 +49,7 @@ function checkProbe(value: unknown, files: string[]): ServiceProbe {
     submit:identifier(form.submit), action } }
 }
 
-function expected(probe: ServiceProbe, value: unknown) {
+export function serviceExpected(probe: ServiceProbe, value: unknown) {
   if (probe.layer === 'browser') acceptanceText(value, 4096)
   if (probe.layer === 'api') {
     const response = executionRecord(value)
@@ -91,7 +91,7 @@ export function compileChecks(version: 1 | 2, criteria: unknown, files: string[]
       seen.add(key)
       covered.add(probe.layer)
       checks.push({ probe, paths })
-      return { argv:[String(checks.length)], before:expected(probe,example.before), after:expected(probe,example.after) }
+      return { argv:[String(checks.length)], before:serviceExpected(probe,example.before), after:serviceExpected(probe,example.after) }
     })
     if (required.size !== covered.size) throw new Error('Missing required layer')
     return { id:row.id, requirement:row.requirement, examples }

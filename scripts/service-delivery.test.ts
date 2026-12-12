@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
@@ -36,3 +38,29 @@ it.runIf(image && process.env.DEVFLOW_SERVICE_BROWSER === '1')('gates a real WSG
     await rm(workspace,{recursive:true,force:true})
   }
 }, 120000)
+
+it.runIf(image && process.env.DEVFLOW_SERVICE_BROWSER === '1')(
+  'replays the public proposal into a review-only service draft and detects the five targeted regressions',
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'service-quality-'))
+    const base = 'scripts/fixtures/service-draft/labels.'
+    const draft = path.join(root, 'example.draft.json')
+    const command = async (...args: string[]) => {
+      const result = await promisify(execFile)(process.execPath, ['--import', 'tsx', 'scripts/acceptance-cases.mts', ...args], {
+        env: { PATH:process.env.PATH, HOME:process.env.HOME, TMPDIR:process.env.TMPDIR, DEVFLOW_TEST_CLOUD_SANDBOX_IMAGE:image },
+        timeout:180_000,
+      })
+      return JSON.parse(result.stdout)
+    }
+    try {
+      const receipt = await command('draft-service', base+'brief.json', draft, '--proposal', base+'proposal.json')
+      expect(receipt).toMatchObject({ state:'needs_review', calls:0, image })
+      expect(receipt.cases).toHaveLength(6)
+      expect(receipt.planDigest).toBe('b57e6fa08777f6e0bb973274d748f1de79715fb61578cf1f66c0e07091bb06be')
+      const result = await command('check-service', draft, base+'controls.json')
+      expect(result).toMatchObject({ passed:true, planDigest:receipt.planDigest, total:5, detected:5, checks:6 })
+      expect(result.mutations.at(-1)).toMatchObject({ id:'only-ascii-spaces', signals:['TABS.1'] })
+      expect(await readdir(root)).toEqual(['example.draft.json'])
+    } finally { await rm(root,{recursive:true,force:true}) }
+  }, 240_000,
+)

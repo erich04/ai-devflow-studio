@@ -1,0 +1,55 @@
+{
+  "candidate": {
+    "domain.py": "def normalize(value):\n    return ' '.join(value.split()).upper()\n",
+    "app.py": "from domain import normalize\nfrom urllib.parse import parse_qs\nimport html, json\n\ndef application(env, start_response):\n    label = parse_qs(env['QUERY_STRING'], keep_blank_values=True).get('label', [''])[0]\n    path = env['PATH_INFO']\n    status = '200 OK'\n    if path == '/api/labels':\n        content_type = 'application/json'\n        data = {'label': normalize(label)}\n        if not data['label']:\n            status, data = '422 Unprocessable Entity', {'error':'empty_label'}\n        body = json.dumps(data)\n    elif path == '/':\n        content_type = 'text/html'\n        body = '<form method=\"get\" action=\"/preview\"><input data-testid=\"label\" name=\"label\"><button data-testid=\"preview\">Preview</button></form>'\n    elif path == '/preview':\n        content_type = 'text/html'\n        body = '<output data-testid=\"result\">' + html.escape(normalize(label)) + '</output>'\n    else:\n        content_type, status, body = 'text/plain', '404 Not Found', 'Unknown route'\n    start_response(status, [('Content-Type', content_type + '; charset=utf-8')])\n    return [body.encode('utf-8')]\n"
+  },
+  "mutations": [
+    {
+      "id": "ignore-case",
+      "file": "domain.py",
+      "before": ".upper()",
+      "after": "",
+      "detectBy": [
+        "LABEL.1",
+        "LABEL.2",
+        "LABEL.3"
+      ]
+    },
+    {
+      "id": "wrong-status",
+      "file": "app.py",
+      "before": "422 Unprocessable Entity",
+      "after": "200 OK",
+      "detectBy": [
+        "EMPTY.1"
+      ]
+    },
+    {
+      "id": "raw-preview",
+      "file": "app.py",
+      "before": "html.escape(normalize(label))",
+      "after": "html.escape(label)",
+      "detectBy": [
+        "LABEL.3"
+      ]
+    },
+    {
+      "id": "lose-punctuation",
+      "file": "domain.py",
+      "before": ".upper()",
+      "after": ".upper().replace('/', '')",
+      "detectBy": [
+        "KEEP.1"
+      ]
+    },
+    {
+      "id": "only-ascii-spaces",
+      "file": "domain.py",
+      "before": "value.split()",
+      "after": "[x for x in value.split(' ') if x]",
+      "detectBy": [
+        "TABS.1"
+      ]
+    }
+  ]
+}
