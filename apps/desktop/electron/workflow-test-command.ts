@@ -110,6 +110,7 @@ export async function runWorkflowTestCommand<T>(input: {
     await input.assertKnowledgeCurrent?.()
     const { value: result, digest } = await withSourceTreeDigest(cwd, () => (input.runCommand ?? runLocalTestCommand)({
       command: safety.normalizedCommand,
+      ...(workspace?.baseCommitSha ? { baseCommitSha: workspace.baseCommitSha } : {}),
       cwd,
       timeoutMs: input.timeoutMs,
     }))

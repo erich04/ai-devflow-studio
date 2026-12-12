@@ -576,6 +576,7 @@ describe('GitHub Delivery preparation runtime', () => {
     expect(runTestCommand).toHaveBeenCalledWith({
       command: source.project.testCommand,
       cwd: source.workspace.worktreePath,
+      baseCommitSha,
       timeoutMs: 120_000,
     })
     expect(commitWorkspace).toHaveBeenCalledTimes(3)

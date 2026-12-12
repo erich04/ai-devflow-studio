@@ -1,3 +1,4 @@
+import { TestExecutionDetails } from '../TestExecutionDetails'
 import { BuildTestText } from './BuildTestTerms'
 import { memo } from 'react'
 import type { BuildTestMaterialView } from '../../app/build-test/material'
@@ -45,6 +46,7 @@ const BuildTestMaterial = memo(function BuildTestMaterial({ material, markers }:
     {material.reports.map(report => <section className="test-report" key={report.id}>
       <h3>{report.title}</h3><p className="meta">{report.recordedAt}</p><p>{report.result}</p>
       <dl>{report.facts.map((fact, i) => <div key={i}><dd {...(fact.raw ? { 'data-raw-material': true } : {})}><BuildTestText text={fact.text} raw={fact.raw ? [fact.text] : []} /></dd></div>)}</dl>
+      <TestExecutionDetails execution={report.report.evidence.execution} />
       {report.reusedNote ? <p className="meta">{report.reusedNote}</p> : null}
       <strong>{report.keyLinesLabel}</strong>
       <div className="test-key-lines">{report.keyLines.map(line => <div {...attributes(line.key)} key={line.key}><code data-raw-material>{line.text}</code>{mark(line.key)}</div>)}</div>

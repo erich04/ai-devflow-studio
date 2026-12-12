@@ -13,6 +13,7 @@ import {
   type TestEvidenceStatus,
   type TestExecutionReceipt,
 } from '@ai-devflow/shared'
+import { loadBaseAcceptance } from './acceptance-verification.js'
 import { loadNativeCodingProfile } from './native-coding-profile.js'
 import { runIsolatedTestCommand } from './isolated-test-command.js'
 import { terminateProcessTree } from './opencode-process.js'
@@ -32,6 +33,7 @@ const PROJECT_FILES = [
 const MAX_OUTPUT_CHARS = 20_000
 
 export type LocalTestCommandInput = {
+  baseCommitSha?: string
   command: string
   cwd: string
   timeoutMs: number
@@ -167,8 +169,22 @@ function appendBounded(previous: string, chunk: string): string {
 }
 
 /** Electron supplies a private host profile, never a repository or model path. */
-export async function runConfiguredTestCommand(input: LocalTestCommandInput, profileFile: string) {
+export async function runConfiguredTestCommand(input: LocalTestCommandInput, profileFile: string): Promise<LocalTestCommandResult> {
   const host = await loadNativeCodingProfile(profileFile)
+  if (input.baseCommitSha !== undefined) {
+    const start = Date.now()
+    try {
+      const acceptance = await loadBaseAcceptance(input.cwd, input.baseCommitSha, input.signal)
+      if (acceptance) {
+        if (host.testExecution !== 'container' || !host.container) throw new Error('Missing offline acceptance profile')
+        return runIsolatedTestCommand(input, host.container, acceptance)
+      }
+    } catch {
+      return { status: input.signal?.aborted ? 'timed_out' as const : 'failed' as const, exitCode: null,
+        durationMs: Date.now() - start, stdout: '', stderr: '', redacted: true,
+        summary: 'Cannot verify acceptance. Check the Git base, .devflow/acceptance.json and offline container profile.' }
+    }
+  }
   if (host.testExecution === 'container') return runIsolatedTestCommand(input, host.container!)
   if (host.testExecution === 'os_sandbox') return runIsolatedTestCommand(input, { kind: 'os_sandbox', network: 'none' })
   return runLocalTestCommand(input)

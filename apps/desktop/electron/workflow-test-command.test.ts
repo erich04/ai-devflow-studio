@@ -88,7 +88,11 @@ async function fixture(managed = true) {
 describe('runWorkflowTestCommand', () => {
   it('tests the completed Coding implementation, preserving the source checkout', async () => {
     const { input, workspaces } = await fixture()
-    const result = await runWorkflowTestCommand(input)
+    const result = await runWorkflowTestCommand({ ...input, runCommand: async request => {
+      expect(request.baseCommitSha).toBe(workspaces[0]!.baseCommitSha)
+      const { runLocalTestCommand } = await import('./test-runner')
+      return runLocalTestCommand(request)
+    } })
 
     expect(result.result.status).toBe('passed')
     expect(result.cwd).toBe(workspaces[0]!.worktreePath)

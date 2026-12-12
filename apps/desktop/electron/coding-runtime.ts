@@ -217,6 +217,7 @@ export type CodingRuntimeTestCommandResult = {
 }
 
 export type CodingRuntimeTestCommandRunner = (input: {
+  baseCommitSha?: string
   command: string
   cwd: string
   timeoutMs: number
@@ -1067,6 +1068,7 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
     const { value: result, digest } = await withSourceTreeDigest(input.workspace.worktreePath, () => runTestCommand({
       command,
       cwd: input.workspace.worktreePath,
+      ...(input.workspace.baseCommitSha ? { baseCommitSha: input.workspace.baseCommitSha } : {}),
       timeoutMs: deps.testTimeoutMs ?? 120_000,
     }))
     const evidence: TestEvidence = redactTestEvidenceForStorage({

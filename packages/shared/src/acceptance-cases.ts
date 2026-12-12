@@ -1,0 +1,80 @@
+import { executionIdentifier, executionRecord } from './execution-job'
+
+function boundedString(value: unknown, max: number) {
+  if (typeof value !== 'string' || value.includes('\0') || value.length > max) throw new Error('Invalid example text')
+  const bytes = new TextEncoder().encode(value)
+  if (bytes.length > max || new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) !== value) throw new Error('Invalid example text')
+  return value
+}
+
+/** A reviewed criterion always yields one or more concrete black-box tests.
+ * Expected outputs belong to the verifier, not to a model or command parser.
+ */
+export function compileAcceptanceCases(criteria: unknown) {
+  if (!Array.isArray(criteria) || !criteria.length || criteria.length > 12) throw new Error('Invalid acceptance criteria')
+  const ids = new Set<string>()
+  const inputs = new Set<string>()
+  const requirements: string[] = []
+  const cases = criteria.flatMap(raw => {
+    const criterion = executionRecord(raw)
+    if (Object.keys(criterion).some(key => !['id', 'requirement', 'examples'].includes(key))) throw new Error('Invalid criterion field')
+    const id = executionIdentifier(criterion.id, 'criterion')
+    const requirement = boundedString(criterion.requirement, 2048).trim()
+    if (!requirement || id.length > 60 || ids.has(id) || !Array.isArray(criterion.examples) || !criterion.examples.length)
+      throw new Error('Invalid acceptance criterion')
+    ids.add(id)
+    requirements.push(id + ': ' + requirement)
+    return criterion.examples.map((item, index) => {
+      const data = executionRecord(item)
+      if (Object.keys(data).some(key => !['argv', 'before', 'after'].includes(key))) throw new Error('Invalid example field')
+      if (!Array.isArray(data.argv) || data.argv.length > 16) throw new Error('Invalid example arguments')
+      const argv = data.argv.map(arg => boundedString(arg, 2048))
+      const key = JSON.stringify(argv)
+      if (inputs.has(key) || inputs.size >= 24) throw new Error('Duplicate or excessive examples')
+      inputs.add(key)
+      const before = boundedString(data.before, 8192)
+      const after = boundedString(data.after, 8192)
+      return { id: id + '.' + (index + 1), criterionId: id, argv, before, after,
+        kind: before === after ? 'regression' as const : 'change' as const }
+    })
+  })
+  if (!cases.some(row => row.kind === 'change')) throw new Error('A baseline failure is required')
+  return { requirements, cases }
+}
+
+export const acceptancePlanPath = '.devflow/acceptance.json'
+export type NodeAcceptancePlan = ReturnType<typeof compileNodeAcceptancePlan>
+
+export function compileNodeAcceptancePlan(value: unknown) {
+  const plan = executionRecord(value)
+  if (plan.version !== 1 || Object.keys(plan).some(key => !['version', 'entry', 'files', 'criteria'].includes(key)) ||
+      !Array.isArray(plan.files) || !plan.files.length || plan.files.length > 32) throw new Error('Invalid Node acceptance plan')
+  const files = plan.files.map(value => {
+    const name = boundedString(value, 180)
+    if (!/\.(?:[cm]?js|json)$/u.test(name) ||
+        !name.split('/').every(part => /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/u.test(part) &&
+          !/^(?:node_modules|con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(part) && !part.endsWith('.'))) {
+      throw new Error('Invalid Node acceptance source')
+    }
+    return name
+  }).sort()
+  const entry = boundedString(plan.entry, 180)
+  if (new Set(files.map(file => file.toLowerCase())).size !== files.length || !files.includes(entry) || !/\.[cm]?js$/u.test(entry))
+    throw new Error('Invalid Node acceptance entry')
+  return { entry, files, ...compileAcceptanceCases(plan.criteria) }
+}
+
+export type AcceptanceReceipt = {
+  baseCommitSha: string
+  planDigest: string
+  baselineDigest: string
+  candidateDigest: string
+  status: 'passed' | 'failed' | 'baseline_mismatch' | 'unavailable'
+  cases: Array<{
+    id: string
+    criterionId: string
+    kind: 'change' | 'regression'
+    baseline: 'matched' | 'mismatch' | 'not_run'
+    candidate: 'passed' | 'failed' | 'not_run'
+  }>
+}

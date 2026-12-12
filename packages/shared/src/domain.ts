@@ -1315,6 +1315,7 @@ export type ProjectGitStatus =
 export type TestEvidenceStatus = 'running' | 'passed' | 'failed' | 'timed_out'
 
 export type TestExecutionReceipt = {
+  acceptance?: import('./acceptance-cases').AcceptanceReceipt
   mode: 'container' | 'os_sandbox'
   network: 'none'
   snapshotDigest: string

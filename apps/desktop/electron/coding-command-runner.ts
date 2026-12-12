@@ -1,5 +1,5 @@
 import { fork, execFile, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
 import { appendFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -10,11 +10,13 @@ import { prepareCodingSandbox } from './coding-os-sandbox'
 
 export type CodingExecutionProfile = { kind: 'trusted_local' } | { kind: 'container'; image: string; network: 'none' | 'bridge' } | { kind: 'os_sandbox'; network: 'none' | 'enabled' }
 export const codingCorepackHome = '.cache/devflow-corepack'
-export type CodingCommandPlan = { executable: string; args: string[]; timeoutMs: number; profile: CodingExecutionProfile; corepackHome?: typeof codingCorepackHome; preparation?: { executable: string; args: string[]; timeoutMs: number } }
+export type CodingCommandPlan = { readOnlyCheck?: true; executable: string; args: string[]; timeoutMs: number; profile: CodingExecutionProfile; corepackHome?: typeof codingCorepackHome; preparation?: { executable: string; args: string[]; timeoutMs: number } }
 export type CodingCommandReceipt = {
   schemaVersion: 1; id: string; plan: CodingCommandPlan; planDigest: string; cwd: string; pid?: number; workerToken?: string
   status: 'starting' | 'running' | 'passed' | 'failed' | 'timed_out' | 'cancelled' | 'unknown'
   exitCode: number | null; outputBytes: number; startedAt: string; completedAt?: string; error?: string
+  /** Raw stdout alone, used only for offline read-only example checks. */
+  stdoutDigest?: string
   preparationExitCode?: number | null
   phase?: 'preparation' | 'command'
   temporaryDirectory?: string
@@ -170,6 +172,8 @@ export class CodingCommandRunner {
     if (!['trusted_local', 'container', 'os_sandbox'].includes(plan.profile?.kind) ||
       (plan.profile.kind === 'os_sandbox' && !['none', 'enabled'].includes(plan.profile.network)) ||
       (plan.profile.kind === 'container' && !['none', 'bridge'].includes(plan.profile.network))) throw new Error('Invalid command execution profile')
+    if (plan.readOnlyCheck && (plan.profile.kind !== 'container' || plan.profile.network !== 'none' || plan.preparation || plan.corepackHome))
+      throw new Error('Read-only checks require an offline container and no preparation')
     if (!plan.executable || plan.executable.includes('\0') || !Array.isArray(plan.args) || plan.args.some(arg => typeof arg !== 'string' || arg.includes('\0')) ||
       !Number.isSafeInteger(plan.timeoutMs) || plan.timeoutMs < 1 || plan.timeoutMs > 60 * 60_000 || !path.isAbsolute(cwd)) throw new Error('Invalid command plan')
     if (plan.corepackHome !== undefined && plan.corepackHome !== codingCorepackHome) throw new Error('Invalid workspace Corepack cache')
@@ -188,7 +192,7 @@ export class CodingCommandRunner {
       const profile = plan.profile
       commands = commands.map(command => ({ executable: 'docker', args: ['run', '--rm', '--init', '--pull=never', '--name', containerName, '--network', profile.network,
         '--memory=2g', '--memory-swap=2g', '--cpus=2', '--pids-limit=256', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m,mode=1777',
-        '--mount', `type=bind,source=${cwd},target=/workspace`, '--workdir', '/workspace', '--env', 'HOME=/tmp',
+        '--mount', `type=bind,source=${cwd},target=/workspace${plan.readOnlyCheck ? ',readonly,bind-recursive=disabled' : ''}`, '--workdir', '/workspace', '--env', 'HOME=/tmp',
         ...(corepackDirectory ? ['--env', `COREPACK_HOME=/workspace/${codingCorepackHome}`, '--env', 'COREPACK_DEFAULT_TO_LATEST=0'] : []),
         '--user', `${uid}:${gid}`, profile.image, command.executable, ...command.args] }))
     }
@@ -229,12 +233,14 @@ export class CodingCommandRunner {
       })()
       return stopping
     }
+    const stdout = plan.readOnlyCheck ? createHash('sha256') : undefined
     const onData = (chunk: Buffer) => {
       receipt.outputBytes += chunk.length
-      if (receipt.outputBytes > 64 * 1024 * 1024) { void stop('cancelled').catch(() => undefined); logError = new Error('Command output capacity exceeded'); return }
+      if (receipt.outputBytes > (plan.readOnlyCheck ? 16_384 : 64 * 1024 * 1024)) { void stop('cancelled').catch(() => undefined); logError = new Error('Command output capacity exceeded'); return }
       output = output.then(() => appendFile(this.file(id, 'log'), chunk, { mode: 0o600 })).catch(error => { logError = error; void stop('cancelled').catch(() => undefined) })
     }
-    child.stdout?.on('data', onData); child.stderr?.on('data', onData)
+    child.stdout?.on('data', (chunk: Buffer) => { stdout?.update(chunk); onData(chunk) })
+    child.stderr?.on('data', onData)
     let spawnError: Error | undefined, commandExit: number | null = null
     receipt.phase = plan.preparation ? 'preparation' : 'command'
     let timer = setTimeout(() => { void stop('timed_out').catch(() => undefined) }, plan.preparation?.timeoutMs ?? plan.timeoutMs)
@@ -261,6 +267,7 @@ export class CodingCommandRunner {
           let stopped = false
           try { await (stopping ?? terminateCodingWorker(child)); stopped = true; await output }
           catch (error) { logError = error }
+          if (stdout) receipt.stdoutDigest = stdout.digest('hex')
           receipt.exitCode = reason ? null : commandExit
           receipt.status = logError ? 'unknown' : reason ?? (code === 0 && commandExit === 0 && !spawnError ? 'passed' : 'failed')
           if (spawnError || logError) receipt.error = String(spawnError ?? logError)

@@ -3,7 +3,7 @@ import { link, mkdir, open, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import {
-  canonicalExecutionJson, digestExecutionJson, executionDigest, executionIdentifier, executionRecord, type ExecutionJob,
+  canonicalExecutionJson, compileAcceptanceCases, digestExecutionJson, executionDigest, executionIdentifier, executionRecord, type ExecutionJob,
 } from '@ai-devflow/shared'
 import type { SandboxExecResult } from '../sandbox/sandbox-provider'
 
@@ -43,34 +43,9 @@ export function compileDeliveryPlan(value: unknown) {
   const plan = executionRecord(value)
   const files = fileSet(plan.files)
   const entry = boundedString(plan.entry, 180)
-  if (plan.version !== 1 || !Object.hasOwn(files, entry) || !entry.endsWith('.py') ||
-      !Array.isArray(plan.criteria) || !plan.criteria.length || plan.criteria.length > 12)
+  if (plan.version !== 1 || !Object.hasOwn(files, entry) || !entry.endsWith('.py'))
     throw new Error('Invalid delivery plan')
-  const ids = new Set<string>()
-  const inputs = new Set<string>()
-  const requirements: string[] = []
-  const cases = plan.criteria.flatMap(raw => {
-    const criterion = executionRecord(raw)
-    const id = executionIdentifier(criterion.id, 'criterion')
-    const requirement = boundedString(criterion.requirement, 2048).trim()
-    if (!requirement || id.length > 60 || ids.has(id) || !Array.isArray(criterion.examples) || !criterion.examples.length)
-      throw new Error('Invalid acceptance criterion')
-    ids.add(id)
-    requirements.push(id + ': ' + requirement)
-    return criterion.examples.map((item, index) => {
-      const data = executionRecord(item)
-      if (!Array.isArray(data.argv) || data.argv.length > 16) throw new Error('Invalid example arguments')
-      const argv = data.argv.map(arg => boundedString(arg, 2048))
-      const key = JSON.stringify(argv)
-      if (inputs.has(key) || inputs.size >= 24) throw new Error('Duplicate or excessive examples')
-      inputs.add(key)
-      const before = boundedString(data.before, 8192)
-      const after = boundedString(data.after, 8192)
-      return { id: id + '.' + (index + 1), criterionId: id, argv, before, after,
-        kind: before === after ? 'regression' as const : 'change' as const }
-    })
-  })
-  if (!cases.some(row => row.kind === 'change')) throw new Error('A baseline failure is required')
+  const { requirements, cases } = compileAcceptanceCases(plan.criteria)
   return { orgId: executionIdentifier(plan.orgId, 'orgId'), projectId: executionIdentifier(plan.projectId, 'projectId'),
     files, entry, requirements, cases }
 }

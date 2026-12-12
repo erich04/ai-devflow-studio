@@ -3486,6 +3486,7 @@ describe('CodingRuntime', () => {
     expect(store.bootstrapEvidence).toHaveLength(1)
     expect(store.diffArtifacts[0]?.changedPaths).toEqual(['devflow-fake-change.txt'])
     expect(runTestCommand).toHaveBeenCalledWith({
+      baseCommitSha: store.workspaces[0]!.baseCommitSha,
       command: expect.stringContaining('devflow-fake-change.txt'),
       cwd: store.workspaces[0]!.worktreePath,
       timeoutMs: 120_000,
@@ -4245,6 +4246,7 @@ describe('CodingRuntime', () => {
     })
     expect(runTestCommand).toHaveBeenCalled()
     expect(runTestCommand).toHaveBeenCalledWith({
+      baseCommitSha: store.workspaces[0]!.baseCommitSha,
       command: projectWithAbsoluteTestCommand.testCommand,
       cwd: store.workspaces[0]!.worktreePath,
       timeoutMs: 120_000,

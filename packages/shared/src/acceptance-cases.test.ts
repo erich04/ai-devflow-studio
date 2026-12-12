@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest'
+import { compileAcceptanceCases, compileNodeAcceptancePlan } from './acceptance-cases'
+
+const command = { id: 'AC1', requirement: 'Add an empty name fallback', examples: [
+  { argv: [''], before: '\n', after: 'guest\n' },
+  { argv: ['Alice'], before: 'Alice\n', after: 'Alice\n' },
+] }
+const plan = { version: 1, entry: 'src/names.cjs', files: ['src/names.cjs'], criteria: [command] }
+
+describe('reviewed acceptance examples', () => {
+  it('creates a distinct change test and regression control with stable criterion IDs', () => {
+    const compiled = compileNodeAcceptancePlan(plan)
+    expect(compiled.cases).toEqual([
+      { ...command.examples[0], id: 'AC1.1', criterionId: 'AC1', kind: 'change' },
+      { ...command.examples[1], id: 'AC1.2', criterionId: 'AC1', kind: 'regression' },
+    ])
+    expect(compileAcceptanceCases(plan.criteria).cases).toEqual(compiled.cases)
+    expect(compiled.requirements).toEqual(['AC1: Add an empty name fallback'])
+  })
+  it('rejects unmeasurable, ambiguous, malformed and oversized cases', () => {
+    for (const criteria of [
+      [], [command, command], [{ ...command, examples: [command.examples[1]] }],
+      [{ ...command, examples: [command.examples[0], command.examples[0]] }],
+      [{ ...command, examples: [{ ...command.examples[0], after: '\uD800' }] }],
+      [{ ...command, examples: [{ ...command.examples[0], after: '测'.repeat(3000) }] }],
+      [{ ...command, examples: [{ ...command.examples[0], before: '\0' }] }],
+      [{ ...command, examples: Array.from({ length: 25 }, (_, i) => ({ argv:[String(i)], before:'x', after:'y' })) }],
+    ]) expect(() => compileAcceptanceCases(criteria)).toThrow()
+  })
+  it('allows only a bounded manifest and literal CLI arguments', () => {
+    for (const name of ['../secret.js', '.env', 'cli.sh', '--eval.js', 'node_modules/tool.js', '/tmp/cli.js', 'src\\app.cjs']) {
+      expect(() => compileNodeAcceptancePlan({ ...plan, files: [name], entry: name })).toThrow()
+    }
+    for (const patch of [{ files: ['missing.js'] }, { files: [plan.entry, plan.entry.toUpperCase()] },
+      { shell: 'other' }, { files: [plan.entry, '../config.json'] }, { version: 2 }]) {
+      expect(() => compileNodeAcceptancePlan({ ...plan, ...patch })).toThrow()
+    }
+  })
+})

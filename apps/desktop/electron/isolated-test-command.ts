@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { redactSensitiveText } from '@ai-devflow/shared'
+import { prepareAcceptance, verifyAcceptance, type AcceptanceBase } from './acceptance-verification'
 import { codingFilePath } from './coding-candidate-workspace'
 import { CodingCommandRunner, type CodingExecutionProfile } from './coding-command-runner'
 import type { LocalTestCommandInput, LocalTestCommandResult } from './test-runner'
@@ -57,7 +58,7 @@ async function snapshot(cwd: string, destination: string | undefined, signal: Ab
 }
 
 export async function runIsolatedTestCommand(input: LocalTestCommandInput,
-  profile: Exclude<CodingExecutionProfile, { kind: 'trusted_local' }>): Promise<LocalTestCommandResult> {
+  profile: Exclude<CodingExecutionProfile, { kind: 'trusted_local' }>, base?: AcceptanceBase): Promise<LocalTestCommandResult> {
   if (profile.network !== 'none') throw new Error('Automatic tests must run offline')
   if (!Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 3_600_000) throw new Error('Invalid test timeout')
   const start = Date.now(), deadline = AbortSignal.timeout(input.timeoutMs)
@@ -70,23 +71,35 @@ export async function runIsolatedTestCommand(input: LocalTestCommandInput,
     await mkdir(cwd, { mode: 0o700 })
     const snapshotDigest = await snapshot(input.cwd, cwd, signal)
     signal.throwIfAborted()
+    phase = 'frozen acceptance plan or sources'
+    const bundle = base ? await prepareAcceptance(base, cwd) : undefined
+    signal.throwIfAborted()
     phase = 'execution'
     const id = randomUUID()
     await commands.start(id, { executable: '/bin/sh', args: ['-c', input.command], timeoutMs: input.timeoutMs, profile }, cwd, signal)
     const receipt = await commands.wait(id)
     const { output } = await commands.read(id, Math.max(0, receipt.outputBytes - 20_000), 20_000)
     const log = redactSensitiveText(output)
-    const passed = receipt.status === 'passed' && receipt.exitCode === 0 && receipt.temporaryCleanupStatus === 'completed'
+    const savedPassed = receipt.status === 'passed' && receipt.exitCode === 0 && receipt.temporaryCleanupStatus === 'completed'
+    phase = 'independent acceptance'
+    if (bundle && profile.kind !== 'container') throw new Error('Unsupported acceptance profile')
+    const acceptance = bundle && savedPassed && profile.kind === 'container' && !signal.aborted
+      ? await verifyAcceptance(bundle, profile, signal) : undefined
+    const passed = savedPassed && (!bundle || acceptance?.status === 'passed')
     if (passed && !signal.aborted) {
       phase = 'source changed or snapshot could not be rechecked'
       if (await snapshot(input.cwd, undefined, signal) !== snapshotDigest) throw new Error('Stale test source')
     }
     const timedOut = signal.aborted || receipt.status === 'cancelled' || receipt.status === 'timed_out'
     const status = timedOut ? 'timed_out' : passed ? 'passed' : 'failed'
-    return { status, exitCode: timedOut ? null : receipt.exitCode, durationMs: Date.now() - start,
-      stdout: log.value, stderr: '', redacted: log.redacted,
-      summary: 'Tests ' + status + ' (' + profile.kind + ', offline, disposable snapshot)',
-      execution: { mode: profile.kind, network: 'none', planDigest: receipt.planDigest, snapshotDigest,
+    const failures = acceptance?.cases.filter(row => row.baseline === 'mismatch' || row.candidate === 'failed').map(row => row.id) ?? []
+    const feedback = failures.length ? ' Acceptance checks failed: ' + failures.join(', ') : ''
+    const detail = acceptance ? ' Acceptance ' + acceptance.status + ' (' +
+      acceptance.cases.filter(row => row.candidate === 'passed').length + '/' + acceptance.cases.length + ').' : ''
+    return { status, exitCode: timedOut || savedPassed && !passed ? null : receipt.exitCode, durationMs: Date.now() - start,
+      stdout: log.value, stderr: feedback.trim(), redacted: log.redacted,
+      summary: 'Tests ' + status + ' (' + profile.kind + ', offline, disposable snapshot).' + detail + feedback,
+      execution: { ...(acceptance ? { acceptance } : {}), mode: profile.kind, network: 'none', planDigest: receipt.planDigest, snapshotDigest,
         ...(profile.kind === 'container' ? { imageDigest: profile.image.split('@').at(-1)! } : {}),
         ...(receipt.sandbox ? { sandbox: receipt.sandbox } : {}) } }
   } catch {

@@ -1,3 +1,4 @@
+import { TestExecutionDetails } from '../components/TestExecutionDetails'
 import { buildMaterial } from '../app/build-test/material'
 import type { BuildTestChatPage } from '../app/build-test/chat'
 import { BuildTestDecisionScope } from '../components/build-test/BuildTestDecisionScope'
@@ -1365,6 +1366,7 @@ export function Inspector({
               {evidence.status === 'passed' && testEvidenceFreshness[evidence.id] === 'stale' ? <span className="pill warn">已过期</span> : null}
             </div>
             <p>{evidence.summary}</p>
+            <TestExecutionDetails execution={evidence.execution} />
             {/* Only a matching tree fingerprint reads as current (plan §6.4, hardening H3). */}
             {evidence.status === 'passed' ? <p className="meta">{passedEvidenceApplicability(evidence, testEvidenceFreshness[evidence.id]).text}</p> : null}
             <div className="knowledge-reference-meta">
