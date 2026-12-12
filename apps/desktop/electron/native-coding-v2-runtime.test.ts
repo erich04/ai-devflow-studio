@@ -98,6 +98,14 @@ describe('DevFlow Native Executor v2 runtime', () => {
     const worktreeRoot = await temporaryDirectory('devflow-native-v2-worktrees')
     const storeDirectory = await temporaryDirectory('devflow-native-v2-store')
     await mkdir(path.join(repositoryPath, 'src'))
+    if (scenario==='success') {
+      // A single large early subtree must not crowd out later packages.
+      const early = path.join(repositoryPath,'apps')
+      await mkdir(early)
+      await Promise.all(Array.from({length:270},(_,i)=>writeFile(path.join(early,'unrelated-'+i+'.ts'),'// other')))
+      await writeFile(path.join(repositoryPath,'src/message-template.ts'),'// filler\n'.repeat(5000)+'export const renderMessage = true\n'+'// tail\n'.repeat(4000))
+      await writeFile(path.join(repositoryPath,'.env.local'),'LOCAL_ONLY=unused\n')
+    }
     await writeFile(path.join(repositoryPath, '.gitignore'), 'node_modules\n', 'utf8')
     await writeFile(path.join(repositoryPath, '.npmrc'), 'audit=false\nfund=false\n', 'utf8')
     await writeFile(path.join(repositoryPath, 'src/message.ts'), 'export const message = "old"\n', 'utf8')
@@ -189,8 +197,8 @@ describe('DevFlow Native Executor v2 runtime', () => {
           ? {
               value: {
                 stateVersion: 2,
-                files: ['src/message.ts'],
-                searches: [],
+                files: scenario==='success'?['src/message.ts','src/message-template.ts']:['src/message.ts'],
+                searches: scenario==='success'?[{path:'src/message-template.ts',query:'renderMessage'}]:[],
                 summary: 'Inspect the message module.',
               },
               usage: {
@@ -313,6 +321,15 @@ describe('DevFlow Native Executor v2 runtime', () => {
       return
     }
     const waiting = await starting
+    if (scenario==='success') {
+      const paths=JSON.parse(providerPrompts[0]!).repositoryManifest
+      expect(paths).toEqual(expect.arrayContaining(['src/message.ts','src/message-template.ts']))
+      expect(paths).not.toContain('.env.local')
+      expect(paths.length).toBeLessThanOrEqual(256)
+      expect(Buffer.byteLength(JSON.stringify(paths))).toBeLessThanOrEqual(12288)
+      expect(providerPrompts[1]).toContain('export const renderMessage = true')
+      expect(JSON.parse(providerPrompts[1]!).requiredResponse).toMatchObject({stateVersion:2,summary:expect.any(String),changes:expect.any(Array)})
+    }
     expect(providerPrompts).toHaveLength(2)
     expect(providerPrompts.every((prompt) => prompt.includes(rememberedRule))).toBe(true)
     expect(providerPrompts.every((prompt) => prompt.includes('The new message must retain'))).toBe(true)

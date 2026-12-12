@@ -1,3 +1,4 @@
+import { boundedCodingPaths, locateCodingIdentifiers, privateCodingPath, rankCodingPaths } from './coding-repository-focus.js'
 import { buildChangeReviewPayload, parseChangeReviewOutput, parseTestOutput } from '@ai-devflow/shared'
 import { createHash, randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
@@ -136,7 +137,7 @@ type ChangeProposal = {
 }
 
 /** `startLine` is present only when the excerpt does not begin at the first line of the file. */
-type Excerpt = { path: string; content: string; reason: 'selected' | 'search'; startLine?: number }
+type Excerpt = { path: string; content: string; reason: 'selected' | 'search'; startLine?: number; focus?: string }
 
 export type CreateNativeCodingExecutorV2Input = {
   store: LocalStore
@@ -534,6 +535,7 @@ export const NATIVE_CODING_V2_SYSTEM_PROMPT = [
   ],
   [
     'Phase "analysis" selects repository evidence.',
+    'Optional identifierLocations show lines with identifiers from the request. Include the strongest hits in files and use path-specific literal searches. Prefer two or three focused files over unrelated evidence.',
     'Use exactly this shape: {"stateVersion":2,"files":["path/from/repositoryManifest"],"searches":[{"query":"literal text","path":"path/from/repositoryManifest"}],"summary":"bounded repository analysis"}.',
     'The top-level keys are exactly stateVersion, files, searches, summary. Do not add extra keys.',
     'stateVersion must be the number 2. Every files item and optional searches.path must exactly equal one file path from repositoryManifest; do not use directories or globs.',
@@ -578,40 +580,43 @@ export const NATIVE_CODING_V2_SYSTEM_PROMPT = [
   ],
 ].map((block) => block.join(' ')).join('\n\n')
 
-async function buildRepositoryManifest(worktreePath: string): Promise<string[]> {
+async function buildRepositoryManifest(worktreePath: string, objective: string) {
   const paths: string[] = []
-  async function visit(relativeDirectory: string, depth: number): Promise<void> {
-    if (depth > MAX_MANIFEST_DEPTH || paths.length >= MAX_MANIFEST_PATHS) return
-    const absoluteDirectory = path.join(worktreePath, relativeDirectory)
-    const entries = (await readdir(absoluteDirectory, { withFileTypes: true }))
-      .sort((left, right) => left.name.localeCompare(right.name))
+  const directories = ['']
+  // Bound local enumeration separately from the much smaller provider prompt.
+  for (let i=0; i<directories.length && paths.length<4096; i++) {
+    const dir=directories[i]!
+    const entries = (await readdir(path.join(worktreePath, dir), {withFileTypes:true}))
+      .sort((left,right)=>left.name.localeCompare(right.name))
     for (const entry of entries) {
-      if (paths.length >= MAX_MANIFEST_PATHS) break
-      if (['.git', '.devflow', 'node_modules', 'dist', 'build', 'coverage'].includes(entry.name)) continue
-      const relativePath = relativeDirectory
-        ? `${relativeDirectory}/${entry.name}`
-        : entry.name
-      if (!isCanonicalRelativePath(relativePath) || entry.isSymbolicLink()) continue
+      if (paths.length>=4096) break
+      if (['.git','.devflow','node_modules','dist','build','coverage'].includes(entry.name)) continue
+      const name=dir ? dir+'/'+entry.name : entry.name
+      if (!isCanonicalRelativePath(name) || privateCodingPath.test(name) || entry.isSymbolicLink()) continue
       if (entry.isDirectory()) {
-        await visit(relativePath, depth + 1)
-      } else if (entry.isFile()) {
-        const candidate = [...paths, relativePath]
-        if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') > MAX_MANIFEST_BYTES) return
-        paths.push(relativePath)
-      }
+        if (directories.length<512 && name.split('/').length<MAX_MANIFEST_DEPTH) directories.push(name)
+      } else if (entry.isFile()) paths.push(name)
     }
   }
-  await visit('', 1)
-  return paths
+  const ranked=rankCodingPaths(paths,objective)
+  const hits=paths.length>24 ? await locateCodingIdentifiers(ranked,objective,name=>readCodingWorkspaceTextFile(worktreePath,name)) : []
+  const manifest=boundedCodingPaths([...new Set([...hits.map(item=>item.path),...ranked])],MAX_MANIFEST_PATHS,MAX_MANIFEST_BYTES)
+  return {manifest,hits:hits.filter(item=>manifest.includes(item.path))}
 }
 
-function excerptAround(content: string, query?: string): string {
-  const maxChars = MAX_EXCERPT_BYTES
-  if (!query) return content.slice(0, maxChars)
-  const index = content.indexOf(query)
-  if (index < 0) return ''
-  const start = Math.max(0, index - Math.floor(maxChars / 2))
-  return content.slice(start, start + maxChars)
+// Keep a matched literal close to the middle even if the budget must shrink
+// again. Slice whole Unicode code points after redaction, never raw bytes.
+function excerptAround(content:string, query:string|undefined, maxBytes:number) {
+  const hit=query ? content.indexOf(query) : 0
+  if (hit<0) return ''
+  let width=Math.min(content.length,maxBytes)
+  while (width>0) {
+    const start=Math.max(0,Math.min(hit-Math.floor(width/2),content.length-width))
+    const value=content.slice(start,start+width).replace(/^\p{Surrogate}|\p{Surrogate}$/gu,'')
+    if (Buffer.byteLength(value)<=maxBytes) return value
+    width=Math.floor(width*0.75)
+  }
+  return ''
 }
 
 async function collectExcerpts(input: {
@@ -621,40 +626,36 @@ async function collectExcerpts(input: {
 }): Promise<Excerpt[]> {
   const excerpts: Excerpt[] = []
   const seen = new Set<string>()
-  let totalBytes = 0
-  async function add(filePath: string, reason: Excerpt['reason'], query?: string): Promise<boolean> {
-    if (excerpts.length >= MAX_EXCERPTS || seen.has(filePath)) return false
-    let content: string
+  let remaining=MAX_EXCERPT_TOTAL_BYTES
+  const matches=new Set<string>()
+  async function add(filePath: string, reason: Excerpt['reason'], required?:string): Promise<boolean> {
+    if (excerpts.length>=MAX_EXCERPTS || seen.has(filePath) || remaining<=0 || privateCodingPath.test(filePath)) return false
+    let content:string
     try {
-      content = await readCodingWorkspaceTextFile(input.worktreePath, filePath)
-    } catch {
-      return false
-    }
-    // Redact the whole file first so a window edge cannot split a secret (ADR 0024 §6).
-    const excerpt = excerptAround(redactFileForExcerpts(content).content, query)
-    if (!excerpt) return false
-    const remaining = MAX_EXCERPT_TOTAL_BYTES - totalBytes
-    if (remaining <= 0) return false
-    const bounded = Buffer.from(excerpt, 'utf8').subarray(0, Math.min(MAX_EXCERPT_BYTES, remaining)).toString('utf8')
-    excerpts.push({ path: filePath, content: bounded, reason })
+      const raw = await readCodingWorkspaceTextFile(input.worktreePath,filePath)
+      if (required && !raw.includes(required)) return false
+      // Window boundaries must never split a secret (ADR 0024 §6).
+      content=redactFileForExcerpts(raw).content
+    } catch { return false }
+    const local=input.plan.searches.find(q=>q.path===filePath && content.includes(q.query))
+    const global=input.plan.searches.find(q=>!q.path && content.includes(q.query))
+    const query=required ?? local?.query ?? global?.query
+    const excerpt=excerptAround(content,query,Math.min(MAX_EXCERPT_BYTES,remaining))
+    if (!excerpt || (query && !excerpt.includes(query))) return false
+    excerpts.push({path:filePath,content:excerpt,reason,...(query?{focus:query}:{})})
+    for (const search of input.plan.searches) if (!search.path && excerpt.includes(search.query)) matches.add(search.query)
     seen.add(filePath)
-    totalBytes += Buffer.byteLength(bounded, 'utf8')
+    remaining-=Buffer.byteLength(excerpt)
     return true
   }
-  for (const filePath of input.plan.files) await add(filePath, 'selected')
+  for (const filePath of input.plan.files) await add(filePath,'selected')
   for (const search of input.plan.searches) {
-    const candidates = search.path ? [search.path] : input.manifest
-    for (const filePath of candidates) {
-      let content: string
-      try {
-        content = await readCodingWorkspaceTextFile(input.worktreePath, filePath)
-      } catch {
-        continue
-      }
-      if (content.includes(search.query) && await add(filePath, 'search', search.query)) break
+    if (!search.path && matches.has(search.query)) continue
+    for (const filePath of search.path ? [search.path] : input.manifest) {
+      if (await add(filePath,'search',search.query)) break
     }
   }
-  if (excerpts.length < 1) throw new Error('DevFlow Native v2 analysis did not select readable code')
+  if (excerpts.length<1) throw new Error('DevFlow Native v2 analysis did not select readable code')
   return excerpts
 }
 
@@ -670,13 +671,14 @@ function nativePromptBudget(prompt: string, provider: NativePromptBudget = { id:
 function fitChangePrompt(input: Record<string, unknown> & { excerpts: Excerpt[] }, maxChars = MAX_PROMPT_CHARS, provider?: NativePromptBudget): string {
   const excerpts = input.excerpts.map((excerpt) => ({ ...excerpt }))
   while (excerpts.length > 0) {
-    const serialized = JSON.stringify({ ...input, excerpts })
+    const serialized = JSON.stringify({ ...input, excerpts:excerpts.map(({focus,...row})=>row) })
     if (serialized.length <= maxChars && !nativePromptBudget(serialized, provider).overflow) return serialized
     const longest = excerpts.reduce((current, excerpt) =>
       excerpt.content.length > current.content.length ? excerpt : current,
     )
     if (longest.content.length > 512) {
-      longest.content = longest.content.slice(0, Math.max(512, longest.content.length - 2_048))
+      const next=Math.max(512,longest.content.length-2_048)
+      longest.content=longest.focus ? excerptAround(longest.content,longest.focus,next) : longest.content.slice(0,next)
     } else {
       excerpts.pop()
     }
@@ -1352,7 +1354,7 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
       )
       const context = startInput.runtimeContext
       await context.assertContextCurrent?.()
-      const manifest = await buildRepositoryManifest(context.workspace.worktreePath)
+      const {manifest,hits} = await buildRepositoryManifest(context.workspace.worktreePath,context.userInstruction ?? context.run.request)
       if (manifest.length < 1) throw new Error('DevFlow Native v2 repository manifest is empty')
       // Stable content first: every phase begins with the same stateVersion + brief so the
       // provider can reuse that prefix; phase-specific evidence and limits follow it.
@@ -1362,6 +1364,7 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
         objectiveDigest: request.objectiveDigest,
         contextDigest: request.contextDigest,
         repositoryManifest: manifest,
+        ...(hits.length?{identifierLocations:hits}:{}),
         phase: 'analysis',
         limits: { maxFiles: 8, maxSearches: 8, literalSearchOnly: true },
       })
@@ -1394,6 +1397,8 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
         analysisSummary: plan.summary,
         excerpts,
         allowedPaths: excerpts.map((excerpt) => excerpt.path),
+        requiredResponse: { stateVersion:2, summary:'Nonempty summary of the change',
+          changes:[{ path:'One path from allowedPaths', replacements:[{ oldText:'Unique exact source text',newText:'Replacement text' }] }] },
         phase: 'initial',
         limits: { existingUtf8Files: true, maxFiles: 6, maxReplacements: 12 },
       }, MAX_PROMPT_CHARS, { id: input.decisionProvider.id, model: input.decisionProvider.modelId })
