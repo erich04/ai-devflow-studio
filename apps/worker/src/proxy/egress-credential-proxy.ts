@@ -1,13 +1,12 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import https from 'node:https'
-import { DEVFLOW_TRACE_HEADER, isValidTraceId, redactSecrets } from '@ai-devflow/shared'
 import { once } from 'node:events'
 import { isIP, type TcpSocketConnectOpts } from 'node:net'
 import { verifyRunToken, type EgressScope, type RunTokenClaims } from './run-token'
 import { EgressDenied, pinEgressAddress, resolveEgressDns, validateProviderOrigin, type ResolveDns } from './egress-address'
+import { DEVFLOW_TRACE_HEADER, isValidTraceId } from '@ai-devflow/shared'
 export * from './run-token'
 export * from './egress-address'
-
 const providers = {
   openai: { origin: 'https://api.openai.com', scope: 'llm:openai' },
   anthropic: { origin: 'https://api.anthropic.com', scope: 'llm:anthropic' },
@@ -15,14 +14,11 @@ const providers = {
   github: { origin: 'https://api.github.com', scope: 'git:github' },
 } as const
 export type EgressProvider = keyof typeof providers
-// Issued by the host proxy only. Upstream response headers are never passed through.
-export const EGRESS_DELIVERY_HEADER = 'x-devflow-egress-delivery'
 export interface CredentialStore {
   getCredential(orgId: string, provider: EgressProvider): string | null | Promise<string | null>
 }
 export interface EgressAuditRecord {
-  traceId: string | null
-  timestamp: string
+  timestamp: string; traceId: string | null
   orgId: string | null
   projectId: string | null
   runId: string | null
@@ -114,8 +110,7 @@ export class EgressCredentialProxy {
   private async handle(req: IncomingMessage, res: ServerResponse) {
     let claims: RunTokenClaims | undefined
     let host: string | null = null, scope: EgressScope | null = null
-    let token = '', credential = ''
-    let dispatched = false
+    let token = '', credential = '', dispatched = false
     let status = 502, reason = 'upstream_failure', decision: 'allow' | 'deny' = 'deny'
     const controller = new AbortController()
     const abort = () => controller.abort()
@@ -192,7 +187,7 @@ export class EgressCredentialProxy {
         value && [credential, token].some(secret => secret && value.includes(secret)) ? '[REDACTED]' : value ?? null
       const header = req.headers[DEVFLOW_TRACE_HEADER]
       const credentials = [req.headers['x-devflow-run-token'], req.headers.authorization?.replace(/^Bearer /i, ''), credential]
-      const traceId = isValidTraceId(header) && !redactSecrets(header).redacted &&
+      const traceId = isValidTraceId(header) &&
         !credentials.some(value => typeof value === 'string' && value && header.includes(value)) ? header : null
       const record: EgressAuditRecord = { traceId, timestamp: new Date().toISOString(), orgId: scrub(claims?.orgId),
         projectId: scrub(claims?.projectId), runId: scrub(claims?.runId), host: scrub(host), scope, statusCode: status, reason, decision }
@@ -204,3 +199,6 @@ export class EgressCredentialProxy {
     }
   }
 }
+
+// Issued by the host proxy only. Upstream response headers are never passed through.
+export const EGRESS_DELIVERY_HEADER = 'x-devflow-egress-delivery'

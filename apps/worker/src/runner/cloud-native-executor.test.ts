@@ -2,7 +2,7 @@
 import http from 'node:http'
 import { once } from 'node:events'
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { digestExecutionJson, parseExecutionJobInput } from '@ai-devflow/shared'
+import { digestExecutionJson, parseExecutionJobInput, parseModelCallQuote, REQUEST_TEMPLATE_TOKEN_MARGIN } from '@ai-devflow/shared'
 import type { SandboxProvider } from '../sandbox/sandbox-provider'
 import { SandboxDeliveryError, SandboxSecurityError } from '../sandbox/sandbox-provider'
 import type { CloudBudgetClient } from './cloud-budget'
@@ -245,6 +245,25 @@ describe('cloud native coding executor', () => {
 })
 
 describe('native tool timeout handling', () => {
+  it.each(['write_file', 'run_command'] as const)('records unknown delivery immediately when stopping an in-flight %s', async name => {
+    const sandbox = fixtureSandbox(), controller = new AbortController()
+    const mutate = vi.fn(async () => { controller.abort(new Error('stopped')); throw controller.signal.reason })
+    if (name === 'write_file') sandbox.writeFile.mockImplementation(mutate)
+    else {
+      const exec = sandbox.exec.getMockImplementation()!
+      sandbox.exec.mockImplementation((handle, req) => req.argv[0] === 'task' ? mutate() : exec(handle, req))
+    }
+    const args = name === 'run_command' ? { argv: ['task'] } : { path: 'a.txt', content: 'x' }
+    const url = await proxy((_, res) => res.end(JSON.stringify(reply([tool('t', name, args)]))))
+    const ctx = await context(url, sandbox, controller.signal)
+    ctx.toolTimeoutDecisions = []
+    const run = createCloudNativeExecutor({ provider: 'openai', model: 'mock' })(ctx)
+    await expect(run).rejects.toThrow('stopped')
+    expect(ctx.toolTimeoutDecisions).toEqual([expect.objectContaining({ toolName: name, attempt: 0,
+      sideEffectClass: 'non_idempotent_write', deliveryState: 'unknown_delivery', retry: false, action: 'probe_or_confirm' })])
+    expect(mutate).toHaveBeenCalledOnce()
+  })
+
   it.each(['timed_out', 'unknown_delivery'] as const)('retries a read once on %s and records that decision', async state => {
     const sandbox = fixtureSandbox()
     sandbox.readFile.mockRejectedValueOnce(new SandboxDeliveryError(state))
@@ -329,11 +348,65 @@ describe('per-turn cloud accounting', () => {
       if (blocked) await expect(call).rejects.toThrow(scenario === 'org blocked' ? 'ORG_QUOTA_BLOCKED' : 'BUDGET_BLOCKED')
       else await expect(call).rejects.toThrow()
       expect(upstream).toHaveBeenCalledTimes(blocked || scenario === 'pre-send abort' ? 0 : 1)
-      expect(budget.settle).toHaveBeenCalledTimes(blocked ? 0 : 1)
+      const expectedSettlements = scenario === 'settlement error' ? 2 : blocked && scenario !== 'reserve error' ? 0 : 1
+      expect(budget.settle).toHaveBeenCalledTimes(expectedSettlements)
       const settlement = budget.settle.mock.calls[0]?.[0]
-      if (scenario === 'pre-send abort') expect(settlement).toMatchObject({state:'not_sent'})
+      if (scenario === 'pre-send abort' || scenario === 'reserve error') expect(settlement).toMatchObject({id:budget.reserve.mock.calls[0]![0].id,state:'not_sent'})
       if (scenario === 'network error') expect(settlement).toMatchObject({state:'failed'})
       if (scenario === 'HTTP error') expect(settlement).toMatchObject({state:'failed',usage:{inputTokens:4,outputTokens:2}})
       if (scenario === 'settlement error') expect(settlement).toMatchObject({state:'completed'})
     })
+
+  it('releases a reservation whose acknowledgement was lost, without sending a model request', async () => {
+    const budget = client(), reservations = new Set<string>()
+    budget.reserve.mockImplementation(async quote => { reservations.add(quote.id); throw new Error('response lost') })
+    budget.settle.mockImplementation(async receipt => {
+      expect(receipt.state).toBe('not_sent')
+      expect(receipt.usage).toBeUndefined()
+      expect(reservations.delete(receipt.id)).toBe(true)
+    })
+    const upstream = vi.fn<http.RequestListener>((_, res) => res.end())
+    const run = createCloudNativeExecutor({ provider:'openai', model:'mock', budgetClient:budget })
+    await expect(run(await context(await proxy(upstream),fixtureSandbox()))).rejects.toMatchObject({ code:'BUDGET_BLOCKED' })
+    expect(reservations.size).toBe(0)
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
+  it('retries the identical settlement once without replaying the provider request', async () => {
+    const budget = client()
+    budget.settle.mockRejectedValueOnce(new Error('lost response'))
+    const upstream = vi.fn<http.RequestListener>((_,res) => res.end(JSON.stringify(reply([], { prompt_tokens:10,completion_tokens:3 }))))
+    const run = createCloudNativeExecutor({provider:'openai',model:'mock',budgetClient:budget})
+    await run(await context(await proxy(upstream),fixtureSandbox()))
+    expect(budget.reserve).toHaveBeenCalledOnce()
+    expect(upstream).toHaveBeenCalledOnce()
+    expect(budget.settle.mock.calls).toHaveLength(2)
+    expect(budget.settle.mock.calls[0]).toEqual(budget.settle.mock.calls[1])
+  })
+
+  it.each([0, 1])('checks the serialized OpenAI budget boundary before admission (excess bytes %i)', async excess => {
+    const budget = client()
+    let turns = 0
+    const url = await proxy(async (req, res) => {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const request = JSON.parse(Buffer.concat(chunks).toString())
+      if (++turns === 5) { res.end(JSON.stringify(reply([]))); return }
+      const calls = [tool('t', 'list_files', {})]
+      const result = reply(calls)
+      const message = Object.assign(result.choices[0]!.message, { reasoning_content: '' })
+      const output = JSON.stringify({exitCode:0,timedOut:false,stdout:'hello.txt',stderr:''})
+      const next = { ...request, messages: [...request.messages, message, {role:'tool',tool_call_id:'t',content:output}] }
+      const bytes = turns < 4 ? 500_000 : 2_000_000 + excess - REQUEST_TEMPLATE_TOKEN_MARGIN - Buffer.byteLength(JSON.stringify(next))
+      message.reasoning_content = 'a'.repeat(bytes)
+      res.end(JSON.stringify(result))
+    })
+    const run = createCloudNativeExecutor({ provider:'openai',model:'mock',budgetClient:budget })(await context(url,fixtureSandbox()))
+    if (excess) await expect(run).rejects.toThrow('Model context exceeds size limit')
+    else await expect(run).resolves.toHaveProperty('resultSummary')
+    expect(turns).toBe(excess ? 4 : 5)
+    expect(budget.reserve).toHaveBeenCalledTimes(turns)
+    const quotes = budget.reserve.mock.calls.map(([quote]) => parseModelCallQuote(quote))
+    if (!excess) expect(quotes.at(-1)?.inputTokens).toBe(2_000_000)
+  })
 })

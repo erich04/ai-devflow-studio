@@ -13,6 +13,14 @@ it('propagates a single safe token and replaces malformed or ambiguous headers',
   }
 })
 
+it('replaces credential prefixes and redaction matches before propagation', () => {
+  for (const secret of ['sk-x', 'ghp_x', 'gho_x', 'ghu_x', 'ghs_x', 'ghr_x', 'github_pat_x', 'AKIA123', 'ASIA123',
+    'Bearer', 'bearer-token', 'Basic.auth', 'xoxb-token', 'trace.sk-abcdef', 'trace.eyJabc.def.ghi']) {
+    expect(isValidTraceId(secret)).toBe(false)
+    expect(isValidTraceId(resolveOrCreateTraceId([secret]))).toBe(true)
+  }
+})
+
 it('accounts for each phase once and ignores unusable durations', () => {
   const span = (phase: TraceSpan['phase'], durationMs: number): TraceSpan => ({
     traceId: 't', spanId: 's', component: 'worker', operation: 'run', startedAt: '', endedAt: '', status: 'ok', phase, durationMs,

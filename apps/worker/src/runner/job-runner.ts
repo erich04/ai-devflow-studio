@@ -7,6 +7,7 @@ import { mintRunToken, maxTokenLifetimeSeconds, type EgressScope } from '../prox
 import { boundedInteger, type SandboxHandle, type SandboxProvider } from '../sandbox/sandbox-provider'
 import { CloudBudgetError, type CloudBudgetClient, type LeaseBudgetClient } from './cloud-budget'
 import { RunTrace } from './run-trace'
+import { untilAborted } from './abortable-operation'
 
 export interface TaskExecutionContext {
   trace?: RunTrace
@@ -45,21 +46,13 @@ export interface RunnerEvent {
   outcome: 'idle' | 'completed' | 'failed' | 'requeued' | 'fenced' | 'lease_uncertain' | 'worker_error'
   jobId?: string
 }
-async function executeCommand({ job, sandbox, handle, signal, timeoutMs }: TaskExecutionContext): Promise<ExecutionObject> {
+async function executeCommand({ job, sandbox, handle, signal, timeoutMs, toolTimeoutDecisions = [] }: TaskExecutionContext): Promise<ExecutionObject> {
   const argv = job.payload.argv
   if (!Array.isArray(argv) || !argv.length || !argv.every((arg): arg is string => typeof arg === 'string')) throw new Error('Invalid command payload')
-  const result = await sandbox.exec(handle, { argv, signal, timeoutMs })
+  const result = await untilAborted(signal, () => sandbox.exec(handle, { argv, signal, timeoutMs }),
+    { toolName: 'run_command', attempt: 0, decisions: toolTimeoutDecisions })
   if (result.timedOut || result.exitCode !== 0) throw new Error('Sandbox command failed')
   return { ...result }
-}
-function raceAbort<T>(work: () => Promise<T>, signal: AbortSignal) {
-  signal.throwIfAborted()
-  let abort: () => void
-  const interrupted = new Promise<never>((_, reject) => {
-    abort = () => reject(signal.reason)
-    signal.addEventListener('abort', abort, { once: true })
-  })
-  return Promise.race([Promise.resolve().then(work), interrupted]).finally(() => signal.removeEventListener('abort', abort))
 }
 function isFenced(error: unknown) { return error instanceof ExecutionJobError && error.code === 'FENCED' }
 
@@ -109,29 +102,34 @@ export class JobRunner {
     let handle: SandboxHandle | undefined
     let summary: ExecutionObject | undefined
     let failureCode = 'TASK_FAILED'
+    let unsettledCall: CloudBudgetError['unsettledCall']
     try {
       signal.throwIfAborted()
       if (job.sandboxMode !== sandbox.kind || !await verifyExecutionJobPayload(job)) throw new Error('Invalid claimed input')
-      const workspacePath = await raceAbort(async () => this.options.workspaceFor(job), signal)
+      const workspacePath = await untilAborted(signal, async () => this.options.workspaceFor(job))
       const runToken = mintRunToken({ ...this.options.egressFor(job), orgId: job.orgId, projectId: job.projectId,
         runId: job.id, jti: randomUUID(), exp: Math.ceil((Date.now() + this.timeout) / 1000) + 1 }, this.options.signingSecret)
-      // Budgeted native calls are host-dispatched. Sandbox commands do not need a model bearer.
-      const env = { DEVFLOW_PROXY_URL: proxyUrl, ...(!budgetClient && { DEVFLOW_RUN_TOKEN: runToken }) }
+      // All native model calls are host-dispatched, including executors with their own budget client.
+      const env = { DEVFLOW_PROXY_URL: proxyUrl, ...(job.executorKind !== 'native' && !budgetClient && { DEVFLOW_RUN_TOKEN: runToken }) }
       handle = await sandbox.acquire({ workspacePath, env, signal })
       const context: TaskExecutionContext = { job, sandbox, handle, signal, timeoutMs: this.timeout, runToken, proxyUrl,
         trace, toolTimeoutDecisions, ...(budgetClient && { budgetClient }),
         trackModelCall(call) { accounting = call } }
-      const result = await raceAbort(() => (this.options.taskExecutor ?? executeCommand)(context), signal)
+      const result = await untilAborted(signal, () => (this.options.taskExecutor ?? executeCommand)(context))
       const json = canonicalExecutionJson(result)
       summary = executionObject(JSON.parse(json.replaceAll(runToken, '[REDACTED]')))
     } catch (error) {
+      if (error instanceof CloudBudgetError) unsettledCall = error.unsettledCall
       if (stop?.aborted) failureCode = 'WORKER_STOPPED'
       else if (signal.aborted) failureCode = 'TASK_TIMEOUT'
       else if (error instanceof CloudBudgetError) failureCode = error.code
       else if (toolTimeoutDecisions.at(-1)?.retry === false) failureCode = 'TOOL_TIMEOUT_REQUIRES_VERIFICATION'
     } finally {
       await accounting?.catch(error => {
-        if (error instanceof CloudBudgetError) failureCode = error.code
+        if (error instanceof CloudBudgetError) {
+          failureCode = error.code
+          unsettledCall = error.unsettledCall
+        }
       })
       try { if (handle) await sandbox.release(handle) }
       catch { summary = undefined; failureCode = 'SANDBOX_RELEASE_FAILED' }
@@ -147,8 +145,8 @@ export class JobRunner {
         return this.emit('completed', job.id)
       }
       const failed = await queue.failExecutionJob({ ...fence, errorCode: failureCode, errorMessage: 'Worker execution did not complete',
-        resultSummary: { ...trace.summary('error'), toolTimeoutDecisions },
-        retryable: failureCode === 'WORKER_STOPPED' && !toolTimeoutDecisions.some(d => d.action === 'probe_or_confirm') })
+        resultSummary: { ...trace.summary('error'), toolTimeoutDecisions, ...(unsettledCall && { unsettledCall }) },
+        retryable: failureCode === 'WORKER_STOPPED' && !unsettledCall && !toolTimeoutDecisions.some(d => d.action === 'probe_or_confirm') })
       return this.emit(failed.status === 'queued' ? 'requeued' : 'failed', job.id)
     } catch (error) {
       if (isFenced(error)) return this.emit('fenced', job.id)

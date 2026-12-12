@@ -6,6 +6,7 @@ import {
   parseModelCallQuote, parseModelCallSettlement, type ExecutionJob, type ExecutionRejectionCode,
 } from '@ai-devflow/shared'
 import type { RequestPrincipal } from '../auth/request-auth'
+import { TenantAccessError } from '../auth/authorize-project-action'
 import { canAccessProject } from '../auth/session'
 import type { ExecutionJobRepository } from '../repositories/execution-job-repository'
 import type { TeamRepository, TeamRepositorySyncContext } from '../repositories/team-repository'
@@ -23,7 +24,9 @@ export interface WorkerJobRouteOptions {
   body?: unknown
   searchParams?: URLSearchParams
   principal?: RequestPrincipal | WorkerPrincipal | null
-  budget?: Pick<TeamRepository, 'reserveModelCall' | 'settleModelCall'>
+  budget?: Pick<TeamRepository, 'reserveModelCall' | 'settleModelCall'> & {
+    authorizeReserve?(orgId: string, projectId: string, userId: string): boolean | Promise<boolean>
+  }
   headers?: Readonly<Record<string, string | readonly string[] | undefined>>
   traceId?: string | readonly string[]
   onAudit?(event: { traceId: string; method: string; operation: string; status: number; workerId?: string }): void
@@ -157,7 +160,7 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
     if (!worker) forbidden()
     const workerId = worker.workerId
     if (budgetAction && options.budget)
-      return await handleBudget(verb, job, workerId, body, options.budget, traceId)
+      return await handleBudget(verb, repo, job, workerId, body, options.budget, traceId)
     const leaseEpoch = executionInteger(body.leaseEpoch, 'leaseEpoch')
     if (verb === 'heartbeat') {
       return { status: 200, body: { job: await repo.heartbeatExecutionJob(jobId, workerId, leaseEpoch,
@@ -180,11 +183,14 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
   }
 }
 
-async function handleBudget(verb: 'budget/reserve' | 'budget/settle', job: ExecutionJob, workerId: string,
+function requireBudgetLease(job: ExecutionJob | null, workerId: string, leaseEpoch: unknown) {
+  if (job?.status !== 'leased' || job.leaseOwner !== workerId || job.leaseEpoch !== leaseEpoch ||
+      !job.leaseExpiresAt || !(Date.parse(job.leaseExpiresAt) > Date.now())) throw new ExecutionJobError('FENCED')
+}
+async function handleBudget(verb: 'budget/reserve' | 'budget/settle', repo: ExecutionJobRepository, job: ExecutionJob, workerId: string,
   body: Record<string, unknown>, budget: NonNullable<WorkerJobRouteOptions['budget']>, traceId?: string) {
   const userId = await executionJobBudgetActor(job)
-  if (job.status !== 'leased' || job.leaseOwner !== workerId || job.leaseEpoch !== body.leaseEpoch ||
-      !job.leaseExpiresAt || !(Date.parse(job.leaseExpiresAt) > Date.now())) throw new ExecutionJobError('FENCED')
+  requireBudgetLease(job, workerId, body.leaseEpoch)
   if (!userId) throw new ExecutionJobError('INVALID_STATE', 'Missing authenticated budget actor')
   const context = { organizationId: job.orgId, userId, ...(traceId && { traceId }) } satisfies TeamRepositorySyncContext & { traceId?: string }
   // A lease may only settle its own calls, even when jobs share a project and user.
@@ -196,15 +202,38 @@ async function handleBudget(verb: 'budget/reserve' | 'budget/settle', job: Execu
     let quote
     try { quote = parseModelCallQuote({ ...scoped, createdAt: new Date().toISOString() }) }
     catch { throw new ExecutionJobError('INVALID_INPUT') }
-    const admission = await budget.reserveModelCall(quote, context)
+    if (budget.authorizeReserve) {
+      let allowed
+      try { allowed = await budget.authorizeReserve(job.orgId, job.projectId, userId) }
+      catch (error) {
+        if (error instanceof TenantAccessError && (error.status === 401 || error.status === 403)) forbidden()
+        throw error
+      }
+      if (allowed !== true) forbidden()
+      requireBudgetLease(await repo.getExecutionJob(job.id, job.orgId), workerId, body.leaseEpoch)
+    }
+    let admission
+    try { admission = await budget.reserveModelCall(quote, context) }
+    catch (error) {
+      if (error instanceof Error && error.message === '这次模型调用已登记，不能重复发送；请核对调用记录。')
+        throw new ExecutionJobError('INVALID_STATE')
+      throw error
+    }
     return { status: admission.accepted ? 200 : 402, body: admission }
   }
   let settlement
   try { settlement = parseModelCallSettlement(scoped) }
   catch { throw new ExecutionJobError('INVALID_INPUT') }
-  if (settlement.state === 'cancelled')
+  if (settlement.state === 'cancelled' || (settlement.state === 'not_sent' && settlement.usage !== undefined))
     throw new ExecutionJobError('INVALID_INPUT')
-  const receipt = await budget.settleModelCall(settlement, context)
+  let receipt
+  try { receipt = await budget.settleModelCall(settlement, context) }
+  catch (error) {
+    // Missing and out-of-scope attempts share the repository's lookup error.
+    if (error instanceof Error && error.message === 'Model call accounting scope mismatch') throw new ExecutionJobError('NOT_FOUND')
+    if (error instanceof Error && error.message === 'Model call settlement is immutable') throw new ExecutionJobError('INVALID_STATE')
+    throw error
+  }
   if (receipt?.status === 'conflict_recorded') throw new ExecutionJobError('INVALID_STATE')
   return { status: 200, body: { ok: true } }
 }

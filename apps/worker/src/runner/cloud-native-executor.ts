@@ -1,10 +1,11 @@
 import {
-  DEVFLOW_TRACE_HEADER, digestExecutionJson, evaluateToolTimeoutDecision, executionRecord, parseOpenAiCompatibleProviderUsage,
+  DEVFLOW_TRACE_HEADER, classifyToolSideEffect, digestExecutionJson, evaluateToolTimeoutDecision, executionRecord, parseOpenAiCompatibleProviderUsage,
   redactSensitiveText, requestInputTokenBound, REQUEST_TEMPLATE_TOKEN_MARGIN, type ExecutionObject, type ModelCallSettlement,
 } from '@ai-devflow/shared'
 import { boundedInteger, safeRelativePath, SandboxDeliveryError } from '../sandbox/sandbox-provider'
 import type { TaskExecutionContext } from './job-runner'
-import { CloudBudgetError, type CloudBudgetClient } from './cloud-budget'
+import { CloudBudgetError, settleCloudModelCall, type CloudBudgetClient } from './cloud-budget'
+import { untilAborted } from './abortable-operation'
 import { RunTrace } from './run-trace'
 import { EGRESS_DELIVERY_HEADER } from '../proxy/egress-credential-proxy'
 
@@ -72,10 +73,14 @@ function modelUsage(value: unknown, provider: CloudModelProvider) {
 }
 
 const maxOutputTokens = 8192
+const maxWireBytes = 2 * 1024 * 1024
+// Preserve the full byte-based reservation, including the template margin, within parseModelCallQuote's cap.
+const maxBudgetedOpenAiBytes = 2_000_000 - REQUEST_TEMPLATE_TOKEN_MARGIN
 async function callModel(ctx: TaskExecutionContext, provider: CloudModelProvider, model: string, body: string,
   trace: RunTrace, budget: CloudBudgetClient | undefined) {
   const id = crypto.randomUUID()
   const projectId = ctx.job.projectId
+  const settlement: ModelCallSettlement = { id, projectId, state: 'not_sent' }
   if (budget) {
     const deepseek = provider === 'deepseek'
     let admission
@@ -84,11 +89,15 @@ async function callModel(ctx: TaskExecutionContext, provider: CloudModelProvider
         billingProvider: deepseek ? 'deepseek' : 'openai_compatible', maxOutputTokens,
         inputTokens: deepseek ? requestInputTokenBound(body) : Buffer.byteLength(body) + REQUEST_TEMPLATE_TOKEN_MARGIN,
         ...(deepseek && { boundBasis: 'deepseek-request-bytes-v1' }) })
-    } catch (error) { throw new CloudBudgetError('BUDGET_BLOCKED', error) }
+    } catch (error) {
+      // Admission may have committed before its response was lost. Nothing reached the model.
+      try { await settleCloudModelCall(budget, settlement) }
+      catch (cleanupError) { throw new CloudBudgetError('BUDGET_BLOCKED', cleanupError, settlement) }
+      throw new CloudBudgetError('BUDGET_BLOCKED', error)
+    }
     if (admission?.orgQuota && admission.orgQuota.reason !== 'allowed') throw new CloudBudgetError('ORG_QUOTA_BLOCKED')
     if (admission?.accepted !== true || admission.decision?.blocksRun) throw new CloudBudgetError('BUDGET_BLOCKED')
   }
-  const settlement: ModelCallSettlement = { id, projectId, state: 'not_sent' }
   trace.enter('model_io')
   try {
     const url = new URL('/v1/llm/' + provider + '/chat/completions', ctx.proxyUrl)
@@ -100,31 +109,18 @@ async function callModel(ctx: TaskExecutionContext, provider: CloudModelProvider
     if (!response.ok && response.headers.get(EGRESS_DELIVERY_HEADER) === 'not_sent') settlement.state = 'not_sent'
     const result = await responseJson(response)
     const usage = modelUsage(result.usage, provider)
-    if (usage) settlement.usage = { ...usage, usageCompleteness:
-      usage.inputTokens !== undefined && usage.outputTokens !== undefined ? 'final' : 'partial' }
+    if (usage) {
+      settlement.state = 'failed'
+      settlement.usage = { ...usage, usageCompleteness:
+        usage.inputTokens !== undefined && usage.outputTokens !== undefined ? 'final' : 'partial' }
+    }
     if (!response.ok) throw new Error('Model request failed (' + response.status + ')')
     settlement.state = 'completed'
     return { result, usage }
   } finally {
     trace.enter('active_execution', settlement.state === 'completed' ? 'ok' : 'error')
-    if (budget) {
-      try { await budget.settle(settlement) }
-      catch (error) { throw new CloudBudgetError('BUDGET_SETTLEMENT_FAILED', error) }
-    }
+    if (budget) await settleCloudModelCall(budget, settlement)
   }
-}
-
-// File methods in SandboxProvider predate AbortSignal. End the conversation on
-// fencing even if a pending provider operation takes longer to unwind.
-async function untilAborted<T>(signal: AbortSignal, operation: () => Promise<T>) {
-  signal.throwIfAborted()
-  let abort!: () => void
-  const cancelled = new Promise<never>((_, reject) => {
-    abort = () => reject(signal.reason)
-    signal.addEventListener('abort', abort, { once: true })
-  })
-  try { return await Promise.race([operation(), cancelled]) }
-  finally { signal.removeEventListener('abort', abort) }
 }
 
 // DockerSandboxProvider guarantees this isolated Python interpreter. Keep file
@@ -209,9 +205,11 @@ async function executeWithTimeoutPolicy(ctx: TaskExecutionContext, action: Actio
   decisions: ExecutionObject[]) {
   for (let attempt = 0; ; attempt++) {
     const signal = action.name === 'read_file' ? AbortSignal.any([ctx.signal, AbortSignal.timeout(readTimeoutMs(ctx))]) : ctx.signal
-    try { return await untilAborted(signal, () => executeTool(ctx, action, changed, limit)) }
+    try { return await untilAborted(signal, () => executeTool(ctx, action, changed, limit), { toolName: action.name, attempt, decisions }) }
     catch (error) {
-      if (ctx.signal.aborted && ctx.signal.reason?.name !== 'TimeoutError') ctx.signal.throwIfAborted()
+      // The abort handler already recorded uncertain writes. Keep reporting a task deadline on reads.
+      if (ctx.signal.aborted && (ctx.signal.reason?.name !== 'TimeoutError' || classifyToolSideEffect(action.name) !== 'read_only'))
+        ctx.signal.throwIfAborted()
       const state = error instanceof SandboxDeliveryError ? error.deliveryState :
         error instanceof Error && (error.name === 'TimeoutError' || ('code' in error && error.code === 'ETIMEDOUT')) ? 'timed_out' : undefined
       if (!state) throw error
@@ -253,7 +251,8 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
       signal.throwIfAborted()
       const ceiling = provider === 'openai' ? { max_completion_tokens: maxOutputTokens } : { max_tokens: maxOutputTokens }
       const body = JSON.stringify({ model, messages, tools, ...(budget && ceiling) })
-      if (Buffer.byteLength(body) > 2 * 1024 * 1024) throw new Error('Model context exceeds size limit')
+      const byteLimit = budget && provider === 'openai' ? maxBudgetedOpenAiBytes : maxWireBytes
+      if (Buffer.byteLength(body) > byteLimit) throw new Error('Model context exceeds size limit')
       const call = callModel(ctx, provider, model, body, trace, budget)
       if (budget) ctx.trackModelCall?.(call)
       const { result, usage: stats } = await call

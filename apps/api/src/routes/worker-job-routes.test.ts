@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { digestExecutionJson, isValidTraceId, parseExecutionJobRecord, type ExecutionJob } from '@ai-devflow/shared'
 import type { RequestPrincipal } from '../auth/request-auth'
+import { TenantAccessError } from '../auth/authorize-project-action'
 import { SeedExecutionJobRepository } from '../repositories/seed-execution-job-repository'
 import { createSeedTeamRepository } from '../repositories/team-repository'
 import { resolveWorkerJobRoute, type WorkerPrincipal, type WorkerJobRouteOptions } from './worker-job-routes'
@@ -165,6 +166,63 @@ describe('worker budget admission', () => {
       .toMatchObject({status:400})
     expect(reserve).not.toHaveBeenCalled()
     expect(settle).not.toHaveBeenCalled()
+  })
+
+  it('rejects any usage attached to not_sent before calling the ledger', async () => {
+    const { call, path, workerForOrg, budget } = await fixture()
+    const settle = vi.spyOn(budget, 'settleModelCall')
+    for (const reported of [usage, { inputTokens: 0, outputTokens: 0 }, {}])
+      expect(await call(path + 'settle', workerForOrg, { leaseEpoch: 1, settlement: { id: quote.id, state: 'not_sent', usage: reported } }))
+        .toMatchObject({ status: 400, body: { code: 'INVALID_INPUT' } })
+    expect(settle).not.toHaveBeenCalled()
+  })
+
+  it('maps missing, duplicate and conflicting calls while propagating unexpected repository errors', async () => {
+    const { call, path, workerForOrg, budget } = await fixture()
+    const reserve = () => call(path + 'reserve', workerForOrg, { leaseEpoch: 1, quote })
+    const settle = (state: string) => call(path + 'settle', workerForOrg, { leaseEpoch: 1, settlement: { id: quote.id, state } })
+    expect(await settle('not_sent')).toMatchObject({ status: 404, body: { code: 'NOT_FOUND' } })
+    expect(await reserve()).toMatchObject({ status: 200 })
+    expect(await reserve()).toMatchObject({ status: 409, body: { code: 'INVALID_STATE' } })
+    expect(await settle('not_sent')).toMatchObject({ status: 200 })
+    expect(await settle('completed')).toMatchObject({ status: 409, body: { code: 'INVALID_STATE' } })
+    const dbError = new Error('database connection lost')
+    vi.spyOn(budget, 'settleModelCall').mockRejectedValueOnce(new Error('Model call settlement is immutable')).mockRejectedValueOnce(dbError)
+    vi.spyOn(budget, 'reserveModelCall').mockRejectedValueOnce(dbError)
+    expect(await settle('completed')).toMatchObject({ status: 409, body: { code: 'INVALID_STATE' } })
+    await expect(reserve()).rejects.toBe(dbError)
+    await expect(settle('completed')).rejects.toBe(dbError)
+  })
+
+  it('checks live authorization only on reserve and permits settlement after revocation', async () => {
+    const { jobs, path, workerForOrg, budget, session } = await fixture()
+    const authorizeReserve = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new TenantAccessError(403, 'forbidden', 'Inactive member'))
+    const reserveModelCall = vi.spyOn(budget, 'reserveModelCall')
+    const guardedBudget = Object.assign(budget, { authorizeReserve })
+    const post = (action: string, data: unknown) => resolveWorkerJobRoute('POST', '/api/worker/jobs' + path + action, jobs, {
+      principal: workerForOrg, budget: guardedBudget, body: data,
+    })
+    expect(await post('reserve', { leaseEpoch: 1, quote })).toMatchObject({ status: 200 })
+    expect(await post('reserve', { leaseEpoch: 1, quote: { ...quote, id: 'next' } })).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } })
+    expect(await post('reserve', { leaseEpoch: 1, quote: { ...quote, id: 'next' } })).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } })
+    expect(authorizeReserve).toHaveBeenCalledWith(session.organizationId, 'p-payments', session.userId)
+    expect(await post('settle', { leaseEpoch: 1, settlement: { id: quote.id, state: 'completed', usage } })).toMatchObject({ status: 200 })
+    expect(authorizeReserve).toHaveBeenCalledTimes(3)
+    expect(reserveModelCall).toHaveBeenCalledOnce()
+  })
+
+  it('replaces a credential-shaped trace in the audit, response body and headers', async () => {
+    const { jobs, job, workerForOrg, onAudit } = await fixture()
+    const secret = 'github_pat_short'
+    const result = await resolveWorkerJobRoute('GET', '/api/worker/jobs/' + job.id, jobs, {
+      principal: { ...workerForOrg, permissions: ['read'] }, headers: { 'x-devflow-trace-id': secret }, onAudit,
+    })
+    const traceId = result?.headers?.['x-devflow-trace-id']
+    expect(isValidTraceId(traceId)).toBe(true)
+    expect(result).toMatchObject({ status: 200, body: { traceId } })
+    expect(onAudit).toHaveBeenLastCalledWith(expect.objectContaining({ traceId }))
+    expect(JSON.stringify([onAudit.mock.calls, result])).not.toContain(secret)
   })
 
   it('rejects legacy caller-supplied actor metadata and replaces an unsafe trace header', async () => {

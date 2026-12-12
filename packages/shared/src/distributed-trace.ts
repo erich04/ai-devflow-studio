@@ -1,9 +1,13 @@
+import { redactSecrets } from './redaction'
+
 export const DEVFLOW_TRACE_HEADER = 'x-devflow-trace-id'
+const credentialPrefix = /^(?:sk-|gh[pousr]_|github_pat_|AKIA|ASIA|Bearer|Basic|xox[baprs]-)/i
 
 // A single ASCII token, safe for headers, structured logs and audit keys.
 export function isValidTraceId(value: unknown): value is string {
   return typeof value === 'string' && value.length >= 1 && value.length <= 64 &&
-    /^[A-Za-z0-9]/.test(value) && !/[^A-Za-z0-9._-]/.test(value)
+    /^[A-Za-z0-9]/.test(value) && !/[^A-Za-z0-9._-]/.test(value) &&
+    !credentialPrefix.test(value) && !redactSecrets(value).redacted
 }
 
 export function resolveOrCreateTraceId(header?: string | readonly string[]): string {
