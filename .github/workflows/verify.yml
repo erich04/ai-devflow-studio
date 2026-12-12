@@ -37,6 +37,10 @@ jobs:
       - run: corepack pnpm verify
         env:
           DEVFLOW_REQUIRE_PUBLIC_DNS: '1'
+      - name: Compare full history, pointers and reversible compaction without model access
+        run: |
+          corepack pnpm test:context-collapse --record --cold --thinking
+          corepack pnpm test:context-collapse --record --reverse --ambiguous
       - name: V2.0 candidate-bound evaluator
         run: corepack pnpm test:v20-agent-runtime-evaluator -- --candidate-sha "${GITHUB_SHA}" --output "out/v20-evaluation/${GITHUB_SHA}.json"
       - name: V2.1 candidate-bound evaluator

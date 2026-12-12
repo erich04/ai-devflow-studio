@@ -99,16 +99,17 @@ it('supports missing or partial desktop APIs', async () => {
 
 it('distinguishes reconstructed spans from prepared spans and labels the cost estimate', async () => {
   const { state, api } = bridge()
-  state.recentReceipts.push({ ...receipt, collapse: { committedSpans: 2, rebuiltSpans: 1, skippedStaleSpans: 0, tokensSaved: 400, latencyMs: 4.53 } })
+  state.recentReceipts.push({ ...receipt, collapse: { committedSpans: 2, rebuiltSpans: 1, pinnedSourceLines: 2, skippedStaleSpans: 0, tokensSaved: 400, latencyMs: 4.53 } })
   render(<ContextEngineeringPanel api={api} />)
   expect(await screen.findByText(/按需重建 1 段/)).toBeVisible()
+  expect(screen.getByText(/匹配源码 2 行/)).toBeVisible()
   expect(screen.getByText(/估算值/)).toBeVisible()
 })
 
 it('distinguishes a rebuilt span from a pointer and reports estimates, including an unchanged repeat', async () => {
   const { api } = bridge()
   api.triggerManualCompact.mockResolvedValueOnce({ ok: true, receipt: {
-    ...receipt, collapse: { committedSpans: 2, rebuiltSpans: 1, latencyMs: 4, skippedStaleSpans: 0, tokensSaved: 140 },
+    ...receipt, collapse: { committedSpans: 2, rebuiltSpans: 1, pinnedSourceLines: 1, latencyMs: 4, skippedStaleSpans: 0, tokensSaved: 140 },
   } })
   render(<ContextEngineeringPanel api={api} sessionId="selected" />)
   const button = await screen.findByRole('button', { name: /手动 \/compact/ })
@@ -116,6 +117,7 @@ it('distinguishes a rebuilt span from a pointer and reports estimates, including
   const summary = await screen.findByRole('status')
   expect(summary).toHaveTextContent('估算减少 88.9%')
   expect(summary).toHaveTextContent('折叠 2 段，其中按需重建 1 段')
+  expect(summary).toHaveTextContent('保留匹配源码 1 行')
   expect(summary).toHaveTextContent('3 条结果改用索引')
   api.triggerManualCompact.mockResolvedValueOnce({ ok: true, receipt: {
     ...receipt, tokensBefore: 0, tokensAfter: 0, collapsedSpansCommitted: 0, compactedToolResults: 0,

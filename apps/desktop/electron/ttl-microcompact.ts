@@ -6,7 +6,7 @@ import { persistedOutputTag } from './tool-result-offload'
 export type CompactedContext = { messages: NativeToolMessage[]; receipt: CompactionProvenanceReceipt }
 function receipt(before: NativeToolMessage[], after: NativeToolMessage[], mode: CompactionProvenanceReceipt['mode'], boundary: CompactionProvenanceReceipt['boundary'], reason: string, compactedToolResults = 0, collapse?: CollapseCommitResult): CompactedContext {
   const tokensBefore = contextTokens(before)
-  const telemetry = collapse && { ...(collapse.rebuiltSpans ? { rebuiltSpans: collapse.rebuiltSpans } : {}), committedSpans: collapse.committedSpans, skippedStaleSpans: collapse.skippedStaleSpans,
+  const telemetry = collapse && { ...(collapse.pinnedSourceLines ? { pinnedSourceLines: collapse.pinnedSourceLines } : {}), ...(collapse.rebuiltSpans ? { rebuiltSpans: collapse.rebuiltSpans } : {}), committedSpans: collapse.committedSpans, skippedStaleSpans: collapse.skippedStaleSpans,
     tokensSaved: collapse.tokensSaved, latencyMs: collapse.latencyMs }
   return { messages: after, receipt: { mode, boundary, reason, tokensBefore, tokensAfter: before === after ? tokensBefore : contextTokens(after),
     compactedToolResults, collapsedSpansCommitted: collapse?.committedSpans ?? 0, ...(telemetry ? { collapse: telemetry } : {}), sourceDigest: sourceDigest(before), createdAt: new Date().toISOString() } }

@@ -50,8 +50,8 @@ it('allows only cache metadata and sanitizes malformed tool names and source dig
 })
 
 it('projects stored and returned receipts onto the same scalar allowlist', async () => {
-  const extended = { ...receipt, prompt: 'sensitive text', collapse: { ...receipt.collapse!, messages: ['sensitive text'], latencyMs: 0.25 } }
-  const safe = { ...receipt, collapse: { ...receipt.collapse!, latencyMs: 0.25 } }
+  const extended = { ...receipt, prompt: 'sensitive text', collapse: { ...receipt.collapse!, messages: ['sensitive text'], pinnedSourceLines: 1, latencyMs: 0.25 } }
+  const safe = { ...receipt, collapse: { ...receipt.collapse!, pinnedSourceLines: 1, latencyMs: 0.25 } }
   const state = new ContextEngineeringState()
   state.recordReceipt(extended)
   expect(state.snapshot().recentReceipts).toEqual([safe])
@@ -68,6 +68,7 @@ it.each([
   { reason: 'sensitive' }, { reason: 'sensitive text' }, { reason: 'a'.repeat(1024) },
   { createdAt: '2026-02-30T12:00:00Z' }, { createdAt: '2026-01-01' }, { createdAt: 'sensitive text' },
   { tokensBefore: -1 }, { tokensAfter: 1.5 }, { compactedToolResults: Number.MAX_SAFE_INTEGER + 1 }, { collapsedSpansCommitted: '2' },
+  { collapse: { ...receipt.collapse, pinnedSourceLines: 2 } }, { collapse: { ...receipt.collapse, committedSpans: 6, pinnedSourceLines: 5 } },
   { collapse: null }, { collapse: { ...receipt.collapse, committedSpans: -1 } }, { collapse: { ...receipt.collapse, skippedStaleSpans: Infinity } },
   { collapse: { ...receipt.collapse, tokensSaved: 0.5 } }, { collapse: { ...receipt.collapse, latencyMs: NaN } },
 ])('drops malformed receipt metadata %j', invalid => {

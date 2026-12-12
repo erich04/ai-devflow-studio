@@ -17,6 +17,7 @@ function compactSummary(receipt: CompactionProvenanceReceipt) {
   return [
     '压缩完成', tokensBefore + ' → ' + tokensAfter + ' tokens', '估算减少 ' + saved + '%',
     ...(collapsedSpansCommitted ? [spans] : []),
+    ...(receipt.collapse?.pinnedSourceLines ? ['保留匹配源码 ' + receipt.collapse.pinnedSourceLines + ' 行'] : []),
     ...(compactedToolResults ? [compactedToolResults + ' 条结果改用索引'] : []),
   ].join(' · ')
 }
@@ -104,7 +105,7 @@ export function ContextEngineeringPanel({ api = window.devflow ?? window.aiDevFl
         {telemetry.recentReceipts.length ? <div className="context-receipts"><table aria-label="压缩回执记录">
           <thead><tr><th>mode</th><th>boundary</th><th>tokensBefore → tokensAfter</th><th>collapsedSpansCommitted</th><th>compactedToolResults</th></tr></thead>
           <tbody>{telemetry.recentReceipts.map((r, i) => <tr key={`${r.createdAt}-${r.sourceDigest}-${i}`}>
-            <td title={r.reason}>{r.mode}</td><td>{r.boundary}</td><td>{r.tokensBefore} → {r.tokensAfter}</td><td>{r.collapsedSpansCommitted}{r.collapse?.rebuiltSpans ? <small> · 按需重建 {r.collapse.rebuiltSpans} 段</small> : null}</td><td>{r.compactedToolResults}</td>
+            <td title={r.reason}>{r.mode}</td><td>{r.boundary}</td><td>{r.tokensBefore} → {r.tokensAfter}</td><td>{r.collapsedSpansCommitted}{r.collapse?.rebuiltSpans ? <small> · 按需重建 {r.collapse.rebuiltSpans} 段</small> : null}{r.collapse?.pinnedSourceLines ? <small> · 匹配源码 {r.collapse.pinnedSourceLines} 行</small> : null}</td><td>{r.compactedToolResults}</td>
           </tr>)}</tbody>
         </table></div> : <p>暂无压缩回执。</p>}
       </article>

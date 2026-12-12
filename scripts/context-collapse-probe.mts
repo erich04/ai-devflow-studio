@@ -1,6 +1,6 @@
-/** Three independent V3 sessions, identical synthetic input, no shell. */
+/** Four independent V3 sessions, identical synthetic input, no shell. */
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -18,6 +18,8 @@ const apiKey = live ? process.env.DEEPSEEK_API_KEY : 'fixture'
 if (!apiKey) throw new Error('Explicit --deepseek requires DEEPSEEK_API_KEY')
 delete process.env.DEEPSEEK_API_KEY
 const visible = process.argv.includes('--visible')
+const record = process.argv.includes('--record')
+const ambiguous = process.argv.includes('--ambiguous')
 const cold = process.argv.includes('--cold')
 const thinking = process.argv.includes('--thinking')
 const model = 'deepseek-v4-flash'
@@ -29,9 +31,14 @@ for (let i = 0; i < 12; i++) {
   const id = 'history_' + (i * 31 + 13)
   const lines = Array.from({ length: 80 }, (_, line) => 'inactive route ' + i + ' ' + line + '    delivery completed')
   if (i === 3) lines[visible ? 0 : 41] = 'ACTIVE_QUEUE=' + expected
+  if (i === 3 && ambiguous) lines[59] = '# The ACTIVE_QUEUE value is mandatory.'
+  const content = lines.join('\n')
   history.push(
     { role: 'assistant', content: null, ...(thinking ? { reasoning_content: 'Check the route archive.' } : {}), tool_calls: [{ id, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'archive/' + name + '.txt' }) } }] },
-    { role: 'tool', tool_call_id: id, content: lines.join('\n') })
+    { role: 'tool', tool_call_id: id, content: record ? JSON.stringify({
+      path: 'archive/' + name + '.txt', hash: createHash('sha256').update(content).digest('hex'), mode: 0o644,
+      startLine: 1, content, nextLine: null, revision: 'e'.repeat(64),
+    }) : content })
 }
 history.push({ role: 'user', content: '按原要求继续完成 queue.txt。' })
 
@@ -48,12 +55,13 @@ function fixture(messages: NativeToolMessage[], step: number) {
     usage: { prompt_tokens: 100, completion_tokens: 10, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 100 } })
 }
 
-type Arm = 'raw' | 'pointers' | 'collapse'
+type Arm = 'raw' | 'pointers' | 'head' | 'collapse'
 
 async function run(arm: Arm) {
-  const collapse = arm === 'collapse'
+  const collapse = arm === 'collapse' || arm === 'head'
   const compact = arm !== 'raw'
-  const needsRead = compact && !(collapse && visible)
+  const pinned = arm === 'collapse' && !ambiguous && !visible
+  const needsRead = compact && !pinned && !(collapse && visible)
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'devflow-collapse-')))
   const dbPath = path.join(root, 'session.sqlite')
   let store = await createLocalStore({ dbPath })
@@ -86,7 +94,7 @@ async function run(arm: Arm) {
         authority: { scope: { kind: 'local', organizationId: null, projectId: null, userId: 'probe', sessionId: 'probe', localProjectId: 'project' }, runVersion: 1, policyVersion: 1, expiresAt: new Date(Date.now() + 300_000).toISOString(), allowCandidateEdits: true, commands: [] },
         assertAuthority: async () => {}, sources: [], testPlanDigest: 'b'.repeat(64) })
       tools.definitions = tools.definitions.filter(t => ['read_history', 'write_file'].includes(t.function.name))
-      return new NativeCodingLoop({ store, provider, tools, collapse: { enabled: collapse }, ...(cold && compact ? { ttl: { cacheTtlMs: 0 } } : {}) })
+      return new NativeCodingLoop({ store, provider, tools, collapse: { enabled: collapse, includeSourceLines: arm !== 'head' }, ...(cold && compact ? { ttl: { cacheTtlMs: 0 } } : {}) })
     }
     const started = performance.now()
     const manual = !cold && compact ? await open().compact(session.id) : undefined
@@ -108,15 +116,18 @@ async function run(arm: Arm) {
     const reads = result.toolReceipts.filter(t => t.name === 'read_history').length
     const cost = live ? {
       reported: result.attempts.filter(a => a.usage).length,
+      retries: result.attempts.flatMap(attempt => attempt.retry ? [attempt.retry.reason] : []),
       inputTokens: result.attempts.reduce((n, a) => n + (a.usage?.inputTokens ?? 0), 0),
       cacheReadTokens: result.attempts.reduce((n, a) => n + (a.usage?.cacheReadTokens ?? 0), 0),
       outputTokens: result.attempts.reduce((n, a) => n + (a.usage?.outputTokens ?? 0), 0),
     } : {}
-    console.log(JSON.stringify({ backend: live ? model : 'fixture', arm, visible, thinking, cold,
+    console.log(JSON.stringify({ backend: live ? model : 'fixture', arm, visible, thinking, cold, record, ambiguous, pinned: receipt?.collapse?.pinnedSourceLines ?? 0,
       pointers: receipt?.compactedToolResults ?? 0, spans: receipt?.collapsedSpansCommitted ?? 0,
       rebuilt: receipt?.collapse?.rebuiltSpans ?? 0, reads, requestBytes: bytes, totalRequestBytes: bytes.reduce((a,b) => a+b,0),
+      verdict: correct ? 'correct' : !candidate ? 'missing_file' : 'wrong_value',
       ...cost, elapsedMs: Math.round(performance.now() - started), correct, status: result.status, pauseReason: result.pauseReason }))
     assert(correct, 'Candidate did not pass the independent exact value check')
+    assert.equal(receipt?.collapse?.pinnedSourceLines ?? 0, Number(pinned))
     if (needsRead) assert(reads > 0)
     if (compact) assert.equal(collapse ? receipt?.collapsedSpansCommitted : receipt?.compactedToolResults, cold ? 8 : 12)
     if (live) assert.equal(cost.reported, bytes.length, 'Missing provider usage')
@@ -126,7 +137,7 @@ async function run(arm: Arm) {
     await rm(root, { recursive: true, force: true })
   }
 }
-const arms: Arm[] = ['raw', 'pointers', 'collapse']
+const arms: Arm[] = ['raw', 'pointers', 'head', 'collapse']
 const sizes = new Map<Arm, number>()
 for (const arm of process.argv.includes('--reverse') ? arms.reverse() : arms) {
   try { sizes.set(arm, await run(arm)) }
@@ -136,8 +147,8 @@ for (const arm of process.argv.includes('--reverse') ? arms.reverse() : arms) {
     process.exitCode = 1
   }
 }
-if (sizes.size === 3) {
-  for (const arm of ['pointers', 'collapse'] as const) {
+if (sizes.size === 4) {
+  for (const arm of ['pointers', 'head', 'collapse'] as const) {
     assert(sizes.get(arm)! < sizes.get('raw')!, 'Projected history did not shrink the serialized first request')
   }
 }

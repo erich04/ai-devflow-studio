@@ -48,7 +48,7 @@ export type CompactionProvenanceReceipt = {
   tokensAfter: number
   compactedToolResults: number
   collapsedSpansCommitted: number
-  collapse?: Pick<CollapseCommitResult, 'committedSpans' | 'rebuiltSpans' | 'skippedStaleSpans' | 'tokensSaved' | 'latencyMs'>
+  collapse?: Pick<CollapseCommitResult, 'committedSpans' | 'rebuiltSpans' | 'pinnedSourceLines' | 'skippedStaleSpans' | 'tokensSaved' | 'latencyMs'>
   sourceDigest: string
   createdAt: string
 }
@@ -56,13 +56,13 @@ export type CallDeliveryState = 'confirmed_not_delivered' | 'rejected_pre_execut
 export type ReactiveOverflowConfig = { maxRetriesPerTurn?: 0 | 1; maxConsecutiveFailures?: 1 | 2 | 3; preserveUserMessages?: boolean }
 export type ReactiveOverflowDecision = { retry: false; reason: string } |
   { retry: true; messages: NativeToolMessage[]; receipt: CompactionProvenanceReceipt }
-export type ContextCollapseConfig = { enabled: boolean }
+export type ContextCollapseConfig = { enabled: boolean; includeSourceLines?: boolean }
 export type CollapsedSpan = Readonly<{
   spanId: string; startTurnId: string; endTurnId: string; start: number; end: number
   sourceDigest: string; foldedText: string; tokensBefore: number; tokensAfter: number
 }>
 export type CollapseCommitResult = {
-  messages: NativeToolMessage[]; committedSpans: number; rebuiltSpans?: number; skippedStaleSpans: number; tokensSaved: number; latencyMs: number
+  messages: NativeToolMessage[]; committedSpans: number; rebuiltSpans?: number; pinnedSourceLines?: number; skippedStaleSpans: number; tokensSaved: number; latencyMs: number
 }
 export const DEFAULT_CACHE_TTL_MS = 5 * 60_000
 export const DEFAULT_TOOL_OFFLOAD_BYTES = 16 * 1024

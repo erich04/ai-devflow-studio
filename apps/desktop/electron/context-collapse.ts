@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { redactSensitiveText, validateNativeHistory, type CollapsedSpan, type CollapseCommitBoundary, type CollapseCommitResult, type ContextCollapseConfig, type NativeToolMessage } from '@ai-devflow/shared'
+import { sourceLinePicker } from './collapse-source-lines'
 import { persistedOutputTag } from './tool-result-offload'
 
 export const sourceDigest = (messages: readonly NativeToolMessage[]) => createHash('sha256').update(JSON.stringify(messages)).digest('hex')
@@ -94,7 +95,7 @@ export class ContextCollapseEngine {
   }
   private projectBoundary(messages: NativeToolMessage[], boundary: CollapseCommitBoundary, before = messages.length): CollapseCommitResult {
     const started = performance.now()
-    let committedSpans = 0, rebuiltSpans = 0, skippedStaleSpans = 0, tokensSaved = 0, offset = 0
+    let committedSpans = 0, rebuiltSpans = 0, pinnedSourceLines = 0, skippedStaleSpans = 0, tokensSaved = 0, offset = 0
     const result: NativeToolMessage[] = []
     if (this.config.enabled && boundaries.has(boundary)) {
       validateNativeHistory(messages)
@@ -115,11 +116,30 @@ export class ContextCollapseEngine {
         if (span) spans.set(start, span)
         start = end - 1
       }
+      const verified: CollapsedSpan[] = []
       for (const span of [...spans.values()].sort((a, b) => a.start - b.start)) {
         if (span.end > messages.length) { skippedStaleSpans++; continue }
         if (span.end > before) continue
         const range = messages.slice(span.start, span.end)
         if (span.start < offset || sourceDigest(range) !== span.sourceDigest) { skippedStaleSpans++; continue }
+        verified.push(span)
+        offset = span.end
+      }
+      if (verified.length && this.config.includeSourceLines !== false) {
+        const pick = sourceLinePicker(messages)
+        for (let i = verified.length - 1; i >= 0 && pinnedSourceLines < 4; i--) {
+          const span = verified[i]!
+          const sourceLine = pick(span)
+          if (!sourceLine) continue
+          const foldedText = span.foldedText + '\n' + JSON.stringify({ sourceLine })
+          const tokensAfter = contextTokens([{ role: 'assistant', content: foldedText }])
+          if (tokensAfter >= span.tokensBefore) continue
+          verified[i] = { ...span, foldedText, tokensAfter }
+          pinnedSourceLines++
+        }
+      }
+      offset = 0
+      for (const span of verified) {
         // Exact digest equality identifies the pair-complete sequence validated before folding.
         for (let i = offset; i < span.start; i++) result.push(messages[i]!)
         result.push({ role: 'assistant', content: span.foldedText })
@@ -131,6 +151,6 @@ export class ContextCollapseEngine {
         validateNativeHistory(result)
       }
     }
-    return { messages: committedSpans ? result : messages, committedSpans, ...(rebuiltSpans ? { rebuiltSpans } : {}), skippedStaleSpans, tokensSaved, latencyMs: performance.now() - started }
+    return { messages: committedSpans ? result : messages, committedSpans, ...(rebuiltSpans ? { rebuiltSpans } : {}), ...(pinnedSourceLines ? { pinnedSourceLines } : {}), skippedStaleSpans, tokensSaved, latencyMs: performance.now() - started }
   }
 }

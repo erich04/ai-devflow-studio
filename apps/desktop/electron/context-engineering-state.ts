@@ -49,11 +49,12 @@ function telemetryReceipt(value: unknown): CompactionProvenanceReceipt | undefin
   const receipt: CompactionProvenanceReceipt = { mode, boundary, reason, sourceDigest, createdAt, tokensBefore, tokensAfter, collapsedSpansCommitted, compactedToolResults }
   if (value.collapse !== undefined) {
     if (!isRecord(value.collapse)) return
-    const { committedSpans, rebuiltSpans, skippedStaleSpans, tokensSaved, latencyMs } = value.collapse
+    const { committedSpans, rebuiltSpans, pinnedSourceLines, skippedStaleSpans, tokensSaved, latencyMs } = value.collapse
     if (!isCount(committedSpans) || !isCount(skippedStaleSpans) || !isCount(tokensSaved) ||
         typeof latencyMs !== 'number' || !Number.isFinite(latencyMs) || latencyMs < 0) return
     if (rebuiltSpans !== undefined && (!isCount(rebuiltSpans) || rebuiltSpans > committedSpans)) return
-    receipt.collapse = { committedSpans, skippedStaleSpans, tokensSaved, latencyMs, ...(rebuiltSpans === undefined ? {} : { rebuiltSpans }) }
+    if (pinnedSourceLines !== undefined && (!isCount(pinnedSourceLines) || pinnedSourceLines > Math.min(4, committedSpans))) return
+    receipt.collapse = { ...(pinnedSourceLines ? { pinnedSourceLines } : {}), committedSpans, skippedStaleSpans, tokensSaved, latencyMs, ...(rebuiltSpans === undefined ? {} : { rebuiltSpans }) }
   }
   return receipt
 }
