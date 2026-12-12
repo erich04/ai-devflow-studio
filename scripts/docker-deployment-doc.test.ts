@@ -3,8 +3,9 @@ import { PILOT_API_ENV_ALLOWLIST } from '../apps/api/src/server-config'
 import { describe, expect, it } from 'vitest'
 
 describe('self-hosted Docker deployment files', () => {
-  it('can boot the pilot API with every application variable supplied by Compose', () => {
-    const service = readFileSync('docker-compose.yml', 'utf8').split('\n  api:\n')[1]!.split(/\n  \w[^\n]*:\n/u)[0]!
+  it.each([['LF', '\n'], ['CRLF', '\r\n']])('can boot the pilot API with every application variable supplied by Compose (%s)', (_, eol) => {
+    const compose = readFileSync('docker-compose.yml', 'utf8').replace(/\r?\n/g, eol)
+    const service = compose.split(/\r?\n  api:\r?\n/u)[1]!.split(/\r?\n  \w[^\r\n]*:\r?\n/u)[0]!
     const names = [...service.matchAll(/^      ((?:DEVFLOW_|DEV_AUTH_)[A-Z0-9_]+):/gmu)].map(m => m[1])
     expect(names).toContain('DEVFLOW_DEPLOYMENT_PROFILE')
     expect(names).toContain('DEVFLOW_GATEWAY_METRICS')

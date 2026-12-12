@@ -30,6 +30,8 @@ export interface SandboxExecResult {
 export interface SandboxFileOptions { maxBytes?: number; encoding?: 'utf8' | 'buffer' }
 export interface SandboxProvider {
   readonly kind: SandboxProviderKind
+  /** Some hosts can enumerate a workspace but cannot open files safely. */
+  readonly supportsFileRead?: boolean
   acquire(options: SandboxAcquireOptions): Promise<SandboxHandle>
   exec(handle: SandboxHandle, command: SandboxExecRequest): Promise<SandboxExecResult>
   readFile(handle: SandboxHandle, relativePath: string, options?: SandboxFileOptions): Promise<string | Buffer>

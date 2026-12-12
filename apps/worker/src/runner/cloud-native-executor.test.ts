@@ -70,6 +70,21 @@ describe('cloud native coding executor', () => {
       expect(sandbox.exec).not.toHaveBeenCalled()
     })
 
+  it('only offers directory listing when the local provider cannot securely open files', async () => {
+    const sandbox = { ...fixtureSandbox(), kind: 'local_readonly' as const, supportsFileRead: false }
+    let names: string[] = []
+    const url = await proxy(async (request, response) => {
+      const chunks = []
+      for await (const chunk of request) chunks.push(chunk)
+      names = JSON.parse(Buffer.concat(chunks).toString()).tools.map((t: { function: { name: string } }) => t.function.name)
+      response.end(JSON.stringify(reply([tool('r','read_file',{path:'hello.txt'})])))
+    })
+    const execute = createCloudNativeExecutor({ provider:'openai', model:'mock', maxTurns:1 })
+    await expect(execute(await context(url, sandbox))).rejects.toThrow('Tool unavailable')
+    expect(names).toEqual(['list_files'])
+    expect(sandbox.readFile).not.toHaveBeenCalled()
+  })
+
   it.each(['duplicate id','unknown tool','missing name','invalid JSON','invalid arguments','invalid finish'])(
     'validates the complete tool batch before side effects (%s)', async problem => {
       const sandbox = fixtureSandbox()

@@ -26,8 +26,9 @@ function tool(name: string, description: string, properties: Record<string, unkn
     type: 'object', properties, required: Object.keys(properties), additionalProperties: false,
   } } }
 }
+const listingTools = [tool('list_files', 'List entries in the workspace root.', {})]
 const readOnlyTools = [
-  tool('list_files', 'List entries in the workspace root.', {}),
+  ...listingTools,
   tool('read_file', 'Read a workspace-relative UTF-8 file.', { path: text }),
 ]
 const dockerTools = [
@@ -255,7 +256,8 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         throw new DeliveryError('PLAN_UNAVAILABLE', 'Cannot initialize delivery plan')
       }
     }
-    const tools = ctx.sandbox.kind === 'docker' ? dockerTools : readOnlyTools
+    const tools = ctx.sandbox.kind === 'docker' ? dockerTools :
+      ctx.sandbox.supportsFileRead === false ? listingTools : readOnlyTools
     const messages: Record<string, unknown>[] = [
       { role: 'system', content: ctx.sandbox.kind === 'local_readonly' ? 'Inspect the assigned read-only workspace using the available tools.' :
         'Perform the requested task in the assigned sandbox. Use the tools to inspect files, apply edits and verify the result.' },

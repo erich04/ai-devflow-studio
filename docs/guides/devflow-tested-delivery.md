@@ -171,6 +171,8 @@ corepack pnpm test:recall-coding --top-one --reverse
 
 ## 部署和检查云端验收
 
+Windows 上的 `local_readonly` Worker 支持无参数的 `ls` 和 `pwd`，模型只能调用 `list_files`。本机缺少安全读取工作区文件所需的文件描述符遍历机制，需要读取文件时请使用配置好的 Docker 沙箱。通过 Node.js 父进程管理 Worker 时，可在启动后调用 `child.disconnect()`，让 Worker 清理资源后退出。Windows 上的 [`child.kill()` 会强制终止进程](https://nodejs.org/docs/latest-v24.x/api/process.html#signal-events)。
+
 在有本机 Docker 引擎和 Compose v2 的测试机上运行。`--compose` 使用专门的容器、数据库、临时凭证和 TLS 证书。`--browser` 再加生产 Web 与 Chromium。两者使用确定性模型，不读取真实模型密钥。初次运行要拉取镜像、安装依赖和构建服务。
 
 ```sh

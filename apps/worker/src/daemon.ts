@@ -79,6 +79,7 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   }
   const sandbox: SandboxProvider = {
     kind: providerSandbox.kind,
+    supportsFileRead: providerSandbox.kind === 'docker' || providerSandbox.supportsFileRead,
     exec: providerSandbox.exec.bind(providerSandbox),
     readFile: providerSandbox.readFile.bind(providerSandbox),
     writeFile: providerSandbox.writeFile.bind(providerSandbox),
@@ -204,10 +205,13 @@ export async function runCloudWorkerCli(env = process.env) {
   const stop = () => daemon.stop().finally(() => {
     process.off('SIGTERM', shutdown)
     process.off('SIGINT', shutdown)
+    process.off('disconnect', shutdown)
   })
   const shutdown = () => { void stop().catch(() => { process.exitCode = 1 }) }
   process.on('SIGTERM', shutdown)
   process.on('SIGINT', shutdown)
+  // A supervising Node process can disconnect IPC for a graceful Windows stop.
+  if (process.connected) process.once('disconnect', shutdown)
   return { proxyUrl: daemon.proxyUrl, stop }
 }
 

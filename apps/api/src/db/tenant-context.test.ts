@@ -74,7 +74,7 @@ describe('transaction-local tenant setting', () => {
   })
 })
 
-it('forces fail-closed policies on every tenant relation discovered in migrations 0001 through 0033', async () => {
+it.each([['LF', '\n'], ['CRLF', '\r\n']])('forces fail-closed policies on every tenant relation discovered in migrations 0001 through 0033 (%s)', async (_, eol) => {
   const dir = join(dirname(fileURLToPath(import.meta.url)), 'migrations')
   const sqlFiles = (await readdir(dir)).filter(name => /^00\d\d_.*\.sql$/.test(name) && Number(name.slice(0, 4)) <= 33)
   const tables = new Set<string>()
@@ -84,11 +84,13 @@ it('forces fail-closed policies on every tenant relation discovered in migration
   }
   // The catalog version, global login identities and aggregate organization count have no tenant payload.
   for (const global of ['schema_meta', 'auth_accounts', 'tenant_registry_count']) tables.delete(global)
-  const migration = await readFile(join(dir, '0033_multi_tenant_rls_quotas_audit.sql'), 'utf8')
+  const migration = (await readFile(join(dir, '0033_multi_tenant_rls_quotas_audit.sql'), 'utf8')).replace(/\r?\n/g, eol)
+  const policies = splitSqlStatements(migration).filter(s => s.startsWith('CREATE POLICY'))
   for (const table of tables) {
     expect(migration).toContain(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`)
     expect(migration).toContain(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY;`)
-    const statement = splitSqlStatements(migration).find(s => s.startsWith('CREATE POLICY') && (s.includes(` ON ${table}\n`) || s.includes(` ON ${table} USING`)))
+    const target = new RegExp(` ON ${table}\\s`, 'u')
+    const statement = policies.find(s => target.test(s))
     expect(statement, table).toContain("NULLIF(current_setting('app.tenant_id', true), '')")
     expect(statement, table).toContain('WITH CHECK')
   }

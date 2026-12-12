@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -149,12 +149,22 @@ describe('command bounds and read-only workspace',()=>{
       await writeFile(path.join(base,'outside'),'outside')
       await symlink('inside',path.join(workspacePath,'link'))
       await symlink('../outside',path.join(workspacePath,'escape'))
-      expect(await local.readFile(handle,'link')).toBe('inside')
-      expect(await local.readFile(handle,'inside',{encoding:'buffer'})).toEqual(Buffer.from('inside'))
+      if (process.platform === 'darwin' || process.platform === 'linux') {
+        expect(local.supportsFileRead).toBe(true)
+        expect(await local.readFile(handle,'link')).toBe('inside')
+        expect(await local.readFile(handle,'inside',{encoding:'buffer'})).toEqual(Buffer.from('inside'))
+      } else {
+        expect(local.supportsFileRead).toBe(false)
+        for (const file of ['inside','link']) {
+          await expect(local.readFile(handle,file)).rejects.toThrow('Secure descriptor traversal unavailable')
+        }
+      }
       for(const input of ['../outside',path.join(base,'outside'),'escape','inside\0','C:\\outside']) await expect(local.readFile(handle,input)).rejects.toThrow()
       await expect(local.readFile(handle,'inside',{maxBytes:3})).rejects.toThrow()
       await expect(local.writeFile(handle,'inside','changed')).rejects.toThrow(SandboxReadOnlyError)
       expect((await local.exec(handle,{argv:['ls']})).stdout).toContain('inside')
+      expect((await local.exec(handle,{argv:['pwd']})).stdout.trim()).toBe(await realpath(workspacePath))
+      expect(await local.exec(handle,{argv:['ls'],maxOutputBytes:2})).toMatchObject({exitCode:0,truncated:true})
       for(const argv of [['sh','-c','true'],['ls','/']]) await expect(local.exec(handle,{argv})).rejects.toThrow(SandboxReadOnlyError)
     } finally {await local.release(handle)}
     await local.release(handle)
