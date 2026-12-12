@@ -318,16 +318,47 @@ v2 请求读三个文件、建议修改一个文件。v3 提交独立检查、�
 
 | 检查 | 观察结果 |
 | --- | --- |
-| `corepack pnpm verify` | 类型检查、Vitest、跨平台静态检查。Vitest 通过 6,955 项，默认环境跳过 37 项。 |
-| 使用专用环境补测 | 那 37 项中，20 项要求真实 PostgreSQL。其余为 14 项 Docker、1 项 macOS DNS、2 项 Linux 沙箱。独立 PostgreSQL 通过 20 项。指定镜像及 DNS 后 42 项通过，2 项仅限 Linux。Linux 容器中 14 项通过，1 项仅限 macOS。 |
+| `corepack pnpm verify` | 类型检查、Vitest、跨平台静态检查。Vitest 通过 6,963 项，默认环境跳过 37 项。 |
+| 使用专用环境补测 | 那 37 项中，20 项要求真实 PostgreSQL。其余为 14 项 Docker、1 项 macOS DNS、2 项 Linux 沙箱。独立 PostgreSQL 通过 20 项。指定镜像及 DNS 后 42 项通过，2 项仅限 Linux。Linux 精简容器扩展检查了命令执行、进程回收和沙箱，63 项通过，1 项仅限 macOS。 |
 | `build` 和 `test:build-output-smoke` | 在独立目录启动构建好的 API、Web 和 Worker。浏览器 `test:e2e` 默认通过 50 项。在临时源码副本开启文档截图后全套 51 项通过。 |
 | Electron | 跑通桌面基础流程、Native 编码、构建测试、工作台答疑、记忆界面、V3 自动和人工验收、OpenCode 问答与任务、方案阶段 Agent。使用隔离数据和本地模型替身。 |
 | 离线交付 | `test:harness-delivery` 使用本机 OpenCode 1.18.15、固定回复和干净容器，接口契约检查与 22 项测试通过。单独的 GitHub 交付确定性测试通过 5 项。 |
-| 桌面包 | 从 `11f7b99d` 的代码副本构建 2.3.0 darwin-arm64 测试包。基础启动、归档摘要校验和离线 GitHub 交付通过。使用独立数据库、本地裸仓库和 GitHub 替身。一次发布、一个模拟草稿，重启无重复，撤销绑定后阻止执行，清理通过。 |
+| 桌面包 | 从 `05b054b8` 的代码副本构建 2.3.0 darwin-arm64 测试包。基础启动、归档摘要校验和离线 GitHub 交付通过。使用独立数据库、本地裸仓库和 GitHub 替身。一次发布到本地裸仓库、一个模拟草稿，重启无重复，撤销绑定后阻止执行，清理通过。 |
+
+### 仓库知识与固定案例
+
+[知识场景](../../../scripts/fixtures/knowledge-context-evaluation.json)取 24 个中文请求，检查代码送入上下文的材料，不让模型回答。`corepack pnpm knowledge:evaluate --baseline` 从仓库根目录建索引，达到 256 份文件的上限并报告 `file_count_limit_exceeded`。`corepack pnpm knowledge:evaluate` 采用默认的 10 份知识文档。为拆分索引范围与选择方式的影响，另将同一个默认快照交给两种方法。
+
+| 来源与选择方法 | 索引文档 | 找齐每项必需材料的场景 | 必需材料命中率 |
+| --- | ---: | ---: | ---: |
+| 仓库根目录，词法检索 | 256 | 4/24 | 23.3% |
+| 默认知识目录，词法检索 | 10 | 5/24 | 40.0% |
+| 同一快照，按阶段提供知识 | 10 | 24/24 | 100% |
+
+复跑同一快照的比较，在仓库根目录执行下列命令。
+
+```sh
+node --import tsx --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+import { createRepositoryKnowledgeService } from './apps/desktop/electron/repository-knowledge.ts'
+import { evaluateKnowledgeContextScenarios } from './scripts/knowledge-context-evaluator.ts'
+const { scenarios } = JSON.parse(await readFile('scripts/fixtures/knowledge-context-evaluation.json', 'utf8'))
+const snapshot = await createRepositoryKnowledgeService().index({ id: 'evaluation', path: process.cwd() })
+for (const mode of ['baseline-lexical', 'resident-stage-context']) {
+  const result = evaluateKnowledgeContextScenarios({ snapshot, scenarios, mode })
+  console.log(mode, result.indexedDocuments, result.scenariosWithAllRequired, result.requiredRecall, result.snapshotWarnings)
+}
+JS
+```
+
+这是对仓库原有策略的核对。词法路径按引用的文档计入，阶段路径按提供正文的文档计入。不能把差距归因为本次排序更新，也不能从材料齐全推断答案正确。项目记忆调用 Hindsight 的结果另见第 2 节。
+
+另外，`node scripts/eval-source-conflict.mjs --mode replay` 回放 20 个固定冲突案例，15 个应阻断、5 个应放行，结果均相符。`node scripts/eval-memory-ablation.mjs --mode replay` 回放 14 个既有任务，打开记忆的一组净增 5 个通过。这两次只核对既有记录与评价规则，未重新调用模型。
 
 ### 联调发现的失败
 
 - 容器取消时，Docker 移除容器后，进程组可能正在退出。临时探针在 18 轮中捕获 10 次 `SIGTERM` 和立即探测均返回 `EPERM`、约 16 ms 后返回 `ESRCH`。原实现立即报告失败。[进程清理](../../../apps/desktop/electron/opencode-process.ts)现在在原有时限内确认进程组消失，持续无权探测依然失败。改后 20 轮通过，其中 8 轮捕获了相同的瞬态错误。16 ms 是本次采样间隔，不是跨平台退出保证。
+- 在没有 `ps` 的精简 Linux 镜像里，运行中断后的 Worker 身份检查失败。复制到其他任务目录的回执也曾被错误认可。[恢复逻辑](../../../apps/desktop/electron/coding-command-runner.ts)现在限制进程号范围，Linux 从 `/proc` 有界读取启动参数，按完整脚本路径和标识核对。错误目录、标识不完整或状态不明会阻止接管。含空格和中文的目录已在本机及 Linux 复测。该身份核对只用于恢复本机受管进程，不提供对抗同一系统用户的隔离。
 - 并行执行 Web 类型检查和正式构建时，两个 Next 构建改写同一输出目录，曾丢失路由追踪文件。[类型检查](../../../scripts/typecheck-web.mjs)改用源文件快照后并行复测通过。正式构建与产物检查仍依次执行。
 - [打包交付测试](../../../scripts/v15-github-delivery-packaged-api.mjs)曾只导入 API，进程以 0 退出而未监听。保留同一桌面包，改成安装离线替身后显式启动团队 API（`a1d4af64`），通过就绪检查和完整交付。新增回归用例检查实际启动次数和替身安装顺序。
 
