@@ -55,7 +55,7 @@ export type CompactionProvenanceReceipt = {
 export type CallDeliveryState = 'confirmed_not_delivered' | 'rejected_pre_execution' | 'unknown_delivery' | 'side_effect_committed'
 export type ReactiveOverflowConfig = { maxRetriesPerTurn?: 0 | 1; maxConsecutiveFailures?: 1 | 2 | 3; preserveUserMessages?: boolean }
 export type ReactiveOverflowDecision = { retry: false; reason: string } |
-  { retry: true; messages: NativeToolMessage[]; receipt: CompactionProvenanceReceipt }
+  { retry: true; messages: NativeToolMessage[]; receipt: CompactionProvenanceReceipt; removedBatches?: number[] }
 export type ContextCollapseConfig = { enabled: boolean; includeSourceLines?: boolean }
 export type CollapsedSpan = Readonly<{
   spanId: string; startTurnId: string; endTurnId: string; start: number; end: number

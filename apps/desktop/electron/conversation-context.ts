@@ -1,3 +1,4 @@
+import { sourceDigest } from './context-collapse'
 import { packProjection, projectHistory, type CompactedContext, type ContextProjection } from './ttl-microcompact'
 import { createHash } from 'node:crypto'
 import { redactSensitiveText } from '@ai-devflow/shared'
@@ -161,8 +162,10 @@ export function previousReactiveBoundary(session: WorkbenchConversation, turnId:
 }
 export function conversationProjection(session: WorkbenchConversation, turnId: string, result: CompactedContext) {
   const entries = session.nativeTranscript ?? []
-  const projection = packProjection(entries.map(entry => entry.message), result)
-  projection.through++ // skip this host-only boundary marker on replay
-  const marker = { turnId, message: { role: 'user' as const, content: 'Historical context boundary' }, projection }
+  if (sourceDigest(conversationHistory(session)) !== result.receipt.sourceDigest) throw new Error('Conversation projection source changed')
+  // Include the marker in the stored prefix, never in the visible entries.
+  const message = { role: 'user' as const, content: 'Historical context boundary' }
+  const projection = packProjection([...entries.map(entry => entry.message), message], result)
+  const marker = { turnId, message, projection }
   return { ...session, nativeContextStart: entries.length, nativeTranscript: [...entries, marker] }
 }

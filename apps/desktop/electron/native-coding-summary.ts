@@ -5,23 +5,42 @@ import {
 import { publicHistoryMessage } from './archived-tool-result'
 import { nativeRequestBudget } from './native-request-budget'
 import { codingDigest } from './coding-candidate-workspace'
-import type { ContextProjection } from './ttl-microcompact'
+import { indexHistory, type IndexedHistory } from './ttl-microcompact'
 
 export type SummaryPrefix = {
   through: number
   sourceDigest: string
   /** A model summary may consume only part of an earlier local projection.
    * Keep the rest without copying the full raw results into another record. */
-  remainder?: Pick<ContextProjection, 'entries' | 'through'> & { sourceDigest: string }
+  remainder?: IndexedHistory
 }
 
 type Step = { through: number; visibleEnd: number }
 const batchSize = (message: NativeToolMessage) =>
   1 + (message.role === 'assistant' ? message.tool_calls?.length ?? 0 : 0)
 
+/** Translate the pre-removal batch ordinals reported by overflow recovery.
+ * Never infer an index from model prose or from a folded message's contents. */
+export function codingOmissions(source: NativeToolMessage[], from: number, pinned: number, previous?: number[], removed?: number[]) {
+  if (!removed?.length) return previous
+  const dropped = new Set(removed)
+  const omitted = new Set(previous)
+  let position = pinned
+  for (let i = from; i < source.length; i += batchSize(source[i]!)) {
+    if (omitted.has(i) || !dropped.delete(position++)) continue
+    const message = source[i]!
+    if (message.role !== 'assistant' || message.tool_calls?.some(c => c.function.name === 'request_user_input'))
+      throw new Error('Coding recovery cannot drop human constraints')
+    omitted.add(i)
+  }
+  if (dropped.size) throw new Error('Invalid coding recovery batch index')
+  return [...omitted].sort((a, b) => a - b)
+}
+
 /** A local projection is either a 1:1 replacement or an assistant message
  * replacing a complete tool batch. Always number messages in the source space. */
-function indexVisibleSteps(source: NativeToolMessage[], from: number, visible: NativeToolMessage[]) {
+function indexVisibleSteps(source: NativeToolMessage[], from: number, visible: NativeToolMessage[], omitted: number[]) {
+  const gaps = new Set(omitted)
   validateNativeHistory(source)
   if (visible.length) validateNativeHistory(visible)
   const steps: Step[] = []
@@ -30,6 +49,12 @@ function indexVisibleSteps(source: NativeToolMessage[], from: number, visible: N
   let next = 0
   for (let index = from; index < source.length;) {
     const original = source[index]!
+    if (gaps.delete(index)) {
+      if (original.role !== 'assistant' || original.tool_calls?.some(c => c.function.name === 'request_user_input'))
+        throw new Error('Coding projection omitted a human constraint')
+      index += batchSize(original)
+      continue
+    }
     const view = visible[next]
     if (!view || original.role !== view.role || original.role === 'tool') throw new Error('Unaligned coding history')
     const count = batchSize(original)
@@ -47,7 +72,7 @@ function indexVisibleSteps(source: NativeToolMessage[], from: number, visible: N
     index += count
     steps.push({ through: index, visibleEnd: next })
   }
-  if (next !== visible.length) throw new Error('Unaligned coding projection tail')
+  if (gaps.size || next !== visible.length) throw new Error('Unaligned coding projection tail')
   return { steps, history, entries }
 }
 
@@ -60,10 +85,11 @@ export function prepareCodingSummary(input: {
   source: NativeToolMessage[]
   from: number
   visible: NativeToolMessage[]
+  omitted?: number[] | undefined
   canRetainTail(tail: NativeToolMessage[]): boolean
 }): { request: NativeConversationRequest; compact: SummaryPrefix } | undefined {
   const { source, from, visible, objectiveVersion, provider } = input
-  const { steps, history, entries } = indexVisibleSteps(source, from, visible)
+  const { steps, history, entries } = indexVisibleSteps(source, from, visible, input.omitted ?? [])
   if (!steps.length) return
   const objective = redactSensitiveText(input.objective).value
   const previousSummary = input.previousSummary ? redactSensitiveText(input.previousSummary).value : undefined
@@ -99,12 +125,10 @@ export function prepareCodingSummary(input: {
   const { through, visibleEnd } = best.step
   const compact: SummaryPrefix = { through, sourceDigest: codingDigest(JSON.stringify(source.slice(0, through))) }
   const tail = entries.slice(visibleEnd)
-  if (tail.some(entry => typeof entry !== 'number')) {
-    compact.remainder = {
-      through: source.length - through,
-      sourceDigest: codingDigest(JSON.stringify(source.slice(through))),
-      entries: tail.map(entry => typeof entry === 'number' ? entry - through : entry),
-    }
+  const remainingGaps = input.omitted?.filter(start => start >= through)
+  if (remainingGaps?.length || tail.some(entry => typeof entry !== 'number')) {
+    compact.remainder = indexHistory(source.slice(through),
+      tail.map(entry => typeof entry === 'number' ? entry - through : entry), remainingGaps)
   }
   return { request: best.request, compact }
 }

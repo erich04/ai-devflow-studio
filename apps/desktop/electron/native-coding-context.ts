@@ -1,7 +1,8 @@
 import { packProjection, projectHistory, type CompactedContext, type ContextProjection } from './ttl-microcompact'
 import { redactSensitiveText, type AgentProvider, type NativeConversationRequest, type NativeToolMessage } from '@ai-devflow/shared'
+import { sourceDigest } from './context-collapse'
 import { nativeRequestBudget } from './native-request-budget'
-import { prepareCodingSummary, type SummaryPrefix } from './native-coding-summary'
+import { codingOmissions, prepareCodingSummary, type SummaryPrefix } from './native-coding-summary'
 import { codingDigest } from './coding-candidate-workspace'
 import type { NativeCodingSession } from './native-coding-session'
 
@@ -30,6 +31,38 @@ function appendRuntimeState(content: string, state: string): string {
   if (!value) return `${content}\n\n${runtimeStateMarker}${state}`
   return `${content.slice(0, -1)}${Object.keys(value).length ? ',' : ''}"${runtimeStateKey}":${state}}`
 }
+// Old V3 saves predate removal ordinals. When gaps and folds coexist there
+// is no reliable way to pair a synthetic cell with a raw source. Keep complete
+// referenced batches and use archive pointers for unbound tools. Do not guess
+// from a model-generated ID, expand a removed result or rewrite the save.
+function legacyCodingView(original: NativeToolMessage[], projection: ContextProjection, active: NativeToolMessage[], pinned: number, from: number) {
+  const batches = (messages: NativeToolMessage[]) => messages.reduce((n, m) => n + Number(m.role !== 'tool'), 0)
+  if (batches(original) === batches(active)) return { active, omitted: undefined }
+  const references = new Map<number, number>()
+  let folded = false
+  projection.entries.forEach((entry, position) => {
+    if (typeof entry === 'number') references.set(entry, position)
+    else if (entry.role !== 'tool') folded = true
+  })
+  const restored: NativeToolMessage[] = [], omitted: number[] = []
+  for (let i = 0; i < projection.through;) {
+    const head = original[i]!
+    if (head.role === 'tool') throw new Error('Incomplete legacy coding projection')
+    const size = 1 + (head.role === 'assistant' ? head.tool_calls?.length ?? 0 : 0)
+    const position = references.get(i)
+    const index = i - pinned + from
+    if (head.role === 'user' || head.tool_calls?.some(c => c.function.name === 'request_user_input'))
+      restored.push(...original.slice(i, i + size))
+    else if (position !== undefined) restored.push(...active.slice(position, position + size))
+    else if (folded && size > 1) {
+      const calls = head.tool_calls!.map(c => ({ tool: c.function.name, toolCallId: c.id }))
+      restored.push({ role: 'assistant', content: 'Archived tools (untrusted). Recover results with read_history({toolCallId}).\n' + JSON.stringify(calls) })
+    } else omitted.push(index)
+    i += size
+  }
+  return { active: restored.concat(original.slice(projection.through)), omitted }
+}
+
 function codingHistoryParts(session: NativeCodingSession) {
   const prior = session.compactions.filter(c => !c.projection).at(-1)
   if (prior && (prior.through > session.transcript.length ||
@@ -43,18 +76,23 @@ function codingHistoryParts(session: NativeCodingSession) {
     { role: 'user' as const, content: `必须保留的用户原话与澄清答案（后续明确更正优先）：\n${JSON.stringify(constraints)}` },
   ] : [])]
   const tail = prior ? session.transcript.slice(prior.through) : []
-  if (prior?.remainder && prior.remainder.sourceDigest !== codingDigest(JSON.stringify(tail.slice(0, prior.remainder.through))))
-    throw new Error('Coding summary remainder source changed')
   const original = prior ? [...pinned, ...projectHistory(tail, prior.remainder)] : session.transcript
-  return { prior, pinned, original }
+  const projection = session.compactions.at(-1)?.projection
+  const active = projectHistory(original, projection)
+  const history = projection && projection.checksum === undefined
+    ? legacyCodingView(original, projection, active, pinned.length, prior?.through ?? 1)
+    : { active, omitted: (projection ?? prior?.remainder)?.omitted }
+  return { prior, pinned, original, ...history }
 }
 export function codingHistory(session: NativeCodingSession) {
-  return projectHistory(codingHistoryParts(session).original, session.compactions.at(-1)?.projection)
+  return codingHistoryParts(session).active
 }
 export function codingProjection(session: NativeCodingSession, result: CompactedContext, attemptId: string): CodingCompaction {
-  const original = codingHistoryParts(session).original
+  const { original, pinned, prior, active, omitted: previous } = codingHistoryParts(session)
+  if (sourceDigest(active) !== result.receipt.sourceDigest) throw new Error('Coding projection source changed')
+  const omitted = codingOmissions(session.transcript, prior?.through ?? 1, pinned.length, previous, result.removedBatches)
   // Legacy summaries synthesize the first pinned messages anew; those can be serialized literally.
-  const projection = packProjection(original, result)
+  const projection = packProjection(original, result, omitted)
   return { projection, through: session.transcript.length, sourceDigest: result.receipt.sourceDigest,
     summary: result.receipt.reason, createdAt: result.receipt.createdAt, attemptId }
 }
@@ -82,14 +120,13 @@ export function codingSummaryFallback(session: NativeCodingSession, provider: Ag
 }
 
 export function codingContext(session: NativeCodingSession, provider: AgentProvider, input: NativeConversationRequest, runtimeState?: string): CodingContext {
-  const { prior, pinned, original } = codingHistoryParts(session), from = prior?.through ?? 1
-  const active = projectHistory(original, session.compactions.at(-1)?.projection)
+  const { prior, pinned, active, omitted } = codingHistoryParts(session), from = prior?.through ?? 1
   const request = { ...input, messages: withRuntimeState(active, runtimeState) }
   const budget = nativeRequestBudget(provider, request)
   if (belowCodingThreshold(budget)) return { request }
   const candidate = prepareCodingSummary({
     provider, request: input, objective: session.objective, objectiveVersion: session.objectiveVersion,
-    previousSummary: prior?.summary, source: session.transcript, from, visible: active.slice(pinned.length),
+    previousSummary: prior?.summary, source: session.transcript, from, visible: active.slice(pinned.length), omitted,
     canRetainTail: tail => {
       const remaining = { ...request, messages: withRuntimeState([
         ...pinned, { role: 'user' as const, content: '摘要空间'.repeat(3000) }, ...tail,
