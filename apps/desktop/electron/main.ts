@@ -1,3 +1,4 @@
+import { contextEngineeringState, triggerManualCompact } from './context-engineering-state.js'
 import { NATIVE_CODING_EXECUTOR_UNAVAILABLE } from '@ai-devflow/shared'
 import { createNativeCodingExecutorV3, shutdownNativeCodingHarnesses } from './native-coding-harness.js'
 import { codingHarnessSnapshot } from './native-coding-projection.js'
@@ -48,7 +49,7 @@ import { chmod, readFile, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   assessAgentReviewFreshness,
   buildKnowledgeGovernanceChecks,
@@ -125,6 +126,8 @@ import {
 } from './local-mcp-runtime.js'
 import {
   ipcChannels,
+  parseContextCollapseEnabled,
+  parseManualCompactInput,
   parseCancelCodingAgentRunInput,
   parseCancelAgentRuntimeInput,
   parseDeleteRunInput,
@@ -279,7 +282,7 @@ import {
   isSupportedOpencodeVersion,
 } from './opencode-discovery.js'
 import { stopOpencodeWithRetry } from './opencode-shutdown.js'
-import { resolveTrustedCodingPermissionReply } from './coding-permission-authority.js'
+import { resolveSessionAuthority, resolveTrustedCodingPermissionReply } from './coding-permission-authority.js'
 import { resolveTrustedCodingRequest } from './coding-request-authority.js'
 import { runDependencyBootstrap } from './dependency-bootstrap-runner.js'
 import {
@@ -1892,6 +1895,10 @@ function scheduleCodingRunTimeout(codingRunId: string, expire: () => Promise<voi
   codingRunTimeouts.set(codingRunId, timer)
 }
 
+async function sessionAuthority(localProjectId: string) {
+  return resolveSessionAuthority(localProjectId, await (await getStore()).getDesktopPairingCredential())
+}
+
 async function createCodingRuntimeForRequest(
   knowledgeSnapshot?: RepositoryKnowledgeSnapshot,
   projectId?: string,
@@ -1909,15 +1916,7 @@ async function createCodingRuntimeForRequest(
     ...(selected.configVersion === undefined ? {} : { executorConfigVersion: selected.configVersion }),
     prepareRetrievedKnowledge,
     assertRetrievedKnowledgeCurrent,
-    sessionAuthority: async (localProjectId) => {
-      const pairing = await store.getDesktopPairingCredential()
-      const trusted = resolveTrustedCodingPermissionReply({
-        input: { requestId: 'session', codingRunId: 'session', decidedBy: '', decision: 'approved', comment: '' },
-        projectId: localProjectId, pairing,
-      })
-      if (pairing?.expiresAt && Date.parse(pairing.expiresAt) <= Date.now()) throw new Error('Project pairing expired.')
-      return { actorId: trusted.decidedBy, key: JSON.stringify([pairing?.organizationId, pairing?.projectId, pairing?.tokenId, localProjectId, trusted.decidedBy]) }
-    },
+    sessionAuthority,
     // Managed worktrees survive approval waits and restarts within the selected data profile.
     worktreeRoot: path.join(app.getPath('userData'), 'coding-worktrees'),
     ...(knowledgeSnapshot
@@ -2792,7 +2791,38 @@ async function getWorkbenchConversationService() {
 const stageAgentOperations = new StageAgentOperations()
 const reviewOperations = new StageAgentOperations()
 
+const rendererUrls = new WeakMap<Electron.WebContents, string>()
+function assertContextEngineeringSender(event: Electron.IpcMainInvokeEvent) {
+  const frame = event.senderFrame
+  if (!frame || frame !== event.sender.mainFrame || frame.url.split('#')[0] !== rendererUrls.get(event.sender))
+    throw new Error('Untrusted desktop sender')
+}
+
 function registerIpcHandlers() {
+  ipcMain.handle(ipcChannels.getContextEngineeringTelemetry, event => {
+    assertContextEngineeringSender(event)
+    return contextEngineeringState.snapshot()
+  })
+  ipcMain.handle(ipcChannels.setContextCollapseEnabled, (event, payload: unknown) => {
+    assertContextEngineeringSender(event)
+    return contextEngineeringState.setContextCollapseEnabled(parseContextCollapseEnabled(payload))
+  })
+  ipcMain.handle(ipcChannels.triggerManualCompact, (event, payload: unknown) => {
+    assertContextEngineeringSender(event)
+    return triggerManualCompact(parseManualCompactInput(payload), {
+      async getSessionProjectId(target, id) { return (await getStore()).getCompactionSessionProjectId(target, id) },
+      authorizeProject: sessionAuthority,
+      async coding(id, projectId) {
+        const session = await (await getStore()).getNativeCodingSession(id)
+        if (!session || session.localProjectId !== projectId) throw new Error('Coding session unavailable')
+        const runtime = await createCodingRuntimeForRequest(undefined, projectId)
+        return runtime.compactCodingSession(session)
+      },
+      async conversation(id, projectId) {
+        return (await getWorkbenchConversationService()).compact(projectId, id, sessionAuthority)
+      },
+    })
+  })
   ipcMain.handle(ipcChannels.modelBudgetContinuation, async (_event, payload: unknown) => {
     const store = await getStore()
     if (!payload || typeof payload !== 'object') throw new Error('无效的预算确认请求。')
@@ -4706,9 +4736,12 @@ function createWindow() {
   })
 
   if (rendererEntry.kind === 'development_url') {
+    rendererUrls.set(window.webContents, new URL(rendererEntry.url).href.split('#')[0]!)
     void window.loadURL(rendererEntry.url)
   } else {
-    void window.loadFile(path.join(__dirname, '../dist/index.html'))
+    const file = path.join(__dirname, '../dist/index.html')
+    rendererUrls.set(window.webContents, pathToFileURL(file).href)
+    void window.loadFile(file)
   }
 }
 

@@ -1,3 +1,4 @@
+import { contextEngineeringState, liveCollapseConfig, NothingToCompact, summaryReceipt } from './context-engineering-state'
 import { DEFAULT_CACHE_TTL_MS, type ContextCollapseConfig, type TtlMicrocompactConfig, type ToolResultOffloadConfig } from '@ai-devflow/shared'
 import { applyTtlMicrocompact, compactAtBoundary, providerOverflowFailure, ReactiveOverflowController, runManualCompact } from './ttl-microcompact'
 import { ContextCollapseEngine } from './context-collapse'
@@ -146,6 +147,11 @@ export class NativeCodingLoop {
         afterSave = edit(draft) || undefined
       })
       if (await this.host.store.saveNativeCodingSession(after, before.version)) {
+        for (let i = before.compactions.length; i < after.compactions.length; i++) {
+          const boundary = after.compactions[i]!
+          contextEngineeringState.recordReceipt(boundary.projection?.receipt ??
+            summaryReceipt(codingHistory(before), codingHistory(after), 'model_summary', boundary.createdAt))
+        }
         afterSave?.()
         if (terminal(after)) this.idleEngines.delete(id)
         this.host.changed?.(after)
@@ -185,22 +191,11 @@ export class NativeCodingLoop {
   }
   async steer(id: string, command: { id: string; text: string }): Promise<NativeCodingSession> {
     const digest = codingDigest(JSON.stringify(command))
-    let collapse: ContextCollapseEngine | undefined
+    if (command.text.trim() === '/compact') return this.saveManualCompaction(id, command.id, digest, false)
     return this.change(id, session => {
       const prior = session.commands.find(item => item.id === command.id)
       if (prior) { if (prior.digest !== digest) throw new Error('Conflicting coding command'); return }
       if (!command.text.trim()) throw new Error('Empty coding input')
-      if (command.text.trim() === '/compact') {
-        if (terminal(session)) throw new Error('Terminal coding session cannot resume')
-        const active = codingHistory(session)
-        // A pending assistant call must finish before a manual boundary can be committed.
-        try { validateNativeHistory(active) } catch { throw new Error('Finish the pending tool batch before /compact') }
-        collapse ??= this.enginesFor(id)?.collapse
-        const staged = collapse?.stageBoundary()
-        session.compactions.push(codingProjection(session, runManualCompact(active, staged), command.id))
-        session.commands.push({ id: command.id, digest })
-        return staged?.accept
-      }
       session.pendingInput.push(command); session.commands.push({ id: command.id, digest })
       if (['waiting_input', 'paused'].includes(session.status) && session.question) {
         session.transcript.push({ role: 'tool', tool_call_id: session.question.toolCallId, content: '{"supersededByHumanSteering":true}' }); delete session.question; session.status = 'ready'
@@ -211,6 +206,29 @@ export class NativeCodingLoop {
         session.status = 'ready'
       }
       if (session.status === 'waiting_task') { session.status = 'ready'; delete session.pauseReason }
+    })
+  }
+  async compact(id: string) {
+    const commandId = randomUUID()
+    const session = await this.saveManualCompaction(id, commandId, codingDigest(commandId), true)
+    return session.compactions.find(item => item.attemptId === commandId)!.projection!.receipt
+  }
+  private saveManualCompaction(id: string, commandId: string, digest: string, requireReduction: boolean) {
+    return this.change(id, session => {
+      const prior = session.commands.find(item => item.id === commandId)
+      if (prior) { if (prior.digest !== digest) throw new Error('Conflicting coding command'); return }
+      if (terminal(session)) throw new Error('Terminal coding session cannot resume')
+      if (requireReduction && (this.acquiring.has(id) || session.writer ||
+          ['running', 'reconciling', 'applying', 'verifying'].includes(session.status) ||
+          session.attempts.at(-1)?.status === 'started')) throw new Error('Coding session is busy')
+      const active = codingHistory(session)
+      try { validateNativeHistory(active) } catch { throw new Error('Finish the pending tool batch before /compact') }
+      const staged = this.enginesFor(id)?.collapse.stageBoundary()
+      const result = runManualCompact(active, staged)
+      if (requireReduction && result.messages === active) throw new NothingToCompact()
+      session.compactions.push(codingProjection(session, result, commandId))
+      session.commands.push({ id: commandId, digest })
+      return staged?.accept
     })
   }
   async pause(id: string, reason = 'user'): Promise<NativeCodingSession> {
@@ -248,7 +266,7 @@ export class NativeCodingLoop {
       if (!await this.host.stopPreviousWorker?.(session.writer)) return this.change(id, draft => { draft.status = 'reconciling'; draft.pauseReason = 'previous_worker_not_stopped' })
     }
     const controller = new AbortController(), engines = this.enginesFor(id) ?? {
-      collapse: new ContextCollapseEngine(this.host.collapse ?? { enabled: process.env.DEVFLOW_CONTEXT_COLLAPSE_ENABLED === '1' }),
+      collapse: new ContextCollapseEngine(this.host.collapse ?? liveCollapseConfig),
       overflow: new ReactiveOverflowController({ preserveUserMessages: true }),
     }
     const { collapse, overflow } = engines
@@ -382,7 +400,10 @@ export class NativeCodingLoop {
             : atWindow ? compactAtBoundary(active, 'window_threshold', this.host.ttl, collapse) : undefined
           if (reduced && reduced.messages !== active) {
             const projection = codingProjection(session, reduced, attemptId)
-            session = await this.change(id, draft => { draft.compactions.push(projection) })
+            session = await this.change(id, draft => {
+              if (draft.compactions.length === session.compactions.length && draft.transcript.length === session.transcript.length)
+                draft.compactions.push(projection)
+            })
           }
           void collapse.schedule(reduced?.messages ?? active)
         }
@@ -554,7 +575,7 @@ export class NativeCodingLoop {
             if (terminal(draft) || (draft.status !== 'running' && attempt.status !== 'unknown')) return
             if (attempt.status === 'unknown') { draft.status = 'reconciling'; draft.pauseReason = 'model_delivery_unknown'; return }
             const writing = draft.writer?.owner === this.owner && draft.writer.epoch === epoch && !controller.signal.aborted
-            if (writing && projection && draft.transcript.length === session.transcript.length && !draft.pendingInput.length) {
+            if (writing && projection && draft.compactions.length === session.compactions.length && draft.transcript.length === session.transcript.length && !draft.pendingInput.length) {
               draft.compactions.push(projection)
               return
             }

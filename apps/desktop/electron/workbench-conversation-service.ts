@@ -3,7 +3,7 @@ import { summarizeRunBuildTestMaterials } from '@ai-devflow/shared'
 import { investigationAttemptContext, beginInvestigationBatch, canStartInvestigationRequest, investigationBoundary, investigationProgress, advanceInvestigationStep, recordInvestigationRequest, recordInvestigationQuery, investigationQueryKey, investigationCanRevalidate, investigationObservationCurrent, boundInvestigationResult } from './investigation-policy'
 import { pauseWithInvestigationSummary } from './investigation-summary'
 import { buildConversationDiagnostics, retainConversationDiagnostics, ConversationPersistenceError } from './conversation-diagnostics'
-import { NativeReadArgumentError, runNativeConversation } from './native-conversation.js'
+import { compactNativeConversation, NativeReadArgumentError, runNativeConversation } from './native-conversation.js'
 import { expandedOutputAllowance, waitForProviderRetry, modelExecutionRollout } from '@ai-devflow/shared'
 import { readOnlyToolDefinitions, validateNativeToolBatch } from '@ai-devflow/shared'
 import { buildNativeCriticalContext, buildCriticalContext, criticalContextSent, criticalReceipt, receiptIsCurrent, proposalSemanticsPass, type CriticalContext } from './conversation-critical-context.js'
@@ -393,6 +393,17 @@ export class WorkbenchConversationService {
     try { return await operation } finally { if (this.queues.get(id) === operation) this.queues.delete(id) }
   }
 
+  async compact(projectId: string, id: string, authorizeProject: (projectId: string) => Promise<unknown>) {
+    return compactNativeConversation(transform => this.update(projectId, id, async current => {
+      // The pairing can change while this edit waits behind an earlier conversation save.
+      await authorizeProject(current.localProjectId)
+      const enabled = current.executor === 'native-tools' ? this.deps.nativeReadOnlyPilotEnabled : this.deps.nativeConversationsEnabled
+      if (!enabled || this.controllers.has(id) || current.status === 'running' || current.nativeProtocolVersion !== 2)
+        throw new Error('Conversation unavailable')
+      return transform(current)
+    }))
+  }
+
   async command(payload: unknown): Promise<ConversationResponse> {
     const input = parseConversationCommand(payload)
     await this.project(input.projectId)
@@ -511,7 +522,7 @@ export class WorkbenchConversationService {
       await this.update(input.projectId, session.id, (current) => {
         if (input.type === 'retry_review' && !current.messages.some(message => message.id === input.messageId && message.draft?.review && !message.draft.publishedArtifactId)) throw new Error('提案已经保存或不存在，不能重新核对。')
         const messages = current.messages.map(message => input.type === 'retry_review' && message.id === input.messageId && message.draft ? { ...message, draft: { ...message.draft, review: { status: 'pending' as const } } } : message).map((message) => input.type === 'send' && input.answerToMessageId === message.id && message.question && !message.question.answeredAt ? { ...message, question: { ...message.question, answeredAt: now() } } : message)
-        if (input.type === 'send') messages.push({ id: randomUUID(), role: 'user', ...(focus ? { focus } : {}), text: redactSensitiveText(input.text.trim()).value, ...(display ? { display } : {}), createdAt: now() })
+        if (input.type === 'send') messages.push({ id: randomUUID(), role: 'user', ...(focus ? { focus } : {}), text: input.text.trim() === '/compact' ? '/compact' : redactSensitiveText(input.text.trim()).value, ...(display ? { display } : {}), createdAt: now() })
         if (input.type === 'send' && current.nativeTranscript) {
           const pending = new Set<string>()
           for (const entry of current.nativeTranscript) {

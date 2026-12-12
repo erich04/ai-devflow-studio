@@ -1,3 +1,4 @@
+import type { ContextEngineeringApi } from '../electron/context-engineering-state'
 import type { BuildTestDesktopApi, CodingRetryContext } from '../electron/build-test-contract'
 import type { WorkbenchConversationApi } from '../electron/workbench-conversation-contract.js'
 import type {
@@ -276,7 +277,7 @@ export type PairDesktopResult = {
   credential: DesktopPairingCredential
 }
 
-export type DevFlowDesktopApi = Partial<BuildTestDesktopApi> & {
+export type DevFlowDesktopApi = Partial<ContextEngineeringApi> & Partial<BuildTestDesktopApi> & {
   codingHarness?: (command: import('@ai-devflow/shared').CodingHarnessCommand) => Promise<import('@ai-devflow/shared').CodingHarnessSnapshot>
   onCodingHarnessUpdated?: (listener: (codingRunId: string) => void) => () => void
   getModelCostRecovery: (input: { projectId: string }) => Promise<import('@ai-devflow/shared').DesktopModelCostRecovery>
@@ -484,6 +485,7 @@ export type DevFlowDesktopApi = Partial<BuildTestDesktopApi> & {
 
 declare global {
   interface Window {
+    devflow?: Partial<ContextEngineeringApi>
     aiDevFlowDesktop?: DevFlowDesktopApi
   }
 }

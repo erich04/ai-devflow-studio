@@ -84,7 +84,7 @@ services:
       DEVFLOW_WORKER_SIGNING_SECRET: ${DEVFLOW_WORKER_SIGNING_SECRET:?Set the worker bearer signing secret}
       DEVFLOW_SESSION_SECRET: ${DEVFLOW_SESSION_SECRET:?Set the browser session signing secret}
       DEVFLOW_AGENT_CREDENTIAL_KEY: ${DEVFLOW_AGENT_CREDENTIAL_KEY:?Set the provider credential encryption key}
-      DEVFLOW_WEB_APP_URL: ${DEVFLOW_WEB_APP_URL:-https://localhost:4311}
+      DEVFLOW_WEB_APP_URL: ${DEVFLOW_WEB_APP_URL:-https://localhost:${DEVFLOW_WEB_PORT:-4311}}
       # Set all three to enable the existing browser OAuth login routes.
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
@@ -100,6 +100,30 @@ services:
       interval: 4s
       timeout: 3s
       retries: 20
+
+  web:
+    build:
+      context: .
+      target: web-runtime
+    user: "node"
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      DEVFLOW_INTERNAL_API_BASE_URL: https://api:4310
+      DEVFLOW_PUBLIC_API_BASE_URL: ${DEVFLOW_PUBLIC_API_BASE_URL:-https://localhost:${DEVFLOW_API_PORT:-4310}}
+      DEVFLOW_WEB_APP_URL: ${DEVFLOW_WEB_APP_URL:-https://localhost:${DEVFLOW_WEB_PORT:-4311}}
+      NODE_EXTRA_CA_CERTS: /tls/public/api.crt
+      HOSTNAME: "0.0.0.0"
+      PORT: "4311"
+    volumes: [tls-public:/tls/public:ro]
+    networks: [api-egress]
+    ports: ["127.0.0.1:${DEVFLOW_WEB_PORT:-4311}:4311"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4311/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 4s
+      timeout: 4s
+      retries: 20
+    restart: unless-stopped
 
   worker:
     <<: *cloud-image

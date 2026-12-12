@@ -104,6 +104,40 @@ it('accounts parent and child model attempts against a single root step allowanc
   } finally { await fixture.executor.shutdown(); await fixture.store.close(); await rm(fixture.root, { recursive: true, force: true }) }
 })
 
+it('checks the current grant and parent delegation before compacting an already loaded session', async () => {
+  const fixture = await codingHarnessFixture(async request => {
+    if (request.messages[0]?.content?.includes('rootObjective')) return codingToolReply('question', 'request_user_input', { text: 'Continue?' })
+    const delegation = request.messages.find(message => message.role === 'tool')
+    if (delegation) return codingToolReply('wait', 'await_task', { codingRunId: JSON.parse(delegation.content).codingRunId })
+    return codingToolReply('delegate', 'delegate_task', { title: 'Inspect', prompt: 'Inspect value', mode: 'read_only', paths: [], maxTokens: 1000, maxCostUsd: 0.1 })
+  })
+  try {
+    await fixture.authorize()
+    await fixture.executor.settled('coding')
+    const root = (await fixture.store.getNativeCodingSession('native-coding'))!
+    expect(root.status).toBe('waiting_task')
+    const child = root.children[0]!
+    await fixture.executor.settled(child.codingRunId)
+    const originalChild = await fixture.store.getNativeCodingSession(child.sessionId)
+    const compact = fixture.executor.harness!.compact!
+    const authority = vi.fn(async () => {})
+    await mutateNativeCodingSession(fixture.store, root.id, draft => { draft.binding!.authorizationExpiresAt = new Date(0).toISOString() })
+    const expiredRoot = await fixture.store.getNativeCodingSession(root.id)
+    await expect(compact('coding', authority)).rejects.toThrow('authorization_expired')
+    expect(await fixture.store.getNativeCodingSession(root.id)).toEqual(expiredRoot)
+
+    await mutateNativeCodingSession(fixture.store, root.id, draft => {
+      draft.binding!.authorizationExpiresAt = root.binding!.authorizationExpiresAt!
+      draft.children[0]!.state = 'excluded'
+    })
+    await expect(compact(child.codingRunId, authority)).rejects.toThrow('Delegated authority is no longer current')
+    await mutateNativeCodingSession(fixture.store, root.id, draft => { draft.children[0]!.state = 'active'; draft.objectiveVersion++ })
+    await expect(compact(child.codingRunId, authority)).rejects.toThrow('Delegated authority is no longer current')
+    expect(authority).toHaveBeenCalledTimes(3)
+    expect(await fixture.store.getNativeCodingSession(child.sessionId)).toEqual(originalChild)
+  } finally { await fixture.executor.shutdown(); await fixture.store.close(); await rm(fixture.root, { recursive: true, force: true }) }
+})
+
 it('stops an old child before renewing authority and preserves its unknown-request recovery reason', async () => {
   let sequence = 0, childAborted = false, childStarted = false, releaseChild = () => {}
   const fixture = await codingHarnessFixture(async request => {

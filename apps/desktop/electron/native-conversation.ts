@@ -1,3 +1,4 @@
+import { contextEngineeringState, liveCollapseConfig, NothingToCompact, summaryReceipt } from './context-engineering-state'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { homedir } from 'node:os'
@@ -10,7 +11,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { AgentProviderRequestError, describeAgentProviderFailure, expandedOutputAllowance, measurePromptSections, modelExecutionRollout, nativeCallEnvelope, redactSensitiveText, validateNativeHistory, validateNativeToolBatch, waitForProviderRetry, type NativeConversationRequest, type NativeConversationResponse, type NativeToolCall, type NativeToolMessage } from '@ai-devflow/shared'
 import type { ConversationExecutor } from './conversation-executor'
 import type { ConversationCheckpoint, ConversationDraft, ConversationFailure, ConversationMemoryReceipt, WorkbenchConversation } from './workbench-conversation-contract'
-import { buildRollingSummary, conversationHistory, conversationProjection, previousReactiveBoundary } from './conversation-context'
+import { buildRollingSummary, currentConversationProjection, conversationHistory, conversationProjection, previousReactiveBoundary } from './conversation-context'
 import { ConversationPersistenceError } from './conversation-diagnostics'
 import { receiptIsCurrent, type CriticalContext } from './conversation-critical-context'
 import { businessArgs, NATIVE_MEMORY_STALENESS, nativeConversationSystem, nativeConversationTools, nativeReviewTools } from './native-conversation-tools'
@@ -74,14 +75,37 @@ function reviewFindings(context: CriticalContext, result: NativeConversationResp
 export { nativeRequestBudget } from './native-request-budget'
 import { nativeRequestBudget } from './native-request-budget'
 
-const conversationEngines = new Map<string, { collapse: ContextCollapseEngine; overflow: ReactiveOverflowController; enabled: boolean }>()
-function enginesFor(key: string, enabled: boolean) {
+const conversationEngines = new Map<string, { collapse: ContextCollapseEngine; overflow: ReactiveOverflowController; override: boolean | undefined }>()
+function enginesFor(key: string, override?: boolean) {
   const previous = conversationEngines.get(key)
-  const engines = previous?.enabled === enabled ? previous : { collapse: new ContextCollapseEngine({ enabled }), overflow: new ReactiveOverflowController(), enabled }
+  const engines = previous && previous.override === override ? previous : {
+    collapse: new ContextCollapseEngine(override === undefined ? liveCollapseConfig : { enabled: override }),
+    overflow: previous?.overflow ?? new ReactiveOverflowController(), override,
+  }
   conversationEngines.delete(key)
   if (conversationEngines.size >= 10) conversationEngines.delete(conversationEngines.keys().next().value!)
   conversationEngines.set(key, engines)
   return engines
+}
+/** Save the same append-only projection for the chat command and the desktop control. */
+export async function compactNativeConversation(update: SessionUpdate, commandTurnId?: string, config?: ContextCollapseConfig) {
+  let accept: (() => void) | undefined
+  const saved = await update(current => {
+    const source = JSON.stringify([current.localProjectId, current.id])
+    const { collapse } = enginesFor(source, config?.enabled)
+    const staged = collapse.stageBoundary()
+    const history = conversationHistory(current)
+    const result = runManualCompact(history, staged)
+    if (!commandTurnId && result.messages === history) throw new NothingToCompact()
+    const projected = conversationProjection(current, commandTurnId ?? randomUUID(), result)
+    accept = staged.accept
+    return { ...projected, ...(commandTurnId ? { checkpoint: undefined, status: 'idle' as const } : {}),
+      messages: [...current.messages, { id: randomUUID(), role: 'notice', text: JSON.stringify(result.receipt), createdAt: now() }] }
+  })
+  accept?.()
+  const receipt = currentConversationProjection(saved)!.receipt
+  contextEngineeringState.recordReceipt(receipt)
+  return receipt
 }
 /** Separate state machine: natural text, native read pairs, durable candidates, independent review. */
 export async function runNativeConversation(host: Host): Promise<void> {
@@ -132,15 +156,12 @@ export async function runNativeConversation(host: Host): Promise<void> {
   try {
     let session = await host.read()
     const source = JSON.stringify([session.localProjectId, session.id])
-    const { collapse, overflow } = enginesFor(source, host.collapse?.enabled ?? process.env.DEVFLOW_CONTEXT_COLLAPSE_ENABLED === '1')
     const command = session.messages.find(m => m.id === checkpoint.turnId && m.role === 'user')
     if (command && ['/compact', '`/compact`'].includes(command.text.trim())) {
-      const history = conversationHistory(session)
-      const result = runManualCompact(history, collapse)
-      await update(current => ({ ...conversationProjection(current, checkpoint.turnId, result), checkpoint: undefined, status: 'idle',
-        messages: [...current.messages, { id: randomUUID(), role: 'notice', text: JSON.stringify(result.receipt), createdAt: now() }] }))
+      await compactNativeConversation(update, checkpoint.turnId, host.collapse)
       return
     }
+    const { collapse, overflow } = enginesFor(source, host.collapse?.enabled)
     if (!session.nativeTranscript?.some(entry => entry.turnId === checkpoint.turnId && entry.message.role === 'user')) {
       const user = session.messages.find(m => m.id === checkpoint.turnId && m.role === 'user')
       if (!user) throw invalid('missing_native_turn', false)
@@ -289,6 +310,7 @@ export async function runNativeConversation(host: Host): Promise<void> {
         const result = applyTtlMicrocompact(active, elapsedMs, host.ttl, collapse)
         if (result.messages !== active) {
           session = await update(current => conversationProjection(current, checkpoint.turnId, result))
+          contextEngineeringState.recordReceipt(result.receipt)
           active = result.messages
         }
       }
@@ -312,6 +334,7 @@ export async function runNativeConversation(host: Host): Promise<void> {
         const result = compactAtBoundary(active, 'window_threshold', host.ttl, collapse)
         if (result.messages !== active) {
           session = await update(current => conversationProjection(current, checkpoint.turnId, result))
+          contextEngineeringState.recordReceipt(result.receipt)
           active = result.messages
           request.messages = memoryIncluded && memoryMessage ? [...active, memoryMessage] : active
           budget = nativeRequestBudget(provider, request)
@@ -327,10 +350,12 @@ export async function runNativeConversation(host: Host): Promise<void> {
         request = { ...request, messages: [boundary] }
         budget = nativeRequestBudget(provider, request)
         if (!budget.overflow) {
+          const previousWindow = active
           active = [boundary]; collapse.reset()
           session = await update(current => ({ ...current, nativeContextStart: current.nativeTranscript?.length ?? 0, nativeTranscript: [...(current.nativeTranscript ?? []), { turnId: checkpoint.turnId, message: boundary }],
             ...(compaction && !current.compactions?.some(c => c.id === compaction.id) ? { compactions: [...(current.compactions ?? []), compaction] } : {}),
           }))
+          contextEngineeringState.recordReceipt(summaryReceipt(previousWindow, active, 'rolling_summary', compaction?.createdAt ?? now()))
           // ADR 0028: the compacted context reloads valid memory when it fits next to the summary.
           if (memoryMessage) {
             const withMemory = { ...request, messages: [...request.messages, memoryMessage] }
@@ -408,6 +433,7 @@ export async function runNativeConversation(host: Host): Promise<void> {
           if (boundary) { await pause(boundary.reason); return }
           checkpoint.recoveries++
           await update(current => ({ ...conversationProjection(current, checkpoint.turnId, decision), checkpoint: structuredClone(checkpoint) }))
+          contextEngineeringState.recordReceipt(decision.receipt)
           continue
         }
         if (error.deliveryState === 'possibly_delivered' || ['provider_timeout', 'connection_reset'].includes(error.code)) throw error

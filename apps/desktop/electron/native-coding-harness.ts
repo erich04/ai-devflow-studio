@@ -118,6 +118,21 @@ function createHarnessService(host: HarnessHost): Harness {
     void loading.finally(() => { if (loadingCores.get(session.codingRunId) === loading) loadingCores.delete(session.codingRunId) }).catch(() => undefined)
     return loading
   }
+  async function assertGrantCurrent(session: NativeCodingSession) {
+    if (!(Date.parse(session.binding!.authorizationExpiresAt ?? session.createdAt) > Date.now())) throw new Error('authorization_expired')
+    if (session.parent) {
+      const parent = await read(session.parent.codingRunId)
+      if (parent.objectiveVersion !== session.parent.objectiveVersion || parent.pendingInput.length || !['ready', 'running', 'waiting_input', 'waiting_task', 'waiting_permission'].includes(parent.status) || parent.children.find(child => child.codingRunId === session.codingRunId)?.state !== 'active') throw new Error('Delegated authority is no longer current')
+    }
+    if (session.privateAcceptanceFor) {
+      const owner = session.privateAcceptanceFor
+      const root = await read(owner.rootCodingRunId)
+      if (root.objectiveVersion !== owner.objectiveVersion || root.pendingInput.length ||
+          independentCheckSourceDigest(root) !== owner.sourceDigest ||
+          !['ready', 'running', 'waiting_input', 'waiting_task', 'waiting_permission'].includes(root.status))
+        throw new Error('Private acceptance authority is no longer current')
+    }
+  }
   const createCore = async (session: NativeCodingSession, assertAuthority: () => Promise<void>): Promise<Core> => {
     const binding = session.binding!, workspace = await CodingCandidateWorkspace.open(binding.workspaceRoot)
     const activity = async (unitId: string, active: boolean) => {
@@ -139,19 +154,7 @@ function createHarnessService(host: HarnessHost): Harness {
       ...context.upstreamArtifacts.map(artifact => ({ id: artifact.id, title: artifact.title, version: codingDigest(artifact.content), content: artifact.content }))]
     const checkedAuthority = async () => {
       await assertAuthority()
-      if (Date.now() >= Date.parse(binding.authorizationExpiresAt ?? session.createdAt)) throw new Error('authorization_expired')
-      if (session.parent) {
-        const parent = await read(session.parent.codingRunId)
-        if (parent.objectiveVersion !== session.parent.objectiveVersion || parent.pendingInput.length || !['ready', 'running', 'waiting_input', 'waiting_task', 'waiting_permission'].includes(parent.status) || parent.children.find(child => child.codingRunId === session.codingRunId)?.state !== 'active') throw new Error('Delegated authority is no longer current')
-      }
-      if (session.privateAcceptanceFor) {
-        const owner = session.privateAcceptanceFor
-        const root = await read(owner.rootCodingRunId)
-        if (root.objectiveVersion !== owner.objectiveVersion || root.pendingInput.length ||
-            independentCheckSourceDigest(root) !== owner.sourceDigest ||
-            !['ready', 'running', 'waiting_input', 'waiting_task', 'waiting_permission'].includes(root.status))
-          throw new Error('Private acceptance authority is no longer current')
-      }
+      await assertGrantCurrent(session)
     }
     const authority: CodingTaskAuthority = { scope: request.scope.organizationId && request.scope.projectId
       ? { kind: 'team', organizationId: request.scope.organizationId, projectId: request.scope.projectId, userId: request.scope.userId, sessionId: request.scope.sessionId, localProjectId: session.localProjectId }
@@ -802,7 +805,14 @@ function createHarnessService(host: HarnessHost): Harness {
       if (session.binding!.executionGranted) { const core = await loadCore(session, async () => {}); await core.loop.pause(session.id); await core.commands.cancelAll(); await jobs.get(codingRun.id); await core.loop.cancel(session.id) }
       else await mutate(codingRun.id, draft => { draft.status = 'cancelled' })
     },
-    harness: { protocolVersion: 2, async command(value, assertAuthority) {
+    harness: { protocolVersion: 2, async compact(id, assertAuthority) {
+      const session = await read(id)
+      if (!session.binding?.executionGranted || session.privateAcceptanceFor || terminal(session)) throw new Error('Coding session unavailable')
+      await assertAuthority()
+      const core = await loadCore(session, assertAuthority)
+      await assertGrantCurrent(await read(id))
+      return core.loop.compact(session.id)
+    }, async command(value, assertAuthority) {
       const command = parseCodingHarnessCommand(value)
       if (command.type === 'get') return executeCommand(command, assertAuthority)
       // Validate the user and checkpoint before interrupting a long verification.

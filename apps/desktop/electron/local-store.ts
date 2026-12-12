@@ -836,6 +836,7 @@ export type LocalProjectMemoryPrincipalResult =
 
 export type LocalStore = {
   getNativeCodingSession(id: string): Promise<NativeCodingSession | undefined>
+  getCompactionSessionProjectId(target: 'coding' | 'conversation', id: string): Promise<string | undefined>
   listNativeCodingSessions(projectId: string): Promise<NativeCodingSession[]>
   saveNativeCodingSession(session: NativeCodingSession, expectedVersion: number): Promise<boolean>
   resolveLocalProjectMemoryPrincipal(projectId: string): Promise<LocalProjectMemoryPrincipalResult>
@@ -865,6 +866,7 @@ export type LocalStore = {
   appendWorkbenchResponseChunk?(conversationId: string, requestId: string, channel: 'content' | 'reasoning', text: string): Promise<void>
   readWorkbenchResponseReasoning?(conversationId: string, requestId: string): Promise<string | undefined>
   readWorkbenchResponseContent?(conversationId: string, requestId: string): Promise<string | undefined>
+  getWorkbenchConversation(id: string): Promise<WorkbenchConversation | undefined>
   listWorkbenchConversations(projectId?: string): Promise<WorkbenchConversation[]>
   saveWorkbenchConversation(conversation: WorkbenchConversation, expectedVersion: number, artifact?: Artifact): Promise<boolean>
   getSpecialistTaskAuthorityStoreIdentity(): object
@@ -4702,6 +4704,11 @@ class SqlJsLocalStore implements LocalStore {
 
   private get conversationContent() { return new ConversationContentStore(`${this.dbPath}.contents`) }
 
+  async getCompactionSessionProjectId(target: 'coding' | 'conversation', id: string): Promise<string | undefined> {
+    const table = target === 'coding' ? 'native_coding_sessions' : 'workbench_conversations'
+    return selectStringColumn(this.db, `select local_project_id from ${table} where id = ?`, [id])[0]
+  }
+
   async getNativeCodingSession(id: string): Promise<NativeCodingSession | undefined> {
     const row = selectJson<unknown>(this.db, 'select json from native_coding_sessions where id = ?', [id])[0]
     return row === undefined ? undefined : parseNativeCodingSession(await this.conversationContent.decode<NativeCodingSession>(row))
@@ -4735,6 +4742,9 @@ class SqlJsLocalStore implements LocalStore {
   async readWorkbenchResponseContent(conversationId: string, requestId: string): Promise<string | undefined> {
     return this.conversationContent.readStream(conversationId, requestId, 'content')
   }
+  async getWorkbenchConversation(id: string): Promise<WorkbenchConversation | undefined> {
+    return this.conversationContent.decode(selectJson<unknown>(this.db, 'select json from workbench_conversations where id = ?', [id])[0])
+  }
   async listWorkbenchConversations(projectId?: string): Promise<WorkbenchConversation[]> {
     const rows = selectJson<unknown>(this.db,
       `select json from workbench_conversations ${projectId ? 'where local_project_id = ?' : ''} order by updated_at desc, id`,
@@ -4743,7 +4753,7 @@ class SqlJsLocalStore implements LocalStore {
   }
 
   async saveWorkbenchConversation(conversation: WorkbenchConversation, expectedVersion: number, artifact?: Artifact): Promise<boolean> {
-    const previous = await this.conversationContent.decode<WorkbenchConversation | undefined>(selectJson<unknown>(this.db, 'select json from workbench_conversations where id = ?', [conversation.id])[0])
+    const previous = await this.getWorkbenchConversation(conversation.id)
     if ((previous?.version ?? 0) !== expectedVersion) return false
     if (conversation.version !== expectedVersion + 1 || (previous && previous.localProjectId !== conversation.localProjectId)) throw new Error('Invalid conversation revision')
     validateConversationContext(conversation, previous)
@@ -14447,6 +14457,7 @@ class SqlJsLocalStore implements LocalStore {
 // durable because it also records expiry and retrieval audit state.
 const LOCAL_STORE_METHOD_EXECUTION = {
   getNativeCodingSession: 'direct',
+  getCompactionSessionProjectId: 'direct',
   listNativeCodingSessions: 'direct',
   saveNativeCodingSession: 'durable',
 
@@ -14477,6 +14488,7 @@ const LOCAL_STORE_METHOD_EXECUTION = {
   appendWorkbenchResponseChunk: 'direct',
   readWorkbenchResponseReasoning: 'direct',
   readWorkbenchResponseContent: 'direct',
+  getWorkbenchConversation: 'direct',
   listWorkbenchConversations: 'direct',
   saveWorkbenchConversation: 'durable',
   getSpecialistTaskAuthorityStoreIdentity: 'direct',

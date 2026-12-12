@@ -1559,7 +1559,7 @@ export function App() {
 
         {activeView === 'workbench' && (
           <section className="workbench-layout review-workbench">
-                <WorkbenchWorkspace splitDetails modelReadinessError={modelReadinessError} api={desktopApi}
+                <WorkbenchWorkspace splitDetails codingSessionId={latestCodingRun && isActiveCodingAgentRunStatus(latestCodingRun.status) ? latestCodingRun.harness?.sessionId : undefined} modelReadinessError={modelReadinessError} api={desktopApi}
                   projectId={selectedLocalProject?.id}
                   projectName={selectedLocalProject?.name}
                   runs={scopedRuns}

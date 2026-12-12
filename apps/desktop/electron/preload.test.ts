@@ -19,7 +19,7 @@ vi.mock('electron', () => ({
 
 await import('./preload')
 
-type ExposedDesktopApi = {
+type ExposedDesktopApi = import('./context-engineering-state').ContextEngineeringApi & {
   inspectAgentProviderRemoval: (input: { providerId: string }) => Promise<unknown>
   removeAgentProviderCredential: (input: { providerId: string; expectedUpdatedAt: string }) => Promise<unknown>
   loadDataProfileDiagnostics: () => Promise<unknown>
@@ -157,6 +157,25 @@ type ExposedDesktopApi = {
 const exposedApi = electron.exposeInMainWorld.mock.calls[0]?.[1] as ExposedDesktopApi
 
 describe('Electron preload remote sync operator surface', () => {
+  it('exposes three validated context controls on the desktop bridge and the narrow devflow bridge', async () => {
+    const api = electron.exposeInMainWorld.mock.calls.find(([name]) => name === 'devflow')?.[1] as ExposedDesktopApi
+    expect(Object.keys(api).sort()).toEqual(['getContextEngineeringTelemetry', 'setContextCollapseEnabled', 'triggerManualCompact'])
+    const setting = { contextCollapseEnabled: true }
+    electron.invoke.mockResolvedValueOnce(setting)
+    await expect(exposedApi.setContextCollapseEnabled(true)).resolves.toEqual(setting)
+    expect(electron.invoke).toHaveBeenLastCalledWith(ipcChannels.setContextCollapseEnabled, true)
+    await api.getContextEngineeringTelemetry()
+    expect(electron.invoke).toHaveBeenLastCalledWith(ipcChannels.getContextEngineeringTelemetry)
+    const input = { sessionId: 'native-1', target: 'coding' as const }
+    await api.triggerManualCompact(input)
+    expect(electron.invoke).toHaveBeenLastCalledWith(ipcChannels.triggerManualCompact, input)
+    electron.invoke.mockClear()
+    // @ts-expect-error Renderer JavaScript can bypass TypeScript.
+    await expect(api.setContextCollapseEnabled('false')).rejects.toThrow('enabled')
+    await expect(api.triggerManualCompact({ sessionId: '' })).rejects.toThrow('sessionId')
+    expect(electron.invoke).not.toHaveBeenCalled()
+  })
+
   it('exposes the local-only data profile diagnostics channel without renderer input', async () => {
     const diagnostics = {
       name: 'local-development',

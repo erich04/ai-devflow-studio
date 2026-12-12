@@ -1,3 +1,4 @@
+import type { NativeCodingSession } from './native-coding-session'
 import { NATIVE_CODING_EXECUTOR_UNAVAILABLE } from '@ai-devflow/shared'
 import { snapshotCodingTree } from './coding-candidate-workspace.js'
 import { resolveCodingRetryContext } from './coding-retry-context.js'
@@ -366,6 +367,7 @@ export type ReplyCodingQuestionRuntimeInput = {
 const questionTimeouts = new WeakMap<CodingRuntimeStore, Map<string, ReturnType<typeof setTimeout>>>()
 
 export type CodingRuntime = Pick<ReturnType<typeof createCodingChangeControl>, 'reviseCodingChangeSet' | 'cancelCodingRevision' | 'startCodingChangeReview' | 'cancelCodingChangeReview'> & {
+  compactCodingSession(session: NativeCodingSession): Promise<import('@ai-devflow/shared').CompactionProvenanceReceipt>
   codingHarnessCommand(command: CodingHarnessCommand): Promise<CodingHarnessSnapshot>
   ensureCodingEngine(input: { projectId: string }): Promise<{
     projectId: string
@@ -2951,6 +2953,12 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
   })
 
   return {
+    async compactCodingSession(session) {
+      if (!executor.harness?.compact) throw new Error('Native v3 executor unavailable')
+      const run = await findCodingRun(session.parent?.codingRunId ?? session.codingRunId)
+      await deps.sessionAuthority?.(run.projectId)
+      return executor.harness.compact(session.codingRunId, () => assertExecutionContext(run))
+    },
     async codingHarnessCommand(command) {
       if (!executor.harness) throw new Error('This executor does not implement harness protocol 2')
       const session = await deps.store.getNativeCodingSession?.(`native-${command.codingRunId}`)
