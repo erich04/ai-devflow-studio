@@ -1,0 +1,191 @@
+// @vitest-environment node
+import { rm } from 'node:fs/promises'
+import path from 'node:path'
+import { expect, it, vi } from 'vitest'
+import { codingHarnessFixture, codingToolReply } from './native-coding-test-fixture'
+import { registerProjectMemoryRecall } from './coding-context'
+import type { HindsightClient } from './hindsight-client'
+import { createProjectMemoryRecall, projectMemoryIdentity, type ProjectMemoryRecallPort } from './project-memory-recall'
+import { createLocalStore } from './local-store'
+import { createNativeCodingExecutorV3 } from './native-coding-harness'
+import { parseNativeCodingSession } from './native-coding-session'
+
+const stop = () => codingToolReply('stop', 'report_blocked', { reason: 'Finished projected memory check' })
+const cleanup = async (f: Awaited<ReturnType<typeof codingHarnessFixture>>) => {
+  await f.executor.shutdown()
+  await f.store.close()
+  await rm(f.root, { recursive: true, force: true })
+}
+function memory() {
+  const items = [
+    projectMemoryIdentity({ id:'queue' }, 'The queue permits 14 jobs.'),
+    projectMemoryIdentity({ id:'second' }, 'Do not attach this second item.'),
+  ]
+  return {
+    scopeDigest: vi.fn(async () => '1'.repeat(64)),
+    recall: vi.fn<ProjectMemoryRecallPort['recall']>(async () => ({ items, degraded: false })),
+    assertCurrent: vi.fn<ProjectMemoryRecallPort['assertCurrent']>(async () => {}),
+  }
+}
+
+it('offers search only on the bound project and stores the exact bounded evidence before sending it to the model', async () => {
+  let turn = 0
+  const port = memory()
+  const seen: string[] = []
+  const f = await codingHarnessFixture(async request => {
+    seen.push(JSON.stringify(request.messages))
+    if (++turn === 1 && request.tools.some(t => t.function.name === 'memory_search'))
+      return codingToolReply('lookup', 'memory_search', { query:'Queue limit', limit:1 })
+    return stop()
+  })
+  try {
+    registerProjectMemoryRecall(f.store, port)
+    await f.authorize()
+    await f.executor.settled('coding')
+    expect(port.recall).toHaveBeenCalledWith(expect.objectContaining({
+      projectId:'project', userId:'user', query:'Queue limit', budget:{ maxItems:1, maxBytes:4000 }, signal:expect.any(AbortSignal),
+    }))
+    expect(seen[1]).toContain('14 jobs')
+    expect(seen[1]).not.toContain('second item')
+    const session = (await f.store.getNativeCodingSession('native-coding'))!
+    expect(session.memoryReads).toMatchObject([{ scopeDigest:'1'.repeat(64), references:[{ id:'pm-queue' }] }])
+    expect(JSON.stringify(session.memoryReads)).not.toContain('14 jobs')
+    expect(JSON.stringify((await f.get()).snapshot.messages)).not.toContain('14 jobs')
+    expect(port.assertCurrent).toHaveBeenCalledWith(expect.objectContaining({ ids:['pm-queue'] }))
+    expect(() => parseNativeCodingSession({ ...session, memoryReads: [], version: session.version+1 }, session)).toThrow()
+  } finally { await cleanup(f) }
+})
+
+it('does not advertise memory access when the project is off', async () => {
+  const names: string[] = []
+  const f = await codingHarnessFixture(async request => {
+    names.push(...request.tools.map(t => t.function.name))
+    return stop()
+  })
+  try {
+    await f.authorize()
+    await f.executor.settled('coding')
+    expect(names).toContain('read_history')
+    expect(names).not.toContain('memory_search')
+  } finally { await cleanup(f) }
+})
+
+it('does not send a racing recall to the model when the active bank changes', async () => {
+  const port = memory()
+  port.recall.mockImplementationOnce(async () => {
+    port.scopeDigest.mockResolvedValue('2'.repeat(64))
+    return { items: [projectMemoryIdentity({id:'stale'}, 'stale-from-other-bank')], degraded:false }
+  })
+  const seen: string[] = []
+  const f = await codingHarnessFixture(async request => {
+    seen.push(JSON.stringify(request.messages))
+    return seen.length === 1 ? codingToolReply('lookup', 'memory_search', {query:'Which bank?'}) : stop()
+  })
+  try {
+    registerProjectMemoryRecall(f.store, port)
+    await f.authorize()
+    await f.executor.settled('coding')
+    expect(port.recall).toHaveBeenCalledOnce()
+    expect(seen.join('')).not.toContain('stale-from-other-bank')
+    expect(JSON.stringify(await f.store.getNativeCodingSession('native-coding'))).not.toContain('stale-from-other-bank')
+  } finally { await cleanup(f) }
+})
+
+it.each(['other','edited','cleared','owner','offline'] as const)('rechecks searched memory after a real SQLite restart (%s)', async scenario => {
+  const seen: string[] = []
+  const client = { recallMemories: vi.fn(async () => [{ type:'world', id:'queue-limit', text:'Only 14 jobs fit' }]) }
+  const recall = (store: Awaited<ReturnType<typeof createLocalStore>>) => createProjectMemoryRecall({
+    store, transportAvailable:true, client:async () => client as unknown as HindsightClient,
+  })
+  const f = await codingHarnessFixture(async request => {
+    seen.push(JSON.stringify(request.messages))
+    if (seen.length === 1) return codingToolReply('lookup', 'memory_search', {query:'What limit did we choose?'})
+    return codingToolReply('pause-' + seen.length, 'report_blocked', { reason:'Wait for the next release window.' })
+  })
+  const dbPath = path.join(f.root,'local.sqlite')
+  let closed = false
+  try {
+    await f.store.configureProjectMemory({ projectId:'project', ownerUserId:'user', enabled:true,
+      endpoint:'http://127.0.0.1:8890', encryptedApiKey:null, providerId:'deepseek' })
+    registerProjectMemoryRecall(f.store, recall(f.store))
+    await f.authorize()
+    await f.executor.settled('coding')
+    expect(seen[1]).toContain('Only 14 jobs fit')
+    expect((await f.get()).snapshot.status).toBe('paused')
+    await f.executor.shutdown()
+    await f.store.close()
+    closed = true
+    const store = await createLocalStore({ dbPath })
+    const executor = createNativeCodingExecutorV3({ store, root:path.join(f.root, 'harness'), configVersion:1, provider:f.provider })
+    try {
+      if (scenario === 'cleared') await store.clearProjectMemory('project')
+      if (scenario === 'other' || scenario === 'edited')
+        await store.markProjectMemoryChanged('project', scenario === 'other' ? 'unrelated' : 'queue-limit')
+      if (scenario === 'owner')
+        await store.configureProjectMemory({ projectId:'project', ownerUserId:'other-user', enabled:true,
+          endpoint:'http://127.0.0.1:8890', encryptedApiKey:null, providerId:'deepseek' })
+      if (scenario !== 'offline') registerProjectMemoryRecall(store, recall(store))
+      const expectedVersion = (await store.getNativeCodingSession('native-coding'))!.version
+      const resume = executor.harness!.command({ protocolVersion:2, type:'resume', codingRunId:'coding', commandId:'resume',
+        expectedVersion }, async () => {})
+      if (scenario === 'other') {
+        await resume
+        await executor.settled('coding')
+        expect(seen).toHaveLength(3)
+        expect(seen[2]).toContain('Only 14 jobs fit')
+      } else {
+        await expect(resume).rejects.toThrow('project_memory_stale')
+        expect(seen).toHaveLength(2)
+        const cancelled = await executor.harness!.command({ protocolVersion:2, type:'cancel', codingRunId:'coding', commandId:'stop',
+          expectedVersion }, async () => {})
+        expect(cancelled.snapshot.status).toBe('cancelled')
+      }
+      expect(client.recallMemories).toHaveBeenCalledOnce()
+    } finally { await executor.shutdown(); await store.close() }
+  } finally {
+    if (closed) await rm(f.root, { recursive:true, force:true })
+    else await cleanup(f)
+  }
+}, 20000)
+
+it('limits remote work even when no memory matched and never sends an obvious secret to search', async () => {
+  const port = memory()
+  port.recall.mockResolvedValue({ items:[], degraded:false })
+  let step = 0
+  const f = await codingHarnessFixture(async () => {
+    if (++step <= 5) return codingToolReply('lookup-' + step, 'memory_search', {query: step === 1
+      ? 'token sk-' + 'x'.repeat(32) : 'Question ' + step })
+    return stop()
+  })
+  try {
+    registerProjectMemoryRecall(f.store, port)
+    await f.authorize()
+    await f.executor.settled('coding')
+    expect(port.recall).toHaveBeenCalledTimes(3)
+    expect(JSON.stringify(port.recall.mock.calls)).not.toContain('x'.repeat(32))
+    const results = (await f.store.getNativeCodingSession('native-coding'))!.toolReceipts.map(item => item.result)
+    expect(results[0]).toMatchObject({ status:'invalid_query' })
+    expect(results[4]).toMatchObject({ status:'limit_reached' })
+  } finally { await cleanup(f) }
+}, 15000)
+
+it('keeps usage but discards late model instructions when their memory was edited in flight', async () => {
+  const port = memory()
+  let step = 0
+  const f = await codingHarnessFixture(async () => {
+    if (++step === 1) return codingToolReply('lookup', 'memory_search', { query:'Queue limit' })
+    port.assertCurrent.mockRejectedValue(new Error('private owner changed'))
+    return codingToolReply('late', 'report_blocked', { reason:'stale in-flight response' })
+  })
+  try {
+    registerProjectMemoryRecall(f.store, port)
+    await f.authorize()
+    await f.executor.settled('coding')
+    const session = (await f.store.getNativeCodingSession('native-coding'))!
+    expect(step).toBe(2)
+    expect(session.status).toBe('paused')
+    expect(session.pauseReason).toBe('project_memory_stale')
+    expect(JSON.stringify(session.transcript)).not.toContain('stale in-flight response')
+    expect(session.attempts.at(-1)).toMatchObject({ status:'completed',usage:{inputTokens:10,outputTokens:5} })
+  } finally { await cleanup(f) }
+})

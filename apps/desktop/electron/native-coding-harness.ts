@@ -1,3 +1,5 @@
+import { assertCodingMemoryReadsCurrent, bindCodingMemorySearch } from './native-coding-memory'
+import { registeredProjectMemory } from './coding-context'
 import { completeCodingPlan } from './native-coding-plan'
 import { codingHarnessSnapshot, markCodingDeliveryConflict, currentCodingDeliveryDigest } from './native-coding-projection'
 import { mkdir, readFile } from 'node:fs/promises'
@@ -133,7 +135,12 @@ function createHarnessService(host: HarnessHost): Harness {
     void loading.finally(() => { if (loadingCores.get(session.codingRunId) === loading) loadingCores.delete(session.codingRunId) }).catch(() => undefined)
     return loading
   }
+  const checkMemory = async (session: NativeCodingSession) => {
+    if (registeredProjectMemory(host.store) || session.memoryReads?.length || session.parent || session.privateAcceptanceFor)
+      await assertCodingMemoryReadsCurrent(host.store, await read(codingRootRunId(session)))
+  }
   async function assertGrantCurrent(session: NativeCodingSession) {
+    await checkMemory(session)
     if (!(Date.parse(session.binding!.authorizationExpiresAt ?? session.createdAt) > Date.now())) throw new Error('authorization_expired')
     if (session.parent) {
       const parent = await read(session.parent.codingRunId)
@@ -176,9 +183,11 @@ function createHarnessService(host: HarnessHost): Harness {
       : { kind: 'local', organizationId: null, projectId: null, userId: request.scope.userId, sessionId: request.scope.sessionId, localProjectId: session.localProjectId },
       runVersion: request.authority.runVersion, policyVersion: request.authority.policyVersion,
       expiresAt: binding.authorizationExpiresAt ?? session.createdAt, allowCandidateEdits: binding.executionGranted, commands: [binding.testPlan] }
+    const memorySearch = await bindCodingMemorySearch(host.store, session)
     const tools: CodingLoopTools = session.privateAcceptanceFor
       ? { definitions: [], effects: {}, execute: async () => { throw new Error('Private acceptance workers cannot execute candidate tools') } }
       : createNativeCodingTools({ store: host.store, sessionId: session.id, workspace, commands, assertAuthority: checkedAuthority, sources, testPlanDigest: binding.testPlanDigest,
+      ...(memorySearch && { memorySearch }),
       ...(concurrentCodingAcceptance(session) ? { beforeSubmission: context => waitForAcceptance(session.codingRunId, context.session.objectiveVersion, context.signal, checkedAuthority) } : {}),
       ...(concurrentCodingAcceptance(session) && binding.dependencyCacheVersion !== undefined && binding.dependencyPlan?.storeDirectory ? {
         beforeTestPreparation: async (context: Parameters<CodingLoopTools['execute']>[2], dependencyPlanDigest: string) => {
@@ -234,6 +243,8 @@ function createHarnessService(host: HarnessHost): Harness {
         return preflightIndependentChecks({ plan, workspace, runner: commands, profile: binding.profile, operationId, signal, ...(binding.dependencyCacheVersion ? { dependencyCacheVersion: binding.dependencyCacheVersion } : {}) })
       },
       assertAuthority: checkedAuthority,
+      assertMemoryCurrent: current => current.parent || current.privateAcceptanceFor
+        ? checkMemory(current) : assertCodingMemoryReadsCurrent(host.store, current),
       reconcileWorkers: () => commands.reconcile(),
       activity: (unitId, active) => activity(`${session.id}:${unitId}`, active),
       rootActiveMilliseconds: async () => codingActiveMilliseconds((await read(codingRootRunId(session))).activity),
@@ -530,6 +541,7 @@ function createHarnessService(host: HarnessHost): Harness {
     if (replay) { if (replay.digest !== fingerprint) throw new Error('Conflicting coding command'); return result(id) }
     if (!acceptedInterruption && session.version !== command.expectedVersion) throw new Error('任务已更新，请刷新后重试。')
     await assertAuthority()
+    if (command.type !== 'pause' && command.type !== 'cancel') await checkMemory(session)
     if (!session.binding!.executionGranted && command.type !== 'authorize') {
       if (command.type === 'cancel') await mutate(id, draft => { draft.status = 'cancelled'; draft.commands.push({ id: command.commandId, digest: fingerprint }) })
       else if (command.type === 'steer') await mutate(id, draft => { draft.pendingInput.push({ id: command.commandId, text: command.text }); draft.commands.push({ id: command.commandId, digest: fingerprint }) })
@@ -711,6 +723,7 @@ function createHarnessService(host: HarnessHost): Harness {
         const assertVerification = async () => {
           verificationController.signal.throwIfAborted()
           await assertAuthority()
+          await checkMemory(session)
           assertCodingTestInputAuthority(await read(id), revision)
         }
         const evidence = await applyAndVerifyCodingRevision({ workspace: core.workspace, revision,

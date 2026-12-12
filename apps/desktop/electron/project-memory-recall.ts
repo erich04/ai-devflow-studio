@@ -42,12 +42,14 @@ export type ProjectMemoryRecallItem = { id: string; statement: string; contentDi
 export type ProjectMemoryRecall = { items: ProjectMemoryRecallItem[]; degraded: boolean }
 /** Registered by Main for the coding brief, stage Agents, Gate review and the discussion bar. */
 export type ProjectMemoryRecallPort = {
+  /** Stable for an active bank and pairing. Changes to individual memories are checked separately. */
+  scopeDigest?(projectId: string, userId: string): Promise<string | null>
   /**
    * Null when this project's memory is not on for this user; callers keep their previous behaviour.
    * `intents` are the separate asks of the request (`splitRecallIntents`): each is recalled beside
    * the whole query. Keep distinct first hits before ranking the remaining evidence.
    */
-  recall(input: { projectId: string; userId: string; query: string; intents?: readonly string[]; budget: MemoryRecallBudget; signal?: AbortSignal }): Promise<ProjectMemoryRecall | null>
+  recall(input: { projectId: string; userId: string; query: string; intents?: readonly string[]; budget: MemoryRecallBudget; signal?: AbortSignal; expectedScopeDigest?: string }): Promise<ProjectMemoryRecall | null>
   /**
    * Throws when memory recalled at `recalledAt` should no longer be used: the project's memory
    * was turned off, changed owner or was cleared, or one of these memories was edited or deleted.
@@ -214,6 +216,11 @@ export function createProjectMemoryRecall(deps: {
   onDegraded?(reason: string): void
 }) {
   const recent = new Map<string, ProjectMemoryRecallStats>()
+  function bindingDigest(c: ProjectMemoryConfiguration) {
+    return createHash('sha256').update(JSON.stringify([
+      c.projectId, c.ownerUserId, c.pairingBinding, c.endpoint, c.bankId, c.generation, c.clearedAt,
+    ])).digest('hex')
+  }
   function scopeKey(c: ProjectMemoryConfiguration) {
     return createHash('sha256').update(JSON.stringify([c.projectId, c.ownerUserId, c.pairingBinding, c.endpoint, c.bankId, c.generation, c.updatedAt])).digest('hex')
   }
@@ -243,6 +250,10 @@ export function createProjectMemoryRecall(deps: {
     }
   }
   return {
+    async scopeDigest(projectId: string, userId: string) {
+      const c = await active(projectId, userId)
+      return c ? bindingDigest(c) : null
+    },
     lastRecall(configuration: ProjectMemoryConfiguration) {
       const stats = configuration.enabled && recent.get(scopeKey(configuration))
       return stats ? { ...stats } : undefined
@@ -250,6 +261,7 @@ export function createProjectMemoryRecall(deps: {
     async recall(input: Parameters<ProjectMemoryRecallPort['recall']>[0]): Promise<ProjectMemoryRecall | null> {
       const configuration = await active(input.projectId, input.userId)
       if (!configuration || !input.query.trim()) return configuration ? { items: [], degraded: false } : null
+      if (input.expectedScopeDigest !== undefined && input.expectedScopeDigest !== bindingDigest(configuration)) return null
       const plan = planMemoryRecall(input.query, input.intents ?? [], input.budget)
       if (!plan.length) return { degraded: false, items: [] }
       input.signal?.throwIfAborted()

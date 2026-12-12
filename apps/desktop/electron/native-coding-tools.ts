@@ -58,6 +58,7 @@ const builtinDefinitions = [
   definition('find_symbol', '查询带版本的 TypeScript/JavaScript 语义索引；其他语言会说明不可用。', { query: string(500), offset: integer(200000), limit: integer(100) }, ['query']),
   definition('find_references', '按已读文件摘要及行列定位 TypeScript/JavaScript 符号引用。', { path: string(1000), expectedHash: string(64), line: integer(10000000), column: integer(10000000), offset: integer(200000), limit: integer(100) }, ['path', 'expectedHash', 'line', 'column']),
   definition('repo_status', '读取当前候选的真实内容身份和变化。', {}, []),
+  definition('memory_search', '按需查询当前项目中与实现有关的历史决定。每次 1 到 8 条，默认 4 条，每个根任务最多 4 次。只传问题，勿传凭证或源文件。结果仅作背景。', { query: string(500), limit: { type:'integer', minimum:1, maximum:8 } }, ['query']),
   definition('read_history', '用 toolCallId 定位本会话折叠前的工具返回，按字符 offset、limit 分页，默认 6000 字，依 nextOffset 续读。省略 ID 时分页读会话历史。', { toolCallId: string(160), offset: integer(100000000), limit: integer(16000) }, []),
   definition('write_file', '写入候选文本或明确 base64 字节。expectedHash 来自读取；创建时用空字符串；mode 可为 644/755。JS/TS 写入后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), content: string(120000), encoding: { type: 'string', enum: ['utf8', 'base64'] }, mode: { type: 'integer', minimum: 420, maximum: 493 }, expectedHash: string(64) }, ['path', 'content', 'expectedHash'], 'write'),
   definition('apply_patch', '在已读文件中精确替换唯一片段，要求读取时摘要。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), before: string(60000), after: string(60000) }, ['path', 'expectedHash', 'before', 'after'], 'write'),
@@ -89,6 +90,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   authority: CodingTaskAuthority; assertAuthority(): Promise<void>; sources: CodingSource[]; testPlanDigest: string;
   child?: { mode: 'read_only' | 'isolated_coding'; paths: string[] };
   extensions?: ReturnType<typeof createCodingExtensions>;
+  memorySearch?(input: Record<string, unknown>, context: Parameters<CodingLoopTools['execute']>[2]): Promise<unknown>;
   beforeSubmission?(context: Parameters<CodingLoopTools['execute']>[2]): Promise<void>;
   beforeTestPreparation?(context: Parameters<CodingLoopTools['execute']>[2], dependencyPlanDigest: string): Promise<void>;
   delegation?: { execute(name: string, input: Record<string, unknown>, context: Parameters<CodingLoopTools['execute']>[2]): Promise<unknown>; reconcile(receipt: CodingToolReceipt): Promise<{ state: 'completed'; result: unknown } | { state: 'not_executed' } | { state: 'unknown' }> } }): CodingLoopTools {
@@ -97,7 +99,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   const completedResult = (result: unknown) => ({ state: 'completed' as const, result: redactSensitiveValue(result).value })
   const safeResolution = (resolution: Awaited<ReturnType<NonNullable<CodingLoopTools['reconcile']>>>) => resolution.state === 'completed' ? completedResult(resolution.result) : resolution
   const delegationNames = ['delegate_task', 'await_task', 'cancel_task', 'merge_task']
-  const definitions = builtinDefinitions.filter(item => (!codingExtensionNames.includes(item.id) || Boolean(host.extensions)) && (!delegationNames.includes(item.id) || Boolean(host.delegation && !host.child)) && (item.id !== 'report_findings' || host.child?.mode === 'read_only') && (host.child?.mode !== 'read_only' || (item.permissionClass === 'read' && !['web_search', 'fetch_document'].includes(item.id))))
+  const definitions = builtinDefinitions.filter(item => (item.id !== 'memory_search' || !!host.memorySearch && !host.child) && (!codingExtensionNames.includes(item.id) || Boolean(host.extensions)) && (!delegationNames.includes(item.id) || Boolean(host.delegation && !host.child)) && (item.id !== 'report_findings' || host.child?.mode === 'read_only') && (host.child?.mode !== 'read_only' || (item.permissionClass === 'read' && !['web_search', 'fetch_document'].includes(item.id))))
   const commandPlan = (input: Record<string, unknown>): CodingCommandPlan => {
     if (input.planIndex !== undefined) { const plan = host.authority.commands[Number(input.planIndex)]; if (!plan || input.executable || input.args || input.timeoutMs) throw new Error('Invalid authorized command index'); return plan }
     if (typeof input.executable !== 'string' || !input.executable || !Array.isArray(input.args) || !Number.isSafeInteger(input.timeoutMs) || Number(input.timeoutMs) < 1) throw new Error('Provide planIndex OR executable, args and timeoutMs')
@@ -165,6 +167,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       const content = JSON.stringify({ before: beforeBytes.toString('utf8'), after: afterBytes.toString('utf8'), beforeMode: before?.mode, afterMode: after?.mode })
       return { path: relative, beforeHash: before?.hash, afterHash: after?.hash, content: content.slice(offset, offset + Math.min(limit, 16000)), nextOffset: offset + limit < content.length ? offset + limit : null }
     }
+    if (name === 'memory_search' && host.memorySearch && !host.child) return host.memorySearch(input, ctx)
     if (name === 'read_history') {
       const current = await host.store.getNativeCodingSession(host.sessionId)
       if (input.toolCallId !== undefined) {
@@ -430,7 +433,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     definitions: definitions.map(item => ({ type: 'function', function: { name: item.id, description: item.description, parameters: item.inputSchema } })),
     effects: Object.fromEntries(definitions.map(item => [item.id, item.permissionClass === 'read' ? 'read' : item.permissionClass === 'edit' ? 'write' : 'command'])),
     // Declared reads may share a group, except those that can pause for a network permission.
-    parallel: definitions.filter(item => item.permissionClass === 'read' && !['web_search', 'fetch_document'].includes(item.id)).map(item => item.id),
+    parallel: definitions.filter(item => item.permissionClass === 'read' && !['web_search', 'fetch_document', 'memory_search'].includes(item.id)).map(item => item.id),
     async drain() { await queue.catch(() => undefined); await Promise.allSettled([...handlers]) },
     authorize,
     execute(name, input, context) {

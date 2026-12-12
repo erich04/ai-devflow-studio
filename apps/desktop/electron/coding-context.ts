@@ -19,6 +19,9 @@ const projectMemoryRecall = new WeakMap<CodingMemoryStore, ProjectMemoryRecallPo
 export function registerProjectMemoryRecall(store: CodingMemoryStore, recall: ProjectMemoryRecallPort) {
   projectMemoryRecall.set(store, recall)
 }
+export function registeredProjectMemory(store: CodingMemoryStore) {
+  return projectMemoryRecall.get(store)
+}
 /**
  * Re-checks recalled project memory (`pm-` identities) before it is relied on again, and
  * returns the local Memory identities that still need their own check.

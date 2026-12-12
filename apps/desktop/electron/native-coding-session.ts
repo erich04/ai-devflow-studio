@@ -17,6 +17,12 @@ export type NativeCodingQuestion = { id: string; toolCallId: string; text: strin
 /** Saved on a failed attempt before the host waits; the next attempt with `retryOf` re-sends the same step. */
 export type CodingModelRetry = { reason: CodingModelRetryReason; number: number; limit: number; delayMs: number; notBefore: string; retryAfterMs?: number }
 export type CodingModelAttempt = { id: string; operationKey: string; requestDigest: string; step: number; objectiveVersion: number; status: 'started' | 'completed' | 'not_sent' | 'unknown'; createdAt: string; completedAt?: string; usage?: AgentProviderUsage; error?: string; acknowledgedBy?: string; retry?: CodingModelRetry; retryOf?: string }
+export type CodingMemoryRead = {
+  toolCallId: string
+  scopeDigest: string
+  recalledAt: string
+  references: Array<{ id: string; contentDigest: string }>
+}
 export type CodingToolReceipt = { id: string; name: string; input: Record<string, unknown>; inputDigest: string; objectiveVersion: number; effect: 'read' | 'write' | 'command'; status: 'started' | 'completed' | 'unknown'; result?: unknown; error?: string }
 export type CodingAcceptanceWorker = { sessionId: string; objectiveVersion: number; sourceDigest: string; baselineDigest: string }
 /** Private host record. Never project raw transcript or credentials to the Team API. */
@@ -40,6 +46,7 @@ export type NativeCodingSession = {
   attempts: CodingModelAttempt[]
   planHistory?: CodingPlanRevision[]
   toolReceipts: CodingToolReceipt[]
+  memoryReads?: CodingMemoryRead[]
   toolAuthorities: Array<{ runtime: AgentRuntimeState; grant?: NativeToolCapabilityGrantRecord; consumed: boolean; audit: NativeToolAuditRecord[] }>
   commands: Array<{ id: string; digest: string }>
   pendingInput: Array<{ id: string; text: string }>
@@ -141,6 +148,22 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
   if (session.rootStepAttempts && (new Set(session.rootStepAttempts).size !== session.rootStepAttempts.length || !session.rootStepAttempts.every(identifier))) throw new Error('Invalid root step reservations')
   const digest = (item: unknown) => typeof item === 'string' && /^[a-f0-9]{64}$/u.test(item)
   const natural = (item: unknown) => Number.isSafeInteger(item) && Number(item) >= 0
+  if (session.memoryReads !== undefined) {
+    if (!Array.isArray(session.memoryReads) || session.memoryReads.length > 4 || session.parent || session.privateAcceptanceFor)
+      throw new Error('Invalid project memory reader')
+    const calls = new Set<string>()
+    for (const read of session.memoryReads) {
+      if (!read || typeof read.toolCallId !== 'string' || !read.toolCallId || calls.has(read.toolCallId) ||
+          !session.toolReceipts.some(receipt => receipt.name === 'memory_search' && receipt.id === read.toolCallId && receipt.effect === 'read') ||
+          !digest(read.scopeDigest) || !timestamp(read.recalledAt) || !Array.isArray(read.references) ||
+          !read.references.length || read.references.length > 8 || read.references.some(item =>
+            typeof item.id !== 'string' || item.id.length > 256 || !item.id.startsWith('pm-') || !/^sha256:[a-f0-9]{64}$/u.test(item.contentDigest)))
+        throw new Error('Invalid project memory evidence')
+      calls.add(read.toolCallId)
+    }
+  }
+  if (previous?.memoryReads && !isDeepStrictEqual(previous.memoryReads, session.memoryReads?.slice(0, previous.memoryReads.length)))
+    throw new Error('Project memory evidence is append-only')
   if (session.binding?.approvedVerification) {
     const approved = session.binding.approvedVerification
     validateApprovedCodingTests(approved.tests)

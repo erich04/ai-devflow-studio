@@ -127,6 +127,7 @@ export class NativeCodingLoop {
     preflightIndependentChecks?(plan: FrozenIndependentChecks, operationId: string, signal: AbortSignal): Promise<IndependentPreflight>;
     stopPreviousWorker?: (writer: NonNullable<NativeCodingSession['writer']>) => Promise<boolean>; reconcileWorkers?: () => Promise<boolean>;
     activity?(unitId: string, active: boolean): Promise<void>; rootActiveMilliseconds?(): Promise<number>; rootStepsUsed?(): Promise<number>; reserveRootStep?(attemptId: string): Promise<boolean>; assertAuthority?(): Promise<void>
+    assertMemoryCurrent?(session: NativeCodingSession): Promise<void>
     /** Backoff before an automatic re-send; resolves early when the batch is interrupted. */
     sleep?(milliseconds: number, signal: AbortSignal): Promise<void> }) {}
   private rememberIdle(id: string, engines: SessionEngines) {
@@ -429,6 +430,8 @@ export class NativeCodingLoop {
         const compactionBoundary = planning || context.compact ? undefined : session.compactions.length
         const overflowTurn = JSON.stringify([id, session.objectiveVersion, session.transcript.length])
         request.nativeOperation = { id: `operation-${codingDigest(operationKey)}`, version: requestDigest, purpose: planning ? 'coding-acceptance-plan' : context.compact ? 'coding-compaction' : 'coding' }
+        // executePending may have added new memory to this exact prompt.
+        await this.host.assertMemoryCurrent?.(session)
         if (!retryOf && this.host.reserveRootStep && !await this.host.reserveRootStep(attemptId)) return await this.change(id, draft => { draft.status = 'paused'; draft.pauseReason = 'task_limit' })
         // Every send, including a re-send, is a new durable attempt and a new governed reservation.
         session = await this.change(id, draft => {
@@ -444,11 +447,17 @@ export class NativeCodingLoop {
           detector.evaluatePostCall(cacheSource, snapshot, response.usage?.cacheReadTokens)
           overflow.healthyTurn(overflowTurn)
           const current = await this.read(id)
-          if (current.status !== 'running' || current.writer?.owner !== this.owner || controller.signal.aborted) {
+          let staleMemory = false
+          try { await this.host.assertMemoryCurrent?.(current) } catch { staleMemory = true }
+          if (staleMemory || current.status !== 'running' || current.writer?.owner !== this.owner || controller.signal.aborted) {
             return await this.change(id, draft => {
               const attempt = draft.attempts.find(item => item.id === attemptId)!
               attempt.status = 'completed'; attempt.completedAt = this.now(); if (response.usage) attempt.usage = response.usage
-              attempt.error = 'Late response retained as usage only; execution was interrupted'
+              attempt.error = staleMemory ? 'project_memory_stale' : 'Late response retained as usage only; execution was interrupted'
+              if (staleMemory && draft.status === 'running' && draft.writer?.owner === this.owner) {
+                draft.status = 'paused'
+                draft.pauseReason = 'project_memory_stale'
+              }
             })
           }
           if (response.kind === 'tools') {

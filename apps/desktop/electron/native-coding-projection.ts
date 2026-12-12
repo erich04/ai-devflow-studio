@@ -38,7 +38,13 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     const ledger = await host.costRecords?.(session.localProjectId).catch(() => undefined)
     const costs = attempts.map(attempt => ledger?.find(row => row.sourceKind === 'model_call' && row.sourceId === attempt.id)?.costUsd ?? null)
     const historyOffset = Math.min(page?.historyOffset ?? Math.max(0, session.transcript.length - 40), Math.max(0, session.transcript.length - 1))
-    const messageText = (message: NativeCodingSession['transcript'][number]) => redactSensitiveText(message.role === 'assistant' ? [message.content ?? '', ...(message.tool_calls ?? []).map(call => `${call.function.name} ${call.function.arguments}`)].filter(Boolean).join('\n') : message.content).value
+    const messageText = (message: NativeCodingSession['transcript'][number]) => {
+      if (message.role === 'tool') {
+        const read = session.memoryReads?.find(item => item.toolCallId === message.tool_call_id)
+        if (read) return '已读取项目记忆 · ' + read.references.length + ' 条'
+      }
+      return redactSensitiveText(message.role === 'assistant' ? [message.content ?? '', ...(message.tool_calls ?? []).map(call => `${call.function.name} ${call.function.arguments}`)].filter(Boolean).join('\n') : message.content).value
+    }
     const plan = currentCodingPlan(session)
     const result: CodingHarnessSnapshot = { protocolVersion: 2, sessionId: session.id, codingRunId: session.codingRunId, status: session.status, version: session.version,
       objectiveVersion: session.objectiveVersion, ...(session.pauseReason ? { pauseReason: session.pauseReason } : {}), steps: session.rootStepAttempts?.length ?? session.steps, activeMilliseconds: session.parent ? session.activeMilliseconds : codingActiveMilliseconds(session.activity),
