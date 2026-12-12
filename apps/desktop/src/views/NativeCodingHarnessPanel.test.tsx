@@ -75,3 +75,18 @@ it('shows a scheduled re-send and the retry history', async () => {
   expect(screen.getByText('模型请求自动重试（2 次）')).toBeTruthy()
   expect(screen.getByText('第 2 步 · 模型服务出错（HTTP 5xx） · 第 1/2 次 · 等待 2 秒')).toBeTruthy()
 })
+
+it('explains a memory revocation racing resume over IPC and leaves cancel available', async () => {
+  const snapshot: CodingHarnessSnapshot = { protocolVersion: 2, codingRunId: 'coding', sessionId: 'session', status: 'paused', version: 3, objectiveVersion: 1,
+    steps: 6, activeMilliseconds: 1000, messages: [], evidence: [], children: [], cost: { inputTokens: null, outputTokens: null, costUsd: null, unknownAttempts: 0, pendingSettlements: 0 } }
+  const api = vi.fn(async (command: CodingHarnessCommand) => {
+    if (command.type === 'resume') throw new Error("Error invoking remote method 'devflow:coding:harness': Error: project_memory_stale")
+    return command.type === 'cancel' ? { ...snapshot, status: 'cancelled' as const, version: 4 } : snapshot
+  })
+  render(<NativeCodingHarnessPanel codingRunId="coding" api={{ codingHarness: api }} />)
+  fireEvent.click(await screen.findByRole('button', {name:'继续'}))
+  await screen.findByText(/本次查询引用的项目记忆已修改/)
+  expect(screen.queryByText(/project_memory_stale/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:'取消任务'}))
+  await screen.findByText(/Native v3 · 已取消/)
+})

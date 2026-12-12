@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { CodingHarnessCommand, CodingHarnessSnapshot, CodingHarnessStatus, CodingHarnessDetail, CodingModelRetryReason, CodingPermissionMode } from '@ai-devflow/shared'
+import { ipcErrorMessage } from '../app/ipc-error'
 import type { DevFlowDesktopApi } from '../desktop-api'
 
 type Action<T> = T extends CodingHarnessCommand ? Omit<T, 'protocolVersion' | 'codingRunId' | 'commandId' | 'expectedVersion'> : never
@@ -18,6 +19,11 @@ const pauseReasons: Record<string, string> = {
 }
 const retryReasons: Record<CodingModelRetryReason, string> = { rate_limited: '模型服务限流（HTTP 429）', overloaded: '模型服务过载（HTTP 503）', server_error: '模型服务出错（HTTP 5xx）', connection_not_sent: '未能连接模型服务，请求没有发出' }
 
+function explainFailure(failure: unknown, fallback: string) {
+  const message = ipcErrorMessage(failure, fallback)
+  return Object.hasOwn(pauseReasons, message) ? pauseReasons[message]! : message
+}
+
 export function NativeCodingHarnessPanel({ codingRunId, api }: { codingRunId: string; api: Pick<DevFlowDesktopApi, 'codingHarness' | 'onCodingHarnessUpdated'> }) {
   const [snapshot, setSnapshot] = useState<CodingHarnessSnapshot | null>(null), [text, setText] = useState(''), [error, setError] = useState(''), [pending, setPending] = useState(0)
   const [confirmedCriteria, setConfirmedCriteria] = useState<string[]>([])
@@ -29,7 +35,7 @@ export function NativeCodingHarnessPanel({ codingRunId, api }: { codingRunId: st
   const accept = useCallback((next: CodingHarnessSnapshot) => setSnapshot(previous => previous?.codingRunId === next.codingRunId && previous.version > next.version ? previous : next), [])
   const refresh = useCallback(async () => {
     if (!api.codingHarness) return
-    try { accept(await api.codingHarness({ protocolVersion: 2, type: 'get', codingRunId })) } catch (failure) { setError(failure instanceof Error ? failure.message : '无法读取任务') }
+    try { accept(await api.codingHarness({ protocolVersion: 2, type: 'get', codingRunId })) } catch (failure) { setError(explainFailure(failure, '无法读取任务')) }
   }, [api, codingRunId, accept])
   useEffect(() => {
     setSnapshot(null); setError(''); void refresh()
@@ -42,17 +48,17 @@ export function NativeCodingHarnessPanel({ codingRunId, api }: { codingRunId: st
     try {
       const input = { protocolVersion: 2, codingRunId, commandId: crypto.randomUUID(), expectedVersion: snapshot.version, ...action } as CodingHarnessCommand
       accept(await api.codingHarness(input)); if (action.type === 'reply' || action.type === 'steer') setText('')
-    } catch (failure) { setError(failure instanceof Error ? failure.message : '操作未完成'); await refresh() }
+    } catch (failure) { setError(explainFailure(failure, '操作未完成')); await refresh() }
     finally { setPending(value => value - 1) }
   }
   const page = async (kind: 'historyOffset' | 'revisionOffset', offset: number | null) => {
     if (offset === null || !api.codingHarness) return
-    try { accept(await api.codingHarness({ protocolVersion: 2, codingRunId, type: 'get', [kind]: offset })) } catch (failure) { setError(String(failure)) }
+    try { accept(await api.codingHarness({ protocolVersion: 2, codingRunId, type: 'get', [kind]: offset })) } catch (failure) { setError(explainFailure(failure, '无法读取任务记录')) }
   }
   const detail = async (value: CodingHarnessDetail) => {
     if (!api.codingHarness) return
     const { kind, id, offset, revisionDigest } = value
-    try { accept(await api.codingHarness({ protocolVersion: 2, codingRunId, type: 'get', ...(snapshot?.historyPage ? { historyOffset: snapshot.historyPage.offset } : {}), ...(snapshot?.revisionPage ? { revisionOffset: snapshot.revisionPage.offset } : {}), detail: { kind, id, offset, ...(revisionDigest ? { revisionDigest } : {}) } })) } catch (failure) { setError(String(failure)) }
+    try { accept(await api.codingHarness({ protocolVersion: 2, codingRunId, type: 'get', ...(snapshot?.historyPage ? { historyOffset: snapshot.historyPage.offset } : {}), ...(snapshot?.revisionPage ? { revisionOffset: snapshot.revisionPage.offset } : {}), detail: { kind, id, offset, ...(revisionDigest ? { revisionDigest } : {}) } })) } catch (failure) { setError(explainFailure(failure, '无法读取详情')) }
   }
   if (!snapshot) return <div aria-live="polite">{error || '正在读取 Native 任务…'}</div>
   const finished = ['completed', 'cancelled', 'failed'].includes(snapshot.status)
