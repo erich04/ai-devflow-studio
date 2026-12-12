@@ -11,9 +11,9 @@ vi.mock('node:fs/promises', async importOriginal => {
   return { ...actual, rename: async (...args: Parameters<typeof actual.rename>) => { await beforeRename(...args); return actual.rename(...args) } }
 })
 
-it('retries a Windows sharing violation without exposing a missing or partial receipt', async () => {
+it.runIf(process.platform === 'win32')('retries a Windows sharing violation without exposing a missing or partial receipt', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-atomic-'))
-  const file = path.join(root, 'receipt.json'), platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  const file = path.join(root, 'receipt.json')
   await writeFile(file, 'old valid receipt')
   beforeRename.mockReset()
   const occupied = async () => {
@@ -21,23 +21,21 @@ it('retries a Windows sharing violation without exposing a missing or partial re
     throw Object.assign(new Error('File is temporarily shared'), { code: 'EPERM' })
   }
   beforeRename.mockImplementationOnce(occupied).mockImplementationOnce(occupied)
-  Object.defineProperty(process, 'platform', { value: 'win32' })
   try {
     await atomicCodingFile(file, Buffer.from('new valid receipt'))
     expect(await readFile(file, 'utf8')).toBe('new valid receipt')
     expect(await readdir(root)).toEqual(['receipt.json'])
-  } finally { Object.defineProperty(process, 'platform', platform); beforeRename.mockReset(); await rm(root, { recursive: true, force: true }) }
+  } finally { beforeRename.mockReset(); await rm(root, { recursive: true, force: true }) }
 })
 
-it('fails a permanent Windows replacement denial while retaining the original receipt', async () => {
+it.runIf(process.platform === 'win32')('fails a permanent Windows replacement denial while retaining the original receipt', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-atomic-denied-'))
-  const file = path.join(root, 'receipt.json'), platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  const file = path.join(root, 'receipt.json')
   await writeFile(file, 'old valid receipt')
   beforeRename.mockReset().mockRejectedValue(Object.assign(new Error('Replacement denied'), { code: 'EPERM' }))
-  Object.defineProperty(process, 'platform', { value: 'win32' })
   try {
     await expect(atomicCodingFile(file, Buffer.from('new receipt'))).rejects.toMatchObject({ code: 'EPERM' })
     expect(await readFile(file, 'utf8')).toBe('old valid receipt')
     expect(await readdir(root)).toEqual(['receipt.json'])
-  } finally { Object.defineProperty(process, 'platform', platform); beforeRename.mockReset(); await rm(root, { recursive: true, force: true }) }
+  } finally { beforeRename.mockReset(); await rm(root, { recursive: true, force: true }) }
 })

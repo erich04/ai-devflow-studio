@@ -3,6 +3,10 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url))
+const includeWindows = process.argv.includes('--include-windows')
+const windowsCorepack = includeWindows
+  ? [{ pattern: /corepack\.cmd/, reason: 'runner should resolve corepack.cmd on Windows' }]
+  : []
 
 const checks = [
   {
@@ -34,7 +38,7 @@ const checks = [
       { pattern: /\bbash\b|\bzsh\b/, reason: 'E2E runner must not depend on bash/zsh' },
     ],
     required: [
-      { pattern: /corepack\.cmd/, reason: 'E2E runner should resolve corepack.cmd on Windows' },
+      ...windowsCorepack,
       { pattern: /fileURLToPath/, reason: 'E2E runner should resolve paths with fileURLToPath' },
     ],
   },
@@ -46,7 +50,7 @@ const checks = [
       { pattern: /\brm\s+-rf\b/, reason: 'Electron smoke must not hard-code POSIX destructive commands' },
     ],
     required: [
-      { pattern: /corepack\.cmd/, reason: 'Electron smoke should resolve corepack.cmd on Windows' },
+      ...windowsCorepack,
       { pattern: /os\.tmpdir\(\)/, reason: 'Electron smoke should use os.tmpdir() for temporary files' },
       { pattern: /path\.join/, reason: 'Electron smoke should use path.join for paths' },
     ],
@@ -59,7 +63,7 @@ const checks = [
       { pattern: /\brm\s+-rf\b/, reason: 'Workspace baseline must not hard-code POSIX destructive commands' },
     ],
     required: [
-      { pattern: /corepack\.cmd/, reason: 'Workspace baseline should resolve corepack.cmd on Windows' },
+      ...windowsCorepack,
       { pattern: /os\.tmpdir\(\)/, reason: 'Workspace baseline should use os.tmpdir() for temporary files' },
       { pattern: /path\.join/, reason: 'Workspace baseline should use path.join for paths' },
     ],
@@ -82,7 +86,7 @@ const checks = [
       { pattern: /\bbash\b|\bzsh\b/, reason: 'Postgres smoke must not depend on bash/zsh' },
     ],
     required: [
-      { pattern: /corepack\.cmd/, reason: 'Postgres smoke should resolve corepack.cmd on Windows' },
+      ...windowsCorepack,
       { pattern: /fileURLToPath/, reason: 'Postgres smoke should resolve paths with fileURLToPath' },
     ],
   },
@@ -111,4 +115,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('Cross-platform desktop checks passed.')
+console.log(includeWindows ? 'Cross-platform desktop checks passed.' : 'Runner script checks passed.')

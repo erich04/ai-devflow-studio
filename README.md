@@ -283,7 +283,7 @@ scripts/          集成冒烟测试、评估与发布检查
 
 ## 快速开始
 
-使用 **Node.js 24**、**Corepack** 和仓库锁定的 **pnpm 9.15.0**。受管理工作树需要 Git。源码流程在 macOS 上进行验证；Windows 的验证范围见 [Windows 指南](docs/guides/windows-zip-smoke.md)。
+使用 **Node.js 24**、**Corepack** 和仓库锁定的 **pnpm 9.15.0**。受管理工作树需要 Git。当前优先在 macOS 上开发、运行和验证桌面端。保留已有 Windows 实现，暂不要求新功能同步适配 Windows。
 
 ```bash
 git clone https://github.com/erich04/ai-devflow-studio.git
@@ -360,7 +360,7 @@ Docker、GitHub OAuth、部署密钥、备份恢复与发布包的操作见[自�
 corepack pnpm verify
 ```
 
-该命令执行 TypeScript 检查、单元/组件测试和跨平台静态检查。以下入口适用于对应验证环境：
+该命令执行 TypeScript 检查、单元/组件测试和通用脚本检查。PR 和主干默认运行 macOS、Linux 沙箱、Postgres 和 Docker 验证。Windows 专项检查默认关闭，需要时可在 GitHub Actions 手动运行 [Verify](.github/workflows/verify.yml) 并勾选 `run_windows`。详见 [Windows 指南](docs/guides/windows-zip-smoke.md)。
 
 | 命令 | 范围 |
 | --- | --- |
@@ -418,7 +418,7 @@ CLI 默认创建随机命名的临时 bank。自定义 `--bank-id` 必须以 `de
 - 已实现常驻阶段知识、经过评估的混合检索路径、本机 Hindsight 接入与可信本地 stdio MCP 执行；外部托管向量服务集成和远程 MCP 传输仍延期处理。
 - 任务页 01–04 阶段已统一为决定页，05 PR 交付与 06 业务验收的决定页改造留待后续 UX 第 2b 批。多轮 Native Coding v3 的验证范围见[使用指南](docs/guides/native-coding-harness-v3.md)。
 - 有界协作具备明确限制。草稿 PR 交付和业务验收不包含自动合并、生产部署或生产运维。
-- macOS 已有真实窗口验证和未签名试用包；Windows 具备 CI/源码兼容性覆盖。签名安装包与完整平台发布验收仍需单独完成。
+- macOS 已有真实窗口验证和未签名试用包。常规 CI 不验证 Windows 兼容性。签名安装包与完整平台发布验收仍需单独完成。
 
 <a id="documentation"></a>
 

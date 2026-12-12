@@ -133,13 +133,16 @@ describe('Desktop pilot artifact', () => {
     })
   })
 
-  it('resolves the packaged executable for each supported host platform', () => {
+  it('resolves the packaged executable on macOS and Linux', () => {
     expect(resolveDesktopExecutablePath('/artifact', 'darwin')).toBe(
       path.join('/artifact', 'AI DevFlow Studio.app', 'Contents', 'MacOS', 'AI DevFlow Studio'),
     )
     expect(resolveDesktopExecutablePath('/artifact', 'linux')).toBe(
       path.join('/artifact', 'AI DevFlow Studio'),
     )
+  })
+
+  it.runIf(process.platform === 'win32')('resolves the packaged executable on Windows', () => {
     expect(resolveDesktopExecutablePath('C:\\artifact', 'win32')).toBe(
       path.join('C:\\artifact', 'AI DevFlow Studio.exe'),
     )
