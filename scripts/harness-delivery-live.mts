@@ -12,7 +12,7 @@ import {
   type AcceptanceReceipt, type AgentProviderUsage, type WorkflowRun,
 } from '../packages/shared/src/index.ts'
 import { mutateNativeCodingSession } from '../apps/desktop/electron/native-coding-session.ts'
-import { trialNativeProvider, issueLimits, fixtureLimits, checkTrialDispatch, searchOutcomes } from './harness-trial-budget.ts'
+import { trialNativeProvider, issueLimits, fixtureLimits, checkTrialDispatch, searchOutcomes } from './harness-trial-budget.mts'
 import { codingTestInputUpdate } from '../apps/desktop/electron/coding-test-inputs.ts'
 import { codingDigest, CodingCandidateWorkspace } from '../apps/desktop/electron/coding-candidate-workspace.ts'
 import { createCodingRuntime } from '../apps/desktop/electron/coding-runtime.ts'

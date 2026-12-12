@@ -167,7 +167,7 @@ it('measures evidence on the dispatched view, ignoring model echoes without logg
 })
 
 it('measures the exact restricted trial request, including the tool projection and per-response output cap', async () => {
-  const { trialNativeProvider } = await import('./harness-trial-budget')
+  const { trialNativeProvider } = await import('./harness-trial-budget.mts')
   const { createOpenAiCompatibleAgentProvider } = await import('../packages/shared/src/index')
   const { replayResponse } = await import('./harness-delivery-replay')
   let dispatched = ''
@@ -218,7 +218,7 @@ it('measures the exact restricted trial request, including the tool projection a
 })
 
 it('classifies a local request cap before any model dispatch without inferring charges for network errors', async () => {
-  const { trialNativeProvider, checkTrialDispatch } = await import('./harness-trial-budget')
+  const { trialNativeProvider, checkTrialDispatch } = await import('./harness-trial-budget.mts')
   const { createOpenAiCompatibleAgentProvider } = await import('../packages/shared/src/index')
   let reason = ''
   let sends = 0
@@ -254,7 +254,7 @@ it('classifies a local request cap before any model dispatch without inferring c
 })
 
 it('records empty searches from actual matched tool pairs without exposing queries or counting prompts', async () => {
-  const { searchOutcomes } = await import('./harness-trial-budget')
+  const { searchOutcomes } = await import('./harness-trial-budget.mts')
   const glob = (id: string, pattern: string) => ({
     id,
     type: 'function' as const,
@@ -273,4 +273,20 @@ it('records empty searches from actual matched tool pairs without exposing queri
     { role: 'tool', tool_call_id: 'other', content: '{"totalFiles":1}' },
   ])
   expect(observations).toEqual({ patterns: 3, empty: 1, emptyTestNames: 1, matched: 1, unknown: 1 })
+})
+
+it('keeps trial errors recognizable across the actual tsx command line module boundary', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const program = `
+    import assert from 'node:assert/strict'
+    import { AgentProviderRequestError } from './packages/shared/src/index.ts'
+    import { checkTrialDispatch } from './scripts/harness-trial-budget.mts'
+    assert.throws(()=>checkTrialDispatch('wire-cap'), error =>
+      error instanceof AgentProviderRequestError && error.deliveryState==='not_sent' && error.billingState==='not_incurred')
+  `
+  execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', program], {
+    env: { PATH: process.env.PATH },
+    timeout: 10000,
+    stdio: 'pipe',
+  })
 })
