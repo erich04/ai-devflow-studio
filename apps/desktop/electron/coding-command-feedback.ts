@@ -1,5 +1,3 @@
-import { stripVTControlCharacters } from 'node:util'
-import { redactSensitiveText } from '@ai-devflow/shared'
 import type { CodingCommandReceipt, CodingCommandRunner } from './coding-command-runner'
 
 export type CodingCommandFeedback = {
@@ -14,13 +12,12 @@ export async function codingCommandFeedback(runner: CodingCommandRunner, receipt
   const feedback: CodingCommandFeedback = { logId: receipt.id, status, exitCode: receipt.exitCode, outputBytes: receipt.outputBytes }
   if (status === 'passed') return feedback
   const headLimit = 2000, tailLimit = 14000
-  const head = await runner.read(receipt.id, 0, headLimit)
-  const tailOffset = Math.max(headLimit, receipt.outputBytes - tailLimit)
-  const tail = head.nextOffset === null ? '' : (await runner.read(receipt.id, tailOffset, tailLimit)).output
-  const clean = (value: string, limit: number) => redactSensitiveText(stripVTControlCharacters(value)).value.slice(0, limit)
+  const head = await runner.read(receipt.id, 0, headLimit, { publicLog: true })
+  const tailOffset = Math.max(head.nextOffset ?? headLimit, (head.visibleBytes ?? receipt.outputBytes) - tailLimit)
+  const tail = head.nextOffset === null ? '' : (await runner.read(receipt.id, tailOffset, tailLimit, { publicLog: true })).output
   feedback.diagnostics = {
-    head: clean(head.output, headLimit), tail: clean(tail, tailLimit), tailOffset,
-    truncated: tailOffset > headLimit && head.nextOffset !== null,
+    head: head.output, tail, tailOffset,
+    truncated: head.nextOffset !== null && tailOffset > head.nextOffset,
   }
   return feedback
 }

@@ -143,3 +143,31 @@ it('keeps an installed stdio transport under the same durable process owner and 
   expect((await runner.wait('mcp')).status).toBe('cancelled')
   expect(() => process.kill(child.pid!, 0)).toThrow()
 })
+
+it('redacts before public paging, including an assignment that straddles a failure excerpt', async () => {
+  const { codingCommandFeedback } = await import('./coding-command-feedback')
+  const root = await mkdtemp(path.join(os.tmpdir(), 'df-cmd-private-')); directories.push(root)
+  const runner = new CodingCommandRunner(path.join(root,'receipts'))
+  const payload = [
+    "console.log('start')",
+    "console.log('DEMO_API_KEY=' + 'privateSuffix'.repeat(1400))",
+    "console.log('AC2 failed 顾客🚢')",
+    "process.exitCode = 1",
+  ].join('\n')
+  await runner.start('redact', { executable:process.execPath,args:['-e',payload],timeoutMs:5000,profile:{kind:'trusted_local'} }, root)
+  const receipt = await runner.wait('redact')
+  const feedback = await codingCommandFeedback(runner, receipt)
+  expect(JSON.stringify(feedback).includes('privateSuffix')).toBe(false)
+  expect(JSON.stringify(feedback)).toContain('AC2 failed')
+  const raw = await runner.read('redact', 2050, 50)
+  expect(raw.output).toContain('privateSuffix')
+  let page = await runner.read('redact', 0, 3, { publicLog: true })
+  let output = page.output
+  for (let i = 0; i < 100 && page.nextOffset !== null; i++) {
+    page = await runner.read('redact', page.nextOffset, 3, { publicLog: true })
+    output += page.output
+  }
+  expect(page.nextOffset).toBeNull()
+  expect(output).toBe('start\n[REDACTED:env_secret_assignment]\nAC2 failed 顾客🚢\n')
+  expect(page.visibleBytes).toBe(Buffer.byteLength(output))
+})

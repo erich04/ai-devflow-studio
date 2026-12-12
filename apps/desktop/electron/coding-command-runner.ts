@@ -1,11 +1,13 @@
 import { fork, execFile, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
-import { appendFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { appendFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { atomicCodingFile, codingDigest, codingFilePath } from './coding-candidate-workspace'
 import { terminateProcessTree } from './opencode-process'
+import { publicCommandPage, testOutputTail } from './command-log'
 import { prepareCodingSandbox } from './coding-os-sandbox'
 
 export type CodingExecutionProfile = { kind: 'trusted_local' } | { kind: 'container'; image: string; network: 'none' | 'bridge' } | { kind: 'os_sandbox'; network: 'none' | 'enabled' }
@@ -294,7 +296,7 @@ export class CodingCommandRunner {
     if (active) return active.done
     const saved = await this.get(id); if (!saved) throw new Error('Command not found'); return saved
   }
-  async read(id: string, offset = 0, limit = 16000, options: { waitMs?: number; signal?: AbortSignal } = {}): Promise<{ receipt: CodingCommandReceipt; output: string; nextOffset: number | null }> {
+  async read(id: string, offset = 0, limit = 16000, options: { waitMs?: number; signal?: AbortSignal; publicLog?: boolean } = {}): Promise<{ receipt: CodingCommandReceipt; output: string; nextOffset: number | null; visibleBytes?: number }> {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 64_000) throw new Error('Invalid output page')
     const waitMs = options.waitMs ?? 0
     if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 30000) throw new Error('Invalid command read wait')
@@ -316,8 +318,38 @@ export class CodingCommandRunner {
     }
     options.signal?.throwIfAborted()
     const receipt = await this.get(id); if (!receipt) throw new Error('Command not found')
-    const bytes = await readFile(this.file(id, 'log')).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return Buffer.alloc(0); throw error })
-    return { receipt, output: bytes.subarray(offset, offset + limit).toString('utf8'), nextOffset: offset + limit < bytes.length ? offset + limit : null }
+    if (options.publicLog) {
+      const page = publicCommandPage(offset, limit)
+      await this.streamLog(id, page.write, options.signal)
+      return { receipt, ...page.result(['starting', 'running', 'unknown'].includes(receipt.status)) }
+    }
+    // Host-only validation reads raw bytes to compare output and execution proofs.
+    const handle = await open(this.file(id, 'log'), 'r').catch(error => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    if (!handle) return { receipt, output: '', nextOffset: null }
+    try {
+      const bytes = Buffer.alloc(limit + 1)
+      let count = 0
+      while (count < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, count, bytes.length - count, offset + count)
+        if (!bytesRead) break
+        count += bytesRead
+      }
+      return { receipt, output: bytes.subarray(0, Math.min(limit, count)).toString('utf8'), nextOffset: count > limit ? offset + limit : null }
+    } finally { await handle.close() }
+  }
+  private async streamLog(id: string, write: (chunk: Buffer) => void, signal?: AbortSignal) {
+    try {
+      for await (const chunk of createReadStream(this.file(id, 'log'), { signal })) write(chunk)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  async testOutput(id: string, signal?: AbortSignal) {
+    const tail = testOutputTail(true)
+    await this.streamLog(id, tail.write, signal)
+    return tail.result()
   }
   async cancel(id: string): Promise<CodingCommandReceipt> {
     await this.starting.get(id)

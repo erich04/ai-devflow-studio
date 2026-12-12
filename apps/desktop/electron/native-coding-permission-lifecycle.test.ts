@@ -30,8 +30,12 @@ it.runIf(process.platform !== 'win32').each(['allowed', 'denied'] as const)('app
     expect(view.status).toBe('paused')
     expect(view.permissionPolicy).toMatchObject({ mode: 'unattended', humanPrompts: 0, automaticDecisions: 1 })
     expect(session.permissions[0]).toMatchObject({ decision: outcome === 'allowed' ? 'approved' : 'rejected', source: 'rule' })
-    if (outcome === 'allowed') expect(session.toolReceipts.find(r => r.name === 'read_command')?.result).toMatchObject({ receipt: { status: 'passed' } })
-    else {
+    if (outcome === 'allowed') {
+      const launch = session.toolReceipts.find(r => r.name === 'run_command')?.result
+      const page = session.toolReceipts.find(r => r.name === 'read_command')?.result
+      expect(page).toMatchObject({ receipt: { status: 'passed' } })
+      expect(JSON.stringify([launch, page])).not.toMatch(/"(workerToken|pid|cwd|plan)":/)
+    } else {
       const workspace = await CodingCandidateWorkspace.open(session.binding!.workspaceRoot)
       await expect(readFile(path.join(workspace.candidatePath, 'should-not-exist'))).rejects.toMatchObject({ code: 'ENOENT' })
     }

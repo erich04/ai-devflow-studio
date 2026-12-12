@@ -62,3 +62,31 @@ it.runIf(process.platform === 'darwin')('rejects a passing isolated test when th
   await writeFile(path.join(root, 'check.cjs'), "throw new Error('untested revision')")
   expect(await result).toMatchObject({ status: 'failed', exitCode: null, summary: expect.stringMatching(/source changed/iu) })
 }, 20000)
+
+it.each(process.platform === 'darwin' ? ['trusted_local','os_sandbox'] : ['trusted_local'])('never exposes the suffix of a clipped assignment in %s output', async mode => {
+  await writeFile(config, JSON.stringify({ version: 1, testExecution:mode }))
+  await writeFile(path.join(root,'check.cjs'), [
+    "console.log('DEMO_API_KEY=' + 'privateSuffix'.repeat(1800))",
+    "console.log('valid status 任务完成')",
+  ].join('\n'))
+  const result = await run('node check.cjs')
+  expect(result.status).toBe('passed')
+  expect(result.stdout).toContain('valid status 任务完成')
+  expect(result.stdout.includes('privateSuffix')).toBe(false)
+  expect(result.redacted).toBe(true)
+}, 20000)
+
+it.each(process.platform === 'darwin' ? ['trusted_local','os_sandbox'] : ['trusted_local'])('hides an unfinished long key and control sequences before retaining %s output', async mode => {
+  await writeFile(config, JSON.stringify({ version: 1, testExecution: mode }))
+  await writeFile(path.join(root, 'check.cjs'), [
+    "console.log('API_\\x1b[31mKEY=hidden_control\\x1b[0m')",
+    "console.log('-----BEGIN PRIVATE KEY-----')",
+    "process.stdout.write('not_a_real_key\\n'.repeat(1600))",
+  ].join('\n'))
+  const result = await run('node check.cjs')
+  expect(result.status).toBe('passed')
+  expect(result.stdout.includes('not_a_real_key')).toBe(false)
+  expect(result.stdout.includes('hidden_control')).toBe(false)
+  expect(result.stdout).toContain('REDACTED')
+  expect(result.redacted).toBe(true)
+}, 20000)

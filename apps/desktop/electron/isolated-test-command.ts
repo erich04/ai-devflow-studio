@@ -5,7 +5,6 @@ import { mkdir, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { redactSensitiveText } from '@ai-devflow/shared'
 import { prepareAcceptance, verifyAcceptance, type AcceptanceBase } from './acceptance-verification'
 import { codingFilePath } from './coding-candidate-workspace'
 import { CodingCommandRunner, type CodingExecutionProfile } from './coding-command-runner'
@@ -78,8 +77,7 @@ export async function runIsolatedTestCommand(input: LocalTestCommandInput,
     const id = randomUUID()
     await commands.start(id, { executable: '/bin/sh', args: ['-c', input.command], timeoutMs: input.timeoutMs, profile }, cwd, signal)
     const receipt = await commands.wait(id)
-    const { output } = await commands.read(id, Math.max(0, receipt.outputBytes - 20_000), 20_000)
-    const log = redactSensitiveText(output)
+    const log = await commands.testOutput(id, signal)
     const savedPassed = receipt.status === 'passed' && receipt.exitCode === 0 && receipt.temporaryCleanupStatus === 'completed'
     phase = 'independent acceptance'
     if (bundle && profile.kind !== 'container') throw new Error('Unsupported acceptance profile')
@@ -107,7 +105,7 @@ export async function runIsolatedTestCommand(input: LocalTestCommandInput,
       stdout: '', stderr: '', redacted: true, summary: 'Tests ' + (signal.aborted ? 'cancelled or timed out' : 'unavailable') +
         ' (' + profile.kind + ', ' + phase + '). No fallback. Check the Git source, profile and runtime.' }
   } finally {
-    await commands.cancelAll()
-    await rm(root, { recursive: true, force: true, maxRetries: 3 })
+    try { await commands.cancelAll() }
+    finally { await rm(root, { recursive: true, force: true, maxRetries: 3 }) }
   }
 }

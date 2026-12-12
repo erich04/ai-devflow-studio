@@ -6,13 +6,13 @@ import process from 'node:process'
 import {
   detectPackageManager,
   detectTestCommand,
-  redactSecrets,
   type LocalProject,
   type PackageManager,
   type ProjectFileSnapshot,
   type TestEvidenceStatus,
   type TestExecutionReceipt,
 } from '@ai-devflow/shared'
+import { testOutputTail } from './command-log.js'
 import { loadBaseAcceptance } from './acceptance-verification.js'
 import { loadNativeCodingProfile } from './native-coding-profile.js'
 import { runIsolatedTestCommand } from './isolated-test-command.js'
@@ -29,8 +29,6 @@ const PROJECT_FILES = [
   'bun.lockb',
   'bun.lock',
 ]
-
-const MAX_OUTPUT_CHARS = 20_000
 
 export type LocalTestCommandInput = {
   baseCommitSha?: string
@@ -159,15 +157,6 @@ export async function inspectProjectDirectory(
   }
 }
 
-function appendBounded(previous: string, chunk: string): string {
-  const next = previous + chunk
-  if (next.length <= MAX_OUTPUT_CHARS) {
-    return next
-  }
-
-  return next.slice(next.length - MAX_OUTPUT_CHARS)
-}
-
 /** Electron supplies a private host profile, never a repository or model path. */
 export async function runConfiguredTestCommand(input: LocalTestCommandInput, profileFile: string): Promise<LocalTestCommandResult> {
   const host = await loadNativeCodingProfile(profileFile)
@@ -196,8 +185,8 @@ export function runLocalTestCommand(input: LocalTestCommandInput): Promise<Local
   const startedAt = Date.now()
 
   return new Promise((resolve, reject) => {
-    let stdout = ''
-    let stderr = ''
+    const stdout = testOutputTail(false)
+    const stderr = testOutputTail(false)
     let didTimeout = false
     let didAbort = false
     let settled = false
@@ -246,8 +235,8 @@ export function runLocalTestCommand(input: LocalTestCommandInput): Promise<Local
       const durationMs = Date.now() - startedAt
       const status: TestEvidenceStatus =
         didTimeout || didAbort ? 'timed_out' : code === 0 ? 'passed' : 'failed'
-      const redactedStdout = redactSecrets(stdout)
-      const redactedStderr = redactSecrets(stderr)
+      const redactedStdout = stdout.result()
+      const redactedStderr = stderr.result()
       const exitCode = didTimeout || didAbort ? null : code
       const summary =
         status === 'passed'
@@ -267,16 +256,11 @@ export function runLocalTestCommand(input: LocalTestCommandInput): Promise<Local
       })
     }
 
-    child.stdout?.on('data', (chunk: Buffer) => {
-      stdout = appendBounded(stdout, chunk.toString('utf8'))
-    })
-
-    child.stderr?.on('data', (chunk: Buffer) => {
-      stderr = appendBounded(stderr, chunk.toString('utf8'))
-    })
+    child.stdout?.on('data', stdout.write)
+    child.stderr?.on('data', stderr.write)
 
     child.on('error', (error) => {
-      stderr = appendBounded(stderr, error.message)
+      stderr.write(Buffer.from(error.message))
     })
 
     child.on('close', (code) => {

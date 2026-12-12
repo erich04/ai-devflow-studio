@@ -506,7 +506,7 @@ function createHarnessService(host: HarnessHost): Harness {
         bundle.completion = { manualEvidence: evidence, diff: sanitizeCodingDiffArtifact({ id: revision.id, runId: session.workflowRunId, nodeId: session.nodeId, projectId: session.localProjectId, changedPaths: captured.changedPaths, patch: captured.patch, sourceDigest: codingDigest(captured.patch), createdAt: revision.createdAt }) }
         return bundle
       }
-      const command = evidence.result ? await core.commands.read(evidence.result.logId, 0, 16000) : undefined
+      const command = evidence.result ? await core.commands.read(evidence.result.logId, 0, 16000, { publicLog: true }) : undefined
       const tree = await computeSourceTreeDigest(binding.context.workspace.worktreePath)
       const testEvidence: TestEvidence = { id: evidence.id, runId: session.workflowRunId, nodeId: session.nodeId, projectId: session.localProjectId,
         command: binding.context.project.testCommand, cwd: evidence.verificationDirectory!, status: 'passed', exitCode: 0,
