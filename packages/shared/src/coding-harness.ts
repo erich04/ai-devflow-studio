@@ -44,6 +44,11 @@ export type CodingHarnessSnapshot = CodingHarnessSummary & {
   execution?: { testCommand: string; dependencyCommand?: string; baseline: string; inputDigest?: string; dirtyPaths?: string[]; maxTokens?: number; maxCostUsd?: number; profiles: Array<{ kind: 'os_sandbox' | 'trusted_local' | 'container'; available: boolean; reason: string }> }
   revision?: { id: string; digest: string; summary: string; files: Array<{ path: string; kind: string; sourcePath?: string; beforeHash: string | null; afterHash: string | null; binary: boolean; diff: string; truncated?: boolean }> }
   detail?: CodingHarnessDetail & { text: string; total: number; previous: number | null; next: number | null }
+  /** Advisory conflicts with the initial memory at read time, independent of model output. */
+  memoryChecks?: {
+    total: number
+    items: Array<{ messageId: string; path: string; lines: number[]; kind: 'similar_identifier_only' | 'unmatched_duration' }>
+  }
   evidence: Array<{ id: string; status: string; summary: string }>
   cost: { inputTokens: number | null; outputTokens: number | null; costUsd: number | null; unknownAttempts: number; pendingSettlements: number; knownCostUsd?: number; unknownCostCount?: number }
   children: Array<{ id: string; title: string; status: string }>

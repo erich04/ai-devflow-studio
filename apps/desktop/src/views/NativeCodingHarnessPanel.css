@@ -1,0 +1,90 @@
+/* This inspector can sit in a narrow pane, or another task's details. */
+.native-coding-harness {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.native-coding-harness :is(div, section, fieldset, details, label, code, p) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.native-coding-harness :is(h4, p) { margin: 0; }
+.native-coding-harness pre {
+  font: var(--font-size-mono) / 1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 24rem;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--surface);
+}
+.native-coding-harness summary { cursor: pointer; padding: 4px 0; }
+.native-coding-harness button {
+  min-height: 32px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 5px 10px;
+  font-size: 13px;
+  font-weight: 550;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  margin: 2px 6px 2px 0;
+}
+.native-coding-harness button:enabled:hover { border-color: var(--text-muted); }
+.native-coding-harness :is(button, textarea, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.native-coding-harness textarea {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 5px;
+  resize: vertical;
+  min-height: 60px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.native-coding-harness .memory-checks {
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--surface);
+  gap: 6px;
+}
+.native-coding-harness .memory-check {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.native-coding-harness .memory-check div { flex: 1 1 140px; }
+.native-coding-harness .memory-check button { font-size: var(--font-size-xs); margin-right: 0; }
+.native-coding-harness .memory-check code { white-space: normal; }
+.native-coding-harness .revision-digest {
+  white-space: normal;
+  font: var(--font-size-mono) / 1.5 var(--font-mono);
+  margin: 3px 0 6px;
+}
+.native-coding-harness .revision-approval fieldset {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  margin: 8px 0;
+  padding: 8px 12px;
+}
+.native-coding-harness .revision-approval fieldset label { display: flex; gap: 6px; align-items: flex-start; }
+.native-coding-harness .revision-approval small { display: block; color: var(--text-muted); }
+.native-coding-harness input[type='checkbox'] { accent-color: var(--accent); }
+.native-coding-harness .confirm-revision:enabled { background: var(--text); color: var(--surface); }
+.native-coding-harness .revision-actions { margin-top: 6px; }
+.native-coding-harness .memory-check button[aria-pressed='true'] {
+  background: var(--surface-3);
+  border-color: var(--text-muted);
+}

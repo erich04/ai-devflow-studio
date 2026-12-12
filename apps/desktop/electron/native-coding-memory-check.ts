@@ -1,4 +1,5 @@
-import type { CodingBrief } from '@ai-devflow/shared'
+import { redactSensitiveText, type CodingBrief, type CodingHarnessSnapshot } from '@ai-devflow/shared'
+import type { NativeCodingSession } from './native-coding-session'
 import { codeLiterals } from './project-memory-recall'
 
 type MemoryBrief = Pick<CodingBrief, 'prompt' | 'memorySpans' | 'userInstruction'>
@@ -75,4 +76,34 @@ export function initialMemoryKeyCheck(brief: MemoryBrief) {
     if (unmatched.length) return { kind:'unmatched_duration', lines:unmatched,
       warning:'本行数值与初始记忆里时长变更的两个毫秒值均不相同。请核实键名、单位和原值。仅凭这次记录无法确认从当前值升级，请先报告阻塞。' }
   }
+}
+
+/** Link only to completed host reads for this objective. Never project raw
+ * statements or model-authored warnings, even in a restored transcript. */
+export function projectMemoryChecks(session: Pick<NativeCodingSession, 'parent' | 'privateAcceptanceFor' | 'objectiveVersion' | 'transcript' | 'toolReceipts'>): CodingHarnessSnapshot['memoryChecks'] {
+  if (session.parent || session.privateAcceptanceFor || !session.toolReceipts.some(item =>
+        item.name === 'read_file' && item.objectiveVersion === session.objectiveVersion &&
+        (item.result as { initialMemoryCheck?:unknown } | undefined)?.initialMemoryCheck)) return
+  const locations = new Map<string, number>()
+  session.transcript.forEach((m,i) => {
+    if (m.role === 'tool') locations.set(m.tool_call_id, locations.has(m.tool_call_id) ? -1 : i)
+  })
+  const unique = new Map<string, NonNullable<CodingHarnessSnapshot['memoryChecks']>['items'][number]>()
+  for (const receipt of session.toolReceipts) {
+    if (receipt.status !== 'completed' || receipt.name !== 'read_file' || receipt.error ||
+        receipt.objectiveVersion !== session.objectiveVersion) continue
+    const index = locations.get(receipt.id)
+    if (index === undefined || index < 0) continue
+    const result = receipt.result as { path?:unknown; initialMemoryCheck?:{kind?:unknown; lines?:unknown} } | undefined
+    const {kind, lines} = result?.initialMemoryCheck ?? {}
+    if (kind !== 'similar_identifier_only' && kind !== 'unmatched_duration') continue
+    if (typeof result?.path !== 'string' || result.path !== receipt.input.path ||
+        !Array.isArray(lines) || !lines.length || lines.length > 4 ||
+        !lines.every(n => Number.isSafeInteger(n) && n >= 1 && n < 11_000_000)) continue
+    const path = redactSensitiveText(result.path).value.slice(0, 240)
+    const id = JSON.stringify([path,kind,lines])
+    unique.delete(id)
+    unique.set(id,{kind,lines:[...lines],path,messageId:'message-' + index})
+  }
+  if (unique.size) return {total:unique.size, items:[...unique.values()].slice(-6).reverse()}
 }

@@ -261,6 +261,12 @@ it('flags a source key whose only recalled match is a different setting, without
     expect(seen[1]).toContain('similar_identifier_only')
     expect(JSON.stringify(read?.result)).not.toContain('8051')
     expect(JSON.stringify(read?.result)).not.toContain('pm-q')
+    const snapshot = (await f.get()).snapshot
+    expect(snapshot.memoryChecks).toEqual({total:1, items:[{
+      kind:'similar_identifier_only', path:'settings.env',lines:[2,4],
+      messageId:snapshot.messages.find(message => message.role === 'tool' && message.text.includes('similar_identifier_only'))?.id,
+    }]})
+    expect(snapshot.memoryChecks!.items[0]!.messageId).toMatch(/^message-\d+$/u)
   } finally { await cleanup(f) }
 })
 
@@ -282,5 +288,6 @@ it('presents a duration mismatch at the whole-file read before an edit can be pr
     expect(result).toMatchObject({initialMemoryCheck:{kind:'unmatched_duration',lines:[1]}})
     expect(seen[1]).toContain('unmatched_duration')
     expect(JSON.stringify(result)).not.toContain('17059')
+    expect((await f.get()).snapshot.memoryChecks?.items[0]).toMatchObject({path:'pause.ts',kind:'unmatched_duration',lines:[1]})
   } finally { await cleanup(f) }
 })
