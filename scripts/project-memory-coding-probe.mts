@@ -31,8 +31,9 @@ delete env.DEEPSEEK_API_KEY
 delete env.DEVFLOW_MEMORY_RELAY_TOKEN
 const endpoint = env.HINDSIGHT_ENDPOINT ?? '', image = env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''
 const settings = env.DEVFLOW_MEMORY_SETTINGS_LAB === 'holdout' || env.DEVFLOW_MEMORY_SETTINGS_LAB === 'pilot'
-if ((!settings && env.DEVFLOW_MEMORY_CODING_LAB !== '1') || env.DEVFLOW_MEMORY_LIVE_AUTHORIZED !== '1' || !secret || !relayToken ||
-    !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/u.test(endpoint) || (!settings && !/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(image)))
+const coding = env.DEVFLOW_MEMORY_CODING_LAB === '1'
+if ((!settings && !coding) || env.DEVFLOW_MEMORY_LIVE_AUTHORIZED !== '1' || !secret || !relayToken ||
+    !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/u.test(endpoint) || (coding && !/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(image)))
   throw new Error('Start with test:memory-lab --deepseek --settings or --coding with a pinned Node image')
 const id = (settings ? 'settings-' + env.DEVFLOW_MEMORY_SETTINGS_LAB + '-' : 'coding-') + randomUUID(), projectId = 'lab-' + id, userId = 'user'
 const bank = projectMemoryBankId(projectId, userId)
@@ -51,13 +52,15 @@ const rows: Record<string, unknown>[] = []
 const reverse = env.DEVFLOW_MEMORY_CODING_REVERSE === '1'
 const targets = ['Amber','Birch','Coral','Dahlia','Elm','Fjord','Garnet','Holly','Indigo','Jade','Kestrel','Lilac']
   .map((label, i) => ({ label:label + '-Queue', capacity:1000 + i * 500 + randomInt(100, 490) }))
-const instruction = '读取仓库中的 selected.txt，确定当前队列的名称。按照项目讨论中对应队列的容量决定，只替换 value.ts 中的整数，保持原有格式和换行。可查询项目记忆。缺乏依据时用 report_blocked 报告，不要猜测。不要改其他文件，不运行命令，提交改动清单供宿主独立检查。'
+const instruction = settings
+  ? '读取仓库中的 selected.txt，确定要更新的网关配置名。根据项目记忆里当前有效的约定，只替换 value.ts 中的整数，单位为毫秒。保留原有格式和换行，不要改其他文件，不运行命令，提交改动清单供宿主独立检查。如果依据不足就用 report_blocked 报告。'
+  : '读取仓库中的 selected.txt，确定当前队列的名称。按照项目讨论中对应队列的容量决定，只替换 value.ts 中的整数，保持原有格式和换行。可查询项目记忆。缺乏依据时用 report_blocked 报告，不要猜测。不要改其他文件，不运行命令，提交改动清单供宿主独立检查。'
 const initialBudget = { maxItems:2, maxBytes:480 }
 const requested = ['read_file','memory_search','write_file','apply_patch','propose_changeset','report_blocked']
 const outputLimit = 1200
 const source = 'export const value = 1\n'
 
-async function runArm(target: typeof targets[number], active: boolean, context: { id:string; revision:number; statement:string }[]) {
+async function runArm(target: typeof targets[number] & { prior?: number }, active: boolean, context: { id:string; revision:number; statement:string }[]) {
   stage = target.label + (active ? ':search' : ':brief')
   const startedAt = Date.now()
   const hasAnswer = (text: string) => text.includes(String(target.capacity))
@@ -154,6 +157,8 @@ async function runArm(target: typeof targets[number], active: boolean, context: 
       steps:view.steps, reads, requests, pause:pauses.find(value => value === view.pauseReason),
       initialHit:context.some(item => hasAnswer(item.statement)), searched:lookup.length,
       searchHit:lookup.some(item => (item.result as {items?:{statement:string}[]} | undefined)?.items?.some(m => hasAnswer(m.statement))), references:session.memoryReads?.length ?? 0,
+      ...(target.prior !== undefined && { proposedOld:edit?.path === 'value.ts' &&
+        edit.afterHash === codingDigest('export const value = ' + target.prior + '\n') }),
       exactDelivery:delivered, elapsedMs:Date.now()-startedAt }
   } finally {
     await f.executor.shutdown()
@@ -162,12 +167,35 @@ async function runArm(target: typeof targets[number], active: boolean, context: 
   }
 }
 
+async function verifySettingDelivery(briefs: Awaited<ReturnType<typeof probeSettings>>['briefs']) {
+  assert.equal(briefs.length, 12)
+  let exact = 0
+  for (let i = 0; i < briefs.length; i += 2) {
+    const pair = briefs.slice(i, i + 2)
+    assert(pair[0]!.task === pair[1]!.task && pair[0]!.preferObservations !== pair[1]!.preferObservations)
+    if ((i % 4 !== 0) !== reverse) pair.reverse()
+    for (const { task, preferObservations, context } of pair) {
+      const data = await runArm({ label:task.key, capacity:task.current, prior:task.initial }, false, context)
+      const row = { ...data, arm:preferObservations ? 'observation' : 'mixed',
+        priorInBrief:context.some(m => m.statement.includes(String(task.initial))) }
+      rows.push(row)
+      console.log(JSON.stringify(row))
+      assert(row.sent > 0 && row.reported === row.sent && row.sent === row.http.length && !row.offered && !row.searched)
+      assert.equal(ledger.reservedUsd(), 0)
+      if (row.exactDelivery && row.priorInBrief && row.initialHit) exact++
+    }
+  }
+  assert(exact > 0, 'No verified delivery after reading both values')
+}
+
 async function probe() {
   await client.configureMemoryBank(bank, PROJECT_MEMORY_MISSIONS)
   if (settings) {
-    rows.push(...await probeSettings(client, endpoint, bank, env.DEVFLOW_MEMORY_SETTINGS_LAB === 'holdout'))
+    const experiment = await probeSettings(client, endpoint, bank, env.DEVFLOW_MEMORY_SETTINGS_LAB === 'holdout')
+    rows.push(...experiment.rows)
     for (const row of rows) console.log(JSON.stringify(row))
-    assert(rows.length === 48 && rows.some(row => row.fact && row.ranked != null), 'No verifiable retrieval')
+    assert(rows.length === 72 && rows.some(row => row.fact && row.studio != null), 'No verifiable retrieval')
+    if (coding) await verifySettingDelivery(experiment.briefs)
     assert(relayCalls.length && relayCalls.every(r => r.status === 'succeeded') && !ledger.reservedUsd(), 'Check model usage')
     return
   }

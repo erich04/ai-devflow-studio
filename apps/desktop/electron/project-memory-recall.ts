@@ -69,11 +69,16 @@ function clipQuery(query: string): string {
 // Keep the server's deduplication for broad natural-language questions.
 export function preferObservationsFor(query: string) {
   const source = /原始记录|原始事实|原文|出处|来源|证据|依据|溯源|\b(?:provenance|sources?|evidence|verbatim|citations?)\b/iu
+  // A bare code key usually asks for its current value. Superseded raw
+  // values often have the same spelling. Quoted keys or requests for the
+  // original source still let the facts compete.
+  const trimmed = query.trim()
+  if (!source.test(trimmed) && codeLiterals(trimmed).has(trimmed)) return true
   const identifier = /\b[a-zA-Z]*[a-z][A-Z][a-zA-Z\d_]*\b|\b[A-Z]+_[A-Z\d_]+\b|`[^`\n]{2,128}`|\b[\w-]{2,}\.[a-zA-Z]{1,8}\b/gu
   const literals = new Set(query.match(identifier))
   const rationale = /为什么|为何|原因|取舍|理由|动机|\b(?:why|reason|rationale|because)\b/iu
   return !(source.test(query) || literals.size > 1 ||
-    (literals.size === 1 && (literals.has(query.trim()) || rationale.test(query))))
+    (literals.size === 1 && (literals.has(trimmed) || rationale.test(query))))
 }
 
 function recallRequest(query: string, maxTokens: number) {

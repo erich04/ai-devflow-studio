@@ -390,3 +390,13 @@ it('never reinstates conflicting memory identities by promoting an exact key', a
   const result = await recall.recall({ projectId:'project', userId:owner, query:'What is PRICE_FLOOR?', intents:['PRICE_FLOOR'], budget:CODING_MEMORY_RECALL_BUDGET })
   expect(result?.items.map(i => i.id)).toEqual(['pm-o1'])
 })
+
+it('chooses consolidated settings for bare identifiers, preserving explicit evidence requests', async () => {
+  const { recall, client } = await fixture()
+  for (const query of ['relay.readTimeoutMs', '  downloadGraceMs ', 'QUEUE_BACKOFF_MAX',
+    'api.wait.initial', '为什么不用 localStorage？', 'relay.readTimeoutMs 来源', 'UPLOAD_MS DOWNLOAD_MS', '`downloadGraceMs`']) {
+    await recall.search({ projectId:'project', query, limit:1 })
+  }
+  const options = client.recallMemories.mock.calls.map(([, input]) => 'preferObservations' in input ? input.preferObservations : true)
+  expect(options).toEqual([true, true, true, true, false, false, false, false])
+})

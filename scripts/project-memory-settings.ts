@@ -3,8 +3,9 @@
 import assert from 'node:assert/strict'
 import { randomInt, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
+import { selectMemoryWithinBudget } from '../packages/shared/src/index.ts'
 import type { HindsightClient, HindsightMemory } from '../apps/desktop/electron/hindsight-client'
-import { mergeRecalledMemories, preferNearbyRevision, preferObservationsFor, rankMemoryCandidates } from '../apps/desktop/electron/project-memory-recall'
+import { mergeRecalledMemories, preferNearbyRevision, preferObservationsFor, rankMemoryCandidates, projectMemoryIdentity, projectMemoryStatement } from '../apps/desktop/electron/project-memory-recall'
 
 type Setting = { key: string; initial: number; current: number }
 const pilot = [
@@ -21,7 +22,9 @@ const holdout = [
 export function settingsTasks(blind: boolean): Setting[] {
   return (blind ? holdout : pilot).map((key, i) => {
     const initial = randomInt(10_000, 10_990) + 1_000 * i
-    return { key, initial, current: i % 2 ? randomInt(30_000, 30_990) + 1_000 * i : initial }
+    // Half the revisions reduce a limit. Don't let magnitude reveal recency.
+    const update = i % 4 === 1 ? randomInt(3000, 3490) + 500 * i : randomInt(30_000, 30_990) + 1000 * i
+    return { key, initial, current: i % 2 ? update : initial }
   })
 }
 
@@ -38,6 +41,13 @@ export function settingEvidence(task: Setting, tasks: Setting[], text: string) {
   return numbers.includes(String(task.current))
 }
 
+/** Top one only. Never append a reference answer or a synthetic correction. */
+export function settingBrief(query: string, candidates: HindsightMemory[]) {
+  const sorted = mergeRecalledMemories([rankMemoryCandidates(query, candidates).items])
+  const entries = sorted.map(m => projectMemoryIdentity(m, projectMemoryStatement(m)))
+  return selectMemoryWithinBudget(entries, item => item.statement, { maxItems:1, maxBytes:4000 })
+    .map(({ id, statement }) => ({ id, statement, revision:1 }))
+}
 export function scoreSettingQuery(task: Setting, tasks: Setting[], query: string, candidates: HindsightMemory[]) {
   const rank = (items: readonly HindsightMemory[]) => {
     const index = items.findIndex(item => settingEvidence(task, tasks, item.text))
@@ -47,7 +57,11 @@ export function scoreSettingQuery(task: Setting, tasks: Setting[], query: string
   // A counterfactual order with the same retrieval and projection budgets.
   const exact = [...adjusted].sort((a, b) => Number(keys(b.text).has(task.key)) - Number(keys(a.text).has(task.key)))
   const current = mergeRecalledMemories([rankMemoryCandidates(query, candidates).items])
-  return { server:rank(candidates), ranked:rank(adjusted), exact:rank(exact), studio:rank(current), candidates:candidates.length }
+  const first = current[0]?.text ?? ''
+  const old = task.current !== task.initial && settingEvidence({ ...task, current:task.initial }, tasks, first)
+  const studio = rank(current)
+  return { server:rank(candidates), ranked:rank(adjusted), exact:rank(exact), studio, candidates:candidates.length,
+    firstType:current[0]?.type ?? null, staleOnly:old && studio !== 1, bothValues:old && studio === 1 }
 }
 
 async function inspectBank(endpoint: string, bank: string) {
@@ -98,19 +112,23 @@ export async function probeSettings(client: HindsightClient, endpoint: string, b
   }
   const { facts, observations } = await inspectBank(endpoint, bank)
   const rows = []
+  const briefs: Array<{ task:Setting; preferObservations:boolean; context:ReturnType<typeof settingBrief> }> = []
   for (const task of tasks) {
-    for (const language of ['en', 'zh']) {
-      const query = language === 'en' ? 'What is the current gateway setting ' + task.key + '?'
+    for (const language of ['en', 'zh', 'key']) {
+      const query = language === 'key' ? task.key : language === 'en' ? 'What is the current gateway setting ' + task.key + '?'
         : '网关的 ' + task.key + ' 现在设为多少毫秒？'
       const exists = (text: string) => settingEvidence(task, tasks, text)
       for (const preferObservations of [true, false]) {
         const start = performance.now()
         const items = await client.recallMemories(bank, { query, maxTokens:4000, preferObservations })
+        if (language === 'key' && task.initial !== task.current) {
+          briefs.push({ task, preferObservations, context:settingBrief(query, items) })
+        }
         rows.push({ key:task.key, language, revised:task.initial !== task.current, preferObservations,
           standard:preferObservationsFor(query) === preferObservations, fact:facts.some(exists), observation:observations.some(exists),
           elapsedMs:Math.round(performance.now() - start), ...scoreSettingQuery(task, tasks, query, items) })
       }
     }
   }
-  return rows
+  return { rows, briefs }
 }

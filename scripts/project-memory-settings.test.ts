@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { settingsTasks, settingEvidence, scoreSettingQuery } from './project-memory-settings'
+import { settingsTasks, settingEvidence, scoreSettingQuery, settingBrief } from './project-memory-settings'
 import type { HindsightMemory } from '../apps/desktop/electron/hindsight-client'
 
 it('builds disjoint settings cases without asking the retriever for the answers', () => {
@@ -26,5 +26,19 @@ it('reports extractable setting and value pairs, not substrings, merged siblings
   const result = scoreSettingQuery(query, tasks, 'Current value of api.readWait?', candidates)
   expect(result).toMatchObject({ server:3, exact:1 })
   expect(candidates[0]!.id).toBe('B')
-  expect(scoreSettingQuery(query, tasks, 'api.readWait', [memory('A', 'api.readWait 13345')])).toMatchObject({server:null, exact:null})
+  expect(scoreSettingQuery(query, tasks, 'api.readWait', [memory('A', 'api.readWait 13345')]))
+    .toMatchObject({server:null, exact:null, staleOnly:true, firstType:'world'})
+  expect(scoreSettingQuery(query, tasks, 'api.readWait', [memory('A', exact + ' Previously 13345.')]))
+    .toMatchObject({studio:1, staleOnly:false, bothValues:true})
+  expect(scoreSettingQuery(query, tasks, 'api.readWait', [])).toMatchObject({studio:null, firstType:null, staleOnly:false})
+})
+
+it('passes only the selected server record to a coding arm without adding an answer from the scoring key', () => {
+  const old: HindsightMemory = { id:'past', type:'world', text:'gateway.readMs = 17000 ms.' }
+  const other = { ...old, id:'other', text:'gateway.writeMs = 15000 ms.' }
+  expect(settingBrief('gateway.readMs', [other, old])).toEqual([
+    { id:'pm-past', revision:1, statement:'[fact] gateway.readMs = 17000 ms.' },
+  ])
+  expect(settingBrief('gateway.readMs', [])).toEqual([])
+  expect(settingBrief('gateway.readMs', [old, { ...old, text:'gateway.readMs = 7200 ms.' }])).toEqual([])
 })

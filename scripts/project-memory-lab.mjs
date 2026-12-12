@@ -9,13 +9,18 @@ import { fileURLToPath } from 'node:url'
 const key = process.env.DEEPSEEK_API_KEY
 delete process.env.DEEPSEEK_API_KEY
 const cap = Number(process.env.DEVFLOW_MEMORY_LIVE_MAX_USD)
-const coding = process.argv[3] === '--coding'
-const reverse = coding && process.argv[4] === '--reverse'
-const settings = process.argv[3] === '--settings'
-const holdout = settings && process.argv[4] === '--holdout'
+const args = process.argv.slice(3)
+const flags = new Set(args)
+const coding = flags.has('--coding')
+const reverse = flags.has('--reverse')
+const settings = flags.has('--settings')
+const holdout = flags.has('--holdout')
+if (flags.size !== args.length || (reverse && !coding) || (holdout && !settings) ||
+    args.some(arg => !['--coding','--reverse','--settings','--holdout'].includes(arg)))
+  throw new Error('Choose --deepseek [--settings [--holdout]] [--coding [--reverse]]')
 if (coding && !/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''))
   throw new Error('Set DEVFLOW_ACCEPTANCE_IMAGE to the pinned Node image')
-if (process.argv.length !== (reverse || holdout ? 5 : coding || settings ? 4 : 3) || process.argv[2] !== '--deepseek' || !key?.trim() ||
+if (process.argv[2] !== '--deepseek' || !key?.trim() ||
     !Number.isFinite(cap) || cap <= 0) {
   throw new Error('A live lab requires --deepseek, DEEPSEEK_API_KEY and an explicit DEVFLOW_MEMORY_LIVE_MAX_USD')
 }
