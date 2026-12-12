@@ -333,6 +333,7 @@ import { standingEditor } from './project-memory-store'
 import { resolveProjectMemoryScope } from './project-memory-capture'
 import { emptyKnowledgePages, currentKnowledgePageText, knowledgePageModelId, ProjectMemoryService } from './project-memory-service'
 import { captureCommitProjectMemory } from './project-memory-commits'
+import { desktopMemoryReranker } from './native-memory-rerank'
 import { createProjectMemoryRecall, type ProjectMemoryRecallService } from './project-memory-recall'
 import { hindsightPairingMatches } from './hindsight-store'
 import {
@@ -477,7 +478,9 @@ function getStore() {
       profile: selectedDataProfile,
     })
     console.info('[desktop-data-profile]', safeDesktopDataProfileSummary(selectedDataProfile))
+    const reranker = desktopMemoryReranker(__dirname, process.env.DEVFLOW_MEMORY_RERANKER)
     projectMemoryRecall = createProjectMemoryRecall({ store, transportAvailable: hindsightTransportAvailable,
+      ...(reranker ? { reranker } : {}),
       client: projectMemoryHindsightClient,
       onDegraded: (reason) => console.warn('[project-memory] Recall unavailable; continuing without project memory.', { reason }) })
     registerProjectMemoryRecall(store, projectMemoryRecall)

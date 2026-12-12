@@ -96,6 +96,11 @@ export type ProjectMemoryRecallStats = {
   queries: number
   failedQueries: number
   primaryFailed: boolean
+  primaryStatus?: 'hits' | 'empty' | 'timeout' | 'failed'
+  rerankStatus?: 'reranked' | 'rerank_skipped' | 'rerank_timeout' | 'rerank_failed'
+  rerankMethod?: 'none' | 'lexical' | 'similarity'
+  rerankCandidates?: number
+  rerankMs?: number
   tokenLimit: number
   candidates: number
   uniqueItems: number

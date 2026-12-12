@@ -257,8 +257,8 @@ export function createHindsightClient(input: {
       }
     },
     /** The bank's knowledge pages with their markdown content; reading them makes no model call. */
-    async listMentalModels(bank: string): Promise<HindsightMentalModel[]> {
-      const page = await request('GET', `${bankPath(bank)}/mental-models?detail=content&limit=100`, undefined, undefined, 5_000)
+    async listMentalModels(bank: string, signal?: AbortSignal): Promise<HindsightMentalModel[]> {
+      const page = await request('GET', `${bankPath(bank)}/mental-models?detail=content&limit=100`, undefined, signal, 5_000)
       if (!Array.isArray(page.items) || page.items.length > 100) throw new HindsightError('protocol')
       const time = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : undefined
       return page.items.flatMap((value): HindsightMentalModel[] => {

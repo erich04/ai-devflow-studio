@@ -163,3 +163,13 @@ it('only writes an explicitly confirmed local agreement and clears by its return
   }))
   expect(initial.listProjectMemories).toHaveBeenCalledTimes(1)
 })
+
+it('distinguishes a first-pass timeout from retaining usable results after a local timeout', async () => {
+  const memory = api(status({ lastRecall: { queries: 1, failedQueries: 0, primaryFailed: false, primaryStatus:'hits',
+    tokenLimit: 2000, candidates: 28, uniqueItems: 24, conflictingIds:0, fitItems:4, elapsedMs:387,
+    rerankMethod:'similarity',rerankStatus:'rerank_timeout',rerankMs:350,rerankCandidates:16 } }))
+  render(<ProjectMemoryPanel projectId="project-1" api={memory} />)
+  fireEvent.click(await screen.findByText(/最近一次自动召回/))
+  expect(screen.getByText(/句向量.*超时，已回退初排.*16 条候选/)).toBeVisible()
+  expect(screen.queryByText(/主查询超时/)).toBeNull()
+})

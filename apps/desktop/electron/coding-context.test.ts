@@ -29,7 +29,7 @@ describe('Coding Context authority', () => {
     const recalled = await recallScopedMemory(input)
     expect(recalled.memories.map(m => m.id)).toEqual(['pm-strong', 'pm-devflow-essentials'])
     expect(recalled.omittedMemoryCount).toBe(1)
-    expect(conventions).toHaveBeenCalledWith({ projectId: run.projectId, userId: run.creatorId, compact: true })
+    expect(conventions).toHaveBeenCalledWith({ projectId: run.projectId, userId: run.creatorId, compact: true, deadline: expect.any(Number) })
     expect((await recallScopedMemory({ ...input, budget: { maxBytes: 210, maxItems: 2 } })).memories.map(m => m.id)).toEqual(['pm-strong'])
   })
 
