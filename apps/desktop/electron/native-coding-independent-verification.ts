@@ -147,7 +147,8 @@ export async function independentCheckRequest(session: NativeCodingSession, work
     const planning = await fixturePlanning(source, workspace, mentioned, session.independentVerification, binding.independentVerificationVersion === 4)
     if (planning) return planning
   }
-  const focused = [...new Set([...mentioned.flatMap(file => [file.replace(/\.(?:test|spec)(\.[^.]+)$/u, '$1'), file]), ...eligible.filter(file => session.objective.includes(file.path)).map(file => file.path)])].filter(file => available.has(file))
+  const testTargets = new Set(mentioned.flatMap(file => [file.replace(/\.(?:test|spec)(\.[^.]+)$/u, '$1'), file]))
+  const focused = [...new Set([...testTargets, ...eligible.filter(file => session.objective.includes(file.path)).map(file => file.path)])].filter(file => available.has(file))
   const metadata = new Set(['package.json', 'pnpm-workspace.yaml', 'vitest.config.ts', 'tsconfig.json', 'tsconfig.base.json'])
   for (const file of focused) {
     const parts = file.split('/'); parts.pop()
@@ -174,11 +175,25 @@ export async function independentCheckRequest(session: NativeCodingSession, work
     const hits=terms.filter(term=>content.includes(term)).length
     evidence.push({path:name,content,score:focused.includes(name)?100:metadata.has(name)?50:hits})
   }
-  let remaining=44*1024
+  let remaining = 44 * 1024
+  // Only a named saved test or its same-stem source can draw on this reserve.
+  // A broad objective or an unrelated suite cannot expand its own allowance.
+  let targetReserve = 48 * 1024
   for (const file of evidence.sort((a,b)=>b.score-a.score)) {
     if (remaining<256 || files.length>=32) break
     const safe=redactSensitiveText(file.content).value
     const source={path:file.path,content:safe,truncated:false}
+    if (testTargets.has(file.path)) {
+      const size = Buffer.byteLength(JSON.stringify(source)) + 1
+      // Leave some space for the paired test and project metadata.
+      if (size <= remaining + targetReserve - 4096) {
+        const extra = Math.min(targetReserve, size)
+        targetReserve -= extra
+        remaining -= size - extra
+        files.push(source)
+        continue
+      }
+    }
     // Count the serialized row because CJK, quotes and newlines cost more
     // than a single byte; preserve related chunks when cropping large files.
     let limit=Math.min(file.score>=100?18000:file.score?10500:5000,remaining)
