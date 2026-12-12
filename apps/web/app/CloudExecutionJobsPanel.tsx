@@ -1,7 +1,7 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { executionJobStatuses, type ExecutionJobStatus, type ExecutionObject } from '@ai-devflow/shared'
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { deliveryReceipt, executionJobStatuses, type ExecutionJob, type ExecutionJobStatus, type ExecutionObject } from '@ai-devflow/shared'
 import { DevFlowApiError, enqueueExecutionJob, fetchExecutionJobEvents, fetchExecutionJobs } from './lib/devflow-api'
 import { usePanelQuery } from './lib/use-panel-query'
 
@@ -10,6 +10,20 @@ type LiveEvent = typeof liveEvents[number]
 type Scope = { orgId: string; projectId: string }
 type Props = Scope & { projectName?: string; onLiveEvent?: (type: LiveEvent) => void }
 const pageSize = 20
+
+// Use the same labels above the table and beside values in narrow panels.
+const queueColumns: { label: string; render: (job: ExecutionJob, open: boolean, toggle: () => void) => ReactNode }[] = [
+  { label: '任务 ID', render: (job, open, toggle) =>
+    <button className="control-job" aria-expanded={open} onClick={toggle}>{job.id}</button> },
+  { label: '执行器', render: job => job.executorKind },
+  { label: '沙箱', render: job => job.sandboxMode },
+  { label: '状态', render: job => <span className="control-badge" data-status={job.status}>{job.status}</span> },
+  { label: 'Fencing Token', render: job => job.leaseEpoch },
+  { label: '尝试 / 上限', render: job => job.attemptCount + ' / ' + job.maxAttempts },
+  { label: '租约持有者', render: job => job.leaseOwner ?? '—' },
+  { label: '输入摘要', render: job => <code title={job.inputDigest}>{job.inputDigest.slice(0, 12)}</code> },
+  { label: '更新时间', render: job => <time dateTime={job.updatedAt}>{new Date(job.updatedAt).toLocaleString()}</time> },
+]
 
 function useQueueStream(projectId: string, receive: (type: LiveEvent) => void) {
   const [status, setStatus] = useState('手动刷新')
@@ -56,6 +70,23 @@ function Timeline({ orgId, jobId, revision }: { orgId: string; jobId: string; re
   </div>
 }
 
+function DeliveryOutcome({ job }: { job: ExecutionJob }) {
+  if (job.executorKind !== 'native') return null
+  const digest = job.payload?.deliveryDigest
+  if (typeof digest !== 'string') return <p>未执行独立验收。执行结束仅表示本次运行已停止。</p>
+  if (job.status !== 'completed') return <p>独立验收尚未通过。{job.failureCode ?? '等待任务完成。'}</p>
+  try {
+    const proof = deliveryReceipt(job.resultSummary?.verification, digest, job.leaseEpoch)
+    return <div className="control-history">
+      <h3>独立验收通过 · {proof.cases.length} 项</h3>
+      <ul>{proof.cases.map(item => <li key={item.id}><code>{item.id}</code>
+        <span>{item.kind === 'change' ? '已复现并修复' : '回归通过'}</span></li>)}</ul>
+      <p>交付物 SHA-256 <code style={{ overflowWrap: 'anywhere' }}>{proof.artifactDigest}</code></p>
+      <small>交付文件保存在 Worker 私有目录。业务验收仍需人工确认。</small>
+    </div>
+  } catch { return <p role="alert">验收记录与当前计划或执行代次不符，请核对任务。</p> }
+}
+
 function newKey() {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   return 'web-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
@@ -83,6 +114,7 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
   const commandHintId = useId()
   const [command, setCommand] = useState('')
   const [task, setTask] = useState('')
+  const [plan, setPlan] = useState('')
   const [attempts, setAttempts] = useState('')
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
@@ -110,7 +142,12 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
       } catch { setError('命令须为非空的 JSON 字符串数组，第一项是可执行程序。'); return }
     } else {
       if (!task.trim()) { setError('请输入任务说明。'); return }
-      payload = { prompt: task.trim() }
+      const deliveryDigest = plan.trim()
+      if (deliveryDigest && (sandbox !== 'docker' || !/^[a-f0-9]{64}$/.test(deliveryDigest))) {
+        setError('独立验收需要 Docker 和 64 位小写十六进制计划摘要。')
+        return
+      }
+      payload = { prompt: task.trim(), ...(deliveryDigest && { deliveryDigest }) }
     }
     if (attempts && (!/^\d+$/.test(attempts) || Number(attempts) < 1 || Number(attempts) > 2147483647)) {
       setError('最大尝试次数须为 1–2147483647 的整数。'); return
@@ -142,8 +179,12 @@ function EnqueueForm({ orgId, projectId, onEnqueued }: Scope & { onEnqueued: () 
             placeholder={sandbox === 'local_readonly' ? '["pwd"]' : '["node", "--version"]'} onChange={e => setCommand(e.target.value)} /></label>
           {sandbox === 'local_readonly' && <small id={commandHintId}>local_readonly 仅支持不带参数的 pwd 或 ls。</small>}
         </div> :
-          <label className="control-wide">任务说明<textarea required value={task} placeholder="描述交给 native 执行器的任务"
-            onChange={e => setTask(e.target.value)} /><small>需由支持 native 任务的 Worker 领取。</small></label>}
+          <><label className="control-wide">任务说明<textarea required value={task} placeholder="描述交给 native 执行器的任务"
+            onChange={e => setTask(e.target.value)} /><small>需由支持 native 任务的 Worker 领取。</small></label>
+          {(sandbox === 'docker' || plan) && <label className="control-wide">验收计划摘要（可选）
+            <input value={plan} onChange={e => setPlan(e.target.value)} placeholder="Worker 生成的 SHA-256" />
+            <small>填写后按预置的 Python 用例独立验证。留空时只运行任务，不保留交付文件。</small>
+          </label>}</>}
         <div className="control-wide control-key"><span>幂等键</span><code>{key || '生成中…'}</code>
           <button type="button" onClick={regenerate}>重新生成键</button></div>
         <button className="control-primary" type="submit">{busy ? '派发中…' : '派发任务'}</button>
@@ -180,16 +221,24 @@ function Queue({ orgId, projectId, projectName, onLiveEvent }: Props) {
       {jobs.state === 'loading' ? <p>正在查询任务…</p> : jobs.state === 'error' ?
         <p className="control-notice" role="alert">{unavailable ? '队列列表暂不可用。请检查部署是否已启用云端 Worker 和任务列表接口。' :
           jobs.error instanceof DevFlowApiError && jobs.error.status === 403 ? '当前账号没有读取项目队列的权限。' : '读取队列失败，请刷新重试。'}</p> :
-        jobs.data.length ? <div className="control-table-wrap" tabIndex={0} role="region" aria-label="云端任务记录"><table className="control-table" aria-label="云端任务记录">
-          <thead><tr>{['任务 ID', '执行器', '沙箱', '状态', 'Fencing Token', '尝试 / 上限', '租约持有者', '输入摘要', '更新时间'].map(label =>
-            <th scope="col" key={label}>{label}</th>)}</tr></thead>
-          <tbody>{jobs.data.slice(0, pageSize).map(job => <Fragment key={job.id}><tr>
-            <td><button className="control-job" aria-expanded={expanded === job.id} onClick={() => setExpanded(expanded === job.id ? '' : job.id)}>{job.id}</button></td>
-            <td>{job.executorKind}</td><td>{job.sandboxMode}</td><td><span className="control-badge" data-status={job.status}>{job.status}</span></td>
-            <td>{job.leaseEpoch}</td><td>{job.attemptCount} / {job.maxAttempts}</td><td>{job.leaseOwner ?? '—'}</td>
-            <td><code title={job.inputDigest}>{job.inputDigest.slice(0, 12)}</code></td><td><time dateTime={job.updatedAt}>{new Date(job.updatedAt).toLocaleString()}</time></td>
-          </tr>{expanded === job.id && <tr><td colSpan={9}><Timeline jobId={job.id} orgId={orgId} revision={revision} /></td></tr>}</Fragment>)}</tbody>
-        </table></div> : <p>当前筛选条件下暂无任务。</p>}
+        jobs.data.length ? <div className="control-table-wrap queue-records" tabIndex={0} role="region" aria-label="云端任务记录">
+          <table className="control-table" role="table" aria-label="云端任务记录">
+            <thead role="rowgroup"><tr role="row">{queueColumns.map(({ label }) =>
+              <th role="columnheader" scope="col" key={label}>{label}</th>)}</tr></thead>
+            <tbody role="rowgroup">{jobs.data.slice(0, pageSize).map(job => <Fragment key={job.id}>
+              <tr role="row" className="queue-job">
+                {queueColumns.map(({ label, render }) => <td key={label} role="cell">
+                  <span aria-hidden="true" className="queue-label">{label}</span>
+                  {render(job, expanded === job.id, () => setExpanded(expanded === job.id ? '' : job.id))}
+                </td>)}
+              </tr>
+              {expanded === job.id && <tr role="row"><td role="cell" colSpan={queueColumns.length}>
+                <DeliveryOutcome job={job} />
+                <Timeline jobId={job.id} orgId={orgId} revision={revision} />
+              </td></tr>}
+            </Fragment>)}</tbody>
+          </table>
+        </div> : <p>当前筛选条件下暂无任务。</p>}
       <div className="control-pages"><span>第 {offset / pageSize + 1} 页</span>
         <button disabled={!offset} onClick={() => { setExpanded(''); setOffset(offset - pageSize) }}>上一页</button>
         <button disabled={jobs.state !== 'ready' || jobs.data.length <= pageSize} onClick={() => { setExpanded(''); setOffset(offset + pageSize) }}>下一页</button></div>

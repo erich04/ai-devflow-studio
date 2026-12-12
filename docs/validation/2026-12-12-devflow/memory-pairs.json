@@ -1,0 +1,93 @@
+{
+  "trial": 4,
+  "fusion": {
+    "known": {
+      "pairs": 25,
+      "coding": {
+        "primary": 24,
+        "rrf60": 23,
+        "rotation": 25,
+        "ranked": 25,
+        "gained": [
+          15,
+          22
+        ],
+        "lost": []
+      },
+      "small": {
+        "primary": 18,
+        "rrf60": 21,
+        "rotation": 22,
+        "ranked": 24,
+        "gained": [
+          11,
+          18,
+          22
+        ],
+        "lost": []
+      }
+    },
+    "holdout": {
+      "pairs": 20,
+      "coding": {
+        "primary": 14,
+        "rrf60": 13,
+        "rotation": 16,
+        "ranked": 16,
+        "gained": [
+          8,
+          11,
+          15,
+          18
+        ],
+        "lost": [
+          1
+        ]
+      },
+      "small": {
+        "primary": 10,
+        "rrf60": 11,
+        "rotation": 13,
+        "ranked": 14,
+        "gained": [
+          8,
+          11,
+          15
+        ],
+        "lost": []
+      }
+    }
+  },
+  "sourceSelection": {
+    "known": {
+      "questions": 25,
+      "mixedSelected": [
+        8
+      ],
+      "coding": {
+        "observations": 25,
+        "mixed": 25,
+        "selected": 25
+      },
+      "small": {
+        "observations": 25,
+        "mixed": 25,
+        "selected": 25
+      }
+    },
+    "holdout": {
+      "questions": 20,
+      "mixedSelected": [],
+      "coding": {
+        "observations": 18,
+        "mixed": 17,
+        "selected": 18
+      },
+      "small": {
+        "observations": 18,
+        "mixed": 16,
+        "selected": 18
+      }
+    }
+  }
+}

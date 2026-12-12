@@ -79,7 +79,7 @@ const conversationEngines = new Map<string, { collapse: ContextCollapseEngine; o
 function enginesFor(key: string, override?: boolean) {
   const previous = conversationEngines.get(key)
   const engines = previous && previous.override === override ? previous : {
-    collapse: new ContextCollapseEngine(override === undefined ? liveCollapseConfig : { enabled: override }),
+    collapse: new ContextCollapseEngine(override === undefined ? liveCollapseConfig : { enabled: override }, 'conversation_read'),
     overflow: previous?.overflow ?? new ReactiveOverflowController(), override,
   }
   conversationEngines.delete(key)

@@ -127,3 +127,15 @@ describe('ProjectMemoryPanel', () => {
     expect(await within(panel).findByRole('alert')).toHaveTextContent('当前构建未启用 Hindsight 传输。')
   })
 })
+
+it('explains recall coverage and an auxiliary failure without claiming prompt inclusion', async () => {
+  const memory = api(status({ lastRecall: { queries: 3, failedQueries: 1, primaryFailed: false, tokenLimit: 4000,
+    candidates: 13, uniqueItems: 6, conflictingIds: 1, literalPromotions: 1, fitItems: 4, elapsedMs: 25 } }))
+  render(<ProjectMemoryPanel projectId="project-1" api={memory} />)
+  const details = await screen.findByText(/最近一次自动召回/)
+  expect(details).toBeVisible()
+  fireEvent.click(details)
+  expect(screen.getByText(/预算内可选 4 条/)).toBeVisible()
+  expect(screen.getByText(/1 个子查询失败/)).toBeVisible()
+  expect(screen.getByText(/1 个查询.*完整标识符/)).toBeVisible()
+})

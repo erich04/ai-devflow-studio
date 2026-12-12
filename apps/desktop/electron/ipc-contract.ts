@@ -57,6 +57,7 @@ import type {
   McpServerDefinition,
   PolicySnapshot,
   ProjectGitStatus,
+  TestEnvironmentPreview,
   ProviderCredentialMetadata,
   ProviderRemovalCheck,
   ProviderRemovalResult,
@@ -240,6 +241,7 @@ export const ipcChannels = {
   watchProjectGitStatus: 'devflow:local-project:git-status:watch',
   unwatchProjectGitStatus: 'devflow:local-project:git-status:unwatch',
   saveProjectTestCommand: 'devflow:local-project:save-test-command',
+  inspectTestEnvironment: 'devflow:local-project:test-environment:get',
   validateTestCommand: 'devflow:local-project:validate-test-command',
   getTestEvidenceFreshness: 'devflow:test-evidence:freshness:get',
   runProjectTests: 'devflow:local-tests:run',
@@ -754,6 +756,7 @@ export type DevFlowDesktopApi = BuildTestDesktopApi & ContextEngineeringApi & {
   watchProjectGitStatus: (input: ProjectGitStatusInput) => Promise<ProjectGitStatus>
   unwatchProjectGitStatus: (input: ProjectGitStatusInput) => Promise<void>
   saveProjectTestCommand: (input: SaveProjectTestCommandInput) => Promise<LocalProject>
+  inspectTestEnvironment: (input: ProjectGitStatusInput) => Promise<TestEnvironmentPreview>
   validateTestCommand: (input: ValidateTestCommandInput) => Promise<CommandSafetyResult>
   getTestEvidenceFreshness: (input: TestEvidenceFreshnessInput) => Promise<import('@ai-devflow/shared').TestEvidenceFreshness[]>
   runProjectTests: (input: RunProjectTestsInput) => Promise<RunProjectTestsResult>
@@ -1039,6 +1042,11 @@ export function parseProjectGitStatusInput(value: unknown): ProjectGitStatusInpu
   return {
     projectId: readRequiredString(value, 'projectId'),
   }
+}
+
+export function parseTestEnvironmentInput(value: unknown): ProjectGitStatusInput {
+  const input = strictFields(value, ['projectId'])
+  return { projectId: boundedId(input.projectId, 'projectId') }
 }
 
 export function parseTestEvidenceFreshnessInput(value: unknown): TestEvidenceFreshnessInput {

@@ -1,3 +1,4 @@
+import { isObservation, recordCodingProgress } from './native-coding-progress'
 import { contextEngineeringState, liveCollapseConfig, NothingToCompact, summaryReceipt } from './context-engineering-state'
 import { DEFAULT_CACHE_TTL_MS, type ContextCollapseConfig, type TtlMicrocompactConfig, type ToolResultOffloadConfig } from '@ai-devflow/shared'
 import { applyTtlMicrocompact, compactAtBoundary, providerOverflowFailure, ReactiveOverflowController, runManualCompact } from './ttl-microcompact'
@@ -8,11 +9,11 @@ import { nativeRequestBudget } from './native-request-budget'
 import { codingPlanContext, unfinishedPlanWork, updateCodingPlan, updatePlanTool } from './native-coding-plan'
 import { capturePrivateAuthorTurn, continuePrivateAuthor, type PrivateAuthorTurn } from './native-coding-author-continuation'
 import { randomUUID } from 'node:crypto'
-import { AgentProviderRequestError, evaluateToolTimeoutDecision, nativeCallEnvelope, validateNativeHistory, nativeToolValueProblem, type NativeToolJsonSchema, type AgentProvider, type AgentProviderUsage, type CodingModelRetryReason, type NativeConversationRequest, type NativeToolCall, type ReadOnlyFunctionDefinition, type ToolTimeoutDeliveryState } from '@ai-devflow/shared'
+import { AgentProviderRequestError, redactSensitiveText, evaluateToolTimeoutDecision, nativeCallEnvelope, validateNativeHistory, nativeToolValueProblem, type NativeToolJsonSchema, type AgentProvider, type AgentProviderUsage, type CodingModelRetryReason, type NativeConversationRequest, type NativeToolCall, type ReadOnlyFunctionDefinition, type ToolTimeoutDeliveryState } from '@ai-devflow/shared'
 import type { LocalStore } from './local-store'
 import { codingDigest, type CodingCandidateWorkspace } from './coding-candidate-workspace'
 import { updateNativeCodingSession, type NativeCodingSession, type CodingModelAttempt, type CodingModelRetry, type CodingToolReceipt } from './native-coding-session'
-import { codingContext, codingHistory, codingProjection } from './native-coding-context'
+import { codingContext, codingHistory, codingProjection, codingSummaryFallback } from './native-coding-context'
 import { fixtureSelectionFromResponse, fixtureChecksFromResponse, independentCheckRequest, independentCheckSourceDigest, independentChecksFromResponse, currentIndependentChecks, currentApprovedVerification, needsIndependentChecks, type FrozenIndependentChecks } from './native-coding-independent-verification'
 import { NoFixtureChangeWitness, FixtureCaseCorrection, InvalidFixtureDraft } from './native-coding-fixture-cases'
 import type { IndependentPreflight } from './native-coding-check-preflight'
@@ -45,7 +46,7 @@ function sessionControlTools(session: NativeCodingSession) {
 const terminal = (session: NativeCodingSession) => ['completed', 'cancelled', 'failed'].includes(session.status)
 const hostNotice = '[DevFlow 宿主状态通知，并非用户的新指令]\n'
 const invalidBatchNotice = (problem: string) => `${hostNotice}上一轮回复中的工具调用无效（${problem}），宿主没有执行其中任何调用。请重新发出这一步：只调用已声明的工具，每个调用使用新的 id，arguments 是符合参数定义的 JSON 对象字符串，一轮最多 16 个调用；request_user_input、report_blocked、update_plan、propose_changeset、report_findings、await_task 必须单独调用。如果下一轮仍然无效，任务会暂停，等待人工处理。`
-const noProgressNotice = (steps: number) => `${hostNotice}最近 ${steps} 步的回复和得到的结果都没有变化，任务没有进展。请换一种做法，例如换检索条件或文件，或者直接修改并运行测试；确实无法推进时调用 report_blocked 说明原因。如果下一步仍然重复，任务会暂停，等待人工处理。`
+const noProgressNotice = (steps: number) => `${hostNotice}同一种操作或一组操作已重复 ${steps} 次，结果没有变化。请换一种做法，例如换检索条件或文件，或者直接修改并运行测试；确实无法推进时调用 report_blocked 说明原因。如果下一步仍然重复，任务会暂停，等待人工处理。`
 const envelopeProblems: Record<string, string> = {
   'Invalid native call envelope': '一轮需要 1 到 16 个调用',
   'Invalid native call identity': '工具必须是已声明的工具，调用 id 不能与之前的重复，arguments 必须是字符串',
@@ -127,6 +128,7 @@ export class NativeCodingLoop {
     preflightIndependentChecks?(plan: FrozenIndependentChecks, operationId: string, signal: AbortSignal): Promise<IndependentPreflight>;
     stopPreviousWorker?: (writer: NonNullable<NativeCodingSession['writer']>) => Promise<boolean>; reconcileWorkers?: () => Promise<boolean>;
     activity?(unitId: string, active: boolean): Promise<void>; rootActiveMilliseconds?(): Promise<number>; rootStepsUsed?(): Promise<number>; reserveRootStep?(attemptId: string): Promise<boolean>; assertAuthority?(): Promise<void>
+    assertMemoryCurrent?(session: NativeCodingSession): Promise<void>
     /** Backoff before an automatic re-send; resolves early when the batch is interrupted. */
     sleep?(milliseconds: number, signal: AbortSignal): Promise<void> }) {}
   private rememberIdle(id: string, engines: SessionEngines) {
@@ -231,7 +233,7 @@ export class NativeCodingLoop {
           session.attempts.at(-1)?.status === 'started')) throw new Error('Coding session is busy')
       const active = codingHistory(session)
       try { validateNativeHistory(active) } catch { throw new Error('Finish the pending tool batch before /compact') }
-      const staged = this.enginesFor(id)?.collapse.stageBoundary()
+      const staged = (this.enginesFor(id)?.collapse ?? new ContextCollapseEngine(this.host.collapse ?? liveCollapseConfig)).stageBoundary()
       const result = runManualCompact(active, staged)
       if (requireReduction && result.messages === active) throw new NothingToCompact()
       session.compactions.push(codingProjection(session, result, commandId))
@@ -255,7 +257,7 @@ export class NativeCodingLoop {
     return this.change(id, session => {
       if (session.status !== 'paused' || session.attempts.some(item => item.status === 'started' || (item.status === 'unknown' && !item.acknowledgedBy))) throw new Error('Reconciliation required before resuming')
       session.status = session.question ? 'waiting_input' : session.permissions.some(permission => permission.objectiveVersion === session.objectiveVersion && permission.decision === 'pending') ? 'waiting_permission' : 'ready'
-      delete session.pauseReason; session.progressFingerprints = []; delete session.progressNudge; delete session.invalidToolBatches
+      delete session.pauseReason; session.progressFingerprints = []; delete session.progressReads; delete session.progressNudge; delete session.invalidToolBatches
     })
   }
   async runBatch(id: string): Promise<NativeCodingSession> {
@@ -319,6 +321,7 @@ export class NativeCodingLoop {
               }
             }
             draft.objectiveVersion++; draft.pendingInput = []
+            draft.progressFingerprints = []; delete draft.progressReads
             delete draft.progressNudge // Human input replaces the host's warning.
           } else if (draft.progressNudge && !draft.progressNudge.delivered) {
             // Tool results close the repeated calls first; the warning follows them.
@@ -418,7 +421,8 @@ export class NativeCodingLoop {
         const context = planning ? { request: { ...planning.request, messages: continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions }, compact: undefined }
           : codingContext(session, provider, normalInput, JSON.stringify(runtimeState))
         const request: NativeConversationRequest = context.request
-        request.maxOutputTokens = provider.resolveRequestPolicy?.(request).maxOutputTokens ?? request.maxOutputTokens ?? 8192
+        const maxOutput = provider.resolveRequestPolicy?.(request).maxOutputTokens ?? request.maxOutputTokens ?? 8192
+        request.maxOutputTokens = context.compact ? Math.min(maxOutput, request.maxOutputTokens ?? 4096) : maxOutput
         validateNativeHistory(request.messages)
         provider.validateNativeRequest?.(request)
         const serialized = provider.serializeNativeRequest(request)
@@ -429,6 +433,8 @@ export class NativeCodingLoop {
         const compactionBoundary = planning || context.compact ? undefined : session.compactions.length
         const overflowTurn = JSON.stringify([id, session.objectiveVersion, session.transcript.length])
         request.nativeOperation = { id: `operation-${codingDigest(operationKey)}`, version: requestDigest, purpose: planning ? 'coding-acceptance-plan' : context.compact ? 'coding-compaction' : 'coding' }
+        // executePending may have added new memory to this exact prompt.
+        await this.host.assertMemoryCurrent?.(session)
         if (!retryOf && this.host.reserveRootStep && !await this.host.reserveRootStep(attemptId)) return await this.change(id, draft => { draft.status = 'paused'; draft.pauseReason = 'task_limit' })
         // Every send, including a re-send, is a new durable attempt and a new governed reservation.
         session = await this.change(id, draft => {
@@ -444,11 +450,17 @@ export class NativeCodingLoop {
           detector.evaluatePostCall(cacheSource, snapshot, response.usage?.cacheReadTokens)
           overflow.healthyTurn(overflowTurn)
           const current = await this.read(id)
-          if (current.status !== 'running' || current.writer?.owner !== this.owner || controller.signal.aborted) {
+          let staleMemory = false
+          try { await this.host.assertMemoryCurrent?.(current) } catch { staleMemory = true }
+          if (staleMemory || current.status !== 'running' || current.writer?.owner !== this.owner || controller.signal.aborted) {
             return await this.change(id, draft => {
               const attempt = draft.attempts.find(item => item.id === attemptId)!
               attempt.status = 'completed'; attempt.completedAt = this.now(); if (response.usage) attempt.usage = response.usage
-              attempt.error = 'Late response retained as usage only; execution was interrupted'
+              attempt.error = staleMemory ? 'project_memory_stale' : 'Late response retained as usage only; execution was interrupted'
+              if (staleMemory && draft.status === 'running' && draft.writer?.owner === this.owner) {
+                draft.status = 'paused'
+                draft.pauseReason = 'project_memory_stale'
+              }
             })
           }
           if (response.kind === 'tools') {
@@ -532,7 +544,7 @@ export class NativeCodingLoop {
             if (response.kind !== 'tools' || response.toolCalls.length !== 1 || response.toolCalls[0]!.function.name !== 'compact_context') throw new Error('Compaction must return a bounded context summary')
             const args = JSON.parse(response.toolCalls[0]!.function.arguments) as { summary?: unknown }
             if (typeof args.summary !== 'string' || !args.summary.trim() || args.summary.length > 16000) throw new Error('Invalid context summary')
-            const summary = args.summary
+            const summary = redactSensitiveText(args.summary).value.slice(0, 16000)
             session = await this.change(id, draft => {
               const attempt = draft.attempts.find(item => item.id === attemptId)!
               attempt.status = 'completed'; attempt.completedAt = this.now(); if (response.usage) attempt.usage = response.usage
@@ -547,28 +559,33 @@ export class NativeCodingLoop {
             if (draft.status !== 'running' || draft.writer?.owner !== this.owner || draft.writer.epoch !== epoch || controller.signal.aborted) { attempt.error = 'Late response received after interruption'; return }
             draft.transcript.push(response.assistantMessage)
             if (response.kind === 'text') delete draft.invalidToolBatches
-            // Source/result identity matters: repeated polling that produces new output is progress.
+            if (response.kind === 'tools' && isObservation(response.toolCalls, this.host.tools.effects)) return
             const lastResults = draft.transcript.filter(message => message.role === 'tool').slice(-8)
-            const fingerprint = codingDigest(JSON.stringify({ request: response.kind === 'tools' ? response.toolCalls.map(call => call.function) : 'text_without_tool_action',
-              results: lastResults.map(message => message.content) }))
-            draft.progressFingerprints.push(fingerprint)
-            const recent = draft.progressFingerprints.slice(-draft.limits.noProgressLimit)
-            if (draft.progressNudge && draft.progressNudge.fingerprint !== fingerprint) delete draft.progressNudge
-            // Warn once first; only the same fingerprint after the warning pauses.
-            if (draft.progressNudge?.delivered) { draft.status = 'paused'; draft.pauseReason = 'no_progress' }
-            else if (!draft.progressNudge && recent.length === draft.limits.noProgressLimit && recent.every(item => item === fingerprint)) {
-              draft.progressNudge = { fingerprint, delivered: response.kind === 'text' }
-              if (response.kind === 'text') draft.transcript.push({ role: 'user', content: noProgressNotice(draft.limits.noProgressLimit) })
-            }
+            recordCodingProgress(draft, response.kind === 'text' ? 'text' : 'tool', {
+              request: response.kind === 'tools' ? response.toolCalls.map(call => call.function) : 'text_without_tool_action',
+              results: lastResults.map(message => message.content),
+            })
+            if (response.kind === 'text' && draft.status === 'running' && draft.progressNudge?.delivered)
+              draft.transcript.push({ role: 'user', content: noProgressNotice(draft.limits.noProgressLimit) })
           })
         } catch (error) {
           const rejection = !received && !planning && !context.compact ? providerOverflowFailure(error) : undefined
           const alreadyRetried = session.compactions.some(c => c.projection?.receipt.boundary === 'reactive_overflow' && c.through === session.transcript.length)
           const recovery = rejection && overflow.recoverFromContextOverflow(overflowTurn, rejection, codingHistory(session), collapse, undefined, alreadyRetried)
-          const projection = recovery?.retry ? codingProjection(session, recovery, attemptId) : undefined
           let failure = planning && received ? { kind: 'pause' as const, reason: 'independent_verification_plan_invalid' } : classifyModelFailure(error, received)
           const invalidEnvelope = failure.kind === 'invalid_batch' ? failure.problem : undefined
           const outputTruncated = error instanceof AgentProviderRequestError && error.sanitizedCause === 'output_length'
+          const stoppedBeforeTools = !received && !planning && !controller.signal.aborted && outputTruncated &&
+            error.code === 'invalid_model_output' && error.deliveryState === 'response_received'
+          if (stoppedBeforeTools && !context.compact) {
+            failure = { kind: 'invalid_batch', problem: '达到模型输出上限。请缩短分析，将本步拆小，只发出一次完整的工具调用' }
+          }
+          const truncatedSummary = stoppedBeforeTools && context.compact
+          const staged = truncatedSummary ? collapse.stageBoundary() : undefined
+          const projection = recovery?.retry ? codingProjection(session, recovery, attemptId)
+            : staged ? codingSummaryFallback(session, provider, normalInput, JSON.stringify(runtimeState), attemptId,
+              active => compactAtBoundary(active, 'window_threshold', this.host.ttl, staged))
+            : undefined
           if (planning && failure.kind === 'invalid_batch') failure = { kind: 'pause', reason: 'independent_verification_plan_invalid' }
           if (failure.kind === 'invalid_batch' && context.compact) failure = { kind: 'pause', reason: 'invalid_model_response' }
           const responseReceived = received || error instanceof AgentProviderRequestError && error.deliveryState === 'response_received'
@@ -609,6 +626,7 @@ export class NativeCodingLoop {
             draft.status = 'paused'
             draft.pauseReason = failure.kind === 'pause' ? failure.reason : failure.kind === 'retry' && failure.reason === 'connection_not_sent' ? 'provider_not_sent' : failure.kind === 'retry' ? 'provider_unavailable' : 'invalid_model_response'
           })
+          if (session.compactions.at(-1)?.attemptId === attemptId) staged?.accept()
           if (session.status !== 'running') return session
         }
       }
@@ -671,6 +689,13 @@ export class NativeCodingLoop {
             receipt.status = 'completed'; receipt.result = results.get(output.toolCallId)
           }
           draft.transcript.push({ role: 'tool', tool_call_id: output.toolCallId, content: output.content })
+        }
+        if (!draft.pendingInput.length && batch.length === pending.length && isObservation(pending, this.host.tools.effects)) {
+          // Use the result before offload adds a call-specific path. Ignore
+          // tool call IDs, transport formatting and unrelated older results.
+          recordCodingProgress(draft, 'read', pending.map((call, i) => [
+            call.function.name, JSON.parse(call.function.arguments), batch[i]!.content,
+          ]))
         }
       })
     }

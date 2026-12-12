@@ -61,12 +61,12 @@ try {
     ...opencodeProviderBindingEnv({ providerId: policy.providerID, modelId: policy.modelID, fingerprint: 'fixture', apiKey: 'synthetic-not-billed', baseUrl: `http://127.0.0.1:${address.port}/v1` }) }
   const coding = await manager.ensure({ projectId: 'document-fixture', binaryPath, env, profile: 'coding', taskPolicy: policy })
   for (const denied of [true, false]) {
-    const session = await createOpencodeSession({ baseUrl: coding.baseUrl, directory, title: 'Document fixture', agent: 'devflow-coding', permissionRules: policy.parentRules,
+    const session = await createOpencodeSession({ baseUrl: coding.baseUrl, fetcher: coding.fetcher!, directory, title: 'Document fixture', agent: 'devflow-coding', permissionRules: policy.parentRules,
       model: { providerID: policy.providerID, id: policy.modelID }, metadata: { devflow: { owner: policy.owner, codingRunId: denied ? 'run-denied' : 'run-allowed', workspaceId: 'workspace' } } })
     const callStart = calls.length
-    await sendOpencodeMessage({ baseUrl: coding.baseUrl, directory, sessionId: session.id, agent: 'devflow-coding', model: { providerID: policy.providerID, modelID: policy.modelID },
+    await sendOpencodeMessage({ baseUrl: coding.baseUrl, fetcher: coding.fetcher!, directory, sessionId: session.id, agent: 'devflow-coding', model: { providerID: policy.providerID, modelID: policy.modelID },
       text: `${denied ? 'DENIED' : 'ALLOWED'}_fixture: read the fixture document using devflow_document.`, signal: AbortSignal.timeout(45_000) })
-    const history = await listOpencodeMessages({ baseUrl: coding.baseUrl, directory, sessionId: session.id })
+    const history = await listOpencodeMessages({ baseUrl: coding.baseUrl, fetcher: coding.fetcher!, directory, sessionId: session.id })
     const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
     const tool = history.flatMap((item) => item.parts).filter(record).find((item) => item.type === 'tool' && item.tool === 'devflow_document')
     assert(tool && typeof tool.state === 'object' && tool.state !== null, 'Custom documentation tool must be registered and executed')
@@ -87,8 +87,8 @@ try {
   }
   const readOnly = await manager.ensure({ projectId: 'document-fixture', binaryPath, env })
   const before = calls.length
-  const session = await createOpencodeSession({ baseUrl: readOnly.baseUrl, directory, title: 'Read-only fixture', permissionRules: createReadOnlyStageAgentPermissionRules(), model: { providerID: policy.providerID, id: policy.modelID } })
-  await sendOpencodeMessage({ baseUrl: readOnly.baseUrl, directory, sessionId: session.id, model: { providerID: policy.providerID, modelID: policy.modelID }, text: 'Read-only fixture.', signal: AbortSignal.timeout(30_000) })
+  const session = await createOpencodeSession({ baseUrl: readOnly.baseUrl, fetcher: readOnly.fetcher!, directory, title: 'Read-only fixture', permissionRules: createReadOnlyStageAgentPermissionRules(), model: { providerID: policy.providerID, id: policy.modelID } })
+  await sendOpencodeMessage({ baseUrl: readOnly.baseUrl, fetcher: readOnly.fetcher!, directory, sessionId: session.id, model: { providerID: policy.providerID, modelID: policy.modelID }, text: 'Read-only fixture.', signal: AbortSignal.timeout(30_000) })
   assert(calls.slice(0, before).some((call) => call.tools.includes('devflow_document')))
   assert(calls.slice(before).every((call) => !call.tools.includes('devflow_document') && !call.tools.includes('webfetch')))
   assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: directory, encoding: 'utf8' }), '')

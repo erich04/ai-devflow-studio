@@ -34,13 +34,14 @@ if (env.DEVFLOW_MEMORY_LIVE_AUTHORIZED !== '1') throw new Error('Set DEVFLOW_MEM
 const apiKey = env.DEEPSEEK_API_KEY?.trim()
 const token = env.DEVFLOW_MEMORY_RELAY_TOKEN?.trim()
 if (!apiKey || !token) throw new Error('DEEPSEEK_API_KEY and DEVFLOW_MEMORY_RELAY_TOKEN are required.')
+delete env.DEEPSEEK_API_KEY
+delete env.DEVFLOW_MEMORY_RELAY_TOKEN
 const runCapUsd = Number(env.DEVFLOW_MEMORY_LIVE_MAX_USD ?? '0.8')
 if (!Number.isFinite(runCapUsd) || runCapUsd <= 0 || runCapUsd > LEDGER_CAP_USD) throw new Error('Invalid DEVFLOW_MEMORY_LIVE_MAX_USD')
 const relayPort = Number(env.DEVFLOW_MEMORY_RELAY_PORT ?? '8899')
 const endpoint = env.HINDSIGHT_ENDPOINT ?? 'http://127.0.0.1:8890'
 const model = env.DEVFLOW_MEMORY_LIVE_MODEL ?? 'deepseek-v4-flash'
-// The discussion uses the alias that enables DeepSeek's native tools, as the desktop does.
-const conversationModel = env.DEVFLOW_MEMORY_LIVE_CONVERSATION_MODEL ?? 'deepseek-flash'
+const conversationModel = env.DEVFLOW_MEMORY_LIVE_CONVERSATION_MODEL ?? 'deepseek-v4-flash'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const outDir = path.join(root, 'out/project-memory-validation')
 const runId = `run-${new Date().toISOString().replace(/[:.]/gu, '-')}`

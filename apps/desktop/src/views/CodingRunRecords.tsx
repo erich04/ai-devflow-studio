@@ -1,3 +1,4 @@
+import { TestExecutionDetails } from '../components/TestExecutionDetails'
 import { useEffect, useState } from 'react'
 import {
   formatUsd,
@@ -77,6 +78,7 @@ export function CodingRunRecords({
         ) : null}
       </div>
       {testEvidence ? <p className="empty-note">{testEvidence.summary}</p> : null}
+      <TestExecutionDetails execution={testEvidence?.execution} />
 
       {terminal ? (
         <div className="coding-terminal-summary" data-testid="coding-terminal-summary">

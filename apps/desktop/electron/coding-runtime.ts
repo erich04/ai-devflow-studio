@@ -1,5 +1,5 @@
 import type { NativeCodingSession } from './native-coding-session'
-import { NATIVE_CODING_EXECUTOR_UNAVAILABLE } from '@ai-devflow/shared'
+import { NATIVE_CODING_EXECUTOR_UNAVAILABLE, resolveCodingApproval } from '@ai-devflow/shared'
 import { snapshotCodingTree } from './coding-candidate-workspace.js'
 import { resolveCodingRetryContext } from './coding-retry-context.js'
 import type { CodingRetryContext } from './build-test-contract.js'
@@ -206,6 +206,7 @@ export type CodingRuntimePublisher = {
 }
 
 export type CodingRuntimeTestCommandResult = {
+  execution?: NonNullable<TestEvidence['execution']>
   status: TestEvidenceStatus
   exitCode: number | null
   durationMs: number
@@ -216,6 +217,7 @@ export type CodingRuntimeTestCommandResult = {
 }
 
 export type CodingRuntimeTestCommandRunner = (input: {
+  baseCommitSha?: string
   command: string
   cwd: string
   timeoutMs: number
@@ -877,6 +879,8 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
 
   async function loadCodingBriefContext(run: WorkflowRun, node: WorkflowNode) {
     const artifacts = await deps.store.listArtifacts(run.id)
+    // Recheck the structured Gate before building any V2, V3 or OpenCode context.
+    await resolveCodingApproval(run, artifacts)
     const events = await deps.store.listEvents(run.id)
     const testEvidence = await deps.store.listTestEvidence(run.id)
     // Standards that apply to this node's stage (ADR 0025). References stay for the engine
@@ -1066,6 +1070,7 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
     const { value: result, digest } = await withSourceTreeDigest(input.workspace.worktreePath, () => runTestCommand({
       command,
       cwd: input.workspace.worktreePath,
+      ...(input.workspace.baseCommitSha ? { baseCommitSha: input.workspace.baseCommitSha } : {}),
       timeoutMs: deps.testTimeoutMs ?? 120_000,
     }))
     const evidence: TestEvidence = redactTestEvidenceForStorage({
@@ -1081,6 +1086,7 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
       stdout: result.stdout,
       stderr: result.stderr,
       summary: result.summary,
+      ...(result.execution ? { execution: result.execution } : {}),
       redacted: result.redacted,
       ...(digest ? { sourceTree: { digest, workspaceId: input.workspace.id } } : {}),
       createdAt: input.timestamp,

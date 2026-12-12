@@ -281,3 +281,24 @@ describe('worker budget admission', () => {
     expect(accessQueries[0]?.sql).toContain('FOR SHARE OF pm')
   })
 })
+
+it('binds verified delivery jobs to a Docker plan, its candidate evidence and the current lease', async () => {
+  const { call } = setup()
+  const deliveryDigest = 'a'.repeat(64)
+  const submission = { ...input, payload: { prompt: 'Fix CLI', deliveryDigest } }
+  expect((await call('', user, { ...submission, sandboxMode: 'local_readonly' })).status).toBe(400)
+  const { job } = (await call('', user, submission)).body as { job: ExecutionJob }
+  await call('/claim', worker, { leaseDurationMs: 30_000 })
+  const complete = async (verification: unknown, digest?: string) => {
+    const resultSummary = { verification }
+    return call('/' + job.id + '/complete', worker, { inputDigest: job.inputDigest, leaseEpoch: 1, resultSummary,
+      resultDigest: digest ?? await digestExecutionJson(resultSummary) })
+  }
+  const proof = { status: 'passed', deliveryDigest, artifactDigest: 'c'.repeat(64), leaseEpoch: 1,
+    cases: [{ id: 'C1', criterionId: 'AC1', kind: 'change', passed: true }] }
+  for (const partial of [{}, { ...proof, cases: [] }, { ...proof, leaseEpoch: 2 },
+    { ...proof, deliveryDigest: 'b'.repeat(64) }, { ...proof, cases: [{...proof.cases[0], passed:false}] }])
+    expect((await complete(partial)).status).toBe(400)
+  expect((await complete(proof, 'e'.repeat(64))).status).toBe(400)
+  expect((await complete(proof)).status).toBe(200)
+})

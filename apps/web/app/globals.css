@@ -2150,3 +2150,40 @@ button {
   .organization-page { padding-inline: 14px; }
   .organization-manager .control-stack section { padding: 16px; }
 }
+
+/* Keep the delivery proof next to its job, even in a narrow settings pane. */
+.queue-records { container: queue / inline-size; }
+.queue-label { display: none; }
+.queue-records .control-history ul { list-style: none; margin: 0; padding: 0; }
+.queue-records .control-history :is(code, strong) { min-width: 0; overflow-wrap: anywhere; }
+.queue-records .control-history + .control-history { margin-top: 12px; }
+.queue-records .control-history ol li + li { border-top: 1px solid var(--border); }
+@container queue (max-width: 1030px) {
+  .queue-records .control-table :is(tbody, tr, td),
+  .queue-records .control-table { display: block; }
+  .queue-records .control-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .queue-records .control-table tr:not(:last-child) { border-bottom: 1px solid var(--border); }
+  .queue-records .control-table td { max-width: none; min-width: 0; border: 0; }
+  .queue-records .control-table .queue-job {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    padding: 14px;
+  }
+  .queue-records .queue-job td { padding: 0; }
+  .queue-records .queue-job td:first-child { grid-column: 1 / -1; }
+  .queue-records .control-job { max-width: 100%; }
+  .queue-label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+}
+@container queue (max-width: 650px) {
+  .queue-records .control-table .queue-job { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container queue (max-width: 280px) {
+  .queue-records .control-table .queue-job { grid-template-columns: minmax(0, 1fr); }
+}

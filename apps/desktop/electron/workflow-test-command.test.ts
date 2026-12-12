@@ -88,7 +88,11 @@ async function fixture(managed = true) {
 describe('runWorkflowTestCommand', () => {
   it('tests the completed Coding implementation, preserving the source checkout', async () => {
     const { input, workspaces } = await fixture()
-    const result = await runWorkflowTestCommand(input)
+    const result = await runWorkflowTestCommand({ ...input, runCommand: async request => {
+      expect(request.baseCommitSha).toBe(workspaces[0]!.baseCommitSha)
+      const { runLocalTestCommand } = await import('./test-runner')
+      return runLocalTestCommand(request)
+    } })
 
     expect(result.result.status).toBe('passed')
     expect(result.cwd).toBe(workspaces[0]!.worktreePath)
@@ -251,4 +255,15 @@ describe('runWorkflowTestCommand', () => {
     await queued
     expect(cleanup).toHaveBeenCalledOnce()
   })
+})
+
+it('executes through the host-selected test runner inside the workspace lease', async () => {
+  const { input } = await fixture()
+  let seen = ''
+  const execution = await runWorkflowTestCommand({ ...input, runCommand: async request => {
+    seen = request.cwd
+    return {status:'passed',exitCode:0,durationMs:3,stdout:'host verified',stderr:'',summary:'os_sandbox',redacted:false}
+  } })
+  expect(seen).toBe(execution.cwd)
+  expect(execution.result.summary).toBe('os_sandbox')
 })

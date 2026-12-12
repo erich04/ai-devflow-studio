@@ -6,6 +6,7 @@ import { boundedInteger, safeRelativePath, SandboxDeliveryError } from '../sandb
 import type { TaskExecutionContext } from './job-runner'
 import { CloudBudgetError, settleCloudModelCall, type CloudBudgetClient } from './cloud-budget'
 import { untilAborted } from './abortable-operation'
+import { DeliveryError, type DeliveryAttempt, type FileSet } from './verified-delivery'
 import { RunTrace } from './run-trace'
 import { EGRESS_DELIVERY_HEADER } from '../proxy/egress-credential-proxy'
 
@@ -13,6 +14,7 @@ export type CloudModelProvider = 'openai' | 'deepseek'
 export interface CloudNativeOptions {
   provider: CloudModelProvider
   model: string
+  delivery?: (ctx: TaskExecutionContext, digest: string) => Promise<DeliveryAttempt>
   maxTurns?: number
   maxToolOutputBytes?: number
   budgetClient?: CloudBudgetClient
@@ -24,8 +26,9 @@ function tool(name: string, description: string, properties: Record<string, unkn
     type: 'object', properties, required: Object.keys(properties), additionalProperties: false,
   } } }
 }
+const listingTools = [tool('list_files', 'List entries in the workspace root.', {})]
 const readOnlyTools = [
-  tool('list_files', 'List entries in the workspace root.', {}),
+  ...listingTools,
   tool('read_file', 'Read a workspace-relative UTF-8 file.', { path: text }),
 ]
 const dockerTools = [
@@ -236,11 +239,29 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
     signal.throwIfAborted()
     const prompt = job.payload.prompt ?? job.payload.task
     if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 65536) throw new Error('Invalid native job prompt')
-    const tools = ctx.sandbox.kind === 'docker' ? dockerTools : readOnlyTools
+    let delivery: DeliveryAttempt | undefined
+    let repairRounds = 0
+    const deliveryDigest = job.payload.deliveryDigest
+    if (deliveryDigest !== undefined) {
+      if (!options.delivery || ctx.sandbox.kind !== 'docker' || typeof deliveryDigest !== 'string')
+        throw new DeliveryError('PLAN_UNAVAILABLE', 'No operator plan configured')
+      try {
+        delivery = await options.delivery(ctx, deliveryDigest)
+        for (const [name, content] of Object.entries(delivery.files)) {
+          signal.throwIfAborted()
+          await ctx.sandbox.writeFile(ctx.handle, name, content)
+        }
+      } catch (error) {
+        if (error instanceof DeliveryError) throw error
+        throw new DeliveryError('PLAN_UNAVAILABLE', 'Cannot initialize delivery plan')
+      }
+    }
+    const tools = ctx.sandbox.kind === 'docker' ? dockerTools :
+      ctx.sandbox.supportsFileRead === false ? listingTools : readOnlyTools
     const messages: Record<string, unknown>[] = [
       { role: 'system', content: ctx.sandbox.kind === 'local_readonly' ? 'Inspect the assigned read-only workspace using the available tools.' :
         'Perform the requested task in the assigned sandbox. Use the tools to inspect files, apply edits and verify the result.' },
-      { role: 'user', content: prompt },
+      { role: 'user', content: delivery ? prompt + '\nApproved delivery requirements:\n' + delivery.brief : prompt },
     ]
     const usage = { promptTokens: 0, completionTokens: 0, cacheHitTokens: 0 }
     const changed = new Set<string>()
@@ -268,6 +289,31 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
       if (!calls.length) {
         if ((choice.finish_reason != null && choice.finish_reason !== 'stop') || typeof message.content !== 'string' || !message.content.trim())
           throw new Error('Model did not finish the task')
+        if (delivery) {
+          const files: FileSet = {}
+          for (const name of Object.keys(delivery.files)) {
+            signal.throwIfAborted()
+            const bytes = await ctx.sandbox.readFile(ctx.handle, name, { maxBytes: 128 * 1024, encoding: 'buffer' })
+            files[name] = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(bytes))
+          }
+          const proof = await delivery.check(files)
+          signal.throwIfAborted()
+          const verification = { ...proof, repairRounds }
+          if (proof.status === 'failed') {
+            if (repairRounds >= 2 || turns === maxTurns)
+              throw new DeliveryError('VERIFICATION_FAILED', 'Candidate rejected', { verification, usage, turns, toolCalls })
+            repairRounds++
+            const failed = proof.cases.filter(row => !row.passed).map(row => row.id)
+            messages.push({ role: 'assistant', content: message.content },
+              { role: 'user', content: 'Independent acceptance failed: ' + (failed.join(', ') || 'unchanged revision') +
+                '. Inspect your implementation and repair it. Only the declared files are delivered.' })
+            continue
+          }
+          // Only the independently checked files are delivered. Free-form model text can contain source.
+          const resultSummary = { provider, model, turns, toolCalls, changedFiles: proof.changedFiles, usage,
+            verification, finalMessage: 'Independent acceptance passed', ...trace.summary(), toolTimeoutDecisions } satisfies ExecutionObject
+          return { resultSummary, resultDigest: await digestExecutionJson(resultSummary) }
+        }
         let changedFiles = [...changed].sort()
         const baseline = before
         const after = baseline && await inventory(ctx)
@@ -294,7 +340,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
       for (const { id, action } of batch) {
         signal.throwIfAborted()
         toolCalls++
-        if (before === undefined && ctx.sandbox.kind === 'docker' && (action.name === 'write_file' || action.name === 'run_command'))
+        if (!delivery && before === undefined && ctx.sandbox.kind === 'docker' && (action.name === 'write_file' || action.name === 'run_command'))
           before = await inventory(ctx)
         ranCommand ||= action.name === 'run_command'
         const output = await executeWithTimeoutPolicy(ctx, action, changed, limit, toolTimeoutDecisions)

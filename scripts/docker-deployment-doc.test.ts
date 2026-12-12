@@ -1,7 +1,17 @@
 import { readFileSync } from 'node:fs'
+import { PILOT_API_ENV_ALLOWLIST } from '../apps/api/src/server-config'
 import { describe, expect, it } from 'vitest'
 
 describe('self-hosted Docker deployment files', () => {
+  it.each([['LF', '\n'], ['CRLF', '\r\n']])('can boot the pilot API with every application variable supplied by Compose (%s)', (_, eol) => {
+    const compose = readFileSync('docker-compose.yml', 'utf8').replace(/\r?\n/g, eol)
+    const service = compose.split(/\r?\n  api:\r?\n/u)[1]!.split(/\r?\n  \w[^\r\n]*:\r?\n/u)[0]!
+    const names = [...service.matchAll(/^      ((?:DEVFLOW_|DEV_AUTH_)[A-Z0-9_]+):/gmu)].map(m => m[1])
+    expect(names).toContain('DEVFLOW_DEPLOYMENT_PROFILE')
+    expect(names).toContain('DEVFLOW_GATEWAY_METRICS')
+    expect(PILOT_API_ENV_ALLOWLIST).toEqual(expect.arrayContaining(names))
+  })
+
   it('pins the candidate Node and Postgres base images by manifest digest', () => {
     const dockerfile = readFileSync('Dockerfile', 'utf8')
     const compose = readFileSync('docker-compose.yml', 'utf8')
@@ -13,10 +23,35 @@ describe('self-hosted Docker deployment files', () => {
     const postgresImage =
       'postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777'
 
+    const cloud = readFileSync('docker-compose.cloud.yml', 'utf8')
     expect(dockerfile.match(new RegExp(nodeImage, 'g'))).toHaveLength(3)
-    for (const source of [compose, lifecycle, releaseWorkflow, verifyWorkflow]) {
+    expect(cloud).toContain(nodeImage)
+    expect(cloud).toMatch(/FROM docker:cli@sha256:[a-f0-9]{64} AS docker_cli/u)
+    for (const source of [compose, cloud, lifecycle, releaseWorkflow, verifyWorkflow]) {
       expect(source).toContain(postgresImage)
     }
+  })
+
+  it.each(['Dockerfile', 'docker-compose.cloud.yml', 'scripts/docker-lifecycle-smoke.mjs'])(
+    'caches a bounded package manager bootstrap before loading the lockfile in %s',
+    (name) => {
+      const source = readFileSync(name, 'utf8')
+      const [bootstrap, workspaces] = source.split('COPY pnpm-lock.yaml ')
+      expect(bootstrap).toContain('COPY package.json ./')
+      expect(bootstrap).toContain('RUN corepack install || (sleep 2 && corepack install) || (sleep 5 && corepack install)')
+      expect(workspaces).toContain('RUN corepack pnpm install --frozen-lockfile')
+    },
+  )
+
+  it('keeps source changes out of the frozen dependency layer', () => {
+    const dockerfile = readFileSync('Dockerfile', 'utf8')
+    const [dependencies, code] = dockerfile.split('RUN corepack pnpm install --frozen-lockfile')
+    for (const workspace of ['packages/shared', 'apps/api', 'apps/worker', 'apps/web', 'apps/desktop']) {
+      expect(dependencies).toContain('COPY ' + workspace + '/package.json ')
+    }
+    expect(dependencies).not.toContain('COPY apps ')
+    expect(code).toContain('COPY apps ')
+    expect(code).toContain('COPY packages ')
   })
 
   it('runs API and Web from minimal non-root production targets', () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import type { CodingHarnessSnapshot, CodingHarnessCommand } from '@ai-devflow/shared'
 import { NativeCodingHarnessPanel } from './NativeCodingHarnessPanel'
@@ -74,4 +74,77 @@ it('shows a scheduled re-send and the retry history', async () => {
   await screen.findByText('模型服务限流（HTTP 429）。约 7 秒后自动重新发送（第 1/5 次，等待时间由模型服务指定；重试不计入步数）。')
   expect(screen.getByText('模型请求自动重试（2 次）')).toBeTruthy()
   expect(screen.getByText('第 2 步 · 模型服务出错（HTTP 5xx） · 第 1/2 次 · 等待 2 秒')).toBeTruthy()
+})
+
+it('explains a memory revocation racing resume over IPC and leaves cancel available', async () => {
+  const snapshot: CodingHarnessSnapshot = { protocolVersion: 2, codingRunId: 'coding', sessionId: 'session', status: 'paused', version: 3, objectiveVersion: 1,
+    steps: 6, activeMilliseconds: 1000, messages: [], evidence: [], children: [], cost: { inputTokens: null, outputTokens: null, costUsd: null, unknownAttempts: 0, pendingSettlements: 0 } }
+  const api = vi.fn(async (command: CodingHarnessCommand) => {
+    if (command.type === 'resume') throw new Error("Error invoking remote method 'devflow:coding:harness': Error: project_memory_stale")
+    return command.type === 'cancel' ? { ...snapshot, status: 'cancelled' as const, version: 4 } : snapshot
+  })
+  render(<NativeCodingHarnessPanel codingRunId="coding" api={{ codingHarness: api }} />)
+  fireEvent.click(await screen.findByRole('button', {name:'继续'}))
+  await screen.findByText(/本次查询引用的项目记忆已修改/)
+  expect(screen.queryByText(/project_memory_stale/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:'取消任务'}))
+  await screen.findByText(/Native v3 · 已取消/)
+})
+
+it('shows the host findings directly above review and opens the original tool page without approving the revision', async () => {
+  const snapshot: CodingHarnessSnapshot = {
+    protocolVersion:2, codingRunId:'coding', sessionId:'s', status:'review', version:5, objectiveVersion:1, steps:4, activeMilliseconds:20,
+    messages:[], evidence:[], children:[],cost:{inputTokens:1,outputTokens:1,costUsd:0,unknownAttempts:0,pendingSettlements:0},
+    revision:{id:'r1',digest:'a'.repeat(64),summary:'调整时长',files:[]},
+    memoryChecks:{total:2,items:[
+      {kind:'similar_identifier_only',path:'settings.env',lines:[14,17],messageId:'message-3'},
+      {kind:'unmatched_duration',path:'src/delay.ts',lines:[21],messageId:'message-12'},
+    ]},
+  }
+  const api = vi.fn(async (cmd: CodingHarnessCommand) => cmd.type === 'get' && cmd.detail
+    ? {...snapshot,detail:{...cmd.detail, previous:null,next:null,total:10,text:'阅读页已脱敏'}}
+    : snapshot)
+  render(<NativeCodingHarnessPanel codingRunId="coding" api={{codingHarness:api}} />)
+  const panel = await screen.findByRole('region',{name:'初始记忆核对'})
+  expect(panel.textContent).toContain('仅名称相近')
+  expect(panel.textContent).toContain('settings.env')
+  expect(panel.textContent).toContain('14、17')
+  expect(panel.textContent).toContain('时长不符')
+  fireEvent.click(screen.getByRole('button',{name:'查看 src/delay.ts 的读取记录'}))
+  expect(await screen.findByText('阅读页已脱敏')).toBeTruthy()
+  expect(api).toHaveBeenLastCalledWith(expect.objectContaining({type:'get',detail:{kind:'message',id:'message-12',offset:0}}))
+  expect(api.mock.calls.some(([c]) => c.type === 'approve')).toBe(false)
+})
+
+function review(codingRunId: string, objectiveVersion = 1): CodingHarnessSnapshot {
+  return {protocolVersion:2,codingRunId,sessionId:'s-' + codingRunId,status:'review',
+    version:objectiveVersion,objectiveVersion,steps:5,activeMilliseconds:25,
+    messages:[],evidence:[],children:[],cost:{inputTokens:1,outputTokens:1,costUsd:null,unknownAttempts:0,pendingSettlements:0},
+    revision:{id:'r',digest:'b'.repeat(64),summary:'target ' + codingRunId,files:[]},
+    acceptance:[{id:'C',text:'Verify change ' + objectiveVersion,sourceRef:'gate',resolution:'unresolved'}]}
+}
+
+it('resets sign-off when an objective changes even if the file bytes and criterion IDs match', async () => {
+  let changed!: (id:string) => void, current = review('first')
+  const api = {codingHarness:async () => current, onCodingHarnessUpdated:(cb:(id:string)=>void) => {changed=cb;return ()=>{}}}
+  render(<NativeCodingHarnessPanel codingRunId="first" api={api}/>)
+  fireEvent.click(await screen.findByRole('checkbox'))
+  const submit = screen.getByRole('button',{name:'批准最终改动'}) as HTMLButtonElement
+  expect(submit.disabled).toBe(false)
+  current = review('first',2)
+  await act(async () => {changed('first')})
+  expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
+  expect((screen.getByRole('button',{name:'批准最终改动'}) as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('does not render a late review from a previously selected coding task', async () => {
+  let finish!: (s:CodingHarnessSnapshot) => void
+  const prior = new Promise<CodingHarnessSnapshot>(resolve => {finish=resolve})
+  const api = {codingHarness:async (cmd:CodingHarnessCommand) => cmd.codingRunId === 'first' ? prior : review('second')}
+  const ui = render(<NativeCodingHarnessPanel codingRunId="first" api={api}/>)
+  ui.rerender(<NativeCodingHarnessPanel codingRunId="second" api={api}/>)
+  expect(await screen.findByText(/target second/u)).toBeTruthy()
+  await act(async () => finish(review('first')))
+  expect(screen.queryByText(/target first/u)).toBeNull()
+  expect(screen.getByText(/target second/u)).toBeTruthy()
 })

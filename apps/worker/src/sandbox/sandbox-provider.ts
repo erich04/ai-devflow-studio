@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import { constants } from 'node:fs'
 import { open, realpath, type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
@@ -24,10 +25,13 @@ export interface SandboxExecResult {
   exitCode: number | null
   timedOut: boolean
   truncated: boolean
+  invalidUtf8?: boolean
 }
 export interface SandboxFileOptions { maxBytes?: number; encoding?: 'utf8' | 'buffer' }
 export interface SandboxProvider {
   readonly kind: SandboxProviderKind
+  /** Some hosts can enumerate a workspace but cannot open files safely. */
+  readonly supportsFileRead?: boolean
   acquire(options: SandboxAcquireOptions): Promise<SandboxHandle>
   exec(handle: SandboxHandle, command: SandboxExecRequest): Promise<SandboxExecResult>
   readFile(handle: SandboxHandle, relativePath: string, options?: SandboxFileOptions): Promise<string | Buffer>
@@ -125,6 +129,10 @@ export function boundedOutput(maxBytes: number) {
       remaining -= count
       truncated ||= count < data.length
     },
-    result() { return { stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString(), truncated } },
+    result() {
+      const out = Buffer.concat(stdout), err = Buffer.concat(stderr)
+      return { stdout: out.toString(), stderr: err.toString(), truncated,
+        ...(!isUtf8(out) || !isUtf8(err) ? { invalidUtf8: true } : {}) }
+    },
   }
 }

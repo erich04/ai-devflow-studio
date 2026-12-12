@@ -63,13 +63,20 @@ try {
   const codingServer = await manager.ensure({ projectId: 'fixture', binaryPath, env, profile: 'coding' })
   assert.notEqual(plain.baseUrl, codingServer.baseUrl)
   assert.equal(plain.child.exitCode, null)
-  const call = async (pathname: string, body?: unknown, baseUrl = codingServer.baseUrl) => fetch(
+  assert(plain.fetcher && codingServer.fetcher)
+  for (const owned of [plain, codingServer]) {
+    const anonymous = await fetch(owned.baseUrl + '/permission', { redirect: 'error', signal: AbortSignal.timeout(3000) })
+    assert.equal(anonymous.status, 401)
+    await anonymous.body?.cancel()
+  }
+  const transport = (url: string) => url === codingServer.baseUrl ? codingServer.fetcher! : plain.fetcher!
+  const call = async (pathname: string, body?: unknown, baseUrl = codingServer.baseUrl) => transport(baseUrl)(
     `${baseUrl}${pathname}?directory=${encodeURIComponent(directory)}`, { signal: AbortSignal.timeout(10_000),
       ...(body !== undefined ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) })
-  const session = async (allowQuestion: boolean, baseUrl = codingServer.baseUrl) => createOpencodeSession({ baseUrl, directory,
+  const session = async (allowQuestion: boolean, baseUrl = codingServer.baseUrl) => createOpencodeSession({ baseUrl, fetcher: transport(baseUrl), directory,
     title: 'question fixture', model: { providerID: 'question-fixture', id: 'fixture' },
     permissionRules: [...createReadOnlyStageAgentPermissionRules(), { permission: 'question', pattern: '*', action: allowQuestion ? 'allow' : 'deny' }] })
-  const message = (id: string, baseUrl = codingServer.baseUrl) => sendOpencodeMessage({ baseUrl, directory, sessionId: id,
+  const message = (id: string, baseUrl = codingServer.baseUrl) => sendOpencodeMessage({ baseUrl, fetcher: transport(baseUrl), directory, sessionId: id,
     model: { providerID: 'question-fixture', modelID: 'fixture' }, text: 'Ask the fixture questions then finish.', signal: AbortSignal.timeout(45_000) })
   const question = async (sessionID: string) => {
     const deadline = Date.now() + 30_000
@@ -105,13 +112,13 @@ try {
   const e = await session(true)
   const eResult = message(e.id); void eResult.catch(() => undefined)
   const cancelled = await question(e.id)
-  await abortOpencodeSession({ baseUrl: codingServer.baseUrl, directory, sessionId: e.id })
+  await abortOpencodeSession({ baseUrl: codingServer.baseUrl, fetcher: codingServer.fetcher, directory, sessionId: e.id })
   await eResult.catch(() => undefined)
   // 1.18.15 can retain the deferred question after /abort. Explicitly dismiss it
   // after stopping the session; abort again before considering cleanup complete.
   const retainedAfterAbort = (await (await call('/question')).json()).some((item: { id: string }) => item.id === cancelled.id)
   if (retainedAfterAbort) await call(`/question/${cancelled.id}/reject`, {})
-  await abortOpencodeSession({ baseUrl: codingServer.baseUrl, directory, sessionId: e.id })
+  await abortOpencodeSession({ baseUrl: codingServer.baseUrl, fetcher: codingServer.fetcher, directory, sessionId: e.id })
   assert.equal((await call(`/question/${cancelled.id}/reply`, { answers })).status, 404)
   if (process.argv.includes('--electron')) {
     await manager.stopAll()

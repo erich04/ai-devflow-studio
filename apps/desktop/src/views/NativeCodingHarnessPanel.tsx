@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { CodingHarnessCommand, CodingHarnessSnapshot, CodingHarnessStatus, CodingHarnessDetail, CodingModelRetryReason, CodingPermissionMode } from '@ai-devflow/shared'
+import { ipcErrorMessage } from '../app/ipc-error'
 import type { DevFlowDesktopApi } from '../desktop-api'
+import './NativeCodingHarnessPanel.css'
 
 type Action<T> = T extends CodingHarnessCommand ? Omit<T, 'protocolVersion' | 'codingRunId' | 'commandId' | 'expectedVersion'> : never
 const labels: Record<CodingHarnessStatus, string> = { ready: '准备继续', running: '正在调查与实现', waiting_input: '等待你的回答', waiting_task: '等待子任务（可在下方回答其问题）', waiting_permission: '等待执行授权', review: '等待最终改动审查', paused: '已暂停', reconciling: '需要核对中断的操作', applying: '正在应用已批准修订', verifying: '正在独立验证', completed: '技术验证完成', cancelled: '已取消', failed: '执行失败', delivery_conflict: '交付内容有冲突' }
 const pauseReasons: Record<string, string> = {
+  project_memory_stale: '本次查询引用的项目记忆已修改、删除或不再可用。请取消旧任务，核对记忆和配对后重新开始。',
   provider_insufficient_balance: '模型服务账户余额不足（HTTP 402），任务已暂停。请到模型服务商充值后点“继续”。',
   provider_authentication_failed: '模型服务拒绝了当前 API Key（HTTP 401），任务已暂停。请在「设置／模型与执行方式」中检查这个 Provider 的 API Key，更新后重启应用，再点“继续”。',
   provider_unavailable: '模型服务暂时不可用（限流、过载或服务出错），自动重试已用完或服务端要求等待更久，任务已暂停。请稍后点“继续”。',
@@ -17,18 +20,28 @@ const pauseReasons: Record<string, string> = {
 }
 const retryReasons: Record<CodingModelRetryReason, string> = { rate_limited: '模型服务限流（HTTP 429）', overloaded: '模型服务过载（HTTP 503）', server_error: '模型服务出错（HTTP 5xx）', connection_not_sent: '未能连接模型服务，请求没有发出' }
 
-export function NativeCodingHarnessPanel({ codingRunId, api }: { codingRunId: string; api: Pick<DevFlowDesktopApi, 'codingHarness' | 'onCodingHarnessUpdated'> }) {
+function explainFailure(failure: unknown, fallback: string) {
+  const message = ipcErrorMessage(failure, fallback)
+  return Object.hasOwn(pauseReasons, message) ? pauseReasons[message]! : message
+}
+
+type PanelProps = { codingRunId: string; api: Pick<DevFlowDesktopApi, 'codingHarness' | 'onCodingHarnessUpdated'> }
+
+export function NativeCodingHarnessPanel(props: PanelProps) {
+  // A late response for a different run must not populate this review.
+  return <TaskPanel key={props.codingRunId} {...props} />
+}
+
+function TaskPanel({ codingRunId, api }: PanelProps) {
   const [snapshot, setSnapshot] = useState<CodingHarnessSnapshot | null>(null), [text, setText] = useState(''), [error, setError] = useState(''), [pending, setPending] = useState(0)
-  const [confirmedCriteria, setConfirmedCriteria] = useState<string[]>([])
-  const [manualMode, setManualMode] = useState(false), [manualPlan, setManualPlan] = useState(''), [manualEvidence, setManualEvidence] = useState('')
+  const [manualMode, setManualMode] = useState(false), [manualPlan, setManualPlan] = useState('')
   const busy = pending > 0
   const [permissionMode, setPermissionMode] = useState<CodingPermissionMode>('ask')
-  useEffect(() => { setConfirmedCriteria([]); setManualEvidence('') }, [snapshot?.revision?.digest])
   const [profile, setProfile] = useState<'os_sandbox' | 'trusted_local' | 'container'>('os_sandbox'), [allowNetwork, setAllowNetwork] = useState(false)
   const accept = useCallback((next: CodingHarnessSnapshot) => setSnapshot(previous => previous?.codingRunId === next.codingRunId && previous.version > next.version ? previous : next), [])
   const refresh = useCallback(async () => {
     if (!api.codingHarness) return
-    try { accept(await api.codingHarness({ protocolVersion: 2, type: 'get', codingRunId })) } catch (failure) { setError(failure instanceof Error ? failure.message : '无法读取任务') }
+    try { accept(await api.codingHarness({ protocolVersion: 2, type: 'get', codingRunId })) } catch (failure) { setError(explainFailure(failure, '无法读取任务')) }
   }, [api, codingRunId, accept])
   useEffect(() => {
     setSnapshot(null); setError(''); void refresh()
@@ -41,21 +54,24 @@ export function NativeCodingHarnessPanel({ codingRunId, api }: { codingRunId: st
     try {
       const input = { protocolVersion: 2, codingRunId, commandId: crypto.randomUUID(), expectedVersion: snapshot.version, ...action } as CodingHarnessCommand
       accept(await api.codingHarness(input)); if (action.type === 'reply' || action.type === 'steer') setText('')
-    } catch (failure) { setError(failure instanceof Error ? failure.message : '操作未完成'); await refresh() }
+    } catch (failure) { setError(explainFailure(failure, '操作未完成')); await refresh() }
     finally { setPending(value => value - 1) }
   }
   const page = async (kind: 'historyOffset' | 'revisionOffset', offset: number | null) => {
     if (offset === null || !api.codingHarness) return
-    try { accept(await api.codingHarness({ protocolVersion: 2, codingRunId, type: 'get', [kind]: offset })) } catch (failure) { setError(String(failure)) }
+    try { accept(await api.codingHarness({ protocolVersion: 2, codingRunId, type: 'get', [kind]: offset })) } catch (failure) { setError(explainFailure(failure, '无法读取任务记录')) }
   }
   const detail = async (value: CodingHarnessDetail) => {
     if (!api.codingHarness) return
     const { kind, id, offset, revisionDigest } = value
-    try { accept(await api.codingHarness({ protocolVersion: 2, codingRunId, type: 'get', ...(snapshot?.historyPage ? { historyOffset: snapshot.historyPage.offset } : {}), ...(snapshot?.revisionPage ? { revisionOffset: snapshot.revisionPage.offset } : {}), detail: { kind, id, offset, ...(revisionDigest ? { revisionDigest } : {}) } })) } catch (failure) { setError(String(failure)) }
+    try { accept(await api.codingHarness({ protocolVersion: 2, codingRunId, type: 'get', ...(snapshot?.historyPage ? { historyOffset: snapshot.historyPage.offset } : {}), ...(snapshot?.revisionPage ? { revisionOffset: snapshot.revisionPage.offset } : {}), detail: { kind, id, offset, ...(revisionDigest ? { revisionDigest } : {}) } })) } catch (failure) { setError(explainFailure(failure, '无法读取详情')) }
   }
   if (!snapshot) return <div aria-live="polite">{error || '正在读取 Native 任务…'}</div>
   const finished = ['completed', 'cancelled', 'failed'].includes(snapshot.status)
   const pendingRetry = snapshot.modelRetries?.recent.find(item => item.pending)
+  const viewingMemoryCheck = snapshot.detail?.kind === 'message' &&
+    snapshot.memoryChecks?.items.some(item => item.messageId === snapshot.detail?.id)
+  const detailPanel = snapshot.detail ? <section aria-label="完整内容分页"><h4>{snapshot.detail.kind === 'diff' ? '改动全文' : '记录全文'} · {snapshot.detail.id}</h4><pre>{snapshot.detail.text}</pre><p>字符 {snapshot.detail.offset}–{snapshot.detail.offset + snapshot.detail.text.length} / {snapshot.detail.total}</p><button disabled={snapshot.detail.previous === null} onClick={() => void detail({ ...snapshot.detail!, offset: snapshot.detail!.previous! })}>上页内容</button><button disabled={snapshot.detail.next === null} onClick={() => void detail({ ...snapshot.detail!, offset: snapshot.detail!.next! })}>下页内容</button></section> : null
   return <section className="agent-evidence-card native-coding-harness" aria-label="Native 多轮任务">
     <div className="section-heading"><strong>Native v3 · {snapshot.status === 'completed' && snapshot.manualValidationPlan ? '人工验收完成（无自动测试）' : labels[snapshot.status]}</strong><span>{snapshot.steps} 轮 · 活跃 {Math.ceil(snapshot.activeMilliseconds / 1000)} 秒</span></div>
     {error ? <p role="alert">{error}</p> : null}
@@ -102,14 +118,26 @@ export function NativeCodingHarnessPanel({ codingRunId, api }: { codingRunId: st
     {snapshot.question ? <div className="agent-evidence-card"><h4>需要你的回答</h4><p>{snapshot.question.text}</p>
       {snapshot.question.options.map(option => <button key={option} disabled={busy} onClick={() => setText(option)}>{option}</button>)}
     </div> : null}
-    {snapshot.revision ? <div className="coding-changeset-review"><h4>候选修订：{snapshot.revision.summary}</h4><p className="meta">{snapshot.revision.digest}</p>
+    {snapshot.memoryChecks?.items.length ? <section aria-label="初始记忆核对" className="agent-evidence-card agent-evidence-card--warn memory-checks">
+      <h4>{finished ? '读取时的记忆差异' : '请核对初始记忆与代码'}</h4>
+      <p>读取时发现以下差异。请结合后续记录核对配置名与原值。</p>
+      {snapshot.memoryChecks.items.map(check => <div className="memory-check" key={check.messageId}>
+        <div><strong>{check.kind === 'similar_identifier_only' ? '仅名称相近' : '时长不符'}</strong>
+        <p><code>{check.path}</code> · 第 {check.lines.join('、')} 行</p></div>
+        <button type="button" aria-pressed={snapshot.detail?.kind === 'message' && snapshot.detail.id === check.messageId} aria-label={'查看 ' + check.path + ' 的读取记录'}
+          onClick={() => void detail({kind:'message',id:check.messageId,offset:0})}>查看读取记录</button>
+      </div>)}
+      {snapshot.memoryChecks.total > snapshot.memoryChecks.items.length
+        ? <small>共 {snapshot.memoryChecks.total} 处，显示最近 {snapshot.memoryChecks.items.length} 处。其他记录可在任务对话中查看。</small> : null}
+      {viewingMemoryCheck ? detailPanel : null}
+    </section> : null}
+    {snapshot.revision ? <div className="coding-changeset-review"><h4>候选修订 · {snapshot.revision.summary}</h4><p className="meta revision-digest">{snapshot.revision.digest}</p>
       {snapshot.revision.files.length ? snapshot.revision.files.map(file => <details key={file.path}><summary>{file.kind} · {file.sourcePath ? `${file.sourcePath} → ` : ''}{file.path}{file.binary ? ' · 二进制' : ''}</summary><pre>{file.diff}</pre>{file.truncated ? <button onClick={() => void detail({ kind: 'diff', id: file.path, revisionDigest: snapshot.revision!.digest, offset: 0 })}>改动较长，逐页查看全文</button> : null}</details>) : <p>无需代码变更，仍需批准并运行验证。</p>}
-      {!snapshot.controlUnavailableReason && snapshot.status === 'review' && !snapshot.parent ? <div>
-        {snapshot.acceptance?.length ? <fieldset><legend>核对已确认需求中的验收条目</legend>{snapshot.acceptance.map(criterion => <label key={criterion.id}><input type="checkbox" checked={confirmedCriteria.includes(criterion.id)} onChange={event => setConfirmedCriteria(current => event.target.checked ? [...current, criterion.id] : current.filter(id => id !== criterion.id))} />{criterion.text}<small>来源：{criterion.sourceRef}</small></label>)}</fieldset> : <p>未结构化验收：自动测试之外的业务正确性仍需后续人工验收门禁确认。</p>}
-        {snapshot.manualValidationPlan ? <div><p>事先选定的人工验收计划：{snapshot.manualValidationPlan}</p><label>实际人工检查依据<textarea aria-label="实际人工检查依据" value={manualEvidence} onChange={event => setManualEvidence(event.target.value)} /></label><p>确认你已检查这份冻结修订；宿主仍会核对交付字节，不会运行或伪造自动测试。</p></div> : null}
-        <button disabled={busy || (snapshot.acceptance?.length ?? 0) !== confirmedCriteria.length || Boolean(snapshot.manualValidationPlan && !manualEvidence.trim())} onClick={() => void command({ type: 'approve', revisionDigest: snapshot.revision!.digest, objectiveVersion: snapshot.objectiveVersion, confirmedCriteria, ...(snapshot.manualValidationPlan ? { manualValidationEvidence: manualEvidence } : {}) })}>{snapshot.manualValidationPlan ? '确认人工验收并批准' : '批准最终改动'}</button>
-        <button disabled={busy} onClick={() => void command({ type: 'reject', revisionDigest: snapshot.revision!.digest, objectiveVersion: snapshot.objectiveVersion })}>退回继续改进</button>
-      </div> : null}
+      {!snapshot.controlUnavailableReason && snapshot.status === 'review' && !snapshot.parent ?
+        <RevisionApproval
+          key={JSON.stringify([snapshot.sessionId, snapshot.objectiveVersion, snapshot.revision.digest,
+            snapshot.acceptance, snapshot.manualValidationPlan, snapshot.memoryChecks])}
+          snapshot={snapshot} digest={snapshot.revision.digest} busy={busy} command={command} /> : null}
       {snapshot.revisionPage && snapshot.revisionPage.total > 30 ? <p>文件 {snapshot.revisionPage.offset + 1}–{snapshot.revisionPage.offset + snapshot.revision.files.length} / {snapshot.revisionPage.total} <button disabled={snapshot.revisionPage.previous === null} onClick={() => void page('revisionOffset', snapshot.revisionPage!.previous)}>上一页文件</button><button disabled={snapshot.revisionPage.next === null} onClick={() => void page('revisionOffset', snapshot.revisionPage!.next)}>下一页文件</button></p> : null}
     </div> : null}
     {snapshot.evidence.map(evidence => <p key={evidence.id}>{evidence.status} · {evidence.summary}</p>)}
@@ -121,7 +149,7 @@ export function NativeCodingHarnessPanel({ codingRunId, api }: { codingRunId: st
     <details><summary>任务对话与工具记录（{snapshot.historyPage?.total ?? snapshot.messages.length}）</summary>{snapshot.messages.map(message => <div key={message.id}><strong>{message.role === 'user' ? '你' : message.role === 'assistant' ? 'Native' : '工具结果'}</strong><pre>{message.text}</pre>{message.truncated ? <button onClick={() => void detail({ kind: 'message', id: message.id, offset: 0 })}>记录较长，逐页查看全文</button> : null}</div>)}
       {snapshot.historyPage ? <p><button disabled={snapshot.historyPage.previous === null} onClick={() => void page('historyOffset', snapshot.historyPage!.previous)}>更早记录</button><button disabled={snapshot.historyPage.next === null} onClick={() => void page('historyOffset', snapshot.historyPage!.next)}>后续记录</button></p> : null}
     </details>
-    {snapshot.detail ? <section aria-label="完整内容分页"><h4>{snapshot.detail.kind === 'diff' ? '改动全文' : '记录全文'} · {snapshot.detail.id}</h4><pre>{snapshot.detail.text}</pre><p>字符 {snapshot.detail.offset}–{snapshot.detail.offset + snapshot.detail.text.length} / {snapshot.detail.total}</p><button disabled={snapshot.detail.previous === null} onClick={() => void detail({ ...snapshot.detail!, offset: snapshot.detail!.previous! })}>上页内容</button><button disabled={snapshot.detail.next === null} onClick={() => void detail({ ...snapshot.detail!, offset: snapshot.detail!.next! })}>下页内容</button></section> : null}
+    {!viewingMemoryCheck && detailPanel}
     {snapshot.controlUnavailableReason ? null : !finished ? <>
       <label>补充说明或回答<textarea aria-label="补充说明或回答" value={text} onChange={event => setText(event.target.value)} /></label>
       {snapshot.status === 'reconciling' && snapshot.pauseReason === 'model_delivery_unknown' ? <p>上一次请求可能已经产生费用，无法确认是否收到完整结果。<button disabled={busy} onClick={() => void command({ type: 'retry_unknown' })}>知情授权一次新请求（可能重复计费）</button></p> : null}
@@ -133,4 +161,44 @@ export function NativeCodingHarnessPanel({ codingRunId, api }: { codingRunId: st
       </div>
     </> : <p>{snapshot.status === 'completed' ? snapshot.manualValidationPlan ? '已保存人工验收依据，未执行自动测试；后续测试与业务门禁仍按工作流规则执行。' : '代码技术验证已完成；业务验收仍由工作流的人工门禁决定。' : '已保留任务记录与恢复证据。'}</p>}
   </section>
+}
+
+function RevisionApproval({ snapshot, digest, busy, command }: {
+  snapshot: CodingHarnessSnapshot
+  digest: string
+  busy: boolean
+  command: (action: Action<CodingHarnessCommand>) => Promise<void>
+}) {
+  const [confirmedCriteria, setConfirmedCriteria] = useState<string[]>([])
+  const [manualEvidence, setManualEvidence] = useState('')
+  const complete = snapshot.acceptance?.every(c => confirmedCriteria.includes(c.id)) ?? true
+  const identity = { revisionDigest:digest, objectiveVersion:snapshot.objectiveVersion }
+  const proof = manualEvidence.trim()
+  return <div className="revision-approval">
+    {snapshot.acceptance?.length ? <fieldset>
+      <legend>核对已确认需求中的验收条目</legend>
+      {snapshot.acceptance.map(criterion => <label key={criterion.id}>
+        <input type="checkbox" checked={confirmedCriteria.includes(criterion.id)}
+          onChange={event => {
+            const checked = event.currentTarget.checked
+            setConfirmedCriteria(current => checked ? [...current, criterion.id] : current.filter(id => id !== criterion.id))
+          }}/>
+        <span>{criterion.text}<small>来自 {criterion.sourceRef}</small></span>
+      </label>)}
+    </fieldset> : <p>没有结构化验收条目。自动测试以外的业务要求仍需人工验收。</p>}
+    {snapshot.manualValidationPlan ? <div>
+      <p>事先选定的人工验收计划为 {snapshot.manualValidationPlan}</p>
+      <label>实际人工检查依据<textarea aria-label="实际人工检查依据" value={manualEvidence}
+        onChange={event => setManualEvidence(event.target.value)}/></label>
+      <p>请确认已检查这份冻结修订。宿主会核对交付字节，不运行自动测试。</p>
+    </div> : null}
+    <div className="revision-actions">
+      <button className="confirm-revision" disabled={busy || !complete || Boolean(snapshot.manualValidationPlan && !proof)}
+        onClick={() => void command({ type:'approve', ...identity, confirmedCriteria,
+          ...(snapshot.manualValidationPlan ? { manualValidationEvidence: proof } : {}) })}>
+        {snapshot.manualValidationPlan ? '确认人工验收并批准' : '批准最终改动'}
+      </button>
+      <button disabled={busy} onClick={() => void command({type:'reject',...identity})}>退回继续改进</button>
+    </div>
+  </div>
 }

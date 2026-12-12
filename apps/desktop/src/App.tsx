@@ -1669,6 +1669,7 @@ export function App() {
                   runEvents={scopedEvents.filter((event) => event.runId === selectedRun.id)}
                   testEvidence={scopedTestEvidence}
                   testEvidenceFreshness={testEvidenceFreshness.states}
+                  refreshTestEvidence={testEvidenceFreshness.retry}
                   governanceChecks={selectedGovernanceChecks}
                   references={knowledgeReferences}
                   latestAgentReview={latestAgentReview}
@@ -1866,6 +1867,7 @@ export function App() {
             indexedAt={repositoryKnowledge?.indexedAt}
             truncated={repositoryKnowledge?.truncated ?? false}
             warnings={repositoryKnowledge?.warnings ?? []}
+            sourceChecks={repositoryKnowledge?.sourceChecks}
             isLoading={isLoadingRepositoryKnowledge}
             onRefresh={() => void refreshRepositoryKnowledge()}
             onReturnToInspector={returnToInspector}
@@ -1888,6 +1890,7 @@ export function App() {
           >
             {settingsSection === 'project' ? (
               <LocalProjectSettings
+                inspectTestEnvironment={desktopApi?.inspectTestEnvironment}
                 project={selectedLocalProject}
                 gitStatus={projectGitStatus}
                 evidence={scopedTestEvidence}

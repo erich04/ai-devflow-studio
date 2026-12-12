@@ -1295,6 +1295,7 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
     const { value: result, digest } = await withSourceTreeDigest(context.workspace.worktreePath, () => runSavedTest({
       command: context.project.testCommand,
       cwd: context.workspace.worktreePath,
+      ...(context.workspace.baseCommitSha ? { baseCommitSha: context.workspace.baseCommitSha } : {}),
       timeoutMs: input.testTimeoutMs ?? TEST_TIMEOUT_MS,
     }))
     return {
@@ -1313,6 +1314,7 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
         stdout: result.stdout,
         stderr: result.stderr,
         summary: result.summary,
+        ...(result.execution ? { execution: result.execution } : {}),
         redacted: result.redacted,
         createdAt: context.createdAt,
       }),

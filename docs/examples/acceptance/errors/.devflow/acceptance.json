@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "entry": "color.cjs",
+  "files": [
+    "color.cjs"
+  ],
+  "criteria": [
+    {
+      "id": "AC1",
+      "requirement": "The desktop client must now print Green.",
+      "examples": [
+        {
+          "argv": [
+            "desktop"
+          ],
+          "before": "Blue\n",
+          "after": "Green\n"
+        }
+      ]
+    },
+    {
+      "id": "AC2",
+      "requirement": "Keep Blue as the default and for web.",
+      "examples": [
+        {
+          "argv": [],
+          "before": "Blue\n",
+          "after": "Blue\n"
+        },
+        {
+          "argv": [
+            "web"
+          ],
+          "before": "Blue\n",
+          "after": "Blue\n"
+        }
+      ]
+    },
+    {
+      "id": "AC3",
+      "requirement": "Reject unknown platforms, including flag-like strings and an explicitly empty argument.",
+      "examples": [
+        {
+          "argv": [
+            "--unknown"
+          ],
+          "before": {
+            "stdout": "Unknown platform\n",
+            "stderr": "",
+            "exitCode": 1
+          },
+          "after": {
+            "stdout": "",
+            "stderr": "Unknown platform\n",
+            "exitCode": 2
+          }
+        },
+        {
+          "argv": [
+            ""
+          ],
+          "before": {
+            "stdout": "Unknown platform\n",
+            "stderr": "",
+            "exitCode": 1
+          },
+          "after": {
+            "stdout": "",
+            "stderr": "Unknown platform\n",
+            "exitCode": 2
+          }
+        }
+      ]
+    }
+  ]
+}

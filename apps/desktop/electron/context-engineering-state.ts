@@ -43,16 +43,18 @@ function telemetryReceipt(value: unknown): CompactionProvenanceReceipt | undefin
   const mode = value.mode === 'microcompact' ? 'ttl_microcompact' : value.mode
   if (!isOneOf(mode, ['ttl_microcompact', 'manual', 'reactive', 'collapse']) ||
       !isOneOf(boundary, ['cold_ttl', 'window_threshold', 'manual_compact', 'reactive_overflow', 'warm_cache']) ||
-      !isOneOf(reason, ['closed_tool_history', 'empty_history', 'skipped_warm_cache', 'provider_context_length_exceeded', 'model_summary', 'rolling_summary']) ||
+      !isOneOf(reason, ['closed_tool_history', 'empty_history', 'skipped_warm_cache', 'provider_context_length_exceeded', 'model_summary', 'rolling_summary', 'summary_output_limit']) ||
       typeof sourceDigest !== 'string' || !/^[a-f0-9]{64}$/iu.test(sourceDigest) || !isTimestamp(createdAt) ||
       !isCount(tokensBefore) || !isCount(tokensAfter) || !isCount(collapsedSpansCommitted) || !isCount(compactedToolResults)) return
   const receipt: CompactionProvenanceReceipt = { mode, boundary, reason, sourceDigest, createdAt, tokensBefore, tokensAfter, collapsedSpansCommitted, compactedToolResults }
   if (value.collapse !== undefined) {
     if (!isRecord(value.collapse)) return
-    const { committedSpans, skippedStaleSpans, tokensSaved, latencyMs } = value.collapse
+    const { committedSpans, rebuiltSpans, pinnedSourceLines, skippedStaleSpans, tokensSaved, latencyMs } = value.collapse
     if (!isCount(committedSpans) || !isCount(skippedStaleSpans) || !isCount(tokensSaved) ||
         typeof latencyMs !== 'number' || !Number.isFinite(latencyMs) || latencyMs < 0) return
-    receipt.collapse = { committedSpans, skippedStaleSpans, tokensSaved, latencyMs }
+    if (rebuiltSpans !== undefined && (!isCount(rebuiltSpans) || rebuiltSpans > committedSpans)) return
+    if (pinnedSourceLines !== undefined && (!isCount(pinnedSourceLines) || pinnedSourceLines > Math.min(4, committedSpans))) return
+    receipt.collapse = { ...(pinnedSourceLines ? { pinnedSourceLines } : {}), committedSpans, skippedStaleSpans, tokensSaved, latencyMs, ...(rebuiltSpans === undefined ? {} : { rebuiltSpans }) }
   }
   return receipt
 }

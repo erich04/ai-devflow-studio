@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "entry": "color.cjs",
+  "files": ["color.cjs"],
+  "contract": "Pass one lowercase client name as the only CLI argument. When absent there are no arguments. Print only the case-sensitive color followed by one LF. Exit 0.",
+  "criteria": [
+    { "id": "AC1", "kind": "change", "requirement": "The desktop client must now print Green." },
+    { "id": "AC2", "kind": "regression", "requirement": "The web client must still print Blue." },
+    { "id": "AC3", "kind": "regression", "requirement": "With no arguments the default remains Blue." }
+  ]
+}

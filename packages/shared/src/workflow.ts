@@ -13,6 +13,7 @@ import type {
 import type { GateEnforcementDecision } from './enforcement'
 import { nextStatusAfterApproval } from './gates'
 import { redactLocalAbsolutePaths, redactSecrets } from './redaction'
+import { hasCurrentApproval, selectAcceptanceEvidence, traceAcceptance, type AcceptanceBuild, type ApprovedCriteria } from './acceptance-trace'
 import type { GitHubDeliveryIntent } from './github-delivery'
 
 export type CreateWorkflowRunFromRequestInput = {
@@ -80,6 +81,8 @@ export type CreatePrDraftArtifactInput = {
 }
 
 export type CreateAcceptanceEvidenceBundleArtifactInput = {
+  approvedCriteria?: ApprovedCriteria
+  latestBuild?: AcceptanceBuild
   run: WorkflowRun
   artifacts: Artifact[]
   codingDiffs: CodingDiffArtifact[]
@@ -90,7 +93,7 @@ export type CreateAcceptanceEvidenceBundleArtifactInput = {
   agentExecutionSummaries?: string[]
   delivery?: Pick<GitHubDeliveryIntent,
     'runId' | 'localProjectId' | 'status' | 'completion' | 'repository' | 'baseBranch' |
-    'headBranch' | 'expectedCommitSha' | 'diffArtifactId' | 'diffSourceDigest' | 'testEvidenceId'>
+    'headBranch' | 'expectedCommitSha' | 'diffArtifactId' | 'diffSourceDigest' | 'testEvidenceId'> & { testEvidenceCreatedAt?: string; baseCommitSha?: string }
   now: string
 }
 
@@ -625,6 +628,22 @@ export function createAcceptanceEvidenceBundleArtifact(input: CreateAcceptanceEv
   }
   const changedPaths = unique((deliveredDiff ? [deliveredDiff] : runDiffs).flatMap((diff) => diff.changedPaths)).map(redactDeliveryText)
   const latestTest = deliveredTest ?? latestByTimestamp(runTests, (evidence) => evidence.createdAt)
+  const approved = input.approvedCriteria
+  const recorded = selectAcceptanceEvidence(input.run, runTests, delivery, input.latestBuild)
+  const coverage = approved && hasCurrentApproval(approved, input.run, input.artifacts)
+    ? [
+        '## Recorded acceptance checks',
+        'Historical results only. Confirm the scope and review unmatched criteria manually.',
+        'Approved revision ' + approved.revision + ' · ' + approved.revisionDigest,
+        'Evidence ' + (recorded ? redactDeliveryText(recorded.id) : 'not linked'),
+        ...traceAcceptance(approved, recorded).map(row =>
+          '- ' + row.id + ' · ' + row.result +
+          (row.cases.length ? ' · ' + row.cases.map(item => redactDeliveryText(item.id)).join(', ') : '') +
+          (row.independent ? ' · V3 ' + row.independent.framework + ' checks ' + row.independent.checks.join(', ') +
+            ' passed · context only ' + row.independent.contextOnly + ' · plan ' + row.independent.planDigest : '')),
+        '',
+      ]
+    : []
   const title = redactDeliveryText(input.run.title)
   const request = redactDeliveryText(rawRequest?.content ?? input.run.request)
   const designSummary = redactDeliveryText(design?.summary ?? 'No design artifact linked.')
@@ -659,6 +678,7 @@ export function createAcceptanceEvidenceBundleArtifact(input: CreateAcceptanceEv
       '```',
     ] : ['No completed GitHub Delivery was supplied; do not infer a published PR from a PR package.']),
     '',
+    ...coverage,
     '## Verification history',
     'Earlier failures remain audit history. The exact commit test above identifies verification of the delivered change.',
     ...runTests.map((test) => `- ${test.id}; node=${test.nodeId}; ${test.status}; exit=${test.exitCode}; ${test.createdAt}; commit=${test.sourceCommitSha ?? 'not recorded'}; ${redactDeliveryText(test.summary)}`),

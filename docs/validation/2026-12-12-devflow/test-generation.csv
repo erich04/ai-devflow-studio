@@ -1,0 +1,4 @@
+run,inputTokens,outputTokens,matchesReviewed,cases,inputsAC3,emptyArgument,correctOutcomes
+one,293,43,False,4,"[[""--desktop""]]",False,True
+open,336,93,False,6,"[[""mobile""], [""--help""], [""""]]",True,True
+required,347,67,True,5,"[[""--unknown""], [""""]]",True,True

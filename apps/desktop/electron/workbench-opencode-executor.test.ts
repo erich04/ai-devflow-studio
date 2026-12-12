@@ -13,7 +13,7 @@ const message = (id: string, text: string, reasoning = ''): OpencodeMessage => (
 it('runs through the harness, exposes scoped MCP tools, and reports only actual model usage/reasoning', async () => {
   let directory = ''
   let runtimeEnv: NodeJS.ProcessEnv = {}
-  const manager = { ensure: vi.fn(async (input) => { runtimeEnv = input.env; return { baseUrl: 'http://127.0.0.1:41234' } }), stopAll: vi.fn(async () => {}) }
+  const manager = { ensure: vi.fn(async (input) => { runtimeEnv = input.env; return { baseUrl: 'http://127.0.0.1:41234', fetcher } }), stopAll: vi.fn(async () => {}) }
   const query = vi.fn(async () => ({ sourceId: 'source-1', result: { run: 'local-run' } }))
   const final = message('a2', JSON.stringify({ text: '已查到当前节点', format: 'markdown' }), '给出依据')
   const first = message('a1', '', '查询真实进展')
@@ -22,7 +22,6 @@ it('runs through the harness, exposes scoped MCP tools, and reports only actual 
     const parsed = new URL(String(url)); directory = parsed.searchParams.get('directory') ?? directory
     const body = options?.body ? JSON.parse(String(options.body)) : undefined
     requests.push({ url: parsed.pathname, body })
-    expect(new Headers(options?.headers).get('authorization')).toMatch(/^Basic /)
     if (parsed.pathname === '/session') return Response.json({ id: 'session-a', directory })
     if (options?.method === 'POST' && parsed.pathname.endsWith('/message')) {
       expect(body.agent).toBe('devflow')
@@ -37,7 +36,7 @@ it('runs through the harness, exposes scoped MCP tools, and reports only actual 
     return Response.json([first, final])
   }
   const executor = await createWorkbenchOpencodeExecutor({ binaryPath: '/fixture/opencode', binding,
-    signal: new AbortController().signal, query, deps: { manager, fetcher, pollMs: 5 }, baseEnv: { PATH: '/bin', DANGEROUS_SECRET: 'do-not-copy' } })
+    signal: new AbortController().signal, query, deps: { manager, fetcher: async () => { throw new Error('must use the managed transport') }, pollMs: 5 }, baseEnv: { PATH: '/bin', DANGEROUS_SECRET: 'do-not-copy' } })
   cleanups.push(() => executor.close!())
   const deltas: string[] = []
   const output = await executor.completeStructuredJson!({ systemPrompt: 'system contract', userPrompt: 'only this conversation', maxOutputTokens: 3500, reasoning: { onDelta: (text) => { deltas.push(text) } } })

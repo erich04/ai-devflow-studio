@@ -1,5 +1,7 @@
 import {
   estimateCodingRuntimeCost,
+  modelCallMetadata,
+  projectedModelCallCost,
   isActiveCodingAgentRunStatus,
   resolveDevFlowCodingExecutorSelection,
   validateTestCommandSafety,
@@ -347,13 +349,29 @@ export async function evaluateCodingRuntimeReadiness(input: {
           : '请先确认并保存项目 Runtime Budget Policy。',
       )
       if (budgetPolicy && configured && engineReady && capabilityReady && providerReady && providerId && workflowReady) {
-        if (usesOpenCodeProvider && input.executor?.billing !== 'metered') {
+        // A bound OpenCode relay must pass the same per-call organization
+        // check as native, even when the executor has no final usage receipt
+        // and project caps are disabled. Test price availability only here.
+        const model = input.executor?.modelId ?? providerMetadata?.model ?? providerId
+        const boundRelay = usesOpenCodeProvider && Boolean(providerMetadata && providerSecret)
+        const governed = boundRelay || input.executor?.billing === 'metered'
+        const billingProvider = input.executor?.billingProvider ?? modelCallMetadata({
+          providerId, modelId: model, baseUrl: providerMetadata?.baseUrl || 'https://api.openai.com/v1',
+        }).billingProvider ?? 'openai_compatible'
+        if (governed && projectedModelCallCost({
+          id: 'readiness', projectId: project.id, providerId, model, createdAt: evaluatedAt, billingProvider,
+          inputTokens: 1, maxOutputTokens: 1,
+        }) === null) {
+          check(checks, 'budget_blocked', false, '所选提供方与模型缺少可用计价，团队无法预留额度。请检查模型标识和服务地址，或改选已支持计价的模型。')
+        } else if (usesOpenCodeProvider && input.executor?.billing !== 'metered') {
           budgetDecision = {
             status: 'disabled',
             blocksRun: false,
             currentSpendUsd: 0,
             projectedCostUsd: 0,
-            reason: 'OpenCode usage is subscription/opaque; dollar cost is unknown and non-dollar runtime limits apply.',
+            reason: boundRelay
+              ? 'OpenCode 由团队代理逐次预留额度，实际费用以调用记录为准。'
+              : 'OpenCode usage is subscription/opaque; dollar cost is unknown and non-dollar runtime limits apply.',
           }
         } else {
           const estimated = estimateNativeCodingWorstCaseCost({
@@ -362,10 +380,8 @@ export async function evaluateCodingRuntimeReadiness(input: {
             projectId: input.projectId,
             requestedBy: input.requestedBy,
             providerId,
-            model: input.executor?.modelId ?? providerMetadata?.model ?? providerId,
-            ...(input.executor?.billingProvider
-              ? { billingProvider: input.executor.billingProvider }
-              : {}),
+            model,
+            billingProvider,
             timestamp: evaluatedAt,
           })
           budgetDecision = await input.evaluateBudget({
@@ -377,12 +393,7 @@ export async function evaluateCodingRuntimeReadiness(input: {
               : {}),
           })
         }
-        check(
-          checks,
-          'budget_blocked',
-          !budgetDecision.blocksRun,
-          budgetDecision.reason,
-        )
+        if (budgetDecision) check(checks, 'budget_blocked', !budgetDecision.blocksRun, budgetDecision.reason)
       } else if (budgetPolicy) {
         check(checks, 'budget_not_evaluated', false, '预算策略已读取；执行条件就绪后才评估本次运行额度。')
       }

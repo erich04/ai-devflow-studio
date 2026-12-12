@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildRollingSummary, appendToolEvents, validateConversationContext } from './conversation-context'
+import { runManualCompact } from './ttl-microcompact'
+import { buildRollingSummary, conversationHistory, conversationProjection, appendToolEvents, validateConversationContext } from './conversation-context'
 import type { ConversationMessage, WorkbenchConversation } from './workbench-conversation-contract'
 
 const messages: ConversationMessage[] = [
@@ -62,4 +63,18 @@ describe('persistent conversation context', () => {
     expect(buildRollingSummary({ ...session(), toolEvents: [request] }, ['u1'], 'now')!.summary.pendingToolRequestIds).toEqual(['q1'])
     expect(() => validateConversationContext({ ...session(), messages: messages.slice(1) }, session())).toThrow(/original/)
   })
+})
+
+it('does not let a stale fold hide a later human correction or leak the host boundary after reopening', () => {
+  const first = { turnId: 'u1', message: { role: 'user' as const, content: 'Original request' } }
+  const correction = { turnId: 'u2', message: { role: 'user' as const, content: 'Keep all data' } }
+  const original = { ...session(), nativeTranscript: [first] }
+  const compact = runManualCompact(conversationHistory(original))
+  const changed = { ...original, nativeTranscript: [first, correction] }
+  expect(() => conversationProjection(changed, 'u1', compact)).toThrow(/source/i)
+  const stored = structuredClone(conversationProjection(original, 'u1', compact))
+  stored.nativeTranscript!.push(correction)
+  expect(conversationHistory(stored)).toEqual([first.message, correction.message])
+  const next = conversationProjection(stored, 'u2', runManualCompact(conversationHistory(stored)))
+  expect(conversationHistory(structuredClone(next))).toEqual([first.message, correction.message])
 })

@@ -194,3 +194,33 @@ describe('LocalProjectSettings empty states and run preconditions (plan D4, X6, 
     expect(screen.getByTestId('test-execution-status')).not.toHaveTextContent('已过期')
   })
 })
+
+describe('saved test environment', () => {
+  it('explains how to activate the committed plan without treating the preview as test evidence', async () => {
+    const inspect = vi.fn().mockResolvedValue({
+      execution: { mode:'trusted_local' },
+      plan: { status:'committed', baseCommitSha: 'a'.repeat(40), planDigest:'b'.repeat(64), changes:2, regressions:1, criteria:2 },
+    })
+    render(<LocalProjectSettings {...defaultProps} inspectTestEnvironment={inspect} />)
+    expect(await screen.findByText(/2 条变更 · 1 条回归/)).toBeVisible()
+    expect(screen.getByText(/独立验收需要离线容器/)).toBeVisible()
+    expect(inspect).toHaveBeenCalledWith({ projectId: project.id })
+    inspect.mockResolvedValue({ execution: { mode:'container', imageDigest:'d'.repeat(64), available: false }, plan:{ status:'changed' } })
+    fireEvent.click(screen.getByRole('button', { name:'刷新测试环境' }))
+    expect(await screen.findByText(/镜像不可用/)).toBeVisible()
+    expect(screen.getByText(/验收计划或输入文件已变动/)).toBeVisible()
+    expect(screen.queryByText(/2 条变更/)).toBeNull()
+  })
+  it('does not carry an old project result or IPC errors into a newly selected repository', async () => {
+    let resolve!: (result: unknown) => void
+    const inspect = vi.fn().mockImplementationOnce(() => new Promise(done => { resolve = done }))
+      .mockRejectedValueOnce(new Error('private path'))
+    const renderProject = (id: string) => <LocalProjectSettings {...defaultProps} project={{ ...project, id }} inspectTestEnvironment={inspect} />
+    const view = render(renderProject('p1'))
+    view.rerender(renderProject('p2'))
+    expect(await screen.findByText(/暂时无法读取测试环境/)).toBeVisible()
+    resolve({ execution:{ mode:'trusted_local' }, plan:{ status:'absent' } })
+    await Promise.resolve()
+    expect(screen.queryByText(/private path|当前提交未配置验收计划/)).toBeNull()
+  })
+})

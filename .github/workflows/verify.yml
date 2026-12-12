@@ -37,6 +37,14 @@ jobs:
       - run: corepack pnpm verify
         env:
           DEVFLOW_REQUIRE_PUBLIC_DNS: '1'
+      - name: Compare full history, pointers and reversible compaction without model access
+        run: |
+          corepack pnpm test:context-collapse --record --cold --thinking
+          corepack pnpm test:context-collapse --record --reverse --ambiguous
+          corepack pnpm test:context-collapse --locate
+          corepack pnpm test:context-collapse --summary --omit-value --thinking
+          corepack pnpm test:context-collapse --summary --summary-only --truncate
+          corepack pnpm test:summary-window
       - name: V2.0 candidate-bound evaluator
         run: corepack pnpm test:v20-agent-runtime-evaluator -- --candidate-sha "${GITHUB_SHA}" --output "out/v20-evaluation/${GITHUB_SHA}.json"
       - name: V2.1 candidate-bound evaluator
@@ -47,6 +55,8 @@ jobs:
       - run: corepack pnpm test:build-output-smoke
       - run: corepack pnpm test:e2e
       - run: corepack pnpm test:electron-smoke
+      - name: Collapse and retrieve a closed tool result in the workbench
+        run: node scripts/workbench-conversation-electron-smoke.mjs
       - name: Native v2 compatibility in real Electron
         run: node scripts/native-coding-electron-smoke.mjs
       - name: Native v3 task, question, approval and evidence in real Electron
@@ -220,6 +230,42 @@ jobs:
       - run: corepack enable
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm test:docker-smoke
+      - name: Compare full, indexed and collapsed V3 histories without remote calls
+        run: |
+          corepack pnpm test:context-collapse
+          corepack pnpm test:context-collapse --record
+          corepack pnpm test:context-collapse --record --cold --ambiguous
+          corepack pnpm test:context-collapse --cold --visible --thinking --reverse
+          corepack pnpm test:context-collapse --locate --cold --reverse
+      - name: Verify delivery in fresh containers with local model fixtures
+        timeout-minutes: 12
+        env:
+          DEVFLOW_ACCEPTANCE_IMAGE: node@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+          DEVFLOW_SANDBOX_IMAGE: python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5
+          OPENCODE_SHA512: skbLGoflCqUSjSN60lXau6t6F0d1kpcf3N9L76hZsRfKJJeyqv+rybhLK6XUdnBzI1jDgg7+zw9bCvDr+UaI8A==
+        run: |
+          docker pull "$DEVFLOW_ACCEPTANCE_IMAGE"
+          docker pull "$DEVFLOW_SANDBOX_IMAGE"
+          DEVFLOW_TEST_CLOUD_SANDBOX_IMAGE="$DEVFLOW_SANDBOX_IMAGE" corepack pnpm exec vitest run apps/worker/src/sandbox/sandbox-provider.test.ts
+          corepack pnpm test:delivery-docker
+          # No install hooks or global CLI. Check the archive before extraction.
+          cli_dir="$(mktemp -d "$RUNNER_TEMP/devflow-cli.XXXXXXXX")"
+          tarball="$(npm pack --silent --ignore-scripts --pack-destination "$cli_dir" opencode-linux-x64@1.18.15)"
+          test "$(openssl dgst -sha512 -binary "$cli_dir/$tarball" | openssl base64 -A)" = "$OPENCODE_SHA512"
+          tar -xzf "$cli_dir/$tarball" -C "$cli_dir" package/bin/opencode
+          export DEVFLOW_OPENCODE_BIN="$cli_dir/package/bin/opencode"
+          test "$("$DEVFLOW_OPENCODE_BIN" --version)" = "1.18.15"
+          corepack pnpm test:harness-delivery
+          corepack pnpm test:harness-trial --fixture
+          corepack pnpm test:harness-trial --fixture --errors
+          corepack pnpm test:recall-coding --top-one
+      - name: Dispatch a reviewed task through Web, TLS API, Postgres and a disposable Worker
+        timeout-minutes: 20
+        env:
+          DEVFLOW_SANDBOX_IMAGE: python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5
+        run: |
+          corepack pnpm exec playwright install chromium
+          corepack pnpm test:delivery-docker --compose --browser
       - name: Native v3 actual pinned container execution and cancellation
         run: |
           docker pull ubuntu@sha256:561618e2c15bf2397621dd04f96926663a3b5616c189cf7e38db7e82f5c538ea

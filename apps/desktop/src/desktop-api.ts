@@ -38,6 +38,7 @@ import type {
   McpServerDefinition,
   PolicySnapshot,
   ProjectGitStatus,
+  TestEnvironmentPreview,
   ProviderCredentialMetadata,
   ProviderRemovalCheck,
   ProviderRemovalResult,
@@ -317,6 +318,7 @@ export type DevFlowDesktopApi = Partial<ContextEngineeringApi> & Partial<BuildTe
   watchProjectGitStatus: (input: ProjectGitStatusInput) => Promise<ProjectGitStatus>
   unwatchProjectGitStatus: (input: ProjectGitStatusInput) => Promise<void>
   saveProjectTestCommand: (input: SaveProjectTestCommandInput) => Promise<LocalProject>
+  inspectTestEnvironment?: (input: ProjectGitStatusInput) => Promise<TestEnvironmentPreview>
   validateTestCommand: (input: ValidateTestCommandInput) => Promise<CommandSafetyResult>
   runProjectTests: (input: RunProjectTestsInput) => Promise<RunProjectTestsResult>
   loadEnforcementPolicy: (input: LoadEnforcementPolicyInput) => Promise<PolicySnapshot>

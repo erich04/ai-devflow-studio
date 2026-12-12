@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { McpServerDefinition } from '@ai-devflow/shared'
 import {
   ipcChannels,
+  parseTestEnvironmentInput,
   parseContextCollapseEnabled,
   parseManualCompactInput,
   parseCreateCodingRuntimeBudgetApprovalInput,
@@ -1382,4 +1383,10 @@ describe('project memory IPC boundaries', () => {
     expect(parseClearProjectMemoryInput({ projectId: 'project-1', confirm: 'clear' })).toEqual({ projectId: 'project-1', confirm: 'clear' })
     for (const confirm of [undefined, true, 'yes']) expect(() => parseClearProjectMemoryInput({ projectId: 'project-1', confirm })).toThrow()
   })
+})
+
+it('only accepts a project identity for the read-only test preview', () => {
+  expect(parseTestEnvironmentInput({ projectId: 'local-1' })).toEqual({ projectId: 'local-1' })
+  for (const fields of [{ cwd:'/tmp' },{ profileFile:'profile.json' },{ image:'other' },{ commit:'HEAD' },{ projectId:'' }])
+    expect(() => parseTestEnvironmentInput({ projectId:'local-1', ...fields })).toThrow()
 })

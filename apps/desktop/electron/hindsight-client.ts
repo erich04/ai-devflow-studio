@@ -169,10 +169,10 @@ export function createHindsightClient(input: {
      * Project memory recall (ADR 0030): Hindsight is the memory's authority, so its text is used
      * as recalled. Observations replace the raw facts they consolidate. Retrieval only; no model call.
      */
-    async recallMemories(bank: string, input: { query: string; maxTokens: number; signal?: AbortSignal }): Promise<HindsightMemory[]> {
+    async recallMemories(bank: string, input: { query: string; maxTokens: number; preferObservations?: boolean; signal?: AbortSignal }): Promise<HindsightMemory[]> {
       if (!Number.isSafeInteger(input.maxTokens) || input.maxTokens < 64 || input.maxTokens > 8_192) throw new HindsightError('protocol')
       const result = await request('POST', `${bankPath(bank)}/memories/recall`, {
-        query: input.query, types: ['observation', 'world', 'experience'], prefer_observations: true,
+        query: input.query, types: ['observation', 'world', 'experience'], prefer_observations: input.preferObservations ?? true,
         budget: 'low', max_tokens: input.maxTokens, include: { entities: null },
       }, input.signal, 5_000)
       // max_tokens bounds the text; many short memories can still be several hundred results.

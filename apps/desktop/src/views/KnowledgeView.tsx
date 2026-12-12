@@ -7,6 +7,7 @@ import type {
   KnowledgeEntity,
   KnowledgeReference,
   KnowledgeRelation,
+  KnowledgeSourceCheck,
   RepositoryKnowledgeWarning,
   WorkflowRun,
 } from '@ai-devflow/shared'
@@ -39,6 +40,27 @@ function RawDetails({ details, testId }: { details: RawDetail[]; testId?: string
   )
 }
 
+const sourceCheckLabels: Record<KnowledgeSourceCheck['status'], string> = {
+  verified: '已核对', invalid_requirement: '校验声明格式有误', manifest_unavailable: '无法核对受 Git 跟踪的 package.json',
+  missing_script: '缺少脚本', dependency_mismatch: '依赖声明不符', package_manager_mismatch: '包管理器声明不符',
+  source_changed: '源码摘要已变化', source_unavailable: '无法核对受 Git 跟踪的源码',
+}
+
+function SourceChecks({ checks }: { checks: KnowledgeSourceCheck[] }) {
+  const excluded = checks.filter(check => check.status !== 'verified')
+  if (!checks.length) return null
+  return <section className="mini-card soft" data-testid="knowledge-source-checks" aria-label="知识来源校验">
+    <strong>已核对 {checks.length} 篇，{excluded.length} 篇暂不使用</strong>
+    {excluded.length > 0 && <>
+      <p>请对照当前代码更新文档声明或恢复依赖，再刷新索引。以下文档暂不参与检索。</p>
+      <ul>{excluded.map(check => <li key={check.sourcePath}>
+        <code>{check.sourcePath}</code> · {sourceCheckLabels[check.status]} {check.target && <code>{check.target}</code>}
+        {check.gateStages.length > 0 && <strong> · 受影响的门禁 {check.gateStages.join('、')}</strong>}
+      </li>)}</ul>
+    </>}
+  </section>
+}
+
 export function KnowledgeView({
   query,
   documents,
@@ -55,6 +77,7 @@ export function KnowledgeView({
   indexedAt,
   truncated,
   warnings,
+  sourceChecks,
   isLoading,
   onRefresh,
   onReturnToInspector,
@@ -78,6 +101,7 @@ export function KnowledgeView({
   indexedAt: string | undefined
   truncated: boolean
   warnings: RepositoryKnowledgeWarning[]
+  sourceChecks?: KnowledgeSourceCheck[] | undefined
   isLoading: boolean
   onRefresh: () => void
   onReturnToInspector: () => void
@@ -232,6 +256,7 @@ export function KnowledgeView({
           </button>
         </div>
         <RawDetails details={indexCopy.details} testId="knowledge-index-details" />
+        {sourceChecks && <SourceChecks checks={sourceChecks} />}
         {truncated || warnings.length > 0 ? (
           <div className="mini-card soft" data-testid="knowledge-index-warnings">
             <strong>{truncated ? '索引结果已截断' : '索引警告'}</strong>

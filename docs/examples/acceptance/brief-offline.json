@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "entry": "color.cjs",
+  "files": ["color.cjs"],
+  "contract": "Pass one lowercase client name or no arguments. Print only the case-sensitive color followed by one LF. Exit 0.",
+  "criteria": [
+    {
+      "id": "AC1",
+      "kind": "change",
+      "requirement": "The desktop client must now print Green.",
+      "examples": [{ "argv": ["desktop"], "after": "Green\n" }]
+    },
+    {
+      "id": "AC2",
+      "kind": "regression",
+      "requirement": "The web client must still print Blue.",
+      "examples": [{ "argv": ["web"], "after": "Blue\n" }]
+    },
+    {
+      "id": "AC3",
+      "kind": "regression",
+      "requirement": "With no arguments the default remains Blue.",
+      "examples": [{ "argv": [], "after": "Blue\n" }]
+    }
+  ]
+}

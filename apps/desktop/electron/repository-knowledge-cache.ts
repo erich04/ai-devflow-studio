@@ -26,7 +26,7 @@ export function createRepositoryKnowledgeCache(options: {
 
   function stateFor(project: LocalProject): ProjectCacheState {
     const existing = projects.get(project.id)
-    if (existing) {
+    if (existing && existing.project.path === project.path) {
       existing.project = project
       return existing
     }
@@ -100,7 +100,9 @@ export function createRepositoryKnowledgeCache(options: {
   return {
     load(project) {
       const state = stateFor(project)
-      if (state.snapshot) return Promise.resolve(state.snapshot)
+      // Guarded documents depend on bytes outside the Markdown directory.
+      // Re-evaluate a checked snapshot on use, including previously rejected rules.
+      if (state.snapshot && !state.snapshot.sourceChecks?.length) return Promise.resolve(state.snapshot)
       if (state.refreshCycle) return state.refreshCycle
       return indexOnce(state)
     },

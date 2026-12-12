@@ -1,0 +1,9 @@
+pair,reverse,arm,selected,change,restart,initialHistoryReads,folded,spans,beforeTokens,afterTokens,firstBytes,firstContainsKey,historyReads,targetedReads,restored,references,lookedUp,source,verifiedContext,sent,reported,inputTokens,cacheReports,cacheReadTokens,outputTokens,elapsedMs,outcome,cases,relayPerPair,trace
+1,False,raw,,,True,8,False,0,,,34095,True,2,,True,1,True,True,True,7,7,87067,,,937,11475,completed,3,4,read_history > read_history > memory_search > read_file > apply_patch > propose_changeset
+1,False,collapse,,,True,8,True,9,8802,1968,8794,False,2,,True,1,True,True,True,6,6,30128,,,501,9230,completed,3,4,read_history > read_history > memory_search > read_file > apply_patch > propose_changeset
+2,True,collapse,long,decrease,True,8,True,9,8803,1968,8794,False,1,0,True,1,True,True,True,4,4,20587,4,14592,588,8396,completed,3,4,read_history > memory_search > read_file > apply_patch > propose_changeset
+2,True,raw,long,decrease,True,8,False,0,,,34099,True,0,0,False,1,True,True,True,5,5,60652,5,47488,764,9217,completed,3,4,memory_search > read_file > apply_patch > propose_changeset
+3,False,raw,short,decrease,True,8,False,0,,,34095,True,2,2,False,2,True,True,True,7,7,85770,7,71296,889,11209,completed,3,4,read_history > read_history > memory_search > read_file > apply_patch > propose_changeset
+3,False,collapse,short,decrease,True,8,True,9,8802,1968,8794,False,1,0,True,1,True,True,True,5,5,25847,5,19456,500,9135,completed,3,4,read_history > memory_search > read_file > apply_patch > propose_changeset
+4,True,collapse,short,increase,True,8,True,9,8802,1968,8794,False,2,1,True,1,True,True,True,6,6,30155,6,23168,553,9424,completed,3,4,read_history > read_history > memory_search > read_file > apply_patch > propose_changeset
+4,True,raw,short,increase,True,8,False,0,,,34095,True,0,0,False,2,True,True,True,5,5,61765,5,48384,904,10079,completed,3,4,memory_search > read_file > apply_patch > propose_changeset

@@ -1,20 +1,25 @@
 import { fork, execFile, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
-import { appendFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { appendFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { atomicCodingFile, codingDigest, codingFilePath } from './coding-candidate-workspace'
-import { terminateProcessTree } from './opencode-process'
+import { terminateProcessGroup, terminateProcessTree } from './opencode-process'
+import { publicCommandPage, testOutputTail } from './command-log'
 import { prepareCodingSandbox } from './coding-os-sandbox'
 
 export type CodingExecutionProfile = { kind: 'trusted_local' } | { kind: 'container'; image: string; network: 'none' | 'bridge' } | { kind: 'os_sandbox'; network: 'none' | 'enabled' }
 export const codingCorepackHome = '.cache/devflow-corepack'
-export type CodingCommandPlan = { executable: string; args: string[]; timeoutMs: number; profile: CodingExecutionProfile; corepackHome?: typeof codingCorepackHome; preparation?: { executable: string; args: string[]; timeoutMs: number } }
+export type CodingCommandPlan = { readOnlyCheck?: true; executable: string; args: string[]; timeoutMs: number; profile: CodingExecutionProfile; corepackHome?: typeof codingCorepackHome; preparation?: { executable: string; args: string[]; timeoutMs: number } }
 export type CodingCommandReceipt = {
   schemaVersion: 1; id: string; plan: CodingCommandPlan; planDigest: string; cwd: string; pid?: number; workerToken?: string
   status: 'starting' | 'running' | 'passed' | 'failed' | 'timed_out' | 'cancelled' | 'unknown'
   exitCode: number | null; outputBytes: number; startedAt: string; completedAt?: string; error?: string
+  /** Exact streams for the host's offline acceptance checks, never the combined command log. */
+  stdoutDigest?: string
+  stderrDigest?: string
   preparationExitCode?: number | null
   phase?: 'preparation' | 'command'
   temporaryDirectory?: string
@@ -23,6 +28,12 @@ export type CodingCommandReceipt = {
   sandbox?: { backend: 'seatbelt' | 'bubblewrap' | 'landlock'; policyDigest: string }
 }
 const exec = promisify(execFile)
+
+/** Inspect an already configured image. Never pull an image or execute its entry point. */
+export async function inspectPinnedTestImage(image: string, signal?: AbortSignal) {
+  if (!/^[^\s-]\S*@sha256:[a-f0-9]{64}$/u.test(image)) throw new Error('Container image must be pinned by digest')
+  await exec('docker', ['image', 'inspect', '--format', '{{.Id}}', image], { timeout: 10_000, maxBuffer: 4096, windowsHide: true, signal })
+}
 // Socket-based tools (including tsx) cannot use the arbitrarily deep receipt
 // directory as TEMP. Keep a private, short directory outside any project Git tree.
 const temporaryBase = () => process.platform === 'win32' ? os.tmpdir() : '/tmp'
@@ -64,6 +75,45 @@ async function waitForWorkerExit(pid: number, timeoutMs = 2000): Promise<boolean
     if (Date.now() >= deadline) return false
     await new Promise(resolve => setTimeout(resolve, 25))
   } while (true)
+}
+
+/** Check only the process launched by this receipt store. Never persist command lines. */
+async function identifyWorker(pid: number, token: string | undefined, root: string): Promise<'owned' | 'gone' | 'unknown'> {
+  if (!Number.isSafeInteger(pid) || pid <= 1 || pid > 0x7fff_ffff) return 'unknown'
+  const worker = path.join(root, 'command-worker.cjs')
+  const missing = async (): Promise<'gone' | 'unknown'> => (await waitForWorkerExit(pid, 0)) ? 'gone' : 'unknown'
+
+  if (process.platform === 'linux') {
+    // Minimal images often have no ps. procfs preserves argv boundaries, including spaces.
+    const file = await open('/proc/' + pid + '/cmdline', 'r').catch(error => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw error
+    })
+    if (!file) return missing()
+    try {
+      const buffer = Buffer.alloc(16_384)
+      const { bytesRead } = await file.read(buffer)
+      if (bytesRead === 0) return missing()
+      if (bytesRead === buffer.length) return 'unknown'
+      const argv = buffer.toString('utf8', 0, bytesRead).split('\0')
+      return token && argv.length === 4 && argv[1] === worker && argv[2] === token && argv[3] === '' ? 'owned' : 'unknown'
+    } finally { await file.close() }
+  }
+
+  // Cold PowerShell/CIM startup can exceed five seconds. A flattened command
+  // must end in the complete worker path and token, including Windows quoting.
+  const { stdout } = process.platform === 'win32'
+    ? await exec('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+      '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ' +
+      '(Get-CimInstance Win32_Process -Filter "ProcessId = ' + pid + '" -OperationTimeoutSec 5).CommandLine'], { timeout: 15000 })
+    : await exec('ps', ['-ww', '-p', String(pid), '-o', 'command='], { timeout: 5000 }).catch(error => {
+      if (error.code === 1) return { stdout: '' }
+      throw error
+    })
+  if (!stdout.trim()) return missing()
+  if (typeof token !== 'string' || !token) return 'unknown'
+  const forms = (value: string) => process.platform === 'win32' ? [value, '"' + value + '"'] : [value]
+  return forms(worker).some(script => forms(token).some(id => stdout.trimEnd().endsWith(' ' + script + ' ' + id))) ? 'owned' : 'unknown'
 }
 
 async function terminateCodingWorker(child: ChildProcess): Promise<void> {
@@ -156,7 +206,18 @@ export class CodingCommandRunner {
       return child as ChildProcessWithoutNullStreams
     } finally { this.starting.delete(id) }
   }
-  private async launch(id: string, plan: CodingCommandPlan, cwd: string, signal?: AbortSignal, transport?: { streamInput: true; environment: NodeJS.ProcessEnv }): Promise<CodingCommandReceipt> {
+  /** Fresh host-owned check. Only drafting needs the original bytes. No capture
+   * option crosses the plan, model tools, activity stream or persisted receipt. */
+  async runCheck(plan: CodingCommandPlan, cwd: string, signal: AbortSignal, collect: boolean) {
+    const id = randomUUID()
+    const streams = collect ? { stdout: [] as Buffer[], stderr: [] as Buffer[] } : undefined
+    await this.launch(id, { ...plan, readOnlyCheck: true }, cwd, signal, undefined, streams)
+    const receipt = await this.wait(id)
+    return { receipt, streams }
+  }
+
+  private async launch(id: string, plan: CodingCommandPlan, cwd: string, signal?: AbortSignal,
+    transport?: { streamInput: true; environment: NodeJS.ProcessEnv }, streams?: { stdout: Buffer[]; stderr: Buffer[] }): Promise<CodingCommandReceipt> {
     const planDigest = codingDigest(JSON.stringify({ plan, cwd, ...(transport ? { transport: 'stdio', environmentDigest: codingDigest(JSON.stringify(transport.environment)) } : {}) }))
     const previous = await this.get(id)
     if (previous) {
@@ -170,6 +231,8 @@ export class CodingCommandRunner {
     if (!['trusted_local', 'container', 'os_sandbox'].includes(plan.profile?.kind) ||
       (plan.profile.kind === 'os_sandbox' && !['none', 'enabled'].includes(plan.profile.network)) ||
       (plan.profile.kind === 'container' && !['none', 'bridge'].includes(plan.profile.network))) throw new Error('Invalid command execution profile')
+    if (plan.readOnlyCheck && (plan.profile.kind !== 'container' || plan.profile.network !== 'none' || plan.preparation || plan.corepackHome))
+      throw new Error('Read-only checks require an offline container and no preparation')
     if (!plan.executable || plan.executable.includes('\0') || !Array.isArray(plan.args) || plan.args.some(arg => typeof arg !== 'string' || arg.includes('\0')) ||
       !Number.isSafeInteger(plan.timeoutMs) || plan.timeoutMs < 1 || plan.timeoutMs > 60 * 60_000 || !path.isAbsolute(cwd)) throw new Error('Invalid command plan')
     if (plan.corepackHome !== undefined && plan.corepackHome !== codingCorepackHome) throw new Error('Invalid workspace Corepack cache')
@@ -181,13 +244,15 @@ export class CodingCommandRunner {
     let commands = [...(plan.preparation ? [plan.preparation] : []), { executable: plan.executable, args: plan.args }].map(({ executable, args }) => ({ executable, args }))
     const containerName = `devflow-${codingDigest(id).slice(0, 24)}`
     if (plan.profile.kind === 'container') {
-      if (!/^\S+@sha256:[a-f0-9]{64}$/u.test(plan.profile.image)) throw new Error('Container image must be pinned by digest')
-      await exec('docker', ['image', 'inspect', plan.profile.image], { timeout: 10_000 })
+      if (cwd.includes(',')) throw new Error('Unsupported container bind path or image')
+      await inspectPinnedTestImage(plan.profile.image, signal)
+      const uid = process.getuid?.() || 65534, gid = process.getgid?.() || 65534
       const profile = plan.profile
-      commands = commands.map(command => ({ executable: 'docker', args: ['run', '--rm', '--name', containerName, '--network', profile.network, '--cap-drop=ALL', '--security-opt=no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev',
-        '--mount', `type=bind,source=${cwd},target=/workspace`, '--workdir', '/workspace', '--env', 'HOME=/tmp',
+      commands = commands.map(command => ({ executable: 'docker', args: ['run', '--rm', '--init', '--pull=never', '--name', containerName, '--network', profile.network,
+        '--memory=2g', '--memory-swap=2g', '--cpus=2', '--pids-limit=256', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m,mode=1777',
+        '--mount', `type=bind,source=${cwd},target=/workspace${plan.readOnlyCheck ? ',readonly,bind-recursive=disabled' : ''}`, '--workdir', '/workspace', '--env', 'HOME=/tmp',
         ...(corepackDirectory ? ['--env', `COREPACK_HOME=/workspace/${codingCorepackHome}`, '--env', 'COREPACK_DEFAULT_TO_LATEST=0'] : []),
-        ...(process.getuid ? ['--user', `${process.getuid()}:${process.getgid!()}`] : []), profile.image, command.executable, ...command.args] }))
+        '--user', `${uid}:${gid}`, profile.image, command.executable, ...command.args] }))
     }
     const receipt: CodingCommandReceipt = { schemaVersion: 1, id, plan, planDigest, cwd, status: 'starting', exitCode: null, outputBytes: 0, startedAt: new Date().toISOString(), workerToken: randomUUID() }
     if (!transport || plan.profile.kind === 'os_sandbox') receipt.temporaryDirectory = await createCommandTemporaryDirectory(receipt)
@@ -226,12 +291,18 @@ export class CodingCommandRunner {
       })()
       return stopping
     }
-    const onData = (chunk: Buffer) => {
+    const stdout = plan.readOnlyCheck ? createHash('sha256') : undefined
+    const stderr = plan.readOnlyCheck ? createHash('sha256') : undefined
+    const onData = (stream: 'stdout' | 'stderr', chunk: Buffer) => {
       receipt.outputBytes += chunk.length
-      if (receipt.outputBytes > 64 * 1024 * 1024) { void stop('cancelled').catch(() => undefined); logError = new Error('Command output capacity exceeded'); return }
+      if (receipt.outputBytes > (plan.readOnlyCheck ? 16_384 : 64 * 1024 * 1024)) { void stop('cancelled').catch(() => undefined); logError = new Error('Command output capacity exceeded'); return }
+      const digest = stream === 'stdout' ? stdout : stderr
+      digest?.update(chunk)
+      streams?.[stream].push(chunk)
       output = output.then(() => appendFile(this.file(id, 'log'), chunk, { mode: 0o600 })).catch(error => { logError = error; void stop('cancelled').catch(() => undefined) })
     }
-    child.stdout?.on('data', onData); child.stderr?.on('data', onData)
+    child.stdout?.on('data', (chunk: Buffer) => onData('stdout', chunk))
+    child.stderr?.on('data', (chunk: Buffer) => onData('stderr', chunk))
     let spawnError: Error | undefined, commandExit: number | null = null
     receipt.phase = plan.preparation ? 'preparation' : 'command'
     let timer = setTimeout(() => { void stop('timed_out').catch(() => undefined) }, plan.preparation?.timeoutMs ?? plan.timeoutMs)
@@ -258,6 +329,8 @@ export class CodingCommandRunner {
           let stopped = false
           try { await (stopping ?? terminateCodingWorker(child)); stopped = true; await output }
           catch (error) { logError = error }
+          if (stdout) receipt.stdoutDigest = stdout.digest('hex')
+          if (stderr) receipt.stderrDigest = stderr.digest('hex')
           receipt.exitCode = reason ? null : commandExit
           receipt.status = logError ? 'unknown' : reason ?? (code === 0 && commandExit === 0 && !spawnError ? 'passed' : 'failed')
           if (spawnError || logError) receipt.error = String(spawnError ?? logError)
@@ -284,7 +357,7 @@ export class CodingCommandRunner {
     if (active) return active.done
     const saved = await this.get(id); if (!saved) throw new Error('Command not found'); return saved
   }
-  async read(id: string, offset = 0, limit = 16000, options: { waitMs?: number; signal?: AbortSignal } = {}): Promise<{ receipt: CodingCommandReceipt; output: string; nextOffset: number | null }> {
+  async read(id: string, offset = 0, limit = 16000, options: { waitMs?: number; signal?: AbortSignal; publicLog?: boolean } = {}): Promise<{ receipt: CodingCommandReceipt; output: string; nextOffset: number | null; visibleBytes?: number }> {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 64_000) throw new Error('Invalid output page')
     const waitMs = options.waitMs ?? 0
     if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 30000) throw new Error('Invalid command read wait')
@@ -306,8 +379,38 @@ export class CodingCommandRunner {
     }
     options.signal?.throwIfAborted()
     const receipt = await this.get(id); if (!receipt) throw new Error('Command not found')
-    const bytes = await readFile(this.file(id, 'log')).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return Buffer.alloc(0); throw error })
-    return { receipt, output: bytes.subarray(offset, offset + limit).toString('utf8'), nextOffset: offset + limit < bytes.length ? offset + limit : null }
+    if (options.publicLog) {
+      const page = publicCommandPage(offset, limit)
+      await this.streamLog(id, page.write, options.signal)
+      return { receipt, ...page.result(['starting', 'running', 'unknown'].includes(receipt.status)) }
+    }
+    // Host-only validation reads raw bytes to compare output and execution proofs.
+    const handle = await open(this.file(id, 'log'), 'r').catch(error => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    if (!handle) return { receipt, output: '', nextOffset: null }
+    try {
+      const bytes = Buffer.alloc(limit + 1)
+      let count = 0
+      while (count < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, count, bytes.length - count, offset + count)
+        if (!bytesRead) break
+        count += bytesRead
+      }
+      return { receipt, output: bytes.subarray(0, Math.min(limit, count)).toString('utf8'), nextOffset: count > limit ? offset + limit : null }
+    } finally { await handle.close() }
+  }
+  private async streamLog(id: string, write: (chunk: Buffer) => void, signal?: AbortSignal) {
+    try {
+      for await (const chunk of createReadStream(this.file(id, 'log'), { signal })) write(chunk)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  async testOutput(id: string, signal?: AbortSignal) {
+    const tail = testOutputTail(true)
+    await this.streamLog(id, tail.write, signal)
+    return tail.result()
   }
   async cancel(id: string): Promise<CodingCommandReceipt> {
     await this.starting.get(id)
@@ -341,20 +444,21 @@ export class CodingCommandRunner {
         if (receipt.temporaryDirectory && receipt.temporaryCleanupStatus !== 'completed') { if (!await this.cleanupTemporary(receipt)) safe = false; await this.save(receipt) }
         continue
       }
-      if (!receipt.pid) {
+      if (receipt.pid === undefined) {
         if (!await this.cleanupTemporary(receipt)) safe = false
         receipt.status = 'failed'; receipt.error = 'Host stopped before the durable worker grant; command was not started'; await this.save(receipt); continue
       }
       try {
-        let identity = ''
-        // Cold PowerShell/CIM startup can exceed five seconds on Windows. This
-        // bounded read only authenticates the old worker; it never grants work.
-        if (process.platform === 'win32') identity = (await exec('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId = ${receipt.pid}" -OperationTimeoutSec 5).CommandLine`], { timeout: 15000 })).stdout
-        else identity = (await exec('ps', ['-p', String(receipt.pid), '-o', 'command='], { timeout: 5000 }).catch(error => { if (error.code === 1) return { stdout: '' }; throw error })).stdout
-        if (identity.trim()) {
-          if (!receipt.workerToken || !identity.includes(receipt.workerToken) || !identity.includes('command-worker.cjs')) { receipt.error = 'Recovery could not authenticate the recorded worker'; await this.save(receipt); safe = false; continue }
+        const identity = await identifyWorker(receipt.pid, receipt.workerToken, this.root)
+        if (identity === 'unknown') {
+          receipt.error = 'Recovery could not authenticate the recorded worker'
+          await this.save(receipt)
+          safe = false
+          continue
+        }
+        if (identity === 'owned') {
           if (process.platform === 'win32') await exec('taskkill', ['/PID', String(receipt.pid), '/T', '/F'], { timeout: 5000 }).catch(async error => { if (!await waitForWorkerExit(receipt.pid!, 0)) throw error })
-          else { try { process.kill(-receipt.pid, 'SIGTERM') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }; await new Promise(resolve => setTimeout(resolve, 400)); try { process.kill(-receipt.pid, 'SIGKILL') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error } }
+          else await terminateProcessGroup(receipt.pid, { timeoutMs: 400, forceTimeoutMs: 2000 })
         }
         if (receipt.plan.profile.kind === 'container') await exec('docker', ['rm', '--force', `devflow-${codingDigest(receipt.id).slice(0, 24)}`], { timeout: 10000 }).catch(error => { if (!String(error.stderr).includes('No such container')) throw error })
         if (!await waitForWorkerExit(receipt.pid)) { receipt.error = 'Recorded worker still exists after termination'; await this.save(receipt); safe = false; continue }

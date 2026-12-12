@@ -10,13 +10,15 @@ x-cloud-image: &cloud-image
   build:
     context: .
     dockerfile_inline: |
-      FROM docker:cli AS docker_cli
-      FROM node:24-bookworm-slim
+      FROM docker:cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 AS docker_cli
+      FROM node:24-bookworm-slim@sha256:235600a8101ab264e117b1768e925532262668dc9b581ef1dd7d96ced463b8e7
       WORKDIR /app
       ENV CI=1
       RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
       COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
-      COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+      COPY package.json ./
+      RUN corepack install || (sleep 2 && corepack install) || (sleep 5 && corepack install)
+      COPY pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
       COPY packages/shared/package.json ./packages/shared/package.json
       COPY apps/api/package.json ./apps/api/package.json
       COPY apps/worker/package.json ./apps/worker/package.json
@@ -24,6 +26,7 @@ x-cloud-image: &cloud-image
       COPY packages/shared ./packages/shared
       COPY apps/api ./apps/api
       COPY apps/worker ./apps/worker
+      COPY scripts/delivery-catalog.mts scripts/read-plan.ts ./scripts/
       ENV PATH="/app/node_modules/.bin:$$PATH"
 
 x-db-env: &db-env
@@ -31,7 +34,7 @@ x-db-env: &db-env
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a bootstrap password}
       DEVFLOW_DB_PASSWORD: ${DEVFLOW_DB_PASSWORD:?Set an application password}
@@ -84,6 +87,7 @@ services:
       DEVFLOW_WORKER_SIGNING_SECRET: ${DEVFLOW_WORKER_SIGNING_SECRET:?Set the worker bearer signing secret}
       DEVFLOW_SESSION_SECRET: ${DEVFLOW_SESSION_SECRET:?Set the browser session signing secret}
       DEVFLOW_AGENT_CREDENTIAL_KEY: ${DEVFLOW_AGENT_CREDENTIAL_KEY:?Set the provider credential encryption key}
+      DEVFLOW_GATEWAY_METRICS: ${DEVFLOW_GATEWAY_METRICS:-0}
       DEVFLOW_WEB_APP_URL: ${DEVFLOW_WEB_APP_URL:-https://localhost:${DEVFLOW_WEB_PORT:-4311}}
       # Set all three to enable the existing browser OAuth login routes.
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
@@ -155,7 +159,8 @@ services:
       DEVFLOW_DEEPSEEK_ORIGIN: ${DEVFLOW_DEEPSEEK_ORIGIN:-}
     volumes:
       - tls-public:/tls/public:ro
-      # Only the trusted worker controls Docker. Job containers mount their own lease directory.
+      # Only the trusted worker controls Docker. Jobs write to private tmpfs.
+      # Verifiers mount their own read-only snapshots from the workspace root.
       - /var/run/docker.sock:/var/run/docker.sock
       - ${DEVFLOW_WORKSPACE_ROOT}:${DEVFLOW_WORKSPACE_ROOT}
     networks: [api-egress, devflow-sandbox-internal]

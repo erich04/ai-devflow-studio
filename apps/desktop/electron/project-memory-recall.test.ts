@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { CODING_MEMORY_RECALL_BUDGET, CONVERSATION_MEMORY_RECALL_BUDGET } from '@ai-devflow/shared'
 import { HindsightError, type HindsightClient, type HindsightMemory } from './hindsight-client'
 import { createLocalStore, type LocalStore } from './local-store'
-import { createProjectMemoryRecall, PROJECT_MEMORY_ESSENTIALS_ID, projectMemoryStatement } from './project-memory-recall'
+import { createProjectMemoryRecall, fuseRecalledMemories, preferNearbyRevision, PROJECT_MEMORY_ESSENTIALS_ID, projectMemoryStatement } from './project-memory-recall'
 
 const directories: string[] = []
 const stores: LocalStore[] = []
@@ -189,4 +189,214 @@ it('gives the coding brief the essentials page, whole lines within its limit, an
   listMentalModels.mockImplementation(async () => { throw new HindsightError('timeout') })
   expect(await recall.conventions({ projectId: 'project', userId: owner })).toBeNull()
   expect(await recall.conventions({ projectId: 'project', userId: 'someone-else' })).toBeNull()
+})
+
+it('discards a recall, search or conventions page when the bank rotates before the response', async () => {
+  const { recall, client, store, owner } = await fixture()
+  const rotate = async () => { await store.clearProjectMemory('project'); return memories }
+  client.recallMemories.mockImplementation(rotate)
+  const input = { projectId:'project', userId:owner, query:'撤销', budget:CODING_MEMORY_RECALL_BUDGET }
+  expect(await recall.recall(input)).toEqual({ degraded:true, items:[] })
+  expect(await recall.search({...input, limit:2})).toEqual({ degraded:true, items:[] })
+  Object.assign(client, { listMentalModels:async () => {
+    await rotate()
+    return [{ id:PROJECT_MEMORY_ESSENTIALS_ID, content:'old rule', stale:false }]
+  } })
+  expect(await recall.conventions(input)).toBeNull()
+})
+
+it('deduplicates the actual UTF-8 query on the wire and splits one auxiliary allowance across all asks', async () => {
+  const { recall, client, owner } = await fixture()
+  const prefix = '🚢'.repeat(376)
+  await recall.recall({ projectId: 'project', userId: owner, query: prefix + 'four',
+    intents: [prefix + 'other', 'port', 'route', 'policy', 'out-of-budget'], budget: CODING_MEMORY_RECALL_BUDGET })
+  const sent = client.recallMemories.mock.calls.map(call => call[1])
+  expect(sent.map(item => item.query)).toEqual(['🚢'.repeat(375), 'port', 'route', 'policy'])
+  expect(sent.map(item => item.maxTokens)).toEqual([4000, 1334, 1333, 1333])
+  expect(sent.map(item => item.query).join('')).not.toContain('�')
+})
+
+it('does not bury an early per-intent answer under a long tail shared by unrelated questions', () => {
+  const m = (id: string): HindsightMemory => ({ id, text: id, type: 'observation' })
+  const tail = Array.from({ length: 30 }, (_, i) => m('shared-' + i))
+  const revised = m('revised')
+  const { memories } = fuseRecalledMemories([
+    // The new value appeared at #4 and #2 in the archive workload. The
+    // second language preference was much farther down both other lists.
+    [m('overall'), m('timer'), m('original'), revised, ...tail, m('style')],
+    [m('original'), revised, ...tail, m('style')],
+    [m('language'), m('style'), ...tail],
+  ])
+  expect(memories.slice(0, 4).map(x => x.id)).toEqual(['overall', 'original', 'language', 'revised'])
+})
+
+it('preserves unique first hits before rank fusion, discounts repeats and rejects inconsistent revisions', async () => {
+  const { recall, client, owner, config, store } = await fixture()
+  const m = (id: string, text = id): HindsightMemory => ({ id, text, type: 'world' })
+  const lists: Record<string, HindsightMemory[]> = {
+    'combined': [m('all'), m('only'), m('shared'), m('old', 'unverified')],
+    'path': [m('path'), m('shared'), m('copy', ' only '), m('old', 'revised')],
+    'gateway': [m('rare'), m('noise'), m('noise'), m('noise'), m('noise')],
+  }
+  client.recallMemories.mockImplementation(async (_, { query }) => lists[query]!)
+  const result = await recall.recall({ projectId: 'project', userId: owner, query: 'combined', intents: ['path', 'gateway'], budget: CONVERSATION_MEMORY_RECALL_BUDGET })
+  expect(result?.items.map(item => item.id)).toEqual(['pm-all','pm-path','pm-rare','pm-shared','pm-only','pm-noise'])
+  const stats = recall.lastRecall(config)
+  expect(stats).toMatchObject({ queries: 3, tokenLimit: 4000, candidates: 13, uniqueItems: 6, conflictingIds: 1, fitItems: 4, failedQueries: 0 })
+  expect(JSON.stringify(stats)).not.toMatch(/combined|gateway|unverified|pm-|revised/)
+  expect(recall.lastRecall({ ...config, ownerUserId: 'different' })).toBeUndefined()
+  expect(recall.lastRecall({ ...config, endpoint: 'http://127.0.0.1:9900' })).toBeUndefined()
+  const cleared = await store.clearProjectMemory('project')
+  expect(recall.lastRecall(cleared)).toBeUndefined()
+})
+
+it('measures partial retrieval independently from a primary failure and avoids sending credentials', async () => {
+  const { recall, client, owner, config } = await fixture()
+  client.recallMemories.mockRejectedValueOnce(new HindsightError('timeout'))
+  const ask = () => recall.recall({ projectId: 'project', userId: owner,
+    query: 'main sk-abcdefghijklmnopqrstuvwxyz0123456789', intents: ['subquestion'], budget: CONVERSATION_MEMORY_RECALL_BUDGET })
+  expect(await ask()).toEqual({ degraded: true, items: [] })
+  expect(client.recallMemories.mock.calls[0]![1].query).not.toContain('abcdefghijkl')
+  expect(recall.lastRecall(config)).toMatchObject({ queries: 2, failedQueries: 1, primaryFailed: true, fitItems: 0 })
+  client.recallMemories.mockResolvedValueOnce(memories).mockRejectedValueOnce(new HindsightError('timeout'))
+  expect((await ask())?.degraded).toBe(false)
+  expect(recall.lastRecall(config)).toMatchObject({ queries: 2, failedQueries: 1, primaryFailed: false, fitItems: 2 })
+})
+
+it('lets a nearby explicit revision precede an old single fact without hiding the original evidence', async () => {
+  const { recall, client, owner } = await fixture()
+  const query = 'How many jobs can a worker accept?'
+  const old = { id: 'then', type: 'world' as const, text: 'A worker accepts 2 jobs', occurredAt: '2020-01-01T00:00:00Z' }
+  const changed = { id: 'now', type: 'observation' as const, text: 'Workers now accept 4 jobs, replacing the original limit of 2.' }
+  const result = async (q = query, first: HindsightMemory = old, second: HindsightMemory = changed) => {
+    client.recallMemories.mockResolvedValue([first, second])
+    const selected = await recall.recall({ projectId: 'project', userId: owner, query: q, budget: CONVERSATION_MEMORY_RECALL_BUDGET })
+    const searched = await recall.search({ projectId: 'project', query: q, limit: 2 })
+    const ids = selected?.items.map(item => item.id)
+    expect(searched?.items.map(item => item.id)).toEqual(ids)
+    return ids
+  }
+  expect(await result()).toEqual(['pm-now', 'pm-then'])
+  expect(await result('每页加载多少条任务？', { ...old, text: '每页 20 条' },
+    { ...changed, text: '分页从早先的加载更多改为虚拟滚动，现在加载 50 条。' })).toEqual(['pm-now', 'pm-then'])
+  expect(await result('What was the previous limit for jobs?')).toEqual(['pm-then', 'pm-now'])
+  expect(await result('原来每次加载多少？', old, { ...changed, text: '加载改为 4 条。' })).toEqual(['pm-then', 'pm-now'])
+  expect(await result(query, { ...old, occurredAt: new Date().toISOString() })).toEqual(['pm-then', 'pm-now'])
+  expect(await result(query, old, { ...changed, text: 'Font color changed to green.' })).toEqual(['pm-then', 'pm-now'])
+  expect(await result(query, old, { ...changed, text: 'A worker belongs to a pool.' })).toEqual(['pm-then', 'pm-now'])
+  expect(await result(query, old, { ...changed, text: 'Worker timeout changed to 2 seconds.' })).toEqual(['pm-then', 'pm-now'])
+  expect(await result('新超时是多少？', { ...old, text: '超时为 1200 ms' },
+    { ...changed, text:'超时改为 3 秒。' })).toEqual(['pm-now','pm-then'])
+})
+
+it('keeps source details for literal identifiers and provenance requests within each existing allowance', async () => {
+  const { recall, client, owner } = await fixture()
+  await recall.recall({ projectId: 'project', userId: owner, query: '为什么不用 localStorage？',
+    intents: ['当前约定是什么？', '请找出最初的证据'], budget: CODING_MEMORY_RECALL_BUDGET })
+  await recall.search({ projectId: 'project', query: 'IndexedDB localStorage', limit: 8 })
+  await recall.search({ projectId: 'project', query: 'Why did we change the policy?', limit: 8 })
+  expect(client.recallMemories.mock.calls.map(([, args]) => ('preferObservations' in args ? args.preferObservations : true)))
+    .toEqual([false, true, false, false, true])
+  expect(client.recallMemories.mock.calls.slice(0, 3).map(([, args]) => args.maxTokens)).toEqual([4000, 2000, 2000])
+})
+
+it('uses a newer explicit replacement naming the old value even when the stale hit is an observation', () => {
+  const old: HindsightMemory = { id: 'prior', type: 'observation', occurredAt: '2025-10-02', text: '重试超过 3 次后，界面提示同步失败。' }
+  const revision: HindsightMemory = { id: 'new', type: 'observation', occurredAt: '2025-11-02', text: '同步重试策略改为 5 次，取代此前 3 次。' }
+  const ask = '同步失败会重试几次？'
+  expect(preferNearbyRevision(ask, [old, revision])).toEqual([revision, old])
+  for (const other of [
+    { ...revision, occurredAt: '2025-09-01' }, { ...revision, text: '同步延迟改为 3 毫秒。' },
+    { ...revision, text: '同步重试方案改为 7 次。' }, { ...revision, text: '同步上传改为 5 次，取代此前 3 次。' },
+  ]) expect(preferNearbyRevision(ask, [old, other])).toEqual([old, other])
+  expect(preferNearbyRevision('为什么当时同步失败后只重试 3 次？', [old, revision])).toEqual([old, revision])
+})
+
+it('can promote a dated final decision referencing the same literal, without losing intervening candidates', () => {
+  const old: HindsightMemory = { id: 'prior', type: 'world', occurredAt: '2025-10-02', text: '任务日期显示 YYYY-MM-DD' }
+  const current: HindsightMemory = { id: 'new', type: 'observation', occurredAt: '2025-11-02', text: '日期显示规则最终定为 7 天内用相对时间，其余显示 YYYY-MM-DD。' }
+  const noise: HindsightMemory = { id: 'another', type: 'world', text: '任务时间按 UTC 存储。' }
+  const ask = '任务的日期怎么显示？'
+  expect(preferNearbyRevision(ask, [old, noise, current])).toEqual([current, old, noise])
+  expect(preferNearbyRevision(ask, [old, ...Array(6).fill(noise), current])[0]).toEqual(old)
+})
+
+it('keeps a similarly named setting with the same unit from taking over a specific key', async () => {
+  const { recall, client, owner } = await fixture()
+  for (const [key, other] of [
+    ['agent.readTimeoutMs', 'agent.writeTimeoutMs'], ['api.request.duration', 'api.request.delay'],
+    ['UPLOADER_RETRY_LIMIT', 'DOWNLOADER_RETRY_LIMIT'], ['cacheCapacity', 'cacheCapacityCold'],
+    ['READ_TIMEOUT_MS', 'READ_TIMEOUT_MS_MAX'], ['gateway.retryTimeout', 'gateway.retryTimeoutMs'],
+    ['server.task-queue-timeout', 'server.other-queue-timeout'], ['uploadTimeout', 'upLoadTimeOut'],
+  ] as const) {
+    const original: HindsightMemory = { id:'current', type:'world', text:'The gateway uses ' + key + ' = 2000 ms', occurredAt:'2025-01-01' }
+    const sibling: HindsightMemory = { id:'sibling', type:'observation', text:'The gateway now uses ' + other + ' = 1500 ms.', occurredAt:'2025-11-01' }
+    const newValue = { ...sibling, id:'revised', text:sibling.text.replace(other, key) }
+    const query = 'What is the gateway ' + key + '?'
+    expect(preferNearbyRevision(query, [original, sibling]), key).toEqual([original, sibling])
+    expect(preferNearbyRevision(query, [original, newValue])[0]?.id, key).toBe('revised')
+    client.recallMemories.mockResolvedValue([original, sibling])
+    const brief = await recall.recall({ projectId:'project', userId:owner, query, budget: CODING_MEMORY_RECALL_BUDGET })
+    const search = await recall.search({ projectId:'project', query, limit:1 })
+    expect(brief?.items[0]?.id).toBe('pm-current')
+    expect(search?.items.map(it => it.id)).toEqual(['pm-current'])
+  }
+})
+
+it('checks exact literals for deeper replacements, mixed language and invalid dates', () => {
+  const original: HindsightMemory = { id:'A', type:'world', occurredAt:'2025-01-01', text:'网关超时 A_WAIT 从前是 10 秒。' }
+  const unrelated: HindsightMemory = { id:'B', type:'world', text:'另一个设置' }
+  const changed: HindsightMemory = { id:'C', type:'observation', occurredAt:'2025-02-01', text:'网关超时 A_WAIT 从 10 秒改为 20 秒。' }
+  const question = '网关超时 A_WAIT 怎么配置？'
+  expect(preferNearbyRevision(question, [original, unrelated, changed])[0]?.id).toBe('C')
+  for (const patch of [{ text:'网关超时 A_WAIT_BACKUP 从 10 秒改为 20 秒。' }, { occurredAt:'invalid' }, { occurredAt:'2999-02-01' }]) {
+    const item = { ...changed, ...patch }
+    expect(preferNearbyRevision(question, [original, item])[0]?.id).toBe('A')
+    expect(preferNearbyRevision(question, [original, unrelated, item])[0]?.id).toBe('A')
+  }
+})
+
+it('rescues one literal hit for a specific lookup while preserving evidence order and the recall allowance', async () => {
+  const { recall, client, owner, config } = await fixture()
+  const query = '网关的 relay.readTimeoutMs 当前值是多少？'
+  const siblings = Array.from({ length:9 }, (_, i): HindsightMemory => ({
+    id:'sibling-' + i, type:'world', text:'relay.readTimeoutMs_' + i + ' = 40 ms',
+  }))
+  const exact: HindsightMemory = { id:'match', type:'world', text:'relay.readTimeoutMs = 74 ms' }
+  const more = { ...exact, id:'another', text:'relay.readTimeoutMs was 30 ms' }
+  const hits = [...siblings, exact, more]
+  client.recallMemories.mockResolvedValue(hits)
+  const result = await recall.recall({projectId:'project', userId:owner, query, budget:CODING_MEMORY_RECALL_BUDGET})
+  expect(client.recallMemories).toHaveBeenCalledTimes(1)
+  expect(result?.items.map(t => t.id)).toEqual([exact, ...siblings, more].map(t => 'pm-' + t.id))
+  expect(recall.lastRecall(config)).toMatchObject({ literalPromotions:1, revisionPromotions:0, fitItems:8 })
+  const search = await recall.search({projectId:'project', query, limit:1})
+  expect(search?.items.map(t => t.id)).toEqual(['pm-match'])
+  expect(hits[0]).toBe(siblings[0])
+  for (const ask of ['历史上 ' + query, 'Why did relay.readTimeoutMs change?', query + ' relay.writeTimeoutMs',
+    'How did relay.readTimeoutMs work before?', 'relay.ReadTimeoutMs', 'X'.repeat(300) + ' ' + query, 'relay', 'readTimeoutMs']) {
+    const found = await recall.search({projectId:'project', query:ask, limit:1})
+    expect(found?.items[0]?.id, ask).toBe('pm-sibling-0')
+  }
+  client.recallMemories.mockResolvedValue([...siblings, ...siblings, exact])
+  expect((await recall.search({projectId:'project', query, limit:1}))?.items[0]?.id).toBe('pm-sibling-0')
+})
+
+it('never reinstates conflicting memory identities by promoting an exact key', async () => {
+  const { recall, client, owner } = await fixture()
+  const a: HindsightMemory = { id:'shared', type:'world', text:'PRICE_FLOOR = 1' }
+  const b = { ...a, text:'PRICE_FLOOR = 2' }
+  client.recallMemories.mockResolvedValueOnce([memories[0]!, a]).mockResolvedValueOnce([b])
+  const result = await recall.recall({ projectId:'project', userId:owner, query:'What is PRICE_FLOOR?', intents:['PRICE_FLOOR'], budget:CODING_MEMORY_RECALL_BUDGET })
+  expect(result?.items.map(i => i.id)).toEqual(['pm-o1'])
+})
+
+it('chooses consolidated settings for bare identifiers, preserving explicit evidence requests', async () => {
+  const { recall, client } = await fixture()
+  for (const query of ['relay.readTimeoutMs', '  downloadGraceMs ', 'QUEUE_BACKOFF_MAX',
+    'api.wait.initial', '为什么不用 localStorage？', 'relay.readTimeoutMs 来源', 'UPLOAD_MS DOWNLOAD_MS', '`downloadGraceMs`']) {
+    await recall.search({ projectId:'project', query, limit:1 })
+  }
+  const options = client.recallMemories.mock.calls.map(([, input]) => 'preferObservations' in input ? input.preferObservations : true)
+  expect(options).toEqual([true, true, true, true, false, false, false, false])
 })

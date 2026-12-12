@@ -35,6 +35,8 @@ const timebox = async (fixture: Awaited<ReturnType<typeof codingHarnessFixture>>
 }
 
 it.each(['complete', 'pause'] as const)('overlaps baseline preparation with authoring and coding, waits before candidate tests and drains on %s', async (outcome) => {
+  let markPreparing!: () => void
+  const preparing = new Promise<void>(resolve => { markPreparing = resolve })
   let releaseDependencies!: () => void
   const gate = new Promise<void>(resolve => { releaseDependencies = resolve })
   const packageFile = '.cache/devflow-pnpm-store/v3/files/ab/package-content'
@@ -42,6 +44,7 @@ it.each(['complete', 'pause'] as const)('overlaps baseline preparation with auth
   const prepare = vi.spyOn(dependencies, 'prepareCodingDependencies').mockImplementation(async input => {
     input.signal!.addEventListener('abort', releaseDependencies, { once: true })
     expect(await readFile(path.join(input.directory, 'value.ts'), 'utf8')).toBe(original)
+    markPreparing()
     await gate
     input.signal!.throwIfAborted()
     await mkdir(path.dirname(path.join(input.directory, packageFile)), { recursive: true })
@@ -74,6 +77,11 @@ it.each(['complete', 'pause'] as const)('overlaps baseline preparation with auth
   await timebox(fixture)
   try {
     await fixture.authorize()
+    // Real workspace materialization can outlast the polling window. Start checking
+    // overlap once the baseline is held at the gate, or fail if the job ends first.
+    await Promise.race([preparing, fixture.executor.settled('coding').then(() => {
+      throw new Error('Coding stopped before baseline dependency preparation')
+    })])
     await vi.waitFor(async () => {
       expect(prepare).toHaveBeenCalledTimes(1)
       expect(author).toHaveBeenCalledTimes(1)

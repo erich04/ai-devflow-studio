@@ -60,7 +60,7 @@ Compose 将 API 固定为 `DEVFLOW_DEPLOYMENT_PROFILE=pilot`、`DEVFLOW_REQUIRE_
 
 试点 API 明确支持以下配置项：
 
-- 网络：`HOST`、`PORT`。
+- 网络配置支持 `HOST`、`PORT`。可选 `DEVFLOW_GATEWAY_METRICS=1` 每 60 秒和关闭时打印进程内聚合的 `gateway_stats`。
 - 数据库：`DEVFLOW_DATABASE_URL`（或 `DATABASE_URL`）、`DEVFLOW_DATABASE_APPLICATION_NAME`、`DEVFLOW_DATABASE_STATEMENT_TIMEOUT_MS`。
 - 安全：`DEVFLOW_DEPLOYMENT_PROFILE`、`DEVFLOW_REQUIRE_AUTH`、`DEV_AUTH_ENABLED`、`DEVFLOW_SESSION_SECRET`、`DEVFLOW_AGENT_CREDENTIAL_KEY`、`DEVFLOW_WEB_APP_URL`。
 - 运行时开关：`DEVFLOW_ENABLE_DEMO_DATA`、`DEVFLOW_ENABLE_FAKE_RUNTIME`；试点中二者必须为 `false`。
@@ -68,6 +68,12 @@ Compose 将 API 固定为 `DEVFLOW_DEPLOYMENT_PROFILE=pilot`、`DEVFLOW_REQUIRE_
 - GitHub 交付：`DEVFLOW_GITHUB_APP_ID`、`DEVFLOW_GITHUB_APP_PRIVATE_KEY_BASE64`。禁用 GitHub 交付时二者可同时留空；只配置其中一项会被拒绝。
 
 试点模式拒绝未知的 `DEVFLOW_*` 或 `DEV_AUTH_*` 变量名，避免安全配置拼写错误却被静默忽略。Compose 只传入上述变量。Web 运行时允许的变量为 `DEVFLOW_INTERNAL_API_BASE_URL`、`DEVFLOW_PUBLIC_API_BASE_URL`、`DEVFLOW_WEB_APP_URL`、`HOSTNAME` 和 `PORT`。
+
+### 网关容量和过载
+
+[HTTP 入口](../../apps/api/src/http-gateway.ts)将普通请求、事件流和 Worker 的续租、完成、失败与预算结算分开计数。单进程默认上限分别为 256、64、32。满载时返回 503，配对交换对直接连接地址按 60 秒窗口计数，每个地址最多 10 次，超过返回 429。客户端应遵守 `Retry-After`，非幂等写操作需先确认上次请求的结果。健康探测可以在繁忙时继续，数据库就绪检查合并并发调用并限时 2 秒。
+
+反向代理应设置请求体、连接和读取上限，保留真实 Web Origin 和长连接。服务器不用不受信任的转发头按人分配配对额度。若所有请求来自同一个代理，需要为该入口安排配对容量，并在受信任边缘单独实施跨副本配额。试点 Compose 与 [云端 Worker 的独立验收部署](devflow-tested-delivery.md#部署和检查云端验收)使用不同的服务组合。
 
 <a id="configure-github-delivery"></a>
 

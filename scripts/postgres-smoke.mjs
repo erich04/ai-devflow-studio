@@ -19,34 +19,13 @@ const leadSessionCookie = createSessionCookieValue('acct-demo-u-ling', sessionSe
 const leadCookieHeaders = {
   cookie: leadSessionCookie,
 }
-const ownerSessionHeaders = {
-  'x-devflow-session-source': 'demo',
-  'x-devflow-organization-id': 'org-demo',
-  'x-devflow-user-id': 'u-erich',
-  'x-devflow-user-role': 'owner',
-  'x-devflow-project-roles': 'p-payments:owner,p-admin:owner',
-}
-const memberSessionHeaders = {
-  'x-devflow-session-source': 'demo',
-  'x-devflow-organization-id': 'org-demo',
-  'x-devflow-user-id': 'u-yu',
-  'x-devflow-user-role': 'member',
-  'x-devflow-project-roles': 'p-payments:member',
-}
-const leadSessionHeaders = {
-  'x-devflow-session-source': 'demo',
-  'x-devflow-organization-id': 'org-demo',
-  'x-devflow-user-id': 'u-ling',
-  'x-devflow-user-role': 'lead',
-  'x-devflow-project-roles': 'p-payments:lead',
-}
-const independentLeadSessionHeaders = {
-  'x-devflow-session-source': 'demo',
-  'x-devflow-organization-id': 'org-demo',
-  'x-devflow-user-id': 'u-erich',
-  'x-devflow-user-role': 'owner',
-  'x-devflow-project-roles': 'p-payments:lead',
-}
+// Postgres resolves active members from signed accounts and current DB roles.
+const ownerSessionHeaders = pilotSessionHeaders
+const memberSessionHeaders = { cookie: createSessionCookieValue('acct-demo-u-yu', sessionSecret) }
+const leadSessionHeaders = leadCookieHeaders
+const independentLeadSessionHeaders = { cookie: createSessionCookieValue('acct-smoke-second-lead', sessionSecret) }
+const leadId = 'u-ling'
+const independentLeadId = 'u-smoke-second-lead'
 
 if (!databaseUrl) {
   throw new Error('Set DEVFLOW_DATABASE_URL or DATABASE_URL before running test:postgres-smoke.')
@@ -54,7 +33,8 @@ if (!databaseUrl) {
 
 function createSessionCookieValue(authAccountId, secret) {
   const claims = {
-    v: 1,
+    v: 2,
+    organizationId: 'org-demo',
     authAccountId,
     expiresAt: Math.floor(Date.now() / 1_000) + 8 * 60 * 60,
   }
@@ -2128,6 +2108,24 @@ try {
     DEVFLOW_ENABLE_DEMO_DATA: 'true',
   })
 
+  // A second, independent project lead must exist in Postgres. An owner cannot
+  // impersonate a lead with a request header to approve another lead's gate.
+  const leadPool = new Pool({ connectionString: databaseUrl })
+  try {
+    await leadPool.query(`
+      INSERT INTO users (id, organization_id, name, role, avatar_initials, focus)
+        VALUES ('u-smoke-second-lead', 'org-demo', 'Second lead', 'lead', 'SL', 'Review') ON CONFLICT DO NOTHING;
+      INSERT INTO auth_accounts (id, user_id, provider, provider_account_id, username)
+        VALUES ('acct-smoke-second-lead', 'u-smoke-second-lead', 'github', 'demo:u-smoke-second-lead', 'second-lead') ON CONFLICT DO NOTHING;
+      INSERT INTO organization_memberships (auth_account_id, organization_id, user_id)
+        VALUES ('acct-smoke-second-lead', 'org-demo', 'u-smoke-second-lead') ON CONFLICT DO NOTHING;
+      INSERT INTO project_members (project_id, user_id, role)
+        VALUES ('p-payments', 'u-smoke-second-lead', 'lead') ON CONFLICT DO NOTHING;
+    `)
+  } finally {
+    await leadPool.end()
+  }
+
   api = spawnService(
     'api-postgres',
     [
@@ -2151,7 +2149,7 @@ try {
         githubExpectedCommitSha,
       DEVFLOW_POSTGRES_SMOKE_GITHUB_EPHEMERAL_CREDENTIAL:
         githubEphemeralCredential,
-      DEV_AUTH_ENABLED: 'true',
+      DEV_AUTH_ENABLED: 'false',
       PORT: '4322',
     },
   )
@@ -2175,16 +2173,16 @@ try {
     'Seeded run current node was not available for backend Knowledge Review.',
   )
   const protectedGates = seededRun.nodes?.filter((node) => node.kind === 'gate' || node.kind === 'acceptance') ?? []
-  const compliantGate = protectedGates.find((node) => node.ownerId !== leadSessionHeaders['x-devflow-user-id'])
-  const conflictedLeadGate = protectedGates.find((node) => node.ownerId === leadSessionHeaders['x-devflow-user-id'])
+  const compliantGate = protectedGates.find((node) => node.ownerId !== leadId)
+  const conflictedLeadGate = protectedGates.find((node) => node.ownerId === leadId)
   expect(compliantGate?.kind === 'gate', 'Seeded run did not include the smoke protected Gate.')
   expect(
-    seededRun.creatorId !== leadSessionHeaders['x-devflow-user-id'] &&
-      compliantGate.ownerId !== leadSessionHeaders['x-devflow-user-id'],
+    seededRun.creatorId !== leadId &&
+      compliantGate.ownerId !== leadId,
     'Smoke compliant Gate must not be created or owned by the lead override actor.',
   )
   expect(
-    conflictedLeadGate?.ownerId === leadSessionHeaders['x-devflow-user-id'],
+    conflictedLeadGate?.ownerId === leadId,
     'Seeded run did not include a lead-owned Gate for conflict smoke coverage.',
   )
   const compliantGateLocalId = canonicalLocalNodeId(
@@ -2214,7 +2212,7 @@ try {
   })
   expect(desktopPairing.token?.includes('.'), 'Desktop pairing exchange did not return a copy-once bearer token.')
   expect(desktopPairing.projectId === 'p-payments', 'Desktop bearer token was not scoped to the Payments project.')
-  expect(desktopPairing.userId === leadSessionHeaders['x-devflow-user-id'], 'Desktop token user did not match the pairing lead.')
+  expect(desktopPairing.userId === leadId, 'Desktop token user did not match the pairing lead.')
 
   const bearerReplication = await postJsonResult(
     '/api/team/projects/p-payments/pairing-codes',
@@ -3312,7 +3310,7 @@ try {
   expect(
     pairedAcceptedOverride.status === 'accepted' &&
       pairedAcceptedOverride.nodeId === 'n-design-gate' &&
-      pairedAcceptedOverride.userId === independentLeadSessionHeaders['x-devflow-user-id'],
+      pairedAcceptedOverride.userId === independentLeadId,
     'Desktop-synced Postgres Gate override did not preserve the canonical local node identity.',
   )
   const pairedOverriddenDecision = await postJson('/api/enforcement/evaluate', {
@@ -3364,7 +3362,7 @@ try {
 
   const acceptedOverride = await postJson('/api/gates/override', overridePayload, leadSessionHeaders)
   expect(acceptedOverride.status === 'accepted', 'Compliant lead override was not accepted.')
-  expect(acceptedOverride.userId === leadSessionHeaders['x-devflow-user-id'], 'Lead override actor was not persisted.')
+  expect(acceptedOverride.userId === leadId, 'Lead override actor was not persisted.')
 
   const overriddenDecision = await postJson('/api/enforcement/evaluate', {
     runId: seededRun.id,
@@ -3603,7 +3601,7 @@ try {
       (override) =>
         override.runId === seededRun.id &&
         override.nodeId === compliantGate.id &&
-        override.userId === leadSessionHeaders['x-devflow-user-id'] &&
+        override.userId === leadId &&
         override.status === 'accepted',
     ),
     'Postgres overview did not include accepted lead override audit.',
@@ -3613,7 +3611,7 @@ try {
       (override) =>
         override.runId === pairedRunId &&
         override.nodeId === `${pairedRunId}:n-design-gate` &&
-        override.userId === independentLeadSessionHeaders['x-devflow-user-id'] &&
+        override.userId === independentLeadId &&
         override.status === 'accepted',
     ),
     'Postgres overview did not include the Desktop-synced Gate override audit.',

@@ -12,9 +12,11 @@
 
 _系统与进程边界动态拓扑图：动态箭头与脉冲光点表示运行时进程通信方向与本地/跨边界访问；本机 Hindsight 为可选模块，不持有模型密钥，其抽取与知识页整理调用经桌面中继（`:8891`）计入团队预算。各层次职责与代码入口详见[系统与进程边界](#system-and-process-boundaries)。_
 
-> **发布与路线图状态**：最新已发布版本是 [`v2.3.0`](https://github.com/erich04/ai-devflow-studio/releases/tag/v2.3.0)，发布时间为 2026 年 9 月 14 日。本 README 介绍当前 `main` 源码，包括此后完成的工作台决定页改版（UX 第 1 批与第 2a 批）、Hindsight 项目记忆（ADR 0030）、常驻阶段知识上下文（ADR 0025）、OpenCode 问答与有界子任务、模型设置与定价治理，以及多组织改动。使用这些改动需要从源码构建，已发布安装包不会自动包含后续源码变化。多轮 Native Coding Harness v3 仍在独立分支（[PR #238](https://github.com/erich04/ai-devflow-studio/pull/238)）开发与评测，尚未合入 `main`。详见 [V2.3 发布说明](docs/releases/v2.3.0/notes.md)与[路线图](docs/roadmap.md)。候选版本验证、正式验收和已发布安装包分别记录。
+> **发布与路线图状态**：最新已发布版本是 [`v2.3.0`](https://github.com/erich04/ai-devflow-studio/releases/tag/v2.3.0)，发布时间为 2026 年 9 月 14 日。当前 `main` 源码包括此后完成的工作台决定页改版（UX 第 1 批与第 2a 批）、Hindsight 项目记忆（ADR 0030）、常驻阶段知识上下文（ADR 0025）、OpenCode 问答与有界子任务、模型设置与定价治理，以及多组织改动。使用这些改动需要从源码构建，已发布安装包不会自动包含后续源码变化。当前源码可以选择[多轮 Native Coding v3](docs/guides/native-coding-harness-v3.md)。详见 [V2.3 发布说明](docs/releases/v2.3.0/notes.md)与[路线图](docs/roadmap.md)。候选版本验证、正式验收和已发布安装包分别记录。
 
 <a id="from-request-to-acceptance"></a>
+
+这份源码中的[可复现演练](docs/guides/devflow-tested-delivery.md)演示如何从需求写出会失败的用例，用 Native v2、v3 或 OpenCode 实现变更，并核验最终文件。也可以从[上下文折叠与记忆检索实测](docs/validation/2026-12-12-devflow/README.md)开始，查看每组的输入量、失败和限制。
 
 ## 从需求到验收
 
@@ -74,7 +76,7 @@ _在历史步骤上的操作不会改变实际进度。「材料与版本」按�
 | --- | --- |
 | **澄清与设计** | Direct Provider 或只读 OpenCode 分析生成正式阶段产物；支持基于修订清单生成需求与方案新版本，并记录实际送出的知识与记忆回执。 |
 | **独立对话（答疑）** | Direct Provider 或 OpenCode 可查询 Run、节点、产物、仓库文件、知识、项目记忆（`memory_search`）以及待批准改动与受管工作区。每个会话分别保存历史、草稿、问题和执行方式。 |
-| **编码** | 共享编码执行器（Coding Executor）契约同时支持 **OpenCode** 与 **Native Coding**。OpenCode（核对版本 1.18.15）支持命令输入绑定授权、交互式[问答](docs/engineering/opencode-question-protocol.md)、单层串行[有界子任务](docs/engineering/opencode-bounded-tasks.md)（`devflow-worker`）和白名单只读[公开文档读取](docs/engineering/opencode-public-documents.md)（`devflow_document`）。`main` 当前内置 Native v2，支持仓库调查、多文件变更集、明确批准、按清单修订（最多 3 次）与手动自检（最多 2 次）、受管理工作树修改、已保存测试命令及有限次数修复。 |
+| **编码** | 共享编码执行器（Coding Executor）契约同时支持 **OpenCode** 与 **Native Coding**。OpenCode（核对版本 1.18.15）支持命令输入绑定授权、交互式[问答](docs/engineering/opencode-question-protocol.md)、单层串行[有界子任务](docs/engineering/opencode-bounded-tasks.md)（`devflow-worker`）和白名单只读[公开文档读取](docs/engineering/opencode-public-documents.md)（`devflow_document`）。Native v2 支持仓库调查、多文件变更集、明确批准、按清单修订（最多 3 次）与手动自检（最多 2 次）、受管理工作树修改、已保存测试命令及有限次数修复。[Native v3](docs/guides/native-coding-harness-v3.md) 增加多轮工具、阶段中断与恢复、独立验收和按需查询项目记忆。 |
 | **门禁审查（Gate Review）** | 支持内置仓库只读审查（无需 OpenCode）或 Direct Provider；依据常驻阶段知识与已有证据提出带级别标记的意见、证据缺口、建议测试和策略建议，并可与待确认问题合并呈现。模型不会批准 Gate。 |
 | **有界协作** | 高级 Supervisor/Specialist 运行时采用预先定义的任务依赖图、共享预算、限定能力和工作区单写入者租约。详见 [V2.2 契约与评估范围](docs/product/prd/v2.2-multi-agent-execution-tenancy-prd.md)。 |
 
@@ -182,7 +184,7 @@ DevFlow 是采用 TypeScript/pnpm 的单一仓库，围绕**本地执行、团�
 | 子系统 | 在架构中的作用 | 实现入口 |
 | --- | --- | --- |
 | **阶段生成、决定页与对话** | 澄清/设计生成正式产物；纯函数投影驱动 01–04 统一决定页与本机修订清单；「答疑」通过受限只读工具调查流程、产物、仓库文件、知识、项目记忆与待批准改动。Direct Provider 与只读 OpenCode 是两种执行选择。 | [`workflow-agent.ts`](packages/shared/src/workflow-agent.ts)、[`gate-decision/`](apps/desktop/src/app/gate-decision)、[`build-test/`](apps/desktop/src/app/build-test)、[`workbench-conversation-service.ts`](apps/desktop/electron/workbench-conversation-service.ts) |
-| **编码编排** | `coding-runtime` 准备受管理工作树和 Coding Brief，检查权限与预算，调用选定执行器，归档不可变变更修订、自检历史、差异、测试、用量和结果（桌面 schema 42）。Native Coding（v2）与 OpenCode（支持问答、有界子任务与公开文档工具）共用 Coding Executor 契约。 | [`coding-runtime.ts`](apps/desktop/electron/coding-runtime.ts)、[`coding-executor.ts`](apps/desktop/electron/coding-executor.ts)、[`native-coding-executor-v2.ts`](apps/desktop/electron/native-coding-executor-v2.ts) |
+| **编码编排** | `coding-runtime` 准备受管理工作树和 Coding Brief，检查权限与预算，调用选定执行器，归档不可变变更修订、自检历史、差异、测试、用量和结果（桌面 schema 42）。Native Coding（v2、v3）与 OpenCode（支持问答、有界子任务与公开文档工具）共用 Coding Executor 契约。 | [`coding-runtime.ts`](apps/desktop/electron/coding-runtime.ts)、[`coding-executor.ts`](apps/desktop/electron/coding-executor.ts)、[`native-coding-executor-v2.ts`](apps/desktop/electron/native-coding-executor-v2.ts)、[`native-coding-harness.ts`](apps/desktop/electron/native-coding-harness.ts) |
 | **有界运行时与协作** | 观察、行动、评估、检查点保存组成有明确限制及恢复能力的执行循环。Supervisor/Specialist 协作增加预定义任务依赖、限定权限、共享预算与工作区归属；与单次阶段生成或审查调用分别建模。 | [`agent-runtime-runtime.ts`](apps/desktop/electron/agent-runtime-runtime.ts)、[`specialist-runtime-coordinator.ts`](apps/desktop/electron/specialist-runtime-coordinator.ts) |
 | **知识与项目记忆** | `AGENTS.md` 与 `docs/knowledge/` 按阶段常驻组装（ADR 0025）。Hindsight 项目记忆由本地采集队列自动写入，经桌面中继计入项目预算，并向编码简报、阶段、评审和答疑提供多语言召回与知识页（ADR 0030）。私有会话历史、工具事件和派生摘要单独保存。 | [`repository-knowledge.ts`](apps/desktop/electron/repository-knowledge.ts)、[`project-memory-service.ts`](apps/desktop/electron/project-memory-service.ts)、[`memory-model-relay.ts`](apps/desktop/electron/memory-model-relay.ts)、[`coding-context.ts`](apps/desktop/electron/coding-context.ts) |
 | **工具与 MCP** | 主进程管理的注册表校验工具定义与执行权限。可信本地 stdio MCP 安装与 OpenCode 对话临时只读 MCP 桥接各有边界。 | [`native-tool-registry.ts`](apps/desktop/electron/native-tool-registry.ts)、[`local-mcp-client.ts`](apps/desktop/electron/local-mcp-client.ts)、[`workbench-mcp-bridge.ts`](apps/desktop/electron/workbench-mcp-bridge.ts) |
@@ -199,7 +201,7 @@ DevFlow 是采用 TypeScript/pnpm 的单一仓库，围绕**本地执行、团�
 | 云端执行 | [0034_execution_jobs_and_leases.sql](apps/api/src/db/migrations/0034_execution_jobs_and_leases.sql) 定义任务与租约事件。Worker 通过 API 领取任务，Postgres 使用 `FOR UPDATE SKIP LOCKED`，每次领取递增 `lease_epoch`，续租和结算会核验租约。`DockerSandboxProvider` 隔离任务工作区，容器仅持有短期运行令牌，`EgressCredentialProxy` 在出站时注入真实提供方凭据。设置 `DEVFLOW_WORKER_BUDGET_ENABLED=true` 可开启按调用经 API 预留/结算预算与实时成员权限核验，并通过 `x-devflow-trace-id`（[`distributed-trace.ts`](packages/shared/src/distributed-trace.ts)）与工具副作用超时策略（[`tool-side-effect.ts`](packages/shared/src/tool-side-effect.ts)）贯穿追踪与安全重试。[云端 Compose](docker-compose.cloud.yml) 启动 Postgres、迁移、API、Web（`web` 服务）和独立 Worker。 |
 | 事件入口 | [0035_ingress_webhooks.sql](apps/api/src/db/migrations/0035_ingress_webhooks.sql) 保存 GitHub 投递去重记录。`POST /api/webhooks/github` 验证原始请求签名与仓库分配后创建工作请求。`GET /api/events/stream` 通过 SSE 向已认证用户推送其组织和项目权限范围内的事件。 |
 
-Native Harness 的 `PromptCacheBreakDetector` 对照请求前缀与提供方报告的缓存命中量，定位缓存中断。工具结果写入历史前可先落盘并保留读取指针（pre-append offload）；工具超时/投递失败按 [`tool-side-effect.ts`](packages/shared/src/tool-side-effect.ts) 区分只读自动重试一次与非幂等写入停止并转入核对。缓存 TTL 过期时，microcompact 可将较早的工具结果缩为指针。提供方明确拒绝超长请求时，reactive overflow breaker 允许有界压缩与重试，连续失败会熔断。设置 `DEVFLOW_CONTEXT_COLLAPSE_ENABLED=1` 可启用 ContextCollapse，在后台准备历史片段，在压缩边界提交。桌面端「答疑」面板内置 [`ContextEngineeringPanel`](apps/desktop/src/ContextEngineeringPanel.tsx)，展示无正文泄露的缓存中断与压缩来源回执并支持授权校验后的手动 `/compact`。[压缩边界与恢复](apps/desktop/electron/ttl-microcompact.ts) · [ContextCollapse 实现](apps/desktop/electron/context-collapse.ts)
+Native Harness 的 `PromptCacheBreakDetector` 对照请求前缀与提供方报告的缓存命中量，定位缓存中断。工具结果写入历史前可先落盘并保留读取指针（pre-append offload）；工具超时/投递失败按 [`tool-side-effect.ts`](packages/shared/src/tool-side-effect.ts) 区分只读自动重试一次与非幂等写入停止并转入核对。缓存 TTL 过期时，microcompact 可将较早的工具结果缩为指针。提供方明确拒绝超长请求时，reactive overflow breaker 允许有界压缩与重试，连续失败会熔断。设置 `DEVFLOW_CONTEXT_COLLAPSE_ENABLED=1` 可启用 ContextCollapse，在后台分批准备完整调用和结果，在压缩边界核对原文摘要，再折叠到请求中。重启后可以从原记录重建，按工具调用 ID 和字面量定向回读。桌面端「答疑」面板内置 [`ContextEngineeringPanel`](apps/desktop/src/ContextEngineeringPanel.tsx)，展示无正文泄露的缓存中断与压缩来源回执并支持授权校验后的手动 `/compact`。[压缩边界与恢复](apps/desktop/electron/ttl-microcompact.ts) · [ContextCollapse 实现](apps/desktop/electron/context-collapse.ts)
 
 <a id="state-ownership-and-collaboration"></a>
 
@@ -362,6 +364,10 @@ corepack pnpm verify
 
 | 命令 | 范围 |
 | --- | --- |
+| `corepack pnpm report:delivery` | 离线核算[长任务、摘要、记忆和执行器对照](docs/validation/2026-12-12-devflow/README.md)，不调用模型。 |
+| `corepack pnpm test:context-collapse --locate` / `corepack pnpm test:context-scheduling` | 断开并重开 SQLite 后查找长记录，再测分批准备时的事件循环间隔。两条命令都不访问模型服务。 |
+| `corepack pnpm test:harness-delivery` / `corepack pnpm test:recall-coding` | [配置离线 Node 镜像](docs/guides/devflow-tested-delivery.md)后运行三类执行器验收和冻结候选的召回对照。前者需要本地 OpenCode。 |
+| `corepack pnpm test:delivery-docker --compose --browser` | Chromium、Web、TLS、API、独立 Postgres 和真实 Docker Worker，通过模拟模型验证派发、有限修复与产物。 |
 | `corepack pnpm test:e2e` | 使用隔离演示服务验证浏览器工作台与 Web 交互。 |
 | `corepack pnpm test:electron-smoke` | 真实 Electron 主进程/preload、本地 SQLite 与流程操作。 |
 | `corepack pnpm test:native-coding-electron-smoke` | 通过受控本地模型服务验证 Native Coding 批准、工作树修改、测试与证据。 |
@@ -410,7 +416,7 @@ CLI 默认创建随机命名的临时 bank。自定义 `--bank-id` 必须以 `de
 - 本地执行由 Electron 负责。Web 批准不提供远程 Shell 能力，答疑对话也不能绕过流程权限。
 - 项目记忆由已配对项目在 Hindsight 中的独立 bank 自动采集并经本机中继计入团队预算（ADR 0030），未配对项目暂不启用项目记忆；记忆仅作低信任背景，不能满足 Gate 条件或授权操作。会话历史与项目记忆分别保存。
 - 已实现常驻阶段知识、经过评估的混合检索路径、本机 Hindsight 接入与可信本地 stdio MCP 执行；外部托管向量服务集成和远程 MCP 传输仍延期处理。
-- 任务页 01–04 阶段已统一为决定页，05 PR 交付与 06 业务验收的决定页改造留待后续 UX 第 2b 批；多轮 Native Coding Harness v3 仍在独立分支（[PR #238](https://github.com/erich04/ai-devflow-studio/pull/238)）开发验证，尚未合入 `main`。
+- 任务页 01–04 阶段已统一为决定页，05 PR 交付与 06 业务验收的决定页改造留待后续 UX 第 2b 批。多轮 Native Coding v3 的验证范围见[使用指南](docs/guides/native-coding-harness-v3.md)。
 - 有界协作具备明确限制。草稿 PR 交付和业务验收不包含自动合并、生产部署或生产运维。
 - macOS 已有真实窗口验证和未签名试用包；Windows 具备 CI/源码兼容性覆盖。签名安装包与完整平台发布验收仍需单独完成。
 

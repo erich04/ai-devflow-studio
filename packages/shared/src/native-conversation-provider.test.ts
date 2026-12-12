@@ -31,6 +31,20 @@ describe('native conversation transport', () => {
     const { agent } = provider({ content: '{partial' }, 'length')
     await expect(agent.completeNativeConversation!(request)).rejects.toMatchObject({ sanitizedCause: 'output_length', usage: { totalTokens: 15 } })
   })
+  it.each([
+    ['length', 'output_length'], ['content_filter', 'content_filter'],
+    ['insufficient_system_resource', 'insufficient_system_resource'], ['stop', 'invalid_tool_finish'],
+  ])('does not trust a tool envelope stopped by %s, even with syntactically complete arguments', async (finish, sanitizedCause) => {
+    for (const args of ['{"partial":', '{}']) {
+      const { agent, fetcher } = provider({ content: null, tool_calls: [
+        { id: 'rejected', type: 'function', function: { name: 'propose_revision', arguments: args } },
+      ] }, finish)
+      await expect(agent.completeNativeConversation!(request)).rejects.toMatchObject({
+        sanitizedCause, code: 'invalid_model_output', deliveryState: 'response_received', usage: { totalTokens: 15 },
+      })
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    }
+  })
   it('governs every native request and validates input before spending a reservation', async () => {
     const { agent, fetcher } = provider({ content: '回答' })
     const reserve = vi.fn(async (_quote: import('./model-call-budget').ModelCallQuote) => ({ accepted: true, decision: { status: 'allowed' as const, blocksRun: false, currentSpendUsd: 0, projectedCostUsd: 0, reason: 'fixture' } }))

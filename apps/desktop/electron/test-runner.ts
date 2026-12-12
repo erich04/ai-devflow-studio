@@ -6,12 +6,16 @@ import process from 'node:process'
 import {
   detectPackageManager,
   detectTestCommand,
-  redactSecrets,
   type LocalProject,
   type PackageManager,
   type ProjectFileSnapshot,
   type TestEvidenceStatus,
+  type TestExecutionReceipt,
 } from '@ai-devflow/shared'
+import { testOutputTail } from './command-log.js'
+import { loadBaseAcceptance } from './acceptance-verification.js'
+import { loadNativeCodingProfile } from './native-coding-profile.js'
+import { runIsolatedTestCommand } from './isolated-test-command.js'
 import { terminateProcessTree } from './opencode-process.js'
 
 const PROJECT_FILES = [
@@ -26,9 +30,8 @@ const PROJECT_FILES = [
   'bun.lock',
 ]
 
-const MAX_OUTPUT_CHARS = 20_000
-
 export type LocalTestCommandInput = {
+  baseCommitSha?: string
   command: string
   cwd: string
   timeoutMs: number
@@ -36,6 +39,7 @@ export type LocalTestCommandInput = {
 }
 
 export type LocalTestCommandResult = {
+  execution?: TestExecutionReceipt
   status: TestEvidenceStatus
   exitCode: number | null
   durationMs: number
@@ -87,10 +91,14 @@ export function createLocalCommandEnv(baseEnv: NodeJS.ProcessEnv = process.env):
     appendUniquePath(pathEntries, candidate)
   }
 
-  return {
-    ...baseEnv,
-    PATH: pathEntries.join(path.delimiter),
+  // The user's local package tooling may rely on HOME. Provider credentials,
+  // loader overrides and the managing application's environment are not test inputs.
+  const env: NodeJS.ProcessEnv = { PATH: pathEntries.join(path.delimiter) }
+  for (const key of ['HOME','USERPROFILE','SystemRoot','WINDIR','COMSPEC','PATHEXT','APPDATA','LOCALAPPDATA',
+    'TEMP','TMP','TMPDIR','LANG','LC_ALL','LC_CTYPE','TZ','CI','TERM','COREPACK_HOME','PNPM_HOME']) {
+    if (baseEnv[key] !== undefined) env[key] = baseEnv[key]
   }
+  return env
 }
 
 async function readProjectSnapshot(projectPath: string): Promise<ProjectFileSnapshot> {
@@ -149,21 +157,36 @@ export async function inspectProjectDirectory(
   }
 }
 
-function appendBounded(previous: string, chunk: string): string {
-  const next = previous + chunk
-  if (next.length <= MAX_OUTPUT_CHARS) {
-    return next
+/** Electron supplies a private host profile, never a repository or model path. */
+export async function runConfiguredTestCommand(input: LocalTestCommandInput, profileFile: string): Promise<LocalTestCommandResult> {
+  const host = await loadNativeCodingProfile(profileFile)
+  if (input.baseCommitSha !== undefined) {
+    const start = Date.now()
+    try {
+      const acceptance = await loadBaseAcceptance(input.cwd, input.baseCommitSha, input.signal)
+      if (acceptance) {
+        if (host.testExecution !== 'container' || !host.container) throw new Error('Missing offline acceptance profile')
+        return runIsolatedTestCommand(input, host.container, acceptance)
+      }
+    } catch {
+      return { status: input.signal?.aborted ? 'timed_out' as const : 'failed' as const, exitCode: null,
+        durationMs: Date.now() - start, stdout: '', stderr: '', redacted: true,
+        summary: 'Cannot verify acceptance. Check the Git base, .devflow/acceptance.json and offline container profile.' }
+    }
   }
-
-  return next.slice(next.length - MAX_OUTPUT_CHARS)
+  if (host.testExecution === 'container') return runIsolatedTestCommand(input, host.container!)
+  if (host.testExecution === 'os_sandbox') return runIsolatedTestCommand(input, { kind: 'os_sandbox', network: 'none' })
+  return runLocalTestCommand(input)
 }
 
 export function runLocalTestCommand(input: LocalTestCommandInput): Promise<LocalTestCommandResult> {
+  if (input.signal?.aborted) return Promise.resolve({ status: 'timed_out', exitCode: null, durationMs: 0,
+    stdout: '', stderr: '', summary: 'Tests cancelled before start', redacted: false })
   const startedAt = Date.now()
 
   return new Promise((resolve, reject) => {
-    let stdout = ''
-    let stderr = ''
+    const stdout = testOutputTail(false)
+    const stderr = testOutputTail(false)
     let didTimeout = false
     let didAbort = false
     let settled = false
@@ -212,8 +235,8 @@ export function runLocalTestCommand(input: LocalTestCommandInput): Promise<Local
       const durationMs = Date.now() - startedAt
       const status: TestEvidenceStatus =
         didTimeout || didAbort ? 'timed_out' : code === 0 ? 'passed' : 'failed'
-      const redactedStdout = redactSecrets(stdout)
-      const redactedStderr = redactSecrets(stderr)
+      const redactedStdout = stdout.result()
+      const redactedStderr = stderr.result()
       const exitCode = didTimeout || didAbort ? null : code
       const summary =
         status === 'passed'
@@ -233,16 +256,11 @@ export function runLocalTestCommand(input: LocalTestCommandInput): Promise<Local
       })
     }
 
-    child.stdout?.on('data', (chunk: Buffer) => {
-      stdout = appendBounded(stdout, chunk.toString('utf8'))
-    })
-
-    child.stderr?.on('data', (chunk: Buffer) => {
-      stderr = appendBounded(stderr, chunk.toString('utf8'))
-    })
+    child.stdout?.on('data', stdout.write)
+    child.stderr?.on('data', stderr.write)
 
     child.on('error', (error) => {
-      stderr = appendBounded(stderr, error.message)
+      stderr.write(Buffer.from(error.message))
     })
 
     child.on('close', (code) => {

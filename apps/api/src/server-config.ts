@@ -30,6 +30,7 @@ export const PILOT_API_ENV_ALLOWLIST = Object.freeze([
   'DEVFLOW_DEPLOYMENT_PROFILE',
   'DEVFLOW_ENABLE_DEMO_DATA',
   'DEVFLOW_ENABLE_FAKE_RUNTIME',
+  'DEVFLOW_GATEWAY_METRICS',
   'DEVFLOW_GITHUB_APP_ID',
   'DEVFLOW_GITHUB_APP_PRIVATE_KEY_BASE64',
   'DEVFLOW_GITHUB_REPOSITORY_ASSIGNMENTS',
@@ -371,6 +372,12 @@ export function resolveServerRuntimeConfig(
     }
   }
 
+  if (deploymentProfile === 'development' && !isLoopbackHost(listen.host)) {
+    if (!isPilotSessionSecret(sessionSecret)) throw new Error('A non-loopback API requires a strong DEVFLOW_SESSION_SECRET.')
+    const key = env['DEVFLOW_AGENT_CREDENTIAL_KEY']
+    if (!isPilotAgentCredentialKey(key) || sessionSecret.trim() === key?.trim())
+      throw new Error('A non-loopback API requires an independent DEVFLOW_AGENT_CREDENTIAL_KEY.')
+  }
   return {
     ...listen,
     deploymentProfile,

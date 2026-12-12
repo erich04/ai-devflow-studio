@@ -455,6 +455,7 @@ export function createAcceptedNativeToolRegistrations(input: {
         const result = await runSavedTest({
           command: safety.normalizedCommand,
           cwd: workspace.worktreePath,
+          ...(workspace.baseCommitSha ? { baseCommitSha: workspace.baseCommitSha } : {}),
           timeoutMs: TEST_TIMEOUT_MS,
           signal,
         })

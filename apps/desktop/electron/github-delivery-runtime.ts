@@ -199,6 +199,7 @@ export function createGitHubDeliveryRuntime(
     const testResult = await runTestCommand({
       command: safety.normalizedCommand,
       cwd: committedWorkspace.worktreePath,
+      baseCommitSha: committed.baseCommitSha,
       timeoutMs: testTimeoutMs,
     })
     await commitWorkspace({
@@ -221,6 +222,7 @@ export function createGitHubDeliveryRuntime(
       stdout: testResult.stdout,
       stderr: testResult.stderr,
       summary: testResult.summary,
+      ...(testResult.execution ? { execution: testResult.execution } : {}),
       redacted: testResult.redacted,
       sourceCommitSha: committed.expectedCommitSha,
       createdAt,
@@ -324,6 +326,7 @@ export function createGitHubDeliveryRuntime(
     const testResult = await runTestCommand({
       command: safety.normalizedCommand,
       cwd: committedWorkspace.worktreePath,
+      baseCommitSha: committed.baseCommitSha,
       timeoutMs: testTimeoutMs,
     })
     await commitWorkspace({
@@ -352,6 +355,7 @@ export function createGitHubDeliveryRuntime(
       stdout: testResult.stdout,
       stderr: testResult.stderr,
       summary: testResult.summary,
+      ...(testResult.execution ? { execution: testResult.execution } : {}),
       redacted: testResult.redacted,
       sourceCommitSha: committed.expectedCommitSha,
       createdAt,

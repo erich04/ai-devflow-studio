@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,13 +7,13 @@ import { ConversationExecutorError, type ConversationExecutor, type Conversation
 import { normalizeInvestigationPolicy } from './investigation-policy.js'
 import { buildOpencodeDiscoveryEnv } from './opencode-discovery.js'
 import { abortOpencodeSession, createOpencodeSession, listOpencodeMessages, listOpencodePermissions, sendOpencodeMessage, type OpencodeMessage } from './opencode-http-adapter.js'
-import { createOpencodeProcessManager, type EnsureManagedOpencodeServerInput } from './opencode-process.js'
+import { assertOpencodeRequiresAuth, createOpencodeProcessManager, type EnsureManagedOpencodeServerInput } from './opencode-process.js'
 import { opencodeProviderBindingEnv, type OpencodeProviderBinding } from './opencode-provider-binding.js'
 import { reportedUsage } from './stage-agent-opencode-output.js'
 import { createWorkbenchMcpBridge } from './workbench-mcp-bridge.js'
 
 type Manager = {
-  ensure(input: EnsureManagedOpencodeServerInput): Promise<{ baseUrl: string }>
+  ensure(input: EnsureManagedOpencodeServerInput): Promise<{ baseUrl: string; fetcher?: typeof fetch }>
   stopAll(): Promise<void>
 }
 const permission = { '*': 'deny', question: 'deny', task: 'deny', 'devflow_*': 'allow' } as const
@@ -37,18 +36,22 @@ export async function createWorkbenchOpencodeExecutor(input: {
   if (!Number.isSafeInteger(maxQueries) || maxQueries < 0 || maxQueries > normalizeInvestigationPolicy({ maxSteps: 60 }).maxToolCalls) throw new Error('无效的调查查询额度。')
   const root = await mkdtemp(join(tmpdir(), 'devflow-conversation-'))
   const directory = join(root, 'workspace')
-  const password = randomBytes(32).toString('hex')
-  const request: typeof fetch = (url, options) => (input.deps?.fetcher ?? fetch)(url, {
-    ...options, headers: { ...Object.fromEntries(new Headers(options?.headers)), Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
-  })
+  let request = input.deps?.fetcher ?? fetch
   const manager = input.deps?.manager ?? createOpencodeProcessManager({
     spawnProcess: (command, args, options) => spawn(command, [...args, '--pure'], options),
-    waitUntilReady: async (baseUrl) => {
+    fetcher: request,
+    waitUntilReady: async (baseUrl, authenticated) => {
       const deadline = Date.now() + 25_000
       while (Date.now() < deadline) {
         input.signal.throwIfAborted()
-        try { await listOpencodePermissions({ baseUrl, fetcher: request, signal: AbortSignal.any([input.signal, AbortSignal.timeout(1500)]) }); return } catch { input.signal.throwIfAborted() }
-        await delay(250, undefined, { signal: input.signal })
+        try {
+          await listOpencodePermissions({ baseUrl, fetcher: authenticated, signal: AbortSignal.any([input.signal, AbortSignal.timeout(1500)]) })
+        } catch {
+          input.signal.throwIfAborted()
+          await delay(250, undefined, { signal: input.signal })
+          continue
+        }
+        return assertOpencodeRequiresAuth(baseUrl, request)
       }
       throw new Error('本机 OpenCode 启动超时，请检查安装后重试。')
     },
@@ -84,7 +87,6 @@ export async function createWorkbenchOpencodeExecutor(input: {
     const env: NodeJS.ProcessEnv = {
       ...buildOpencodeDiscoveryEnv(input.baseEnv ?? process.env), ...bindingEnv,
       XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data'), XDG_CACHE_HOME: join(root, 'cache'), XDG_STATE_HOME: join(root, 'state'),
-      OPENCODE_SERVER_PASSWORD: password, OPENCODE_SERVER_USERNAME: 'opencode',
       OPENCODE_DISABLE_AUTOUPDATE: 'true', OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
       OPENCODE_DISABLE_CLAUDE_CODE: 'true', OPENCODE_DISABLE_MODELS_FETCH: 'true', OPENCODE_DISABLE_LSP_DOWNLOAD: 'true',
       OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX: '3500',
@@ -99,6 +101,7 @@ export async function createWorkbenchOpencodeExecutor(input: {
     }
     const server = await manager.ensure({ projectId: 'conversation-turn', binaryPath: input.binaryPath, env, configurationFingerprint: input.binding.fingerprint })
     baseUrl = server.baseUrl
+    request = server.fetcher ?? request
     input.signal.throwIfAborted()
     const session = await createOpencodeSession({ baseUrl, directory, title: 'DevFlow conversation turn',
       model: { providerID: input.binding.providerId, id: input.binding.modelId }, permissionRules, fetcher: request, signal: input.signal })

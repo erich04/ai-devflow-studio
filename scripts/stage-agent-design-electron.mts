@@ -84,8 +84,11 @@ export async function verifyDesignInElectron(input: {
     packageManager: 'npm', testCommand: 'npm test', createdAt: input.run.createdAt, updatedAt: input.run.updatedAt })
   await store.saveRun(input.run)
   for (const artifact of input.artifacts) await store.saveArtifact(artifact)
-  await store.saveProviderCredential({ providerId: 'design-fixture', name: 'Local fixture model', model: 'contract-model',
-    baseUrl: input.endpoint, maskedCredential: 'synthetic-only', updatedAt: input.run.updatedAt },
+  // A cancelled request has no final usage. Exercise the team's verified
+  // reservation path while routing all model I/O to the loopback fixture.
+  assert.equal(new URL(input.endpoint).hostname, '127.0.0.1')
+  await store.saveProviderCredential({ providerId: 'design-fixture', name: 'Local fixture model', model: 'deepseek-v4-flash',
+    baseUrl: 'https://api.deepseek.com', maskedCredential: 'synthetic-only', updatedAt: input.run.updatedAt },
   Buffer.from('synthetic-not-billed').toString('base64'))
   await store.saveSettings({ selectedAgentProviderId: 'design-fixture', themePreference: 'dark' })
   store.close()
@@ -100,6 +103,17 @@ export async function verifyDesignInElectron(input: {
       DEVFLOW_API_BASE_URL: team.url, DEVFLOW_INITIAL_THEME: 'dark',
       VITE_DEV_SERVER_URL: '', ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
     } })
+    await app.evaluate((_, endpoint) => {
+      const localFetch = globalThis.fetch
+      globalThis.fetch = (resource, init) => {
+        const url = new URL(typeof resource === 'string' ? resource : resource instanceof URL ? resource.href : resource.url)
+        if (url.origin === 'https://api.deepseek.com' && url.pathname === '/chat/completions') {
+          return localFetch(endpoint + url.pathname, { ...init, redirect: 'error' })
+        }
+        if (!['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('External request blocked by design fixture')
+        return localFetch(resource, init)
+      }
+    }, input.endpoint)
     // No macOS keychain access: accept exactly the test secret seeded above, in this process only.
     // The pairing token saved by this test is encrypted with the same in-process adapter.
     await app.evaluate(({ safeStorage }) => {
@@ -119,12 +133,11 @@ export async function verifyDesignInElectron(input: {
   }
   try {
     let page = await launch()
-    // Governed model calls need the paired Team Project's policy and budget (#168). The synthetic
-    // model has no price, so this test project's budget guard is explicitly disabled.
+    // The estimate for this local model is charged to the isolated fixture only.
     await page.evaluate((pairing) => window.aiDevFlowDesktop!.pairDesktop(pairing),
       { code: team.pairingCode, localProjectId: input.run.projectId })
     await page.evaluate((projectId) => window.aiDevFlowDesktop!.saveCodingRuntimeBudgetPolicy({
-      projectId, enabled: false, monthlyLimitUsd: 1, warningThresholdUsd: 0.5 }), input.run.projectId)
+      projectId, enabled: true, monthlyLimitUsd: 10, warningThresholdUsd: 5 }), input.run.projectId)
     await page.reload()
     await page.waitForLoadState('domcontentloaded')
     await page.locator('aside[aria-label="Primary navigation"]').getByRole('button', { name: /^任务中心/ }).click()
@@ -154,6 +167,8 @@ export async function verifyDesignInElectron(input: {
     assert.equal(cancelled.runs[0]!.currentNodeId, input.run.currentNodeId)
     assert.equal(cancelled.artifacts.filter((item) => item.kind === 'design').length, 0)
     assert(cancelled.agentTraces.some((trace) => trace.steps.some((step) => step.summary.includes('cancelled'))))
+    const recovery = await page.evaluate(projectId => window.aiDevFlowDesktop!.getModelCostRecovery({ projectId }), input.run.projectId)
+    assert((recovery.overview.pendingBoundedCostUsd ?? 0) > 0, 'Cancelled in-flight request must retain its verified reservation')
     input.setHold(false)
     await page.getByTestId('complete-design-agent').click()
     try {

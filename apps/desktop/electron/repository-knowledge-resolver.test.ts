@@ -141,3 +141,18 @@ describe('repository knowledge resolver', () => {
     expect(cache.load).not.toHaveBeenCalled()
   })
 })
+
+it('does not let a missing declared test standard silently relax a test gate', async () => {
+  const { cache, resolver } = createHarness()
+  const target = { ...run, nodes: [{ ...run.nodes[0]!, stage: 'test' as const }] }
+  const checked = createRepositoryKnowledgeResolver({ getStore: async () => ({
+    listRuns: async () => [target], listProjects: async () => [project],
+  }), cache })
+  const input = { projectId: project.id, runId: run.id, nodeId: 'node-a' }
+  const conflict = { sourcePath: 'docs/knowledge/test.md', gateStages: ['test' as const], status: 'missing_script' as const, target: 'verify' }
+  cache.load.mockResolvedValue({ ...snapshot, sourceChecks: [conflict] })
+  await expect(checked.loadRun(input)).rejects.toThrow('docs/knowledge/test.md')
+  await expect(resolver.loadProject(project.id)).resolves.toMatchObject({ sourceChecks: [conflict] })
+  cache.load.mockResolvedValue({ ...snapshot, sourceChecks: [{ ...conflict, gateStages: ['pr'] }] })
+  await expect(checked.loadRun(input)).resolves.toMatchObject({ documents: [] })
+})

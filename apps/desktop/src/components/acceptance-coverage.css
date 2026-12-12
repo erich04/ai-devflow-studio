@@ -1,0 +1,70 @@
+.acceptance-coverage {
+  container: coverage / inline-size;
+  min-width: 0;
+  margin-block: 8px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.acceptance-coverage summary { cursor: pointer; padding: 12px 14px; font-weight: 600; }
+.acceptance-coverage summary .pill { margin-inline-start: 6px; }
+.acceptance-coverage summary:hover { color: var(--accent); }
+.acceptance-coverage p { margin: 0; }
+.acceptance-body { padding: 0 14px 12px; }
+.acceptance-coverage ol { list-style: none; padding: 0; margin: 12px 0; }
+.acceptance-coverage li { padding: 12px 0; border-block-start: 1px solid var(--border); }
+.acceptance-coverage li p { white-space: pre-wrap; }
+.acceptance-coverage li .meta { margin-top: 5px; }
+.acceptance-coverage .criterion-heading, .acceptance-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.acceptance-coverage .criterion-heading > code {
+  color: var(--text-muted); font-size: 12px; font-weight: 600; width: 56px;
+}
+.acceptance-coverage .criterion-heading p { flex: 1 1 180px; }
+.acceptance-coverage .criterion-heading .pill { margin-left: auto; }
+.acceptance-controls { justify-content: space-between; }
+.acceptance-brief { margin-top: 12px; border-top: 1px solid var(--border); }
+.acceptance-brief summary { padding: 12px 0 0; }
+.acceptance-brief[open] summary { margin-bottom: 12px; }
+.acceptance-brief label, .acceptance-fields, .acceptance-target, .acceptance-brief fieldset, .acceptance-example {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-inline-size: 0;
+}
+.acceptance-brief fieldset {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.acceptance-brief legend { max-width: 100%; padding-inline: 4px; font-weight: 600; }
+.acceptance-brief label { gap: 4px; font-size: var(--font-size-xs); }
+.acceptance-brief .acceptance-check { display: flex; gap: 8px; align-items: center; width: fit-content; }
+.acceptance-brief input[type='checkbox'] { width: 16px; height: 16px; margin: 0; }
+.acceptance-brief :is(input:not([type='checkbox']), textarea, select) {
+  width: 100%; min-width: 0; min-height: 34px; padding: 7px 9px; box-sizing: border-box;
+  color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+}
+.acceptance-brief textarea { resize: vertical; line-height: 1.5; }
+.acceptance-brief :is(textarea[readonly], code) { font: 12px/1.6 ui-monospace, monospace; }
+.acceptance-example { padding-block: 10px; border-top: 1px dashed var(--border); }
+.acceptance-streams { grid-column: 1 / -1; min-width: 0; font-size: var(--font-size-xs); }
+.acceptance-brief .acceptance-streams summary { padding-top: 0; color: var(--text-muted); cursor: pointer; overflow-wrap: anywhere; }
+.acceptance-streams .acceptance-check { margin-top: 8px; }
+.acceptance-brief [role='alert'] { color: var(--danger); }
+.acceptance-brief .text-button { justify-self: start; }
+.acceptance-brief .primary-button { justify-self: end; }
+@container coverage (min-width: 510px) {
+  .acceptance-coverage li .meta { padding-inline-start: 66px; }
+  .acceptance-target, .acceptance-example { grid-template-columns: 1fr 1fr; }
+  .acceptance-example .acceptance-controls { grid-column: 1 / -1; }
+  .acceptance-example label, .acceptance-target label { align-content: start; }
+}
+@container coverage (min-width: 660px) {
+  .acceptance-brief fieldset { grid-template-columns: minmax(0, 1fr) auto; }
+  .acceptance-brief fieldset > :is(p, .acceptance-example, .text-button) { grid-column: 1 / -1; }
+}

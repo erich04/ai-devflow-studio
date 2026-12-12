@@ -3,7 +3,7 @@ export type ToolTimeoutDeliveryState = 'not_sent' | 'pre_execution' | 'unknown_d
 const maxAutoRetries = 1
 
 const registry = new Map<string, ToolSideEffectClass>([
-  ['read_file', 'read_only'], ['read_file_slice', 'read_only'], ['read_history', 'read_only'],
+  ['read_file', 'read_only'], ['read_file_slice', 'read_only'], ['read_history', 'read_only'], ['memory_search', 'read_only'],
   ['read_ranges', 'read_only'], ['list_files', 'read_only'], ['search_text', 'read_only'],
   ['repo_read', 'read_only'], ['workspace_read', 'read_only'], ['conversation_read', 'read_only'],
   ['list_directory', 'read_only'], ['glob_files', 'read_only'], ['find_symbol', 'read_only'],

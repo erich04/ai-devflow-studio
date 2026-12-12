@@ -7,7 +7,9 @@ import { Pool } from 'pg'
 import { describe, expect, it } from 'vitest'
 import { digestExecutionJson } from '@ai-devflow/shared'
 import { readTeamMigrationCatalog, runTeamMigrations } from './migrate'
-import { withTenantTransaction } from './tenant-context'
+import { tenantDatabase, withTenantTransaction } from './tenant-context'
+import { createPostgresPoolClient } from './postgres-client'
+import { withTeamDbTransaction } from './transaction'
 import type { TeamDbRepositoryClient } from './client'
 import { PostgresExecutionJobRepository } from '../repositories/postgres-execution-job-repository'
 import { createPostgresTeamRepository } from '../repositories/postgres-team-repository'
@@ -16,6 +18,27 @@ import { authorizeProjectAction } from '../auth/authorize-project-action'
 
 const url = process.env.TEST_DATABASE_URL
 describe.skipIf(!url)('tenant RLS on PostgreSQL', () => {
+  it('drains nested reads on one bound connection and recovers only from a real savepoint', async () => {
+    const pool = createPostgresPoolClient({ connectionString: url!, applicationName: 'tenant-transaction-test', statementTimeoutMs: 5000 })
+    const db = tenantDatabase(pool, 'org-transaction')
+    try {
+      await withTeamDbTransaction(db, async tx => {
+        const values = await Promise.all(Array.from({ length: 8 }, (_, i) =>
+          tx.query<{ tenant: string; index: number; pid: number }>("SELECT current_setting('app.tenant_id') AS tenant, $1::int AS index, pg_backend_pid() AS pid", [i])))
+        expect(new Set(values.map(rows => rows[0]!.pid)).size).toBe(1)
+        values.forEach((rows, i) => expect(rows[0]).toMatchObject({ tenant: 'org-transaction', index: i }))
+        await tx.query('SAVEPOINT probe')
+        await expect(tx.query('SELECT 1/0')).rejects.toMatchObject({ code: '22012' })
+        await tx.query('ROLLBACK TO SAVEPOINT probe')
+        expect(await tx.query('SELECT 17 AS value')).toEqual([{ value: 17 }])
+      })
+      await expect(withTeamDbTransaction(db, async tx => {
+        await tx.query('SELECT 1/0').catch(() => undefined)
+      })).rejects.toMatchObject({ code: '22012' })
+      expect(await pool.query("SELECT NULLIF(current_setting('app.tenant_id', true), '') AS tenant")).toEqual([{ tenant: null }])
+    } finally { await pool.close() }
+  })
+
   it('isolates rows and transactions, preserves audit history and admits concurrent calls under one org lock', async () => {
     const schema = 'tenant_test_' + randomUUID().replaceAll('-', '')
     const admin = new Pool({ connectionString: url })
@@ -35,7 +58,7 @@ describe.skipIf(!url)('tenant RLS on PostgreSQL', () => {
         query: async (sql, params) => (await pg.query(sql, params)).rows,
         checkout: async () => {
           const connection = await pg.connect()
-          return { query: async (sql, params) => (await connection.query(sql, params)).rows, release: () => connection.release() }
+          return { query: async (sql, params) => (await connection.query(sql, params)).rows, release: discard => connection.release(discard) }
         },
         close: async () => {},
       }

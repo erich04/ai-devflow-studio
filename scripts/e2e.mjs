@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import path from 'node:path'
 import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
-import { resolveE2eRuntime } from './e2e-runtime.mjs'
+import { isolatedE2eEnv, resolveE2eRuntime } from './e2e-runtime.mjs'
 import { createIsolatedNextBuild } from './e2e-next-build.mjs'
 
 const corepack = process.platform === 'win32' ? 'corepack.cmd' : 'corepack'
@@ -21,7 +22,7 @@ const {
 function spawnService(name, args, env = {}) {
   const child = spawn(corepack, args, {
     cwd: rootDir,
-    env: { ...process.env, ...env },
+    env: isolatedE2eEnv(process.env, env),
     detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -53,7 +54,7 @@ function run(command, args, env = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: rootDir,
-      env: { ...process.env, ...env },
+      env: isolatedE2eEnv(process.env, env),
       stdio: 'inherit',
     })
 
@@ -148,11 +149,12 @@ try {
     name: 'api',
     url: `${apiUrl}/health`,
     port: apiPort,
-    args: ['pnpm', '--filter', '@ai-devflow/api', 'dev'],
+    args: ['pnpm', '--filter', '@ai-devflow/api', 'exec', 'node', '--import', 'tsx', 'src/server.ts'],
     env: {
       DEVFLOW_ENABLE_DEMO_DATA: 'true',
       DEV_AUTH_ENABLED: 'true',
       DEVFLOW_SESSION_SECRET: browserSessionSecret,
+      DEVFLOW_API_DIAGNOSTICS_PATH: path.join(nextBuild.directory, 'api-diagnostics.json'),
       PORT: String(apiPort),
     },
   })
@@ -187,6 +189,7 @@ try {
       'exec',
       'next',
       'dev',
+      nextBuild.directory,
       '-H',
       '127.0.0.1',
       '-p',

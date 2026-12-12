@@ -13,22 +13,22 @@ import { createRemoteSyncClient } from '../apps/desktop/electron/remote-sync'
 const creatorSession: TeamSession = {
   source: 'authenticated',
   organizationId: 'org-demo',
-  userId: 'u-run-creator',
+  userId: 'u-yu',
   role: 'member',
-  authAccountId: 'acct-run-creator',
+  authAccountId: 'acct-demo-u-yu',
   projectMemberships: [
-    { projectId: 'p-payments', userId: 'u-run-creator', role: 'member' },
+    { projectId: 'p-payments', userId: 'u-yu', role: 'member' },
   ],
 }
 
 const reviewerSession: TeamSession = {
   source: 'authenticated',
   organizationId: 'org-demo',
-  userId: 'u-independent-lead',
+  userId: 'u-ling',
   role: 'lead',
-  authAccountId: 'acct-independent-lead',
+  authAccountId: 'acct-demo-u-ling',
   projectMemberships: [
-    { projectId: 'p-payments', userId: 'u-independent-lead', role: 'lead' },
+    { projectId: 'p-payments', userId: 'u-ling', role: 'lead' },
   ],
 }
 

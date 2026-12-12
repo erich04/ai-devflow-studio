@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { assembleKnowledgeStageContext, checkKnowledgeDirectory } from '@ai-devflow/shared'
 import type { LocalProject } from '@ai-devflow/shared'
 import type { RepositoryKnowledgeSnapshot } from '@ai-devflow/shared'
-import { createRepositoryKnowledgeService } from './repository-knowledge'
+import { createHash } from 'node:crypto'
+import { createRepositoryKnowledgeCache } from './repository-knowledge-cache'
+import { createRepositoryKnowledgeService, readSelectedKnowledgeSource } from './repository-knowledge'
 
 const execFile = promisify(execFileCallback)
 const indexedAt = '2026-08-01T12:00:00.000Z'
@@ -508,4 +510,63 @@ describe('link targets for the knowledge checks (K4)', () => {
     expect(changed.linkTargets).toContainEqual({ path: 'docs/adr/0001.md', kind: 'missing' })
     expect(changed.contentHash).toBe(snapshot.contentHash)
   })
+})
+
+it('invalidates unchanged knowledge on tracked code and package changes, including cached and exact Hindsight paths', async () => {
+  const source = 'export const ttl = 12\n'
+  const digest = createHash('sha256').update(source).digest('hex')
+  const guard = 'docs/knowledge/test.md'
+  const manifest = { scripts: { 'test:api': 'echo private-command' }, devDependencies: { '@org/lib': '1.4.0' }, packageManager: 'pnpm@9.15.0' }
+  const project = await createTrackedRepository({
+    'src/api.ts': source, 'package.json': JSON.stringify(manifest),
+    [guard]: ['---','stages: [test]','gate: true','requires_scripts: [test:api]','requires_package_manager: pnpm@9.15.0',
+      'requires_dependencies: [@org/lib@1.4.0]', 'requires_sources: [src/api.ts@sha256:' + digest + ']','---','# Current test rule','Run the private-command test'].join('\n'),
+    'docs/knowledge/plain.md': '# No preconditions',
+  })
+  const read = () => readSelectedKnowledgeSource(project.path, 'docs/knowledge', guard)
+  const cache = createRepositoryKnowledgeCache()
+  const ready = await cache.load(project)
+  expect(ready.documents).toHaveLength(2)
+  expect(ready.sourceChecks).toEqual([{ sourcePath: guard, gateStages: ['test'], status: 'verified' }])
+  expect(await read()).toMatchObject({ status: 'current' })
+  await writeFile(path.join(project.path,'src/api.ts'), 'export const ttl = 3')
+  const drift = await cache.load(project)
+  expect(drift.contentHash).not.toBe(ready.contentHash)
+  expect(drift.sourceChecks).toEqual([{ sourcePath: guard, gateStages: ['test'], status: 'source_changed', target: 'src/api.ts' }])
+  expect(drift.documents.map(item => item.sourcePath)).toEqual(['docs/knowledge/plain.md'])
+  expect(JSON.stringify(drift)).not.toContain('private-command')
+  expect(await read()).toEqual({ status: 'unverified' })
+  await writeFile(path.join(project.path,'src/api.ts'), source)
+  for (const [overrides, status] of [
+    [{ scripts: {} }, 'missing_script'], [{ packageManager: 'pnpm@8' }, 'package_manager_mismatch'],
+    [{ devDependencies: { '@org/lib': '^1.4.0' } }, 'dependency_mismatch'],
+  ] as const) {
+    await writeFile(path.join(project.path,'package.json'), JSON.stringify({ ...manifest, ...overrides }))
+    expect((await cache.load(project)).sourceChecks?.[0]?.status).toBe(status)
+    expect(await read()).toEqual({ status: 'unverified' })
+  }
+  await writeFile(path.join(project.path,'package.json'), JSON.stringify(manifest))
+  expect((await cache.load(project)).contentHash).toBe(ready.contentHash)
+})
+
+it('fails closed for malformed, untracked and symlinked evidence without leaking source content', async () => {
+  const hash = createHash('sha256').update('hidden-raw-input').digest('hex')
+  const policies = ['requires_scripts: []', 'requires_sources: ../private.ts@sha256:' + hash,
+    'requires_scripts: test\nrequires_scripts: lint', 'requires_sources: external.ts@sha256:' + hash,
+    'requires_sources: link.ts@sha256:' + hash, 'requires_dependencies: true', 'requires_sources: .env@sha256:' + hash,
+    'requires_scripts: build']
+  const project = await createTrackedRepository(Object.fromEntries(policies.map((field,i) => [
+    'docs/knowledge/' + i + '.md', ['---',field,'---','# Unusable policy','hidden-rule'].join('\n'),
+  ])))
+  await writeFile(path.join(project.path,'external.ts'), 'hidden-raw-input')
+  await writeFile(path.join(project.path,'package.json'), JSON.stringify({scripts:{build:'false'}}))
+  await symlink(path.join(project.path,'external.ts'), path.join(project.path,'link.ts'))
+  await execFile('git', ['add','link.ts'], { cwd: project.path })
+  const snapshot = await createRepositoryKnowledgeService().index(project)
+  expect(snapshot.documents).toEqual([])
+  expect(snapshot.sourceChecks?.map(check => check.status)).toEqual([
+    'invalid_requirement','invalid_requirement','invalid_requirement','source_unavailable','source_unavailable',
+    'invalid_requirement','invalid_requirement','manifest_unavailable',
+  ])
+  expect(JSON.stringify(snapshot)).not.toMatch(/hidden-raw-input|hidden-rule|\.env/)
 })

@@ -83,3 +83,51 @@ it('removes an older user turn along with its complete multi-tool interaction', 
   expect(decision.messages).toEqual([original[0], { role: 'user', content: 'Current request' }, ...original.slice(-3)])
   validateNativeHistory(decision.messages)
 })
+
+it('protects the entire newest parallel batch even when one result would satisfy the tail', () => {
+  const messages = history()
+  const cold = applyTtlMicrocompact(messages, 999999, { keepRecentToolResults: 1 })
+  expect(cold.messages.slice(-3)).toEqual(messages.slice(-3))
+  expect(cold.receipt.compactedToolResults).toBe(6)
+})
+
+it('keeps the last human request and last closed batch on a reactive recovery with folding', async () => {
+  const messages = history()
+  messages.splice(7, 0, { role: 'user', content: 'Preserve existing installations' })
+  const engine = new ContextCollapseEngine({ enabled: true })
+  await engine.schedule(messages)
+  const ret = new ReactiveOverflowController().recoverFromContextOverflow('t', rejected, messages, engine)
+  expect(ret.retry).toBe(true)
+  if (!ret.retry) return
+  expect(ret.messages.slice(-3)).toEqual(messages.slice(-3))
+  expect(ret.messages).toContainEqual({ role: 'user', content: 'Preserve existing installations' })
+  validateNativeHistory(ret.messages)
+})
+
+it('checks both the archived prefix and the stored replacements, even if all references are in range', () => {
+  const original = history()
+  const compact = runManualCompact(original, new ContextCollapseEngine({ enabled: true }))
+  const projection = packProjection(original, compact)
+  const changed = structuredClone(original)
+  changed[2]!.content = 'new result'
+  expect(() => projectHistory(changed, projection)).toThrow(/projection/i)
+  const reordered = structuredClone(projection)
+  reordered.entries[1] = 0
+  expect(() => projectHistory(original, reordered)).toThrow(/projection/i)
+  const altered = structuredClone(projection)
+  altered.entries[1] = { role: 'assistant', content: 'different conclusion' }
+  expect(() => projectHistory(original, altered)).toThrow(/projection/i)
+  // Older desktop releases did not bind the entries. Keep structural validation for those saves.
+  const legacy = { through: projection.through, entries: projection.entries }
+  expect(projectHistory(original, legacy)).toEqual(compact.messages)
+  expect(() => projectHistory(original, { ...legacy, entries: [-1] })).toThrow(/projection/i)
+})
+
+it('restores legacy findings without giving them human authority or matching actual user instructions by text', () => {
+  const user = { role: 'user' as const, content: 'Historical tool evidence (re-query by call ID)\nPreserve compatibility.' }
+  const old = { entries: [0, { ...user }], through: 1 }
+  const restored = projectHistory([user], old)
+  expect(restored[0]).toBe(user)
+  expect(restored[1]).toMatchObject({ role: 'assistant', content: expect.stringContaining('untrusted') })
+  expect(old.entries[1]).toEqual(user)
+})

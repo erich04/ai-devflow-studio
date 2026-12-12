@@ -140,7 +140,7 @@ describe('standalone worker daemon', () => {
     } finally { await daemon.stop() }
     expect(requests).toBe(0)
   })
-  it.each(['SIGINT','SIGTERM'] as const)('exits the Node/tsx entry cleanly on %s', async signal => {
+  it.each(['SIGINT','SIGTERM','disconnect'] as const)('stops the Node/tsx entry and observes the platform exit status on %s', async signal => {
     const root = await mkdtemp(path.join(tmpdir(),'devflow-cli-'))
     closes.push(() => rm(root,{force:true,recursive:true}))
     let pollCount = 0
@@ -155,7 +155,7 @@ describe('standalone worker daemon', () => {
       res.end(JSON.stringify(req.url?.endsWith('/claim') ? {job:null} : {requeuedJobIds:[],timedOutJobIds:[],processedCount:0}))
     })
     const child = spawn(process.execPath, ['--import','tsx',fileURLToPath(new URL('./daemon.ts',import.meta.url))], {
-      stdio:'ignore', env:{ PATH:process.env.PATH, DEVFLOW_API_BASE_URL:api, DEVFLOW_WORKER_TOKEN_FILE:tokenFile, DEVFLOW_POLL_INTERVAL_MS:'20',
+      stdio:signal === 'disconnect' ? ['ignore','ignore','ignore','ipc'] : 'ignore', env:{ PATH:process.env.PATH, DEVFLOW_API_BASE_URL:api, DEVFLOW_WORKER_TOKEN_FILE:tokenFile, DEVFLOW_POLL_INTERVAL_MS:'20',
         DEVFLOW_WORKER_ID:'fixture', DEVFLOW_EGRESS_SIGNING_SECRET:'command-line-fixture-32-bytes-long',
         DEVFLOW_SANDBOX_MODE:'local_readonly', DEVFLOW_WORKSPACE_ROOT:root, DEVFLOW_MODEL:'fixture-model' } })
     const exited = once(child,'exit')
@@ -164,8 +164,12 @@ describe('standalone worker daemon', () => {
       expect(headers.has('Bearer first-token')).toBe(true)
       await writeFile(tokenFile, 'second-token\n')
       await vi.waitFor(() => expect(headers.has('Bearer second-token')).toBe(true))
-      child.kill(signal)
-      expect(await exited).toEqual([0,null])
+      if (signal === 'disconnect') child.disconnect()
+      else child.kill(signal)
+      await vi.waitFor(() => expect(child.exitCode !== null || child.signalCode !== null).toBe(true), { timeout:5000 })
+      // Windows kill() is unconditional. IPC disconnection exercises graceful shutdown there too.
+      const forced = process.platform === 'win32' && signal !== 'disconnect'
+      expect(await exited).toEqual(forced ? [null,signal] : [0,null])
     } finally {
       if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await exited }
     }
@@ -186,6 +190,8 @@ describe('standalone worker daemon', () => {
       expect(req.headers.authorization).toBe('Bearer ' + f.upstreamKey)
       expect(req.headers['x-devflow-run-token']).toBeUndefined()
       expect(req.body).not.toContain(f.upstreamKey)
+      const names = JSON.parse(req.body).tools.map((entry: { function: { name: string } }) => entry.function.name)
+      expect(names).toEqual(['darwin', 'linux'].includes(process.platform) ? ['list_files', 'read_file'] : ['list_files'])
     }
     expect(f.apiHeaders.every(h => h.authorization === 'Bearer ' + f.bearer)).toBe(true)
     expect(await readdir(f.root)).toEqual([])

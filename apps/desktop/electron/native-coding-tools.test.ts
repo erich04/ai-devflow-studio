@@ -37,6 +37,17 @@ it('pages beyond the initial files and applies a digest-bound edit through the e
   await tools.execute('apply_patch', { path: '14.txt', before: 'updated', after: 'repaired', expectedHash: refreshed.hash }, context('repair'))
   // Arbitrary handler errors still use the registry's redacted failure boundary.
   await expect(tools.execute('read_file', { path: '../private-secret-name' }, context('outside-scope'))).rejects.toThrow('Native Tool execution failed: handler_failed')
+  // Safe diagnostics must stay inside the same audited failure boundary.
+  for (const [id, file] of [['dot', './14.txt'], ['absolute', '/private-not-for-the-model/14.txt'], ['drive', 'C:/private-not-for-the-model/14.txt']] as const) {
+    await expect(tools.execute('read_file', { path: file }, context(id))).rejects.toMatchObject({
+      message: 'Use a repository-relative file path such as README.md or src/index.ts, without a leading ./, drive or workspace prefix.',
+    })
+  }
+  await expect(tools.execute('read_ranges', { path: 'missing-folder/14.txt', ranges:[{ startLine:1, limit:2 }] }, context('no-file'))).rejects.toMatchObject({
+    message: 'File unavailable. Check the exact name and spelling relative to the repository root before retrying.',
+  })
+  await expect(tools.execute('read_file', { path: '.env' }, context('sensitive'))).rejects.toThrow('Native Tool execution failed: handler_failed')
+  expect(await tools.execute('read_file', { path:'14.txt' }, context('fixed-path'))).toMatchObject({ content:'repaired' })
   const authorized = await tools.authorize!('write_file', { path: '14.txt', content: 'late', expectedHash: codingDigest('repaired') }, context('late'))
   await mutateNativeCodingSession(store, session.id, draft => { draft.status = 'paused' })
   await expect(authorized()).rejects.toThrow('superseded')
@@ -147,4 +158,44 @@ it('authorizes a legitimate read when separate clock observations straddle a mil
     const runtime = (await store.getNativeCodingSession(session.id))!.toolAuthorities[0]!.runtime
     expect(Date.parse(runtime.deadline) - Date.parse(runtime.requestedAt)).toBe(runtime.bounds.maxWallTimeMs)
   } finally { vi.restoreAllMocks(); vi.useRealTimers(); await store.close() }
+})
+
+it('reads only one archived result by call id with a stable digest and no unrelated reasoning', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-tools-')); directories.push(root)
+  const delivery = path.join(root, 'delivery'); await mkdir(delivery)
+  const workspace = await CodingCandidateWorkspace.create({ root: path.join(root, 'private'), delivery, baseCommitSha: 'a'.repeat(40), excludedPaths: [] })
+  const store = await createLocalStore({ dbPath: path.join(root, 'local.sqlite') }), now = new Date().toISOString()
+  await store.upsertProject({ id: 'project', name: 'test', path: delivery, packageManager: 'npm', testCommand: 'npm test', createdAt: now, updatedAt: now })
+  const session = createNativeCodingSession({ id: 'session', localProjectId: 'project', codingRunId: 'coding', workflowRunId: 'run', nodeId: 'build', objective: 'Edit late file', providerId: 'deepseek', model: 'deepseek-flash', now })
+  const body = 'A'.repeat(601) + 'third line verified'
+  session.transcript.push(
+    { role: 'assistant', content: null, reasoning_content: 'hidden', tool_calls: [{ id: 'archived', type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'archived', content: body })
+  session.status = 'running'; await store.saveNativeCodingSession(session, 0)
+  const tools = createNativeCodingTools({ store, sessionId: session.id, workspace, commands: new CodingCommandRunner(path.join(root, 'commands')),
+    authority: { scope: { kind: 'local', organizationId: null, projectId: null, userId: 'user', sessionId: 'auth-session', localProjectId: 'project' }, runVersion: 1, policyVersion: 1, expiresAt: new Date(Date.now() + 60_000).toISOString(), allowCandidateEdits: true, commands: [] },
+    assertAuthority: async () => {}, sources: [], testPlanDigest: 'b'.repeat(64) })
+  const context = (operationId: string) => ({ session, operationId, signal: new AbortController().signal })
+
+  try {
+    const page = await tools.execute('read_history', { toolCallId: 'archived', offset: 600, limit: 7 }, context('read-1'))
+    expect(page).toMatchObject({ toolCallId: 'archived', content: 'Athird ', sourceDigest: codingDigest(body), nextOffset: 607 })
+    expect(JSON.stringify(page)).not.toContain('hidden')
+    const last = await tools.execute('read_history', { toolCallId: 'archived', offset: 607 }, context('read-2'))
+    expect(last).toMatchObject({ content: 'line verified', sourceDigest: codingDigest(body), nextOffset: null })
+    const match = await tools.execute('read_history', { toolCallId:'archived', needle:'third line' }, context('read-needle'))
+    expect(match).toMatchObject({ matchOffset:601, nextMatchOffset:null, sourceDigest:codingDigest(body) })
+    expect((match as {content:string}).content.length).toBeLessThanOrEqual(480)
+    expect(await tools.execute('read_history', { needle:'third line' }, context('read-unscoped'))).toEqual({ error:'needle_requires_tool_call_id' })
+    const byIndex = await tools.execute('read_history', { messageIndex: 2, needle:'third line' }, context('index-tool'))
+    expect(byIndex).toMatchObject({ role:'tool', messageIndex:2, toolCallId:'archived', matchOffset:601, sourceDigest:codingDigest(body) })
+    const assistant = await tools.execute('read_history', { messageIndex:1 }, context('index-assistant'))
+    expect(assistant).toMatchObject({ role:'assistant', messageIndex:1 })
+    expect(JSON.stringify(assistant)).not.toMatch(/hidden|reasoning_content/)
+    expect(await tools.execute('read_history', { messageIndex:0 }, context('index-first'))).toMatchObject({ role:'user', messageIndex:0 })
+    expect(await tools.execute('read_history', { messageIndex:3 }, context('index-invalid'))).toEqual({ error:'message_unavailable' })
+    expect(await tools.execute('read_history', { messageIndex:2, toolCallId:'archived' }, context('mixed-index'))).toEqual({ error:'ambiguous_history_target' })
+    const missing = await tools.execute('read_history', { toolCallId: 'other-session' }, context('read-3'))
+    expect(missing).toEqual({ error: 'tool_result_unavailable' })
+  } finally { await store.close() }
 })

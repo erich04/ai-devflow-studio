@@ -1,9 +1,10 @@
 // @vitest-environment node
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { CodingCommandRunner } from './coding-command-runner'
+import { codingDigest } from './coding-candidate-workspace'
 import { codingShellPlan } from './coding-dependency-preparation'
 
 const directories: string[] = []
@@ -132,6 +133,33 @@ it('reconciles a surviving authenticated worker even when no logical writer leas
   } finally { await original.cancelAll() }
 })
 
+it('refuses a copied receipt or partial worker token without signalling the live worker', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'devflow 恢复 ')); directories.push(root)
+  const original = new CodingCommandRunner(path.join(root, 'original receipts'))
+  const copy = new CodingCommandRunner(path.join(root, 'other receipts'))
+  const plan = { executable: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'], timeoutMs: 30000, profile: { kind: 'trusted_local' as const } }
+  const receipt = await original.start('managed', plan, root)
+  const file = codingDigest(receipt.id) + '.json'
+  try {
+    await mkdir(copy.root)
+    await writeFile(path.join(copy.root, file), JSON.stringify(receipt))
+    expect(await copy.reconcile()).toBe(false)
+    expect((await copy.get(receipt.id))?.error).toContain('authenticate')
+    expect(process.kill(receipt.pid!, 0)).toBe(true)
+
+    const replacement = new CodingCommandRunner(original.root)
+    await writeFile(path.join(original.root, file), JSON.stringify({ ...receipt, workerToken: receipt.workerToken!.slice(0, 20) }))
+    expect(await replacement.reconcile()).toBe(false)
+    expect((await replacement.get(receipt.id))?.error).toContain('authenticate')
+    expect(process.kill(receipt.pid!, 0)).toBe(true)
+
+    await writeFile(path.join(original.root, file), JSON.stringify(receipt))
+    expect(await replacement.reconcile()).toBe(true)
+    await original.wait(receipt.id)
+    expect(() => process.kill(receipt.pid!, 0)).toThrow()
+  } finally { await original.cancelAll() }
+})
+
 it('keeps an installed stdio transport under the same durable process owner and cancels it', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-stdio-')); directories.push(root)
   const runner = new CodingCommandRunner(path.join(root, 'receipts'))
@@ -142,4 +170,32 @@ it('keeps an installed stdio transport under the same durable process owner and 
   await runner.cancelAll()
   expect((await runner.wait('mcp')).status).toBe('cancelled')
   expect(() => process.kill(child.pid!, 0)).toThrow()
+})
+
+it('redacts before public paging, including an assignment that straddles a failure excerpt', async () => {
+  const { codingCommandFeedback } = await import('./coding-command-feedback')
+  const root = await mkdtemp(path.join(os.tmpdir(), 'df-cmd-private-')); directories.push(root)
+  const runner = new CodingCommandRunner(path.join(root,'receipts'))
+  const payload = [
+    "console.log('start')",
+    "console.log('DEMO_API_KEY=' + 'privateSuffix'.repeat(1400))",
+    "console.log('AC2 failed 顾客🚢')",
+    "process.exitCode = 1",
+  ].join('\n')
+  await runner.start('redact', { executable:process.execPath,args:['-e',payload],timeoutMs:5000,profile:{kind:'trusted_local'} }, root)
+  const receipt = await runner.wait('redact')
+  const feedback = await codingCommandFeedback(runner, receipt)
+  expect(JSON.stringify(feedback).includes('privateSuffix')).toBe(false)
+  expect(JSON.stringify(feedback)).toContain('AC2 failed')
+  const raw = await runner.read('redact', 2050, 50)
+  expect(raw.output).toContain('privateSuffix')
+  let page = await runner.read('redact', 0, 3, { publicLog: true })
+  let output = page.output
+  for (let i = 0; i < 100 && page.nextOffset !== null; i++) {
+    page = await runner.read('redact', page.nextOffset, 3, { publicLog: true })
+    output += page.output
+  }
+  expect(page.nextOffset).toBeNull()
+  expect(output).toBe('start\n[REDACTED:env_secret_assignment]\nAC2 failed 顾客🚢\n')
+  expect(page.visibleBytes).toBe(Buffer.byteLength(output))
 })

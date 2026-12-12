@@ -404,6 +404,11 @@ describe('server listen config', () => {
     )
   })
 
+  it.each(['0', '1'])('admits the actual Compose gateway metrics flag %s under the pilot allowlist', value => {
+    const config = resolveServerRuntimeConfig(validPilotEnvironment({ DEVFLOW_GATEWAY_METRICS: value }))
+    expect(config.deploymentProfile).toBe('pilot')
+  })
+
   it('documents every accepted pilot API environment alias in its allowlist', () => {
     expect(PILOT_API_ENV_ALLOWLIST).toEqual(
       expect.arrayContaining([
@@ -447,4 +452,10 @@ describe('server listen config', () => {
       }),
     ).toThrow('Unsupported DEVFLOW_DEPLOYMENT_PROFILE: pilto')
   })
+})
+
+it('requires independent secrets off loopback even when the pilot profile was omitted', () => {
+  expect(() => resolveServerRuntimeConfig({ HOST: '0.0.0.0' })).toThrow(/DEVFLOW_SESSION_SECRET/)
+  expect(() => resolveServerRuntimeConfig({ HOST: '0.0.0.0', DEVFLOW_SESSION_SECRET: 'secure-and-distinct-session-for-testing' }))
+    .toThrow(/DEVFLOW_AGENT_CREDENTIAL_KEY/)
 })

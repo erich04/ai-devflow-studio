@@ -4869,3 +4869,8 @@ body { min-width: 0; }
 .build-test-term { position: relative; text-decoration: underline dotted; text-underline-offset: .2em; cursor: help; }
 .build-test-term [role="tooltip"] { display: none; position: absolute; z-index: 12; bottom: calc(100% + 8px); left: 0; width: min(280px, 70vw); padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--surface, white); font-size: 12px; line-height: 1.6; white-space: normal; box-shadow: 0 4px 16px #0002; }
 .build-test-term:hover [role="tooltip"], .build-test-term:focus [role="tooltip"] { display: block; }
+
+.test-environment-preview { min-width: 0; overflow-wrap: anywhere; }
+.test-environment-preview .row { justify-content: space-between; flex-wrap: wrap; }
+.test-environment-preview p { margin: 6px 0 0; font-size: var(--font-size-sm); line-height: 1.6; }
+.test-environment-preview [role='alert'] { color: var(--danger); }

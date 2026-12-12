@@ -6,11 +6,18 @@ WORKDIR /app
 
 RUN corepack enable
 
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY package.json ./
+RUN corepack install || (sleep 2 && corepack install) || (sleep 5 && corepack install)
+COPY pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY packages/shared/package.json ./packages/shared/package.json
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/desktop/package.json ./apps/desktop/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY apps/worker/package.json ./apps/worker/package.json
+RUN corepack pnpm install --frozen-lockfile
+
 COPY packages ./packages
 COPY apps ./apps
-
-RUN corepack pnpm install --frozen-lockfile
 RUN corepack pnpm --filter @ai-devflow/api build
 RUN corepack pnpm --filter @ai-devflow/web build
 
@@ -20,6 +27,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 
 COPY --from=builder --chown=node:node /app/apps/api/dist ./
+RUN install -d -m 0700 -o node -g node /app/data
 
 USER node
 EXPOSE 4310

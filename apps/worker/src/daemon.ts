@@ -1,10 +1,11 @@
 import { constants } from 'node:fs'
-import { chmod, chown, mkdir, open, realpath, rm, stat } from 'node:fs/promises'
+import { mkdir, open, realpath, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { buffer } from 'node:stream/consumers'
 import { pathToFileURL } from 'node:url'
 import { executionIdentifier, type ExecutionJob } from '@ai-devflow/shared'
 import { EgressCredentialProxy, validateProviderOrigin, type CredentialStore, type EgressProxyOptions } from './proxy/egress-credential-proxy'
+import { dockerDelivery } from './runner/docker-delivery'
 import { createCloudNativeExecutor, type CloudNativeOptions } from './runner/cloud-native-executor'
 import { HttpExecutionJobQueue } from './runner/http-execution-job-queue'
 import { JobRunner, type JobRunnerOptions } from './runner/job-runner'
@@ -12,7 +13,9 @@ import { DockerSandboxProvider } from './sandbox/docker-sandbox-provider'
 import { LocalReadOnlySandboxProvider } from './sandbox/local-readonly-sandbox-provider'
 import type { SandboxProvider, SandboxHandle } from './sandbox/sandbox-provider'
 
-export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClient'> {
+export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClient' | 'delivery'> {
+  deliveryRoot?: string
+  sandboxImage?: string
   /** Enable only with an API configured with the worker budget routes. */
   budgetEnabled?: boolean
   apiBaseUrl: string
@@ -42,17 +45,29 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   const token = config.workerToken
   if (Buffer.byteLength(signingSecret) < 32 || (typeof token !== 'function' && !token?.trim()) ||
       !['docker', 'local_readonly'].includes(sandboxMode) || !path.isAbsolute(config.workspaceRoot)) throw new Error('Invalid worker configuration')
-  const native = createCloudNativeExecutor({ provider, model, ...(config.maxTurns !== undefined && { maxTurns: config.maxTurns }),
+  const root = await realpath(config.workspaceRoot)
+  if (config.deliveryRoot && !path.isAbsolute(config.deliveryRoot)) throw new Error('Use an absolute delivery catalog path')
+  if (config.sandboxImage && !/^[a-z0-9][a-zA-Z0-9._:/-]*@sha256:[0-9a-f]{64}$/.test(config.sandboxImage))
+    throw new Error('Pin the configured sandbox image by digest')
+  const catalog = config.deliveryRoot && await realpath(config.deliveryRoot)
+  if (catalog && (sandboxMode !== 'docker' || !config.sandboxImage || catalog === root ||
+      catalog.startsWith(root + path.sep) || root.startsWith(catalog + path.sep)))
+    throw new Error('Delivery requires a separate private catalog and pinned Docker image')
+  const native = createCloudNativeExecutor({ provider, model,
+    ...(catalog && { delivery: dockerDelivery(catalog, root, config.sandboxImage) }),
+    ...(config.maxTurns !== undefined && { maxTurns: config.maxTurns }),
     ...(config.maxToolOutputBytes !== undefined && { maxToolOutputBytes: config.maxToolOutputBytes }) })
   const queue = new HttpExecutionJobQueue(config.apiBaseUrl, typeof token === 'function' ? token : () => token)
   const providerSandbox = sandboxMode === 'docker' ? new DockerSandboxProvider({
+    // Worker leases start empty. Only verifier inputs use read-only bind mounts.
+    ephemeralWorkspace: true,
+    ...(config.sandboxImage && { image: config.sandboxImage }),
     ...(config.internalProxyNetwork && { internalProxyNetwork: config.internalProxyNetwork }),
   }) : new LocalReadOnlySandboxProvider()
   const override = config.testUpstreamOverrides?.[provider]
   const origin = override ?? config.providerOrigins?.[provider] ?? 'https://api.' + provider + '.com'
   const { host } = validateProviderOrigin(origin, Boolean(override), config.allowTunFakeIp)
   const modelScope = `llm:${provider}` as const
-  const root = await realpath(config.workspaceRoot)
   const workspaceFor = (job: ExecutionJob) => path.join(root, executionIdentifier(job.id, 'jobId') + '-' + job.leaseEpoch, 'workspace')
   const workspaces = new Set<string>()
   const handles = new Map<SandboxHandle, string>()
@@ -64,6 +79,7 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   }
   const sandbox: SandboxProvider = {
     kind: providerSandbox.kind,
+    supportsFileRead: providerSandbox.kind === 'docker' || providerSandbox.supportsFileRead,
     exec: providerSandbox.exec.bind(providerSandbox),
     readFile: providerSandbox.readFile.bind(providerSandbox),
     writeFile: providerSandbox.writeFile.bind(providerSandbox),
@@ -77,13 +93,6 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
       workspaces.add(lease)
       try {
         await mkdir(dir, { mode: 0o700 })
-        if (sandboxMode === 'docker') {
-          if (process.getuid?.() === 0) await chown(dir, 65534, 65534)
-          else {
-            if (((await stat(lease)).mode & 0o077) !== 0) throw new Error('Private lease directory required')
-            await chmod(dir, 0o707)
-          }
-        }
         const handle = await providerSandbox.acquire(options)
         handles.set(handle, lease)
         return handle
@@ -137,7 +146,7 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   }
 }
 
-export async function runCloudWorkerCli(env = process.env) {
+export function cloudWorkerConfig(env = process.env): CloudWorkerConfig {
   function required(key: string) {
     const value = env[key]
     if (!value?.trim()) throw new Error(key + ' is required')
@@ -173,11 +182,13 @@ export async function runCloudWorkerCli(env = process.env) {
       return value
     } finally { await file.close() }
   } : required('DEVFLOW_WORKER_TOKEN')
-  const daemon = await startCloudWorkerDaemon({
+  return {
     apiBaseUrl: required('DEVFLOW_API_BASE_URL'), workerToken, workerId: required('DEVFLOW_WORKER_ID'),
     signingSecret: required('DEVFLOW_EGRESS_SIGNING_SECRET'), workspaceRoot: required('DEVFLOW_WORKSPACE_ROOT'),
     sandboxMode, provider, model: required('DEVFLOW_MODEL'), maxTurns: integer('DEVFLOW_MAX_TURNS', 12),
     budgetEnabled: budgetSetting === 'true',
+    ...(env.DEVFLOW_DELIVERY_ROOT && { deliveryRoot: env.DEVFLOW_DELIVERY_ROOT }),
+    ...(env.DEVFLOW_SANDBOX_IMAGE && { sandboxImage: env.DEVFLOW_SANDBOX_IMAGE }),
     credentialStore: { getCredential: (_org, requested) => requested === provider ? key ?? null : null },
     ...(upstream && { providerOrigins: { [provider]: upstream } }),
     ...(env.DEVFLOW_SANDBOX_NETWORK && { internalProxyNetwork: env.DEVFLOW_SANDBOX_NETWORK }),
@@ -186,14 +197,21 @@ export async function runCloudWorkerCli(env = process.env) {
     allowTunFakeIp: env.DEVFLOW_ALLOW_TUN_FAKE_IP === 'true', pollIntervalMs: integer('DEVFLOW_POLL_INTERVAL_MS', 1000),
     leaseDurationMs: integer('DEVFLOW_LEASE_DURATION_MS', 30_000), taskTimeoutMs: integer('DEVFLOW_TASK_TIMEOUT_MS', 300_000),
     onEvent: event => { if (event.outcome !== 'idle') console.info(JSON.stringify(event)) },
-  })
+  }
+}
+
+export async function runCloudWorkerCli(env = process.env) {
+  const daemon = await startCloudWorkerDaemon(cloudWorkerConfig(env))
   const stop = () => daemon.stop().finally(() => {
     process.off('SIGTERM', shutdown)
     process.off('SIGINT', shutdown)
+    process.off('disconnect', shutdown)
   })
   const shutdown = () => { void stop().catch(() => { process.exitCode = 1 }) }
   process.on('SIGTERM', shutdown)
   process.on('SIGINT', shutdown)
+  // A supervising Node process can disconnect IPC for a graceful Windows stop.
+  if (process.connected) process.once('disconnect', shutdown)
   return { proxyUrl: daemon.proxyUrl, stop }
 }
 

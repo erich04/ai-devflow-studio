@@ -3,6 +3,7 @@ import { NATIVE_CODING_EXECUTOR_UNAVAILABLE } from '@ai-devflow/shared'
 import { createNativeCodingExecutorV3, shutdownNativeCodingHarnesses } from './native-coding-harness.js'
 import { codingHarnessSnapshot } from './native-coding-projection.js'
 import { cleanupNativeCodingSession } from './native-coding-retention.js'
+import { inspectTestEnvironment } from './test-environment.js'
 import { loadNativeCodingProfile } from './native-coding-profile.js'
 import { parseCodingHarnessCommand } from '@ai-devflow/shared'
 import { parseSingleId, parseReviseCodingChangeSet, parseChangeReviewStart, parseChangeReviewCancel, parseConfirmTestEvidence } from './build-test-contract.js'
@@ -58,6 +59,7 @@ import {
   canApproveGateNow,
   canOverrideBlockedGate,
   createAcceptanceEvidenceBundleArtifact,
+  resolveApprovedCriteria,
   createPrDraftArtifact,
   createWorkflowRunFromRequest,
   approveClarificationRevision,
@@ -149,6 +151,7 @@ import {
   parseProviderThinkingInput,
   parsePairDesktopInput,
   parseProjectGitStatusInput,
+  parseTestEnvironmentInput,
   parseTestEvidenceFreshnessInput,
   parseCreateAcceptanceBundleInput,
   parseCreatePrDraftInput,
@@ -222,7 +225,7 @@ import {
   type RemoteSyncClient,
 } from './remote-sync.js'
 import { createDesktopWorkRequestService } from './work-request-service.js'
-import { inspectProjectDirectory, runLocalTestCommand } from './test-runner.js'
+import { inspectProjectDirectory, runConfiguredTestCommand, type LocalTestCommandInput } from './test-runner.js'
 import { isGitWorkingTreeRoot } from './git-repository-boundary.js'
 import { runWorkflowTestCommand } from './workflow-test-command.js'
 import { evaluateTestEvidenceFreshness } from './test-evidence-freshness.js'
@@ -317,7 +320,7 @@ import {
 import { createKnowledgeReviewRuntime } from './knowledge-review-runtime.js'
 import { createReadOnlyLocalKnowledgeReviewProvider } from './knowledge-review-local-agent.js'
 import { createRepositoryKnowledgeCache } from './repository-knowledge-cache.js'
-import { createRepositoryKnowledgeResolver } from './repository-knowledge-resolver.js'
+import { createRepositoryKnowledgeResolver, requireVerifiedGateSources } from './repository-knowledge-resolver.js'
 import { createRepositoryKnowledgeService } from './repository-knowledge.js'
 import { HindsightService, type HindsightScope } from './hindsight-service'
 import { createHindsightContextService } from './hindsight-context'
@@ -775,6 +778,7 @@ async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStat
   if (!(await store.listProjects()).some((project) => project.id === projectId)) throw new Error('本地项目不存在。')
   const configuration = await store.getProjectMemoryConfiguration(projectId)
   const active = await activeProjectMemoryConfiguration(store, projectId)
+  const lastRecall = active ? projectMemoryRecall?.lastRecall(active) : undefined
   const pairedProject = (await store.getDesktopPairingCredential())?.localProjectId === projectId
   const documents = configuration
     ? (await store.listProjectMemoryDocuments(projectId)).filter((document) => document.bankId === configuration.bankId)
@@ -792,11 +796,15 @@ async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStat
     relay: { port: memoryRelayPort, running: Boolean(memoryRelay),
       tokenFile: process.env.DEVFLOW_MEMORY_RELAY_TOKEN?.trim() ? null : memoryRelayTokenFile(),
       hindsightBaseUrl: `http://host.docker.internal:${memoryRelayPort}/v1` },
-    counts,
+    counts, ...(lastRecall ? { lastRecall } : {}),
     recent: recentProjectMemorySources(documents),
     ...(conversationBackfillRemaining.get(projectId) ? { conversationBackfill: { remainingSegments: conversationBackfillRemaining.get(projectId)! } } : {}),
     ...(unavailableReason ? { unavailableReason } : {}),
   }
+}
+
+function runHostTestCommand(input: LocalTestCommandInput) {
+  return runConfiguredTestCommand(input, path.join(app.getPath('userData'), 'native-coding-profile.json'))
 }
 
 const codingBudgetProxies = new Set<Awaited<ReturnType<typeof createGovernedOpencodeProxy>>>()
@@ -898,7 +906,7 @@ async function resolveCodingExecutorForProject(projectId: string): Promise<{
         return createNativeCodingExecutor({
           store,
           decisionProvider: createDeterministicNativeCodingDecisionProvider(),
-          runSavedTest: runLocalTestCommand,
+          runSavedTest: runHostTestCommand,
         })
       }
       if (selection.source === 'project' && selection.configuration.executor === 'native-model' && selection.configuration.nativeVersion === 3) {
@@ -915,7 +923,7 @@ async function resolveCodingExecutorForProject(projectId: string): Promise<{
           await resolveAgentProvider(store, selection.providerId!, projectId),
         ),
         configVersion: Math.max(1, selection.configVersion),
-        runSavedTest: runLocalTestCommand,
+        runSavedTest: runHostTestCommand,
         testTimeoutMs: DEFAULT_TEST_TIMEOUT_MS,
       })
     })()
@@ -943,7 +951,7 @@ function getGitHubDeliveryRuntime() {
   githubDeliveryRuntimePromise ??= getStore().then((store) =>
     createGitHubDeliveryRuntime({
       store,
-      runTestCommand: runLocalTestCommand,
+      runTestCommand: runHostTestCommand,
       testTimeoutMs: DEFAULT_TEST_TIMEOUT_MS,
       idGenerator: (prefix) => `${prefix}-${randomUUID()}`,
       workspaceCoordinator: workspaceOperationCoordinator,
@@ -1952,8 +1960,8 @@ async function createCodingRuntimeForRequest(
       })
     },
     cleanupWorkspace: async (input) => (await getManagedWorkspaceCleanup())(input),
-    runTestCommand: runLocalTestCommand,
-    runDependencyBootstrap: ({
+    runTestCommand: runHostTestCommand,
+    runDependencyBootstrap: async ({
       codingRun,
       project,
       workspace,
@@ -1969,7 +1977,8 @@ async function createCodingRuntimeForRequest(
         worktreePath: workspace.worktreePath,
         ...(previousDependencyHash ? { previousDependencyHash } : {}),
         ...(approvedNonFrozenInstall ? { approvedNonFrozenInstall } : {}),
-        runCommand: runLocalTestCommand,
+        testExecution: (await loadNativeCodingProfile(path.join(app.getPath('userData'), 'native-coding-profile.json'))).testExecution,
+        runCommand: runHostTestCommand,
         timeoutMs: DEFAULT_TEST_TIMEOUT_MS,
         now: timestamp,
       }),
@@ -2585,6 +2594,7 @@ async function evaluateLocalGateEnforcement(
     throw new Error('Repository knowledge is unavailable for this local project.')
   }
 
+  requireVerifiedGateSources(knowledgeSnapshot, node.stage)
   const policyProjectId = await resolvePolicyProjectId(run.projectId)
   let policyRefreshSucceeded = !options.requireFreshPolicy
   if (options.refreshPolicy) {
@@ -3139,6 +3149,17 @@ function registerIpcHandlers() {
     return updated
   })
 
+  const testPreviews = new Map<string, ReturnType<typeof inspectTestEnvironment>>()
+  ipcMain.handle(ipcChannels.inspectTestEnvironment, async (_, payload: unknown) => {
+    const project = await findProject(parseTestEnvironmentInput(payload).projectId)
+    const pending = testPreviews.get(project.path)
+    if (pending) return pending
+    const preview = inspectTestEnvironment(project.path, path.join(app.getPath('userData'), 'native-coding-profile.json'))
+      .finally(() => testPreviews.delete(project.path))
+    testPreviews.set(project.path, preview)
+    return preview
+  })
+
   ipcMain.handle(ipcChannels.validateTestCommand, async (_, payload: unknown) => {
     const input = parseValidateTestCommandInput(payload)
     await findProject(input.projectId)
@@ -3169,6 +3190,7 @@ function registerIpcHandlers() {
     }
     let testKnowledge: Awaited<ReturnType<typeof prepareRetrievedKnowledge>>
     return runWorkflowTestCommand({
+      runCommand: runHostTestCommand,
       project,
       run,
       nodeId: input.nodeId,
@@ -3198,6 +3220,7 @@ function registerIpcHandlers() {
           stdout: result.stdout,
           stderr: result.stderr,
           summary: result.summary,
+          ...(result.execution ? { execution: result.execution } : {}),
           redacted: result.redacted,
           ...(sourceTree ? { sourceTree } : {}),
           ...(testKnowledge ? { knowledgeContext: { retrievedKnowledge: testKnowledge.manifest } } : {}),
@@ -4021,7 +4044,10 @@ function registerIpcHandlers() {
     const delivery = deliveries.find((candidate) => candidate.status === 'completed' &&
       candidate.completion?.pullRequestUrl === run.pullRequestUrl)
     const timestamp = new Date().toISOString()
+    const approvedCriteria = await resolveApprovedCriteria(run, artifacts)
     const artifact = createAcceptanceEvidenceBundleArtifact({
+      ...(approvedCriteria && { approvedCriteria }),
+      ...(latestCodingRun && { latestBuild: latestCodingRun }),
       run,
       artifacts,
       codingDiffs,

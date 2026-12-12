@@ -1,5 +1,7 @@
+import { TestExecutionDetails } from '../components/TestExecutionDetails'
 import { buildMaterial } from '../app/build-test/material'
 import type { BuildTestChatPage } from '../app/build-test/chat'
+import { AcceptanceCoverage } from '../components/AcceptanceCoverage'
 import { BuildTestDecisionScope } from '../components/build-test/BuildTestDecisionScope'
 import { BuildTestWorkspace } from '../components/build-test/BuildTestWorkspace'
 import type { BuildTestController } from '../app/useBuildTestController'
@@ -366,6 +368,7 @@ export function Inspector({
   events,
   testEvidence,
   testEvidenceFreshness = {},
+  refreshTestEvidence,
   governanceChecks,
   references,
   latestAgentReview,
@@ -484,6 +487,7 @@ export function Inspector({
   events: AgentEvent[]
   testEvidence: TestEvidence[]
   testEvidenceFreshness?: TestEvidenceFreshnessMap
+  refreshTestEvidence?: () => void
   governanceChecks: KnowledgeGovernanceCheck[]
   references: KnowledgeReference[]
   latestAgentReview: AgentReviewResult | undefined
@@ -1343,6 +1347,11 @@ export function Inspector({
     )
   }
 
+  const acceptanceCoverage = selectedRun && selectedRun.nodes.some(n =>
+    n.stage === 'clarify' && n.kind === 'gate' && n.status === 'success') ? (
+      <AcceptanceCoverage run={selectedRun} artifacts={workflowArtifacts} tests={testEvidence}
+        freshness={testEvidenceFreshness} refresh={refreshTestEvidence} delivery={selectedGitHubDeliveryIntent} build={latestCodingRun} />
+    ) : null
   const renderTestEvidence = () => {
     const nodeEvidence = testEvidence.filter((evidence) =>
       evidence.runId === selectedRun?.id && evidence.nodeId === selectedNode.id,
@@ -1365,6 +1374,7 @@ export function Inspector({
               {evidence.status === 'passed' && testEvidenceFreshness[evidence.id] === 'stale' ? <span className="pill warn">已过期</span> : null}
             </div>
             <p>{evidence.summary}</p>
+            <TestExecutionDetails execution={evidence.execution} />
             {/* Only a matching tree fingerprint reads as current (plan §6.4, hardening H3). */}
             {evidence.status === 'passed' ? <p className="meta">{passedEvidenceApplicability(evidence, testEvidenceFreshness[evidence.id]).text}</p> : null}
             <div className="knowledge-reference-meta">
@@ -1470,6 +1480,7 @@ export function Inspector({
   const renderDeliveryHandoff = () => (
     <div className="handoff-bundle" data-testid="delivery-handoff">
       <span className="panel-label">交付交接</span>
+      {acceptanceCoverage}
       <GitHubDeliveryPanel
         intent={selectedGitHubDeliveryIntent}
         {...(selectedGitHubDeliveryOperatorOutcome
@@ -1739,7 +1750,7 @@ export function Inspector({
     reviewEvidence: renderReviewEvidence,
     testEvidence: renderTestEvidence,
     remediationActions: renderRemediationActions,
-    artifacts: renderArtifacts,
+    artifacts: () => <>{!['pr', 'accept'].includes(selectedNode.stage) && acceptanceCoverage}{renderArtifacts()}</>,
     trace: renderTrace,
     codingWorkspace: renderCodingWorkspace,
   }
@@ -1799,6 +1810,7 @@ export function Inspector({
           {tabBar}
           <div className="inspector-document-scroll" id="workspace-content" data-testid="workspace-tabpanel" role="tabpanel" ref={tabPanelRef} aria-labelledby={`workspace-tab-${viewModel.tabs.indexOf(viewModel.activeTab)}`}>
             {currentWork ? <BuildTestWorkspace material={view.material} reading={documentId || undefined} openVersion={openVersion} showCurrent={showCurrent} /> : viewModel.activeTab.tabId === MATERIALS_TAB ? <>
+              {acceptanceCoverage}
               <section><h3>改动与测试报告</h3><ul>{view.material.list.map(item => <li key={item.id}><button type="button" className="text-button" onClick={() => openVersion(item.id)}>{item.text}</button></li>)}</ul></section>
               {renderArtifacts()}
             </> : <>{renderTrace()}{latestCodingRun ? <CodingSessionPermissions codingRunId={latestCodingRun.id} status={latestCodingRun.status} /> : null}{renderCodingWorkspace()}</>}

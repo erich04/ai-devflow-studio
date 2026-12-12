@@ -74,7 +74,22 @@ export type ProjectMemoryDocument = {
 export type ProjectMemoryDocumentInput = Pick<ProjectMemoryDocument,
   'documentId' | 'sourceKind' | 'sourceId' | 'title' | 'payload' | 'context' | 'tags' | 'occurredAt'> & { notBefore?: string }
 
+/** Per-process aggregate only. Excludes prompts, memory bodies, identifiers and credentials. */
+export type ProjectMemoryRecallStats = {
+  queries: number
+  failedQueries: number
+  primaryFailed: boolean
+  tokenLimit: number
+  candidates: number
+  uniqueItems: number
+  conflictingIds: number
+  revisionPromotions?: number
+  literalPromotions?: number
+  fitItems: number
+  elapsedMs: number
+}
 export type ProjectMemoryStatus = {
+  lastRecall?: ProjectMemoryRecallStats
   projectId: string
   configured: boolean
   enabled: boolean

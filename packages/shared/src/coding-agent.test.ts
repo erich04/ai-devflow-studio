@@ -238,11 +238,25 @@ describe('buildCodingBrief with resident knowledge (knowledge-context K3)', () =
     expect(legacy.prompt).toContain('Ask permission before bash, edit, install, patch')
     expect(harness.prompt).not.toContain('Ask permission before bash, edit, install, patch')
     expect(harness.prompt).toContain('private candidate workspace')
+    for (const brief of [legacy, harness]) {
+      expect(brief.prompt).toContain('exact case-sensitive identifier')
+      expect(brief.prompt).toContain('superseded value')
+      expect(brief.prompt).toContain('stop and ask')
+    }
     expect(harness.prompt).toContain('initial candidate-edit grant')
     expect(harness.prompt).toContain('Final delivery always requires human approval of the exact revision')
     expect(harness.prompt).toContain('independently reruns the saved test plan')
     expect(harness.prompt).toContain('Preserve every existing public API.')
     expect(harness.prompt).toContain('REPO_INSTRUCTIONS_BODY')
+  })
+
+  it('binds only the full, redacted memory text to the V3 prompt using UTF-16 offsets', () => {
+    const memory = { id:'pm-case', revision:1, statement:'🧭 记录里的 SEND_TIMEOUT_MS_MAX 与 SEND_TIMEOUT_MS 无关。' }
+    const input = { ...base, userInstruction:'🛠️ 查 SEND_TIMEOUT_MS 的说明', memoryContext:[memory] }
+    const live = buildCodingBrief({ ...input, executionModel:'native-harness-v3' })
+    expect(live.memorySpans?.map(({start,end}) => live.prompt.slice(start,end))).toEqual([memory.statement])
+    expect(buildCodingBrief(input).memorySpans).toBeUndefined()
+    expect(buildCodingBrief({ ...base, executionModel:'native-harness-v3' }).memorySpans).toBeUndefined()
   })
 
   it('includes the stage standards in full, catalogues the rest and records a manifest', () => {

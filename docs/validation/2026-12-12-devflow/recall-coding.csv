@@ -1,0 +1,11 @@
+series,trial,reverse,arm,total,saved,verified,calls,reportedCalls,inputTokens,cacheReadTokens,outputTokens,elapsedMs
+recall,1,0,off,6,5,1,12,,19167,13440,1323,21948
+recall,1,0,ranked,6,6,6,12,,23352,16640,1479,25879
+recall,2,1,off,6,6,1,12,12,21014,17660,1479,25365
+recall,2,1,ranked,6,6,6,12,12,23295,19840,1492,26562
+top1,1,0,first_recalled,6,6,3,12,12,21529,16128,1387,22310
+top1,1,0,ranked_top_one,6,5,5,12,11,19707,14464,1363,25824
+top1,2,1,first_recalled,6,5,2,12,11,19697,16640,1431,28718
+top1,2,1,ranked_top_one,6,5,5,11,10,17935,15104,1149,26453
+top1,3,0,first_recalled,6,6,3,12,12,21567,18176,1456,25523
+top1,3,0,ranked_top_one,6,6,6,12,12,21666,18299,1476,24916

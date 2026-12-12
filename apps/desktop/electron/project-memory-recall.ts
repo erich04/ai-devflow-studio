@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { PROJECT_MEMORY_ESSENTIALS_MAX_BYTES, RECALL_INTENTS_MAX, redactSensitiveText, type MemoryRecallBudget, type ProjectMemoryConfiguration } from '@ai-devflow/shared'
+import { PROJECT_MEMORY_ESSENTIALS_MAX_BYTES, RECALL_INTENTS_MAX, redactSensitiveText, selectMemoryWithinBudget, type ProjectMemoryRecallStats, type MemoryRecallBudget, type ProjectMemoryConfiguration } from '@ai-devflow/shared'
 import { HindsightError, type HindsightClient, type HindsightMemory } from './hindsight-client'
 import type { LocalStore } from './local-store'
 import { activeProjectMemoryConfiguration } from './project-memory-capture'
@@ -33,9 +33,8 @@ const QUERY_MAX_BYTES = 1_500
 export const PROJECT_MEMORY_SEARCH_MAX_ITEMS = 8
 const SEARCH_MAX_TOKENS = 4_096
 /**
- * Hindsight ranks; DevFlow keeps its order and the caller's budget takes from the top. Every token
- * is at least one byte of text, so an allowance of as many tokens as the budget has bytes returns
- * at least as much text as the budget can take.
+ * Keep one full allowance for the original query. Additional intents share one
+ * more allowance. The final byte budget is enforced separately at each entry point.
  */
 const recallTokens = (budget: MemoryRecallBudget) => Math.min(8_192, Math.max(1_024, budget.maxBytes))
 
@@ -43,12 +42,14 @@ export type ProjectMemoryRecallItem = { id: string; statement: string; contentDi
 export type ProjectMemoryRecall = { items: ProjectMemoryRecallItem[]; degraded: boolean }
 /** Registered by Main for the coding brief, stage Agents, Gate review and the discussion bar. */
 export type ProjectMemoryRecallPort = {
+  /** Stable for an active bank and pairing. Changes to individual memories are checked separately. */
+  scopeDigest?(projectId: string, userId: string): Promise<string | null>
   /**
    * Null when this project's memory is not on for this user; callers keep their previous behaviour.
    * `intents` are the separate asks of the request (`splitRecallIntents`): each is recalled beside
-   * the whole query and the results are merged in turn, so every ask keeps a place in the budget.
+   * the whole query. Keep distinct first hits before ranking the remaining evidence.
    */
-  recall(input: { projectId: string; userId: string; query: string; intents?: readonly string[]; budget: MemoryRecallBudget; signal?: AbortSignal }): Promise<ProjectMemoryRecall | null>
+  recall(input: { projectId: string; userId: string; query: string; intents?: readonly string[]; budget: MemoryRecallBudget; signal?: AbortSignal; expectedScopeDigest?: string }): Promise<ProjectMemoryRecall | null>
   /**
    * Throws when memory recalled at `recalledAt` should no longer be used: the project's memory
    * was turned off, changed owner or was cleared, or one of these memories was edited or deleted.
@@ -59,10 +60,43 @@ export type ProjectMemoryRecallPort = {
 }
 
 function clipQuery(query: string): string {
-  const encoder = new TextEncoder()
-  let text = query.trim()
-  while (encoder.encode(text).byteLength > QUERY_MAX_BYTES) text = text.slice(0, Math.floor(text.length * 0.9))
-  return text
+  const bytes = new Uint8Array(QUERY_MAX_BYTES)
+  const { written } = new TextEncoder().encodeInto(redactSensitiveText(query.trim()).value, bytes)
+  return new TextDecoder().decode(bytes.subarray(0, written)).trim()
+}
+// Observation consolidation can omit the literal or reason someone is
+// looking up. For source lookups let matching facts compete at the same cost.
+// Keep the server's deduplication for broad natural-language questions.
+export function preferObservationsFor(query: string) {
+  const source = /原始记录|原始事实|原文|出处|来源|证据|依据|溯源|\b(?:provenance|sources?|evidence|verbatim|citations?)\b/iu
+  // A bare code key usually asks for its current value. Superseded raw
+  // values often have the same spelling. Quoted keys or requests for the
+  // original source still let the facts compete.
+  const trimmed = query.trim()
+  if (!source.test(trimmed) && codeLiterals(trimmed).has(trimmed)) return true
+  const identifier = /\b[a-zA-Z]*[a-z][A-Z][a-zA-Z\d_]*\b|\b[A-Z]+_[A-Z\d_]+\b|`[^`\n]{2,128}`|\b[\w-]{2,}\.[a-zA-Z]{1,8}\b/gu
+  const literals = new Set(query.match(identifier))
+  const rationale = /为什么|为何|原因|取舍|理由|动机|\b(?:why|reason|rationale|because)\b/iu
+  return !(source.test(query) || literals.size > 1 ||
+    (literals.size === 1 && (literals.has(trimmed) || rationale.test(query))))
+}
+
+function recallRequest(query: string, maxTokens: number) {
+  return { query, maxTokens, ...(!preferObservationsFor(query) && { preferObservations: false }) }
+}
+
+export function planMemoryRecall(query: string, intents: readonly string[], budget: MemoryRecallBudget) {
+  const original = clipQuery(query)
+  if (!original) return []
+  const asks = new Set<string>()
+  for (const intent of intents) {
+    const text = clipQuery(intent)
+    if (text && text !== original) asks.add(text)
+    if (asks.size >= RECALL_INTENTS_MAX) break
+  }
+  const tokens = recallTokens(budget)
+  return [recallRequest(original, tokens), ...[...asks].map((text, index) =>
+    recallRequest(text, Math.floor(tokens / asks.size) + (index < tokens % asks.size ? 1 : 0)))]
 }
 const DAY_MS = 86_400_000
 /** How long ago a recorded day was, in whole days by UTC calendar: "今天" or "N 天前". */
@@ -79,17 +113,143 @@ export function projectMemoryStatement(memory: HindsightMemory, now: Date = new 
   const kind = memory.type === 'observation' ? 'observation' : `fact${date ? ` ${date}，${memoryAge(date, now)}` : ''}`
   return `[${kind}] ${redactSensitiveText(memory.text).value.replace(/\s+/gu, ' ').trim()}`
 }
-/** Hindsight's lists merged rank by rank: each list's first, then each list's second, without repeats. */
-export function mergeRecalledMemories(lists: readonly (readonly HindsightMemory[])[]): HindsightMemory[] {
-  const seen = new Set<string>()
-  const merged: HindsightMemory[] = []
-  for (let rank = 0; lists.some((list) => rank < list.length); rank++) {
-    for (const list of lists) {
-      const memory = list[rank]
-      if (memory && !seen.has(memory.id)) { seen.add(memory.id); merged.push(memory) }
-    }
+// A shared entity such as "worker" does not mean a new timeout replaces a
+// concurrency limit. Only veto the tie-break when both quantities are typed.
+function quantityKinds(text: string): Set<string> {
+  const kinds = new Set<string>()
+  const units = /[0-9]{1,16}(?:\.[0-9]{1,8})?\s{0,6}(毫秒|秒钟?|分钟|小时|天|ms\b|s\b|milliseconds?\b|seconds?\b|minutes?\b|hours?\b|days?\b|px\b|像素|(?:[kmgt]i?)?b\b|字节|%|％|jobs?\b|条|行|次|个)/giu
+  for (const [, raw] of text.matchAll(units)) {
+    const unit = raw!.toLowerCase()
+    if (/^(?:毫秒|秒钟?|分钟|小时|天|ms|s|milliseconds?|seconds?|minutes?|hours?|days?)$/u.test(unit)) kinds.add('duration')
+    else if (/^(?:px|像素)$/u.test(unit)) kinds.add('pixels')
+    else if (/^(?:字节|[kmgt]?i?b)$/u.test(unit)) kinds.add('bytes')
+    else if (/^[%％]$/u.test(unit)) kinds.add('percentage')
+    else kinds.add('count')
   }
-  return merged
+  return kinds
+}
+// A shared service and unit do not make readTimeout and writeTimeout the
+// same setting. Match complete, case-sensitive keys even next to Han text.
+export function codeLiterals(value: string) {
+  const tokens = value.match(/[a-zA-Z0-9_]+(?:[.-][a-zA-Z0-9_]+)*/gu) ?? []
+  return new Set(tokens.filter(key => /[a-zA-Z]/u.test(key) && /[_.]|[a-z][A-Z]/u.test(key)))
+}
+// Use only for a tool explicitly looking up a single key. Free text can
+// still discover related decisions, aliases and longer identifiers.
+export function codingMemoryMatcher(query: string) {
+  const key = query.trim()
+  if (!codeLiterals(key).has(key)) return () => true
+  return (statement: string) => codeLiterals(statement).has(key)
+}
+
+const historicalQuestion = /原来|之前|曾经|最初|历史|当时|以前|上次|为什么|为何|原因|\b(?:history|historical|before|previous(?:ly)?|original(?:ly)?|why|when|used to)\b/iu
+function revisionAnchors(value: string) {
+  const anchors = value.match(/\b[a-z]+(?:[-_.][a-z]+){1,5}\b|\d+(?:\.\d+)?\s{0,5}(?:次|秒|行|条|个|像素|毫秒|ms\b|s\b|px\b|jobs?\b|seconds?\b|times\b)/gu) ?? []
+  return new Set(anchors.map(anchor => anchor.replace(/\s+/gu, '')))
+}
+/**
+ * Prefer a close explicit correction, but preserve every earlier version.
+ * A previous observation (or a match below #2) requires stronger evidence:
+ * a later timestamp, two shared topic terms and a shared quantity or literal.
+ * Never infer a timeline for a history or rationale query.
+ */
+export function preferNearbyRevision(query: string, hits: readonly HindsightMemory[], now = Date.now()) {
+  const fact = hits[0]
+  if (hits.length < 2 || !fact?.occurredAt || !(now - Date.parse(fact.occurredAt) >= 7 * DAY_MS) ||
+      historicalQuestion.test(query)) return hits
+  const source = redactSensitiveText(fact.text).value
+  const previous = source.toLowerCase()
+  const requested = codeLiterals(query)
+  const shared = [...codeLiterals(source)].filter(key => requested.has(key))
+  const terms = new Set<string>()
+  for (const [, pair, word] of query.toLowerCase().matchAll(/(?=([\p{Script=Han}]{2}))|\b([a-z][a-z0-9_-]{3,})\b/gu)) {
+    const term = (pair ?? word)!
+    if (/^(?:this|that|with|what|does|many|from|have|current|should|which|will|现在|当前|多少|什么)$/u.test(term)) continue
+    terms.add(term)
+  }
+  if (!terms.size) return hits
+  const priorKinds = quantityKinds(previous)
+  for (let i = 1; i < Math.min(6, hits.length); i++) {
+    const revision = hits[i]!
+    if (revision.type !== 'observation') continue
+    if (revision.occurredAt !== undefined) {
+      const when = Date.parse(revision.occurredAt)
+      if (!(when >= Date.parse(fact.occurredAt) && when <= now)) continue
+    }
+    const statement = redactSensitiveText(revision.text).value
+    if (shared.length) {
+      const next = codeLiterals(statement)
+      if (shared.some(key => !next.has(key))) continue
+    }
+    const text = statement.toLowerCase()
+    if (!/取代|替代|推翻|改为|改成|调整为|变更为|不再|现行|最终定为|\b(?:replac(?:es?|ed|ing)|supersed(?:es?|ed|ing)|changed to|now uses?|no longer|final decision)\b/iu.test(text)) continue
+    const matches = [...terms].filter(term => text.includes(term))
+    if (!matches.length) continue
+    const nextKinds = quantityKinds(text)
+    if (priorKinds.size && nextKinds.size && ![...priorKinds].some(unit => nextKinds.has(unit))) continue
+    if (i > 1 || fact.type === 'observation') {
+      if (matches.filter(term => previous.includes(term)).length < 2 || !revision.occurredAt || !(Date.parse(revision.occurredAt) > Date.parse(fact.occurredAt))) continue
+      const updated = revisionAnchors(text)
+      if (![...revisionAnchors(previous)].some(anchor => updated.has(anchor))) continue
+    }
+    return [revision, ...hits.slice(0, i), ...hits.slice(i + 1)]
+  }
+  return hits
+}
+// Move a single exact match forward without filling the brief with repetitions
+// of the same key. Broad task descriptions and historical queries retain the
+// server's semantic ordering. Apply this before cross-intent conflict checks.
+export function rankMemoryCandidates(query: string, hits: readonly HindsightMemory[], now = Date.now()) {
+  const revised = preferNearbyRevision(query, hits, now)
+  const unchanged = { items: revised, revisionPromoted: revised !== hits, literalPromoted: false }
+  if (revised.length < 2 || query.length > 256 || historicalQuestion.test(query)) return unchanged
+  const identifiers = codeLiterals(query)
+  const [key] = identifiers
+  if (identifiers.size !== 1 || !key) return unchanged
+  const index = revised.slice(0, 16).findIndex(item => codeLiterals(redactSensitiveText(item.text).value).has(key))
+  if (index <= 0) return unchanged
+  return { ...unchanged, literalPromoted: true,
+    items: [revised[index]!, ...revised.slice(0, index), ...revised.slice(index + 1)] }
+}
+
+/** Respect best rank before using reciprocal rank to break ties. Even a
+ * three-way consensus far down long recall lists must not displace the first
+ * few hits of a single intent. At rank 1 preserve the original intent order.
+ * Only an exact ID votes across queries. Repeated text does not create votes. */
+export function fuseRecalledMemories(lists: readonly (readonly HindsightMemory[])[]) {
+  type Candidate = { memory: HindsightMemory; rank: number; lane: number; score: number }
+  const entries = new Map<string, Candidate>()
+  const conflicts = new Set<string>()
+  lists.forEach((list, lane) => {
+    const voted = new Set<string>()
+    list.forEach((memory, rank) => {
+      const prior = entries.get(memory.id)
+      if (prior) {
+        const old = prior.memory
+        if (memory.text !== old.text || memory.type !== old.type || memory.occurredAt !== old.occurredAt || memory.documentId !== old.documentId)
+          conflicts.add(memory.id)
+      }
+      if (voted.has(memory.id)) return
+      voted.add(memory.id)
+      const score = (prior?.score ?? 0) + 1 / (4 + rank + 1)
+      if (prior && prior.rank <= rank) prior.score = score
+      else entries.set(memory.id, { memory, rank, lane, score })
+    })
+  })
+  const ranked = [...entries.values()].filter(c => !conflicts.has(c.memory.id)).sort((a, b) =>
+    a.rank - b.rank || (a.rank > 0 ? b.score - a.score : 0) || a.lane - b.lane)
+  const seen = new Set<string>()
+  const memories: HindsightMemory[] = []
+  for (const { memory } of ranked) {
+    const text = redactSensitiveText(memory.text).value.normalize('NFC').replace(/\s+/gu, ' ').trim()
+    if (!text || seen.has(text)) continue
+    seen.add(text)
+    memories.push(memory)
+  }
+  return { memories, conflictingIds: conflicts.size }
+}
+export function mergeRecalledMemories(lists: readonly (readonly HindsightMemory[])[]) {
+  return fuseRecalledMemories(lists).memories
 }
 export function projectMemoryIdentity(memory: Pick<HindsightMemory, 'id'>, statement: string): ProjectMemoryRecallItem {
   return { id: `${PROJECT_MEMORY_IDENTITY_PREFIX}${memory.id}`, statement,
@@ -103,15 +263,32 @@ export function createProjectMemoryRecall(deps: {
   client(configuration: ProjectMemoryConfiguration): Promise<HindsightClient>
   onDegraded?(reason: string): void
 }) {
+  const recent = new Map<string, ProjectMemoryRecallStats>()
+  function bindingDigest(c: ProjectMemoryConfiguration) {
+    return createHash('sha256').update(JSON.stringify([
+      c.projectId, c.ownerUserId, c.pairingBinding, c.endpoint, c.bankId, c.generation, c.clearedAt,
+    ])).digest('hex')
+  }
+  function scopeKey(c: ProjectMemoryConfiguration) {
+    return createHash('sha256').update(JSON.stringify([c.projectId, c.ownerUserId, c.pairingBinding, c.endpoint, c.bankId, c.generation, c.updatedAt])).digest('hex')
+  }
   async function active(projectId: string, userId?: string) {
     if (!deps.transportAvailable) return null
     const configuration = await activeProjectMemoryConfiguration(deps.store, projectId)
     return configuration && (userId === undefined || configuration.ownerUserId === userId) ? configuration : null
   }
-  async function query(configuration: ProjectMemoryConfiguration, text: string, maxTokens: number, signal?: AbortSignal) {
+  // A request can finish after a clear, edit, re-pairing or endpoint change.
+  async function stillCurrent(previous: ProjectMemoryConfiguration, ids: readonly string[]) {
+    const current = await active(previous.projectId, previous.ownerUserId)
+    return current !== null && current.bankId === previous.bankId && current.endpoint === previous.endpoint &&
+      current.generation === previous.generation && current.clearedAt === previous.clearedAt &&
+      JSON.stringify(current.pairingBinding) === JSON.stringify(previous.pairingBinding) &&
+      ids.every(id => current.changedMemories?.[id] === previous.changedMemories?.[id])
+  }
+  async function query(configuration: ProjectMemoryConfiguration, ask: ReturnType<typeof recallRequest>, signal?: AbortSignal) {
     try {
       const client = await deps.client(configuration)
-      const memories = await client.recallMemories(configuration.bankId, { query: clipQuery(text), maxTokens, ...(signal ? { signal } : {}) })
+      const memories = await client.recallMemories(configuration.bankId, { ...ask, ...(signal ? { signal } : {}) })
       return { memories, degraded: false }
     } catch (error) {
       signal?.throwIfAborted()
@@ -121,17 +298,41 @@ export function createProjectMemoryRecall(deps: {
     }
   }
   return {
+    async scopeDigest(projectId: string, userId: string) {
+      const c = await active(projectId, userId)
+      return c ? bindingDigest(c) : null
+    },
+    lastRecall(configuration: ProjectMemoryConfiguration) {
+      const stats = configuration.enabled && recent.get(scopeKey(configuration))
+      return stats ? { ...stats } : undefined
+    },
     async recall(input: Parameters<ProjectMemoryRecallPort['recall']>[0]): Promise<ProjectMemoryRecall | null> {
       const configuration = await active(input.projectId, input.userId)
       if (!configuration || !input.query.trim()) return configuration ? { items: [], degraded: false } : null
-      const tokens = recallTokens(input.budget)
-      const intents = [...new Set((input.intents ?? []).map((intent) => intent.trim()))]
-        .filter((intent) => intent && intent !== input.query.trim()).slice(0, RECALL_INTENTS_MAX)
-      const [whole, ...asks] = await Promise.all([input.query, ...intents].map((text) => query(configuration, text, tokens, input.signal)))
-      // Hindsight unavailable for the request itself: no memory, as before. A failed clause only loses its own list.
-      if (whole!.degraded) return { degraded: true, items: [] }
-      const memories = mergeRecalledMemories([whole!.memories, ...asks.map((ask) => ask.memories)])
-      return { degraded: false, items: memories.map((memory) => projectMemoryIdentity(memory, projectMemoryStatement(memory))) }
+      if (input.expectedScopeDigest !== undefined && input.expectedScopeDigest !== bindingDigest(configuration)) return null
+      const plan = planMemoryRecall(input.query, input.intents ?? [], input.budget)
+      if (!plan.length) return { degraded: false, items: [] }
+      input.signal?.throwIfAborted()
+      const start = performance.now()
+      const results = await Promise.all(plan.map(item => query(configuration, item, input.signal)))
+      const all = results.flatMap(item => item.memories)
+      const primaryFailed = results[0]!.degraded
+      const lanes = results.map((item, index) => rankMemoryCandidates(plan[index]!.query, item.memories))
+      const { memories, conflictingIds } = fuseRecalledMemories(lanes.map(lane => lane.items))
+      const items = primaryFailed ? [] : memories.map(memory => projectMemoryIdentity(memory, projectMemoryStatement(memory)))
+      if (!await stillCurrent(configuration, all.map(memory => memory.id))) return { degraded: true, items: [] }
+      input.signal?.throwIfAborted()
+      const key = scopeKey(configuration)
+      recent.delete(key)
+      if (recent.size >= 64) recent.delete(recent.keys().next().value!)
+      recent.set(key, { queries: plan.length, failedQueries: results.filter(item => item.degraded).length, primaryFailed,
+        tokenLimit: plan.reduce((sum, item) => sum + item.maxTokens, 0), candidates: all.length,
+        uniqueItems: memories.length, conflictingIds,
+        revisionPromotions: lanes.filter(lane => lane.revisionPromoted).length,
+        literalPromotions: lanes.filter(lane => lane.literalPromoted).length,
+        fitItems: selectMemoryWithinBudget(items, item => item.statement, input.budget).length,
+        elapsedMs: Math.round(performance.now() - start) })
+      return { degraded: primaryFailed, items }
     },
     async assertCurrent(input: Parameters<ProjectMemoryRecallPort['assertCurrent']>[0]): Promise<void> {
       const configuration = await active(input.projectId, input.userId)
@@ -150,6 +351,7 @@ export function createProjectMemoryRecall(deps: {
       try {
         const client = await deps.client(configuration)
         const page = (await client.listMentalModels(configuration.bankId)).find((model) => model.id === PROJECT_MEMORY_ESSENTIALS_ID)
+        if (!await stillCurrent(configuration, [PROJECT_MEMORY_ESSENTIALS_ID])) return null
         const header = input.compact ? COMPACT_ESSENTIALS_HEADER : ESSENTIALS_HEADER
         const limit = input.compact ? COMPACT_ESSENTIALS_BYTES - Buffer.byteLength(header) - 1 : PROJECT_MEMORY_ESSENTIALS_MAX_BYTES
         const text = clipLines(redactSensitiveText(currentKnowledgePageText(configuration, page)).value.trim(), limit)
@@ -164,9 +366,12 @@ export function createProjectMemoryRecall(deps: {
     async search(input: { projectId: string; query: string; limit: number; signal?: AbortSignal }) {
       const configuration = await active(input.projectId)
       if (!configuration) return null
-      const { memories, degraded } = await query(configuration, input.query, SEARCH_MAX_TOKENS, input.signal)
+      const text = clipQuery(input.query)
+      const { memories, degraded } = await query(configuration, recallRequest(text, SEARCH_MAX_TOKENS), input.signal)
+      if (!await stillCurrent(configuration, memories.map(memory => memory.id))) return { degraded: true as const, items: [] }
+      input.signal?.throwIfAborted()
       return {
-        items: memories.slice(0, Math.min(PROJECT_MEMORY_SEARCH_MAX_ITEMS, input.limit)).map((memory) => ({
+        items: mergeRecalledMemories([rankMemoryCandidates(text, memories).items]).slice(0, Math.min(PROJECT_MEMORY_SEARCH_MAX_ITEMS, input.limit)).map((memory) => ({
           id: `${PROJECT_MEMORY_IDENTITY_PREFIX}${memory.id}`, kind: memory.type === 'observation' ? 'observation' : 'fact',
           text: redactSensitiveText(memory.text).value, ...(memory.occurredAt ? { date: memory.occurredAt.slice(0, 10) } : {}),
         })),

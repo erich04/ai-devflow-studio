@@ -252,3 +252,31 @@ describe('cloud execution queue', () => {
     expect(screen.getByText('手动刷新')).toBeVisible()
   })
 })
+
+it('sends only a plan digest and distinguishes checked revisions from ordinary completions', async () => {
+  const digest = 'b'.repeat(64)
+  const bodies: unknown[] = []
+  const proof = { status: 'passed', artifactDigest: 'd'.repeat(64), deliveryDigest: digest, leaseEpoch: job.leaseEpoch,
+    cases: [{ id: 'AC.1', criterionId: 'AC', passed: true, kind: 'change' }] }
+  const checked = { ...job, executorKind: 'native', status: 'completed', payload: { deliveryDigest: digest },
+    resultSummary: { verification: proof, finalMessage: 'PRIVATE' } }
+  mockApi((url, init) => {
+    if (init.method === 'POST') { bodies.push(JSON.parse(String(init.body))); return Response.json({job:checked,created:true}) }
+    if (url.pathname.endsWith('/jobs')) return Response.json({ jobs: [checked, { ...checked, id: 'plain', payload: {} }] })
+    return Response.json({ events: [] })
+  })
+  render(<CloudExecutionJobsPanel {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: job.id }))
+  expect(screen.getByText(/独立验收通过/)).toBeVisible()
+  expect(screen.getByText('AC.1')).toBeVisible()
+  expect(screen.getByText(proof.artifactDigest)).toBeVisible()
+  expect(screen.queryByText('PRIVATE')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name:'plain' }))
+  expect(screen.getByText(/未执行独立验收/)).toBeVisible()
+  fireEvent.change(screen.getByLabelText('执行器'), { target: { value: 'native' } })
+  fireEvent.change(screen.getByLabelText(/任务说明/), { target: { value: 'rewrite labels' } })
+  fireEvent.change(screen.getByLabelText(/验收计划摘要/), { target: { value: digest } })
+  fireEvent.click(screen.getByRole('button', { name:'派发任务' }))
+  await waitFor(() => expect(bodies).toHaveLength(1))
+  expect(bodies[0]).toMatchObject({ payload: { prompt: 'rewrite labels', deliveryDigest:digest } })
+})

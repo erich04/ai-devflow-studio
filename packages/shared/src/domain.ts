@@ -1132,7 +1132,17 @@ export type RepositoryKnowledgeWarning =
   | 'chunk_limit_exceeded'
   | 'metadata_limit_exceeded'
 
+export type KnowledgeSourceCheck = {
+  sourcePath: string
+  gateStages: NodeStage[]
+  status: 'verified' | 'invalid_requirement' | 'manifest_unavailable' | 'missing_script' | 'dependency_mismatch'
+    | 'package_manager_mismatch' | 'source_unavailable' | 'source_changed'
+  /** Declared relative file or package name only. Never copy command bodies or actual source content. */
+  target?: string
+}
+
 export type RepositoryKnowledgeSnapshot = {
+  sourceChecks?: KnowledgeSourceCheck[]
   projectId: string
   contentHash: string
   documents: KnowledgeDocument[]
@@ -1304,7 +1314,19 @@ export type ProjectGitStatus =
 
 export type TestEvidenceStatus = 'running' | 'passed' | 'failed' | 'timed_out'
 
+export type TestExecutionReceipt = {
+  acceptance?: import('./acceptance-cases').AcceptanceReceipt
+  mode: 'container' | 'os_sandbox'
+  network: 'none'
+  snapshotDigest: string
+  planDigest: string
+  imageDigest?: string
+  sandbox?: { backend: 'seatbelt' | 'bubblewrap' | 'landlock'; policyDigest: string }
+}
+
 export type TestEvidence = {
+  /** Host execution details stay in the local test record. */
+  execution?: TestExecutionReceipt
   reusedFrom?: { evidenceId: string; codingRunId: string; verifiedAt: string }
   id: string
   runId: string
@@ -1327,7 +1349,18 @@ export type TestEvidence = {
    */
   sourceTree?: { digest: string; workspaceId?: string }
   /** Local provenance for Native v3. The test process ran in a private copy, not the delivery tree. */
-  codingVerification?: { schemaVersion: 1; executionLocation: 'private_verification'; revisionDigest: string; productDigest: string; testPlanDigest: string; verificationBefore: string; verificationAfter: string; deliveryAfter: string; environmentDigest: string }
+  codingVerification?: {
+    schemaVersion: 1
+    executionLocation: 'private_verification'
+    revisionDigest: string
+    productDigest: string
+    testPlanDigest: string
+    verificationBefore: string
+    verificationAfter: string
+    deliveryAfter: string
+    environmentDigest: string
+    independent?: import('./acceptance-trace').NativeCheckReceipt
+  }
   /** Local-only provenance of relevant standards; does not constitute test execution. */
   knowledgeContext?: { retrievedKnowledge: RetrievedKnowledgeManifest }
   createdAt: string

@@ -199,6 +199,24 @@ describe('project Coding Runtime configuration', () => {
     expect(f.evaluateBudget).not.toHaveBeenCalled()
   })
 
+  it.each(['opaque', 'metered'] as const)('rejects unpriced governed models before starting the %s executor, even with project caps disabled', async billing => {
+    const f = await createOpenCodeReadinessFixture()
+    try {
+      await f.store.saveProviderCredential({ providerId: 'openai', model: 'gpt-4.1-mini', baseUrl: 'https://test.invalid/v1',
+        maskedCredential: 'masked', updatedAt: '2026-08-29T10:00:00.000Z' }, 'encrypted')
+      const result = await evaluateCodingRuntimeReadiness({
+        ...f, executor: { ...f.executor, billing, modelId: 'unlisted-contract-model' },
+        projectId: f.project.id, runId: f.run.id, nodeId: f.run.currentNodeId, requestedBy: f.run.creatorId,
+        opencodeReadiness: openCodeReadinessDefaults,
+        getBudgetPolicy: async () => ({ projectId: f.project.id, enabled: false, monthlyLimitUsd: 20, warningThresholdUsd: 15, currency: 'USD', updatedAt: '2026-10-10T00:00:00Z' }),
+      })
+      expect(result.checks).toContainEqual(expect.objectContaining({ code: 'budget_blocked', status: 'blocked', message: expect.stringContaining('计价') }))
+      expect(result.status).toBe('blocked')
+      expect(result.budgetDecision).toBeUndefined()
+      expect(f.evaluateBudget).not.toHaveBeenCalled()
+    } finally { f.store.close() }
+  })
+
   it('keeps the saved policy ready when only admission evaluation fails', async () => {
     const f = await createOpenCodeReadinessFixture()
     try {

@@ -1,12 +1,12 @@
 // @vitest-environment node
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mintRunToken } from '../proxy/run-token'
 import { buildDockerRunArgs, DockerSandboxProvider } from './docker-sandbox-provider'
 import { LocalReadOnlySandboxProvider } from './local-readonly-sandbox-provider'
-import { SandboxReadOnlyError, sandboxEnvironment } from './sandbox-provider'
+import { boundedOutput, SandboxReadOnlyError, sandboxEnvironment } from './sandbox-provider'
 import { runCommand, type CommandRunner } from './command-runner'
 
 let base:string, workspacePath:string
@@ -15,6 +15,20 @@ afterEach(async()=>{await rm(base,{recursive:true,force:true})})
 const success={stdout:'',stderr:'',truncated:false,timedOut:false,exitCode:0}
 const env={DEVFLOW_PROXY_URL:'http://proxy:8080',DEVFLOW_RUN_TOKEN:'payload.' + 'A'.repeat(43)}
 describe('Docker isolation',()=>{
+  it('allows empty cloud attempts to work entirely on bounded tmpfs without mounting their lease directory', async () => {
+    const args = buildDockerRunArgs({ ephemeralWorkspace: true }, 'devflow-name', workspacePath, {})
+    expect(args).toContain('/workspace:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700')
+    expect(args).not.toContain('--mount')
+    expect(args.join(' ')).not.toContain(workspacePath)
+    expect(() => buildDockerRunArgs({ ephemeralWorkspace:true, readOnlyWorkspace:true }, 'devflow-name', workspacePath, {}))
+      .toThrow(/workspace/i)
+    const run = vi.fn(async () => success)
+    const provider = new DockerSandboxProvider({ ephemeralWorkspace:true, commandRunner:run })
+    await writeFile(path.join(workspacePath,'input.txt'), 'do not drop my input')
+    await expect(provider.acquire({workspacePath})).rejects.toThrow(/empty/i)
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it('accepts signed run tokens with secret-like substrings and rejects raw credential prefixes', () => {
     const now = 1_800_000_000
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now * 1000)
@@ -135,16 +149,69 @@ describe('command bounds and read-only workspace',()=>{
       await writeFile(path.join(base,'outside'),'outside')
       await symlink('inside',path.join(workspacePath,'link'))
       await symlink('../outside',path.join(workspacePath,'escape'))
-      expect(await local.readFile(handle,'link')).toBe('inside')
-      expect(await local.readFile(handle,'inside',{encoding:'buffer'})).toEqual(Buffer.from('inside'))
+      if (process.platform === 'darwin' || process.platform === 'linux') {
+        expect(local.supportsFileRead).toBe(true)
+        expect(await local.readFile(handle,'link')).toBe('inside')
+        expect(await local.readFile(handle,'inside',{encoding:'buffer'})).toEqual(Buffer.from('inside'))
+      } else {
+        expect(local.supportsFileRead).toBe(false)
+        for (const file of ['inside','link']) {
+          await expect(local.readFile(handle,file)).rejects.toThrow('Secure descriptor traversal unavailable')
+        }
+      }
       for(const input of ['../outside',path.join(base,'outside'),'escape','inside\0','C:\\outside']) await expect(local.readFile(handle,input)).rejects.toThrow()
       await expect(local.readFile(handle,'inside',{maxBytes:3})).rejects.toThrow()
       await expect(local.writeFile(handle,'inside','changed')).rejects.toThrow(SandboxReadOnlyError)
       expect((await local.exec(handle,{argv:['ls']})).stdout).toContain('inside')
+      expect((await local.exec(handle,{argv:['pwd']})).stdout.trim()).toBe(await realpath(workspacePath))
+      expect(await local.exec(handle,{argv:['ls'],maxOutputBytes:2})).toMatchObject({exitCode:0,truncated:true})
       for(const argv of [['sh','-c','true'],['ls','/']]) await expect(local.exec(handle,{argv})).rejects.toThrow(SandboxReadOnlyError)
     } finally {await local.release(handle)}
     await local.release(handle)
     await expect(local.readFile(handle,'inside')).rejects.toThrow('Inactive')
     await expect(local.exec(handle,{argv:['ls']})).rejects.toThrow('Inactive')
   })
+})
+
+it('pins independent checks to a read-only offline snapshot and an init process', async () => {
+  const run = vi.fn<CommandRunner>().mockResolvedValue(success)
+  const verifier = new DockerSandboxProvider({ commandRunner: run, readOnlyWorkspace: true })
+  const handle = await verifier.acquire({workspacePath})
+  expect(run.mock.calls[0]![1]).toEqual(expect.arrayContaining(['--init', '--network=none', expect.stringContaining('target=/workspace,readonly')]))
+  await expect(verifier.writeFile(handle, 'untrusted', 'x')).rejects.toThrow()
+  await verifier.release(handle)
+  await expect(verifier.acquire({ workspacePath, env })).rejects.toThrow()
+})
+
+const cloudImage = process.env.DEVFLOW_TEST_CLOUD_SANDBOX_IMAGE
+it.runIf(cloudImage)('discards nested files with each real Docker attempt and keeps the host lease empty', async () => {
+  expect(cloudImage).toMatch(/@sha256:[a-f0-9]{64}$/u)
+  const provider = new DockerSandboxProvider({ image: cloudImage!, ephemeralWorkspace: true })
+  const first = await provider.acquire({ workspacePath })
+  try {
+    await provider.writeFile(first, 'src/nested/test.txt', 'first')
+    expect(await provider.readFile(first, 'src/nested/test.txt')).toBe('first')
+    expect(await readdir(workspacePath)).toEqual([])
+    const probe = await provider.exec(first, { argv: ['python3', '-I', '-S', '-c',
+      'import os;s=os.statvfs(".");print(os.getuid(),s.f_blocks*s.f_bsize,oct(os.stat(".").st_mode&0o777))'] })
+    expect(probe.stdout.trim()).toBe('65534 67108864 0o700')
+  } finally { await provider.release(first) }
+  const next = await provider.acquire({ workspacePath })
+  try {
+    const probe = await provider.exec(next, { argv: ['ls', '-A'] })
+    expect(probe).toMatchObject({ exitCode:0, stdout:'' })
+    expect(await readdir(workspacePath)).toEqual([])
+  } finally { await provider.release(next) }
+}, 30_000)
+
+it('detects invalid UTF-8 before the verifier can compare replacement characters, including each stream', () => {
+  for (const stream of ['stdout','stderr'] as const) {
+    const invalid = boundedOutput(32)
+    invalid.add(stream, Buffer.from([0xff]))
+    expect(invalid.result()).toMatchObject({ [stream]:'\uFFFD', invalidUtf8:true, truncated:false })
+    const valid = boundedOutput(32)
+    for (const byte of Buffer.from('🙂\uFFFD')) valid.add(stream, Buffer.from([byte]))
+    expect(valid.result()[stream]).toBe('🙂\uFFFD')
+    expect(valid.result().invalidUtf8).toBeFalsy()
+  }
 })

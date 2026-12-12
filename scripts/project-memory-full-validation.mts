@@ -5,10 +5,11 @@
 // protocols and memory_search), conversation compaction forced by a smaller input limit,
 // automatic capture of the new work, and edit / forget / forget source / clear.
 //
-// Phases: seed, consolidate, recall, pages, agents, capture, lifecycle, clear. A later phase can be re-run
+// Phases: seed, consolidate, recall, pages, agents, review, capture, lifecycle, clear. A later phase can be re-run
 // against the same work directory and bank (DEVFLOW_MEMORY_FULL_RESUME + _FROM), so a failure
 // late in the run does not pay for extraction again. All spend is admitted against its own
 // cumulative ledger; the API key comes from the environment only and is never written or logged.
+import { openValidationBudget } from './project-memory-validation-budget.ts'
 import { execFile } from 'node:child_process'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -19,14 +20,15 @@ import {
   AgentProviderRequestError, CODING_MEMORY_RECALL_BUDGET, CONVERSATION_MEMORY_RECALL_BUDGET, PROJECT_KNOWLEDGE_PAGES,
   PROJECT_MEMORY_MAX_DOCUMENT_BYTES, PROJECT_MEMORY_MISSIONS, STAGE_AGENT_MEMORY_RECALL_BUDGET, advanceWorkflowAfterGateApproval, approveClarificationRevision,
   buildCodingBrief, completeWorkflowAgentNode, createOpenAiCompatibleAgentProvider, createWorkflowRunFromRequest, governAgentProvider,
-  redactSensitiveText, resolveDeepSeekPricingSnapshot, runWorkflowStageAgent, selectMemoryWithinBudget, splitRecallIntents,
-  type AgentProvider, type AgentProviderUsage, type Artifact, type LocalProject, type MemoryRecallBudget, type ModelCallGovernance,
-  type ModelCallQuote, type ModelCallSettlement, type NativeConversationRequest, type ProjectMemoryConfiguration, type ProjectMemoryDocumentInput,
+  redactSensitiveText, runWorkflowStageAgent, selectMemoryWithinBudget, splitRecallIntents,
+  type AgentProvider, type Artifact, type LocalProject, type MemoryRecallBudget,
+  type NativeConversationRequest, type ProjectMemoryConfiguration, type ProjectMemoryDocumentInput,
   type WorkflowRun,
 } from '../packages/shared/src/index.ts'
 import { assertCodingContextCurrent, buildCodingMemoryQuery, recallCodingMemory, recallScopedMemory, registerProjectMemoryRecall } from '../apps/desktop/electron/coding-context.js'
 import { createCodingRuntime } from '../apps/desktop/electron/coding-runtime.js'
 import { CODING_BRIEF_MAX_BYTES } from '../apps/desktop/electron/coding-runtime-configuration.js'
+import { captureFusionPairs, measureFusionPairs, measureSourceSelection } from './project-memory-fusion-eval.js'
 import { createHindsightClient } from '../apps/desktop/electron/hindsight-client.js'
 import { createKnowledgeReviewRuntime } from '../apps/desktop/electron/knowledge-review-runtime.js'
 import { createLocalStore } from '../apps/desktop/electron/local-store.js'
@@ -52,6 +54,10 @@ if (env.DEVFLOW_MEMORY_LIVE_AUTHORIZED !== '1') throw new Error('Set DEVFLOW_MEM
 const apiKey = env.DEEPSEEK_API_KEY?.trim()
 const token = env.DEVFLOW_MEMORY_RELAY_TOKEN?.trim()
 if (!apiKey || !token) throw new Error('DEEPSEEK_API_KEY and DEVFLOW_MEMORY_RELAY_TOKEN are required.')
+// Only the in-process relay and provider need these. Never inherit them into
+// fixture Git or test subprocesses.
+delete env.DEEPSEEK_API_KEY
+delete env.DEVFLOW_MEMORY_RELAY_TOKEN
 const LEDGER_CAP_USD = Number(env.DEVFLOW_MEMORY_FULL_LEDGER_CAP_USD ?? '2')
 const runCapUsd = Number(env.DEVFLOW_MEMORY_LIVE_MAX_USD ?? '1.2')
 if (!Number.isFinite(LEDGER_CAP_USD) || LEDGER_CAP_USD <= 0) throw new Error('Invalid DEVFLOW_MEMORY_FULL_LEDGER_CAP_USD')
@@ -59,8 +65,7 @@ if (!Number.isFinite(runCapUsd) || runCapUsd <= 0 || runCapUsd > LEDGER_CAP_USD)
 const relayPort = Number(env.DEVFLOW_MEMORY_RELAY_PORT ?? '8899')
 const endpoint = env.HINDSIGHT_ENDPOINT ?? 'http://127.0.0.1:8890'
 const model = env.DEVFLOW_MEMORY_LIVE_MODEL ?? 'deepseek-v4-flash'
-// Agents use the alias that enables DeepSeek's native tools and Native v2, as the desktop does.
-const agentModel = env.DEVFLOW_MEMORY_LIVE_CONVERSATION_MODEL ?? 'deepseek-flash'
+const agentModel = env.DEVFLOW_MEMORY_LIVE_CONVERSATION_MODEL ?? 'deepseek-v4-flash'
 const PHASES = ['seed', 'consolidate', 'recall', 'pages', 'agents', 'review', 'capture', 'lifecycle', 'clear'] as const
 type Phase = typeof PHASES[number]
 const phaseOf = (value: string | undefined, fallback: Phase): Phase => {
@@ -81,64 +86,17 @@ const log = (message: string, detail?: unknown) =>
   console.log(`[${new Date().toISOString().slice(11, 19)}] ${phase}: ${message}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`)
 
 // ---- Ledger: its own cap; reservations are worst case and unknown outcomes keep them.
-type Ledger = { capUsd: number; runs: Array<{ id: string; at: string; spentUsd: number; calls: number; model: string; phases: string }> }
-const ledgerPath = path.resolve(env.DEVFLOW_MEMORY_FULL_LEDGER ?? path.join(outDir, 'ledger-full.json'))
-const ledger: Ledger = await readFile(ledgerPath, 'utf8').then((text) => JSON.parse(text) as Ledger, () => ({ capUsd: LEDGER_CAP_USD, runs: [] }))
-if (ledger.capUsd !== LEDGER_CAP_USD) throw new Error('Ledger cap differs from the authorized total')
-const priorSpentUsd = ledger.runs.reduce((sum, run) => sum + run.spentUsd, 0)
-const capUsd = Math.min(runCapUsd, LEDGER_CAP_USD - priorSpentUsd)
-if (capUsd <= 0.05) throw new Error(`Authorized budget exhausted: ${priorSpentUsd.toFixed(4)} of ${LEDGER_CAP_USD} USD spent`)
-const thisRun = { id: runId, at: new Date().toISOString(), spentUsd: 0, calls: 0, model, phases: `${fromPhase}..${toPhase}` }
-ledger.runs.push(thisRun)
+let phase: Phase = fromPhase
+let stage = 'setup'
+const { governance, priorSpentUsd, capUsd, thisRun, reservedUsd, stageSpend, admission, close: closeBudget } = openValidationBudget({
+  file: path.resolve(env.DEVFLOW_MEMORY_FULL_LEDGER ?? path.join(outDir, 'ledger-full.json')),
+  ledgerCapUsd: LEDGER_CAP_USD, runCapUsd, id: runId, model, phases: `${fromPhase}..${toPhase}`, stage: () => stage,
+})
 async function saveJson(file: string, value: unknown) {
   const temporary = `${file}.tmp`
   await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
   await rename(temporary, file)
 }
-await mkdir(path.dirname(ledgerPath), { recursive: true })
-await saveJson(ledgerPath, ledger)
-const outstanding = new Map<string, { bound: number; model: string }>()
-let phase: Phase = fromPhase
-let stage = 'setup'
-const stageSpend: Record<string, { usd: number; calls: number }> = {}
-function price(callModel: string, at: string, worstCase: boolean) {
-  const snapshot = resolveDeepSeekPricingSnapshot({ providerId: 'deepseek', model: callModel, timestamp: at, worstCase })
-  if (!snapshot) throw new Error(`No verified DeepSeek price for ${callModel}`)
-  return snapshot
-}
-function usageCost(callModel: string, usage: AgentProviderUsage | undefined, at: string): number | null {
-  if (!usage || !Number.isSafeInteger(usage.inputTokens) || !Number.isSafeInteger(usage.outputTokens)) return null
-  const tariff = price(callModel, at, false)
-  const hit = usage.cacheStatus === 'complete' && Number.isSafeInteger(usage.cacheReadTokens) ? Number(usage.cacheReadTokens) : 0
-  const miss = Number(usage.inputTokens) - hit
-  return (hit * tariff.cacheHitInputUsdPerMillion + miss * tariff.cacheMissInputUsdPerMillion +
-    Number(usage.outputTokens) * tariff.outputUsdPerMillion) / 1_000_000
-}
-const governance: ModelCallGovernance = {
-  async reserve(quote: ModelCallQuote) {
-    const tariff = price(quote.model, quote.createdAt, true)
-    const bound = (quote.inputTokens * tariff.cacheMissInputUsdPerMillion + (quote.maxOutputTokens ?? 8_192) * tariff.outputUsdPerMillion) / 1_000_000
-    const committed = thisRun.spentUsd + [...outstanding.values()].reduce((sum, value) => sum + value.bound, 0)
-    if (committed + bound > capUsd) return { accepted: false, decision: { blocksRun: true, reason: `验证预算不足：已用 ${committed.toFixed(4)} USD，本次上限 ${capUsd.toFixed(4)} USD` } as never }
-    outstanding.set(quote.id, { bound, model: quote.model })
-    return { accepted: true, decision: { blocksRun: false, reason: 'within validation budget' } as never }
-  },
-  async persist() {},
-  async pending() { return [] },
-  async settle(settlement: ModelCallSettlement) {
-    const reserved = outstanding.get(settlement.id)
-    if (reserved === undefined) return
-    outstanding.delete(settlement.id)
-    const cost = settlement.state === 'not_sent' ? 0 : usageCost(reserved.model, settlement.usage, new Date().toISOString()) ?? reserved.bound
-    thisRun.spentUsd += cost
-    thisRun.calls += 1
-    // Hindsight's calls come through the relay with the memory model; agent calls use the agent model.
-    const entry = stageSpend[`${stage}:${reserved.model === agentModel && agentModel !== model ? 'agent' : 'hindsight'}`] ??= { usd: 0, calls: 0 }
-    entry.usd += cost; entry.calls += 1
-    await saveJson(ledgerPath, ledger)
-  },
-}
-
 // ---- Work directory: state for later phases and a report merged across runs.
 type State = {
   version: 1; createdBy: string; baseTime: string; projectId: string; ownerUserId: string; repo: string; dbPath: string; initialBankId: string
@@ -569,6 +527,18 @@ async function recallPhase() {
     observationShare: +(rows.reduce((sum, row) => sum + row.observations, 0) / Math.max(1, rows.reduce((sum, row) => sum + row.returned, 0))).toFixed(3),
     holdout: { ...quality(holdout), missedInDiscussion: holdout.filter((row) => !row.found.discussion).map((row) => `${row.query} (rank ${row.firstMatchRank ?? '-'})`) },
   }
+  const { bankId } = await config()
+  const fetch = (ask: { query: string; maxTokens: number }) => client.recallMemories(bankId, ask)
+  const fusion = {
+    known: measureFusionPairs(RECALL_QUERIES, await captureFusionPairs(RECALL_QUERIES, fetch)),
+    holdout: measureFusionPairs(RECALL_HOLDOUT_QUERIES, await captureFusionPairs(RECALL_HOLDOUT_QUERIES, fetch)),
+  }
+  section('recall').sourceSelection = {
+    known: await measureSourceSelection(RECALL_QUERIES, fetch),
+    holdout: await measureSourceSelection(RECALL_HOLDOUT_QUERIES, fetch),
+  }
+  section('recall').fusion = fusion
+  observe('paired recall coverage on identical candidates', fusion)
   section('recall').queries = rows
   section('recall').holdoutQueries = holdout
   section('recall').metrics = metrics
@@ -899,8 +869,9 @@ async function reviewPhase() {
     check('the saved Gate review result was captured automatically', captured?.status === 'queued' && captured.tags.includes('kind:agent_review'), { status: captured?.status })
   })
   await step('gate approval', async () => {
-    const stored = (await store.getRun(stageRunId))!
-    const clarification = (await store.listArtifacts(stageRunId)).find((item) => item.id === state!.clarificationId)!
+    const stored = await store.getRun(stageRunId)
+    const clarification = (await store.listArtifacts(stageRunId)).find((item) => item.id === state!.clarificationId)
+    if (!stored || !clarification || !state!.gateNodeId) throw new Error('Stage agent did not produce a clarification and Gate to approve')
     const approved = approveClarificationRevision({ artifact: clarification, actorId: owner(), now: now(), sequence: (await store.listEvents(stageRunId)).length + 1, gateNodeId: state!.gateNodeId! })
     const advanced = advanceWorkflowAfterGateApproval({ run: stored, approvedNodeId: state!.gateNodeId!, now: now() })
     const committed = await store.commitWorkflowMutation({ expectedRun: stored, run: advanced.run, artifacts: [approved.artifact], events: [approved.event] })
@@ -1028,15 +999,17 @@ async function lifecyclePhase() {
   // The worker writes the emptied pages again, from the remaining memory only.
   await step('pages rewritten', async () => {
     let all = await pages(bankId)
-    const done = () => PROJECT_KNOWLEDGE_PAGES.every((page) => all.get(knowledgePageModelId(page.id))?.content.trim() || all.get(knowledgePageModelId(page.id))?.failedAt)
+    const afterCuration = await config()
+    const readable = (id: (typeof PROJECT_KNOWLEDGE_PAGES)[number]['id']) => currentKnowledgePageText(afterCuration, all.get(knowledgePageModelId(id)))
+    const done = () => PROJECT_KNOWLEDGE_PAGES.every((page) => readable(page.id).trim())
     const started = Date.now()
     while (!done() && Date.now() - started < 25 * 60_000) { await cycle(); await delay(15_000); all = await pages(bankId) }
     await settleBank(bankId, 10 * 60_000)
     all = await pages(bankId)
     const text = pageText(all)
-    lifecycle.pages = PROJECT_KNOWLEDGE_PAGES.map((page) => ({ id: page.id, chars: all.get(knowledgePageModelId(page.id))?.content.length ?? 0,
-      refreshedAt: all.get(knowledgePageModelId(page.id))?.refreshedAt, content: (all.get(knowledgePageModelId(page.id))?.content ?? '').slice(0, 2_000) }))
-    check('pages are written again after edit and forget', done() && PROJECT_KNOWLEDGE_PAGES.every((page) => all.get(knowledgePageModelId(page.id))?.content.trim()), { ms: Date.now() - started })
+    lifecycle.pages = PROJECT_KNOWLEDGE_PAGES.map((page) => ({ id: page.id, chars: readable(page.id).length,
+      refreshedAt: all.get(knowledgePageModelId(page.id))?.refreshedAt, content: readable(page.id).slice(0, 2_000) }))
+    check('pages are written again after edit and forget', done(), { ms: Date.now() - started })
     check('rewritten pages do not contain the forgotten source', !text.includes(MARKERS.forgotten) && !/连接池上限|pool limit/iu.test(text))
     observe('rewritten pages reflect the edited date rule', /YYYY\/MM\/DD|用户编辑/u.test(text))
   })
@@ -1116,19 +1089,19 @@ try {
     await saveJson(reportPath, report)
   }
 } finally {
+  await relay.close()
   const summary = {
-    passed: report.checks.length > 0 && report.checks.every((item) => item.passed),
+    passed: report.checks.length > 0 && report.checks.every((item) => item.passed) &&
+      !reservedUsd() && !admission().refused && relayCalls.every(call => call.status === 'succeeded'),
+    admission: admission(),
     failed: report.checks.filter((item) => !item.passed).map((item) => `${item.phase}: ${item.name}`),
     checks: report.checks.length, stageSpend, spentUsd: +thisRun.spentUsd.toFixed(4),
-    unsettledReservationsUsd: [...outstanding.values()].reduce((sum, value) => sum + value.bound, 0),
+    unsettledReservationsUsd: reservedUsd(),
     relayCalls: relayCalls.length, relayFailures: relayCalls.filter((call) => call.status !== 'succeeded').map((call) => call.reason ?? call.status),
-    ledgerSpentUsd: +(priorSpentUsd + thisRun.spentUsd).toFixed(4),
+    ledgerSpentUsd: +(priorSpentUsd + thisRun.spentUsd + reservedUsd()).toFixed(4),
   }
   ;(report as Report & { lastRun?: unknown }).lastRun = { runId, phases: `${fromPhase}..${toPhase}`, finishedAt: new Date().toISOString(), ...summary }
-  await relay.close()
-  // Conservative: anything still reserved counts as spent.
-  thisRun.spentUsd += summary.unsettledReservationsUsd
-  await saveJson(ledgerPath, ledger)
+  closeBudget()
   await saveJson(reportPath, report)
   if (toPhase === 'clear' && env.DEVFLOW_MEMORY_LIVE_KEEP_BANK !== '1' && state) {
     const current = await store.getProjectMemoryConfiguration(projectId)
@@ -1138,4 +1111,5 @@ try {
   }
   store.close()
   console.log(JSON.stringify(summary, null, 2))
+  if (!summary.passed) process.exitCode = 1
 }

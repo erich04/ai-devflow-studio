@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -59,7 +60,11 @@ describe('opencode process manager', () => {
       }
       expect(config.plugin).toHaveLength(1)
       expect(fileURLToPath(config.plugin[0])).toBe(join(env.XDG_CONFIG_HOME!, 'opencode', 'devflow-task-guard.mjs'))
-      expect(await readFile(fileURLToPath(config.plugin[0]), 'utf8')).toContain('devflow_task_')
+      const source = await readFile(fileURLToPath(config.plugin[0]), 'utf8')
+      expect(source).toContain('devflow_task_')
+      expect(source).toContain('client.session.create')
+      expect(source).not.toContain(env.OPENCODE_SERVER_PASSWORD!)
+      expect(source).not.toContain('process.env')
       expect(await manager.ensure(input)).toBe(server)
       expect(await manager.ensure({ ...input, taskPolicy: { ...policy, maxTasks: 2, maxToolTurns: 12 } })).not.toBe(server)
       const boundedConfig = JSON.parse(spawnProcess.mock.calls[1]![2]!.env!.OPENCODE_CONFIG_CONTENT!)
@@ -68,7 +73,19 @@ describe('opencode process manager', () => {
       expect(documentServer).not.toBe(server)
       expect(spawnProcess).toHaveBeenCalledTimes(3)
       const documentConfig = JSON.parse(spawnProcess.mock.calls[2]![2]!.env!.OPENCODE_CONFIG_CONTENT!)
-      expect(await readFile(fileURLToPath(documentConfig.plugin[0]), 'utf8')).toContain('devflow_document: tool(')
+      expect(spawnProcess.mock.calls[2]![2]!.env!.npm_config_offline).toBe('true')
+      const sourceWithDocs = await readFile(fileURLToPath(documentConfig.plugin[0]), 'utf8')
+      expect(sourceWithDocs).toContain('devflow_document:')
+      expect(sourceWithDocs).not.toContain('@opencode-ai/plugin')
+      expect(sourceWithDocs).toContain('opencode-document-schema.js')
+      // Use the Node loader on the actual private file, outside Vitest's module graph.
+      const parsed = execFileSync(process.execPath, ['--input-type=module', '-e', `
+        const plugin = await import(process.argv[1])
+        const { tool } = await plugin.default({ directory: '/fixture', client: {} })
+        const values = ['', 'a'.repeat(2049), 'https://nodejs.org/api/']
+        console.log(JSON.stringify(values.map(v => tool.devflow_document.args.url.safeParse(v).success)))
+      `, documentConfig.plugin[0]], { encoding: 'utf8', timeout: 5000 })
+      expect(JSON.parse(parsed)).toEqual([false, false, true])
     } finally { await manager.stopAll() }
   })
 
@@ -87,6 +104,46 @@ describe('opencode process manager', () => {
     await manager.stopProject(input.projectId)
     expect(coding.child.kill).toHaveBeenCalled()
     expect(readOnly.child.kill).toHaveBeenCalled()
+  })
+
+  it('stops an incompatible local binary when it accepts anonymous control requests', async () => {
+    const child = fakeChild({ exitOnKill: true })
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json([]))
+    const manager = createOpencodeProcessManager({ spawnProcess: () => child, fetcher, findPort: async () => 4101 })
+    await expect(manager.ensure({ projectId: 'public', binaryPath: 'opencode', env: {} }))
+      .rejects.toThrow('did not require authentication')
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('authorization')).toMatch(/^Basic /)
+    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).has('authorization')).toBe(false)
+    expect(child.kill).toHaveBeenCalled()
+    await manager.stopAll()
+  })
+
+  it('issues an origin-bound transport for each process, overriding inherited passwords and expiring on stop', async () => {
+    const child = fakeChild({ exitOnKill: true })
+    const spawnProcess = vi.fn<SpawnOpencodeProcess>(() => child)
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json([]))
+    const manager = createOpencodeProcessManager({
+      spawnProcess, fetcher, findPort: async () => 4100, waitUntilReady: async () => undefined,
+    })
+    const inherited = { OPENCODE_PASSWORD: 'ignore', OPENCODE_SERVER_PASSWORD: 'replace', OPENCODE_SERVER_USERNAME: 'other' }
+    const server = await manager.ensure({ projectId: 'test', binaryPath: 'opencode', env: inherited })
+    const env = spawnProcess.mock.calls[0]![2]!.env!
+    expect(env.OPENCODE_PASSWORD).toBeUndefined()
+    expect(env.OPENCODE_SERVER_USERNAME).toBe('opencode')
+    expect(env.OPENCODE_SERVER_PASSWORD).not.toBe('replace')
+    expect(inherited.OPENCODE_PASSWORD).toBe('ignore')
+    expect(JSON.stringify(server)).not.toContain(env.OPENCODE_SERVER_PASSWORD)
+    const url = server.baseUrl + '/permission'
+    await server.fetcher!(url, { headers: { 'X-Test': 'yes', Authorization: 'stale' }, redirect: 'follow' })
+    const options = fetcher.mock.calls[0]![1]!
+    expect(options.redirect).toBe('error')
+    const headers = new Headers(options.headers)
+    expect(headers.get('x-test')).toBe('yes')
+    expect(headers.get('authorization')).toBe('Basic ' + Buffer.from('opencode:' + env.OPENCODE_SERVER_PASSWORD).toString('base64'))
+    await expect(server.fetcher!('http://127.0.0.1:4101/permission')).rejects.toThrow()
+    await manager.stopAll()
+    await expect(server.fetcher!(url)).rejects.toThrow()
+    expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
   it('spawns opencode serve on localhost without unsafe flags', async () => {
@@ -123,6 +180,8 @@ describe('opencode process manager', () => {
         env: {
           OPENAI_API_KEY: 'secret',
           OPENCODE_CLIENT: 'server',
+          OPENCODE_SERVER_USERNAME: 'opencode',
+          OPENCODE_SERVER_PASSWORD: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
           OPENCODE_ENABLE_QUESTION_TOOL: 'false',
         },
         stdio: ['ignore', 'ignore', 'ignore'],
@@ -688,6 +747,41 @@ describe('opencode process manager', () => {
 
     expect(killProcess).toHaveBeenCalledWith(-1234, 'SIGTERM')
     expect(child.kill).not.toHaveBeenCalled()
+  })
+
+  it.each(['SIGTERM', 'SIGKILL'] as const)('confirms a disappearing process group after %s races with exit', async failedSignal => {
+    const child = fakeChild({ pid: 1234 })
+    let signals = 0
+    let raced = false
+    let probes = 0
+    const killProcess = (pid: number, signal?: NodeJS.Signals | number) => {
+      expect(pid).toBe(-1234)
+      if (signal === 0) {
+        if (!raced) return true
+        if (++probes === 1) throw Object.assign(new Error('terminating'), { code: 'EPERM' })
+        throw processNotFoundError()
+      }
+      signals++
+      if (signal === failedSignal) {
+        raced = true
+        throw Object.assign(new Error('terminating'), { code: 'EPERM' })
+      }
+      return true
+    }
+
+    await terminateProcessTree(child, {
+      platform: 'darwin', timeoutMs: failedSignal === 'SIGTERM' ? 100 : 0, forceTimeoutMs: 100, killProcess,
+    })
+    expect(probes).toBe(2)
+    expect(signals).toBe(failedSignal === 'SIGTERM' ? 1 : 2)
+  })
+
+  it('does not treat persistent process group permission errors as an exit', async () => {
+    const killProcess = vi.fn(() => { throw Object.assign(new Error('other owner'), { code: 'EPERM' }) })
+    await expect(terminateProcessTree(fakeChild({ pid: 1234 }), {
+      platform: 'darwin', timeoutMs: 1, killProcess,
+    })).rejects.toThrow('opencode process group could not be terminated')
+    expect(killProcess).not.toHaveBeenCalledWith(-1234, 'SIGKILL')
   })
 
   it('force kills a POSIX process group when its leader exits but descendants remain', async () => {

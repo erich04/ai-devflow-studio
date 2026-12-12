@@ -2457,6 +2457,11 @@ export function createOpenAiCompatibleAgentProvider({
           : undefined
         if (reasoningContent != null && typeof reasoningContent !== 'string') throw providerResponseError('invalid_model_output', true, responseMetadata, undefined, 'invalid_reasoning')
         const nativeMessage = input.nativeTools && Array.isArray(choices) ? choices[0]?.message : undefined
+        // A provider can include a partial (even parseable) tool call on a
+        // length stop. The stop reason takes precedence over its arguments.
+        const finish = Array.isArray(choices) ? choices[0]?.finish_reason : undefined
+        const interrupted = finish === 'length' ? 'output_length' : finish === 'content_filter' || finish === 'insufficient_system_resource' ? finish : undefined
+        if (interrupted) throw providerResponseError('invalid_model_output', interrupted !== 'content_filter', responseMetadata, undefined, interrupted)
         if (Array.isArray(choices) && nativeMessage?.tool_calls !== undefined) {
           if (choices[0]?.finish_reason !== 'tool_calls') throw providerResponseError('invalid_model_output', true, responseMetadata, undefined, 'invalid_tool_finish')
           let validated
@@ -2470,8 +2475,7 @@ export function createOpenAiCompatibleAgentProvider({
             ...(observedUsage ? { usage: observedUsage } : {}), ...(safeRequestMetadata ? { requestMetadata: safeRequestMetadata } : {}), responseMetadata: sanitizeAgentProviderResponseMetadata({ ...responseMetadata, durationMs: Date.now() - startedAt, endedAt: new Date().toISOString() })!, ...(typeof reasoningContent === 'string' ? { reasoningContent } : {}) }
         }
         if (Array.isArray(choices) && (input.purpose === 'review' || input.nativeTools || choices[0]?.finish_reason != null) && choices[0]?.finish_reason !== 'stop') {
-          const reason = choices[0].finish_reason === 'length' ? 'output_length' : choices[0].finish_reason === 'content_filter' ? 'content_filter' : choices[0].finish_reason === 'insufficient_system_resource' ? 'insufficient_system_resource' : 'incomplete_response'
-          throw providerResponseError('invalid_model_output', reason !== 'content_filter', responseMetadata, undefined, reason)
+          throw providerResponseError('invalid_model_output', true, responseMetadata, undefined, 'incomplete_response')
         }
         const raw =
           Array.isArray(choices) &&
@@ -2554,7 +2558,7 @@ export function createOpenAiCompatibleAgentProvider({
     name,
     model,
     targetHost,
-    supportsNativeTools: selectedProtocol !== undefined || model === 'deepseek-flash' && supportsProviderThinking({ baseUrl, model }),
+    supportsNativeTools: selectedProtocol !== undefined || (model === 'deepseek-flash' || model === 'deepseek-v4-flash') && supportsProviderThinking({ baseUrl, model }),
     requestTimeoutMs: structuredRequestTimeoutMs,
     ...(reviewOutputLimit === undefined ? {} : { reviewOutputLimit }),
     resolveRequestPolicy: (input) => resolveRequestPolicy({ model, baseUrl, effectiveThinking, ...input }),

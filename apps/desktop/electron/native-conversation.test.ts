@@ -589,3 +589,31 @@ it('rejects a source change at the database publication boundary even after host
   expect((await store.listArtifacts(target.runId)).some(a => a.id === `conversation-proposal-${candidate.id}`)).toBe(false)
   expect((await store.listWorkbenchConversations(projectId))[0]!.messages.find(m => m.id === candidate.id)?.draft?.publishedArtifactId).toBeUndefined()
 })
+
+it.each([{offset:2600,limit:11}, {needle:'middle',limit:30}])('reopens the exact native tool result after a cold compact without an event index or another session %j', async locator => {
+  const previous = contextEngineeringState.contextCollapseEnabled
+  contextEngineeringState.setContextCollapseEnabled(true)
+  try {
+    let index = 0
+    const { service, fn } = setup(async input => {
+      if (++index === 1) return answer('done')
+      if (index === 2) return call('read-source', 'conversation_read', { toolCallId: 'archived', ...locator })
+      return answer('checked')
+    })
+    const id = await create(service)
+    const first = await send(service, id)
+    const nativeTranscript = [...first.nativeTranscript!,
+      { turnId: 'turn', message: call('archived', 'repo_read', { path: 'app.js' }).assistantMessage },
+      { turnId: 'turn', message: { role: 'tool' as const, tool_call_id: 'archived', content: 'a'.repeat(2600) + 'middle fact' } }]
+    await store.saveWorkbenchConversation({ ...first, nativeTranscript, version: first.version + 1 }, first.version)
+    expect((await service.compact(projectId, id, async () => {})).collapsedSpansCommitted).toBe(1)
+    expect((await send(service, id, '复核旧记录')).status).toBe('idle')
+    const visible = fn.mock.calls[1]![0].messages.find(m => m.content?.includes('archived'))?.content
+    expect(visible).toContain('conversation_read')
+    expect(visible).not.toContain('middle fact')
+    const recovered = fn.mock.calls[2]![0].messages.at(-1)?.content
+    expect(recovered).toContain('middle fact')
+    if ('needle' in locator) expect(recovered).toContain('matchOffset')
+    expect(recovered).not.toContain('thinking:archived')
+  } finally { contextEngineeringState.setContextCollapseEnabled(previous) }
+})

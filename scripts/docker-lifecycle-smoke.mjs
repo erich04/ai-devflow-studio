@@ -174,7 +174,9 @@ async function buildImages() {
 ENV CI=1
 WORKDIR /app
 RUN corepack enable
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY package.json ./
+RUN corepack install || (sleep 2 && corepack install) || (sleep 5 && corepack install)
+COPY pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages ./packages
 COPY apps ./apps
 RUN corepack pnpm install --frozen-lockfile

@@ -60,7 +60,7 @@ export type OpencodeHttpProcessManager = {
     env: NodeJS.ProcessEnv
     taskPolicy?: OpencodeTaskPolicy
     configurationFingerprint?: string
-  }): Promise<Pick<ManagedOpencodeServer, 'baseUrl' | 'child' | 'projectId'>>
+  }): Promise<Pick<ManagedOpencodeServer, 'baseUrl' | 'child' | 'projectId' | 'fetcher'>>
 }
 
 export type OpencodeHttpCodingEngineConfig = {
@@ -98,6 +98,7 @@ type OpencodeMessagePromise = Promise<
 type OpencodeRuntimeSession = {
   assertContextCurrent?: (() => Promise<void>) | undefined
   baseUrl: string
+  fetcher?: Fetcher
   child: ManagedOpencodeServer['child']
   pendingQuestion?: { request: CodingQuestionRequest; sourceDigest: string; workspaceDigest: string; replying?: boolean }
   cleanupPromise?: Promise<void>
@@ -125,7 +126,7 @@ type PendingOpencodeSession = {
 export function createOpencodeHttpCodingEngineAdapter(
   config: OpencodeHttpCodingEngineConfig,
 ): CodingEngineAdapter {
-  const processManager = config.processManager ?? createOpencodeProcessManager()
+  const processManager = config.processManager ?? createOpencodeProcessManager(fetcherOption(config.fetcher))
   const sessions = new Map<string, OpencodeRuntimeSession>()
   const pendingSessions = new Map<string, PendingOpencodeSession>()
   const authorizedRunIds = new Set<string>()
@@ -207,7 +208,7 @@ export function createOpencodeHttpCodingEngineAdapter(
       await assertOpenCodeGitBoundary({ sourcePath: session.projectPath, worktreePath: session.directory, snapshot: session.gitBoundary })
     }
     const pending = (await listOpencodePermissions({
-      baseUrl: session.baseUrl, directory: session.directory, ...fetcherOption(config.fetcher),
+      baseUrl: session.baseUrl, directory: session.directory, ...fetcherOption(session.fetcher ?? config.fetcher),
     })).find((permission) => permission.id === expectedId && permission.sessionID === expected.sessionId && ownsSession(session, permission.sessionID))
     if (!pending || permissionDigest(pending) !== expected.permissionDigest || await workspaceDigest(session) !== expected.workspaceDigest) {
       throw new CodingEnginePermissionRevalidationError('OpenCode permission or managed workspace changed while paused; approval cannot resume.')
@@ -248,7 +249,7 @@ export function createOpencodeHttpCodingEngineAdapter(
         baseUrl: session.baseUrl,
         sessionId,
         directory: session.directory,
-        ...fetcherOption(config.fetcher),
+        ...fetcherOption(session.fetcher ?? config.fetcher),
         ...(signal ? { signal } : {}),
       })
       registerObservedToolTurns(session, messages, sessionId)
@@ -273,7 +274,7 @@ export function createOpencodeHttpCodingEngineAdapter(
         ownsSession: (id) => ownsSession(session, id),
         ...(session.taskScope ? { allSessionsIdle: (signal: AbortSignal) => session.taskScope!.idle(signal) } : {}),
         timeoutMs: permissionWaitTimeout(session), maxWaitMs: remainingSessionMs(session), requireIdle: true,
-        ...fetcherOption(config.fetcher),
+        ...fetcherOption(session.fetcher ?? config.fetcher),
       })
       if (outcome.kind !== 'permission') return outcome
       if (session.cleanupPromise) await failForSessionCleanup(session.cleanupPromise)
@@ -288,7 +289,7 @@ export function createOpencodeHttpCodingEngineAdapter(
         if (session.assertContextCurrent) await session.assertContextCurrent()
         const acknowledged = await replyOpencodePermission({ baseUrl: session.baseUrl, directory: session.directory,
           requestId: outcome.permission.id, reply: 'once', message: 'DevFlow admitted this bounded foreground child in the current run.',
-          ...fetcherOption(config.fetcher), signal: AbortSignal.timeout(5_000) })
+          ...fetcherOption(session.fetcher ?? config.fetcher), signal: AbortSignal.timeout(5_000) })
         if (acknowledged !== true) throw new Error('opencode task admission was not acknowledged')
         session.handledPermissionIds.add(outcome.permission.id)
         continue
@@ -316,7 +317,7 @@ export function createOpencodeHttpCodingEngineAdapter(
         message: decision === 'approved'
           ? 'DevFlow permits this bounded read-only repository check under the execution authorization.'
           : `DevFlow denied this tool call (${policy.code}): ${policy.reason} Use native read/glob/grep tools or one supported local command. Revise the request within these capabilities; do not bypass the denied operation.`,
-        ...fetcherOption(config.fetcher),
+        ...fetcherOption(session.fetcher ?? config.fetcher),
       })
       if (acknowledged !== true) throw new Error('opencode policy reply was not acknowledged')
       session.handledPermissionIds.add(outcome.permission.id)
@@ -368,10 +369,10 @@ export function createOpencodeHttpCodingEngineAdapter(
         }
         if (session.pendingQuestion) {
           const signal = AbortSignal.timeout(config.startupCleanupTimeoutMs ?? 5_000)
-          await abortOpencodeSession({ baseUrl: session.baseUrl, directory: session.directory, sessionId: session.sessionId, ...fetcherOption(config.fetcher), signal })
+          await abortOpencodeSession({ baseUrl: session.baseUrl, directory: session.directory, sessionId: session.sessionId, ...fetcherOption(session.fetcher ?? config.fetcher), signal })
           try {
             await replyOpencodeQuestion({ baseUrl: session.baseUrl, directory: session.directory, requestId: session.pendingQuestion.request.id,
-              reply: { kind: 'dismiss' }, ...fetcherOption(config.fetcher), signal })
+              reply: { kind: 'dismiss' }, ...fetcherOption(session.fetcher ?? config.fetcher), signal })
           } catch (error) {
             if (!(error instanceof OpencodeHttpRequestError && error.statusCode === 404)) throw error
           }
@@ -384,7 +385,7 @@ export function createOpencodeHttpCodingEngineAdapter(
           messagePromise: session.messagePromise,
           phase,
           cleanupTimeoutMs: config.startupCleanupTimeoutMs ?? 5_000,
-          ...fetcherOption(config.fetcher),
+          ...fetcherOption(session.fetcher ?? config.fetcher),
         })
       })().then(
         () => {
@@ -447,7 +448,7 @@ export function createOpencodeHttpCodingEngineAdapter(
       sessionId: input.session.sessionId,
       worktreePath: input.session.directory,
       captureDiff: config.captureWorktreeDiff ?? captureWorktreeDiff,
-      ...fetcherOption(config.fetcher),
+      ...fetcherOption(input.session.fetcher ?? config.fetcher),
     })
     remainingSessionMs(input.session)
     if (!input.messageResult.ok) {
@@ -597,11 +598,12 @@ export function createOpencodeHttpCodingEngineAdapter(
           model: { providerID: config.providerID, id: config.modelID },
           permissionRules,
           ...(taskPolicy ? { agent: 'devflow-coding', metadata: { devflow: { owner: taskPolicy.owner, codingRunId: input.id, workspaceId: input.workspace.id } } } : {}),
-          ...fetcherOption(config.fetcher),
+          ...fetcherOption(server.fetcher ?? config.fetcher),
         })
         runtimeSession = {
           assertContextCurrent: input.assertContextCurrent,
           baseUrl: server.baseUrl,
+          ...fetcherOption(server.fetcher ?? config.fetcher),
           child: server.child,
           deadlineAtMs: nowMs() + maxWallClockMs,
           directory,
@@ -613,7 +615,7 @@ export function createOpencodeHttpCodingEngineAdapter(
           projectPath: input.project.path,
           sessionId: session.id,
           ...(taskPolicy ? { taskScope: new OpencodeTaskScope({ baseUrl: server.baseUrl, directory, sessionId: session.id,
-            codingRunId: input.id, workspaceId: input.workspace.id, policy: taskPolicy, ...fetcherOption(config.fetcher) }) } : {}),
+            codingRunId: input.id, workspaceId: input.workspace.id, policy: taskPolicy, ...fetcherOption(server.fetcher ?? config.fetcher) }) } : {}),
           policyRejections: 0,
           reportPermissionPolicyDecision: input.reportPermissionPolicyDecision,
         }
@@ -644,7 +646,7 @@ export function createOpencodeHttpCodingEngineAdapter(
             model: { providerID: config.providerID, modelID: config.modelID },
             text: prompt,
             ...(taskPolicy ? { agent: 'devflow-coding' } : {}),
-            ...fetcherOption(config.fetcher),
+            ...fetcherOption(server.fetcher ?? config.fetcher),
           }).then(
             () => ({ ok: true as const }),
             (error: unknown) => ({ ok: false as const, error }),
@@ -673,7 +675,7 @@ export function createOpencodeHttpCodingEngineAdapter(
                 pollMs: config.permissionPollMs ?? 1_000,
                 sessionId: session.id,
                 timeoutMs: permissionWaitTimeout(runtimeSession),
-                ...fetcherOption(config.fetcher),
+                ...fetcherOption(server.fetcher ?? config.fetcher),
               })
           await rememberApproval(runtimeSession, permission)
           const result = createStartResult(
@@ -778,7 +780,7 @@ export function createOpencodeHttpCodingEngineAdapter(
         directory: session.directory,
         reply: 'once',
         message: 'Approved by DevFlow.',
-        ...fetcherOption(config.fetcher),
+        ...fetcherOption(session.fetcher ?? config.fetcher),
       })
       if (replied !== true) {
         throw new Error('opencode permission reply was not acknowledged')
@@ -797,7 +799,7 @@ export function createOpencodeHttpCodingEngineAdapter(
           pollMs: config.permissionPollMs ?? 1_000,
           sessionId: session.sessionId,
           timeoutMs: permissionWaitTimeout(session),
-          ...fetcherOption(config.fetcher),
+          ...fetcherOption(session.fetcher ?? config.fetcher),
         })
         if (continuation.kind === 'question') return await questionResult(session, input.codingRun, continuation.question)
         if (continuation.kind === 'permission') {
@@ -859,7 +861,7 @@ export function createOpencodeHttpCodingEngineAdapter(
         if (input.assertContextCurrent) await input.assertContextCurrent()
         await session.taskScope?.refresh(AbortSignal.timeout(5_000))
         if (session.gitBoundary) await assertOpenCodeGitBoundary({ sourcePath: session.projectPath, worktreePath: session.directory, snapshot: session.gitBoundary })
-        const current = (await listOpencodeQuestions({ baseUrl: session.baseUrl, directory: session.directory, ...fetcherOption(config.fetcher), signal: AbortSignal.timeout(5_000) }))
+        const current = (await listOpencodeQuestions({ baseUrl: session.baseUrl, directory: session.directory, ...fetcherOption(session.fetcher ?? config.fetcher), signal: AbortSignal.timeout(5_000) }))
           .find((question) => question.id === pending.request.id && question.sessionID === pending.request.sessionId && ownsSession(session, question.sessionID))
         if (!current || createHash('sha256').update(JSON.stringify(current)).digest('hex') !== pending.sourceDigest ||
           await workspaceDigest(session) !== pending.workspaceDigest || session.cleanupPromise) throw new CodingQuestionError('invalidated', '问题或工作区已变化，请重新开始编码。')
@@ -867,13 +869,13 @@ export function createOpencodeHttpCodingEngineAdapter(
         if (session.cleanupPromise) throw new CodingQuestionError('invalidated', 'OpenCode 会话正在停止。')
         try {
           const acknowledged = await replyOpencodeQuestion({ baseUrl: session.baseUrl, directory: session.directory, requestId: pending.request.id,
-            reply, ...fetcherOption(config.fetcher), signal: AbortSignal.timeout(5_000) })
+            reply, ...fetcherOption(session.fetcher ?? config.fetcher), signal: AbortSignal.timeout(5_000) })
           if (acknowledged !== true) throw new Error('Reply was not acknowledged')
         } catch (error) {
           if (error instanceof OpencodeHttpRequestError && error.statusCode === 404) throw new CodingQuestionError('invalidated', 'OpenCode 已没有这个问题。')
           // Read-only reconciliation cannot prove this response was accepted. Do not resend
           // or label it answered; stop the owned session and retain the unknown receipt.
-          await listOpencodeQuestions({ baseUrl: session.baseUrl, directory: session.directory, ...fetcherOption(config.fetcher), signal: AbortSignal.timeout(5_000) }).catch(() => undefined)
+          await listOpencodeQuestions({ baseUrl: session.baseUrl, directory: session.directory, ...fetcherOption(session.fetcher ?? config.fetcher), signal: AbortSignal.timeout(5_000) }).catch(() => undefined)
           throw new CodingQuestionError('delivery_unknown', '无法确认回答是否送达；已停止继续执行，请查看记录后重新开始。')
         }
         await input.onDelivered?.(reply.kind === 'answer' ? 'answered' : 'dismissed')

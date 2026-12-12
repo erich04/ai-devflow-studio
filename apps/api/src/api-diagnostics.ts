@@ -22,13 +22,46 @@ export async function withApiDiagnostics(input: {
     phase: 'response', outcome: route.status < 400 ? 'succeeded' : 'failed', reason,
     durationMs: Date.now() - started, retryable: input.method === 'GET' && route.status >= 500,
   }) } catch { console.error(JSON.stringify({ event: 'diagnostic_write_failed', diagnosticId: id })) }
-  const hasTraceHeader = Boolean(route.headers && Object.keys(route.headers).some(key => key.toLowerCase() === DEVFLOW_TRACE_HEADER))
   return {
     ...route,
     headers: {
       ...route.headers,
       [DIAGNOSTIC_HEADER]: id,
-      'access-control-expose-headers': hasTraceHeader ? `${DIAGNOSTIC_HEADER}, ${DEVFLOW_TRACE_HEADER}` : DIAGNOSTIC_HEADER,
+      'access-control-expose-headers': `${DIAGNOSTIC_HEADER}, ${DEVFLOW_TRACE_HEADER}`,
     },
+  }
+}
+
+/** Only for best-effort diagnostic history. Security audit and accounting stay synchronous. */
+export function createBufferedApiDiagnostics(
+  log: { appendBatch(records: DiagnosticRecord[]): Promise<void> }, capacity = 1000,
+) {
+  let pending: DiagnosticRecord[] = []
+  let timer: NodeJS.Timeout | undefined
+  let writing: Promise<void> | undefined
+  let dropped = 0
+  async function flush(): Promise<void> {
+    if (timer) clearTimeout(timer)
+    timer = undefined
+    while (pending.length || writing) {
+      if (!writing) {
+        const batch = pending
+        pending = []
+        writing = Promise.resolve().then(() => log.appendBatch(batch)).catch(() => {
+          dropped += batch.length
+          console.error(JSON.stringify({ event: 'diagnostic_write_failed', count: batch.length }))
+        }).finally(() => { writing = undefined })
+      }
+      await writing
+    }
+  }
+  return {
+    async append(record: DiagnosticRecord) {
+      if (pending.length >= capacity) { pending.shift(); dropped++ }
+      pending.push(record)
+      if (!timer && !writing) timer = setTimeout(() => void flush(), 100).unref()
+    },
+    dropped: () => dropped,
+    flush,
   }
 }

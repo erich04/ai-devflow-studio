@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "entry": "color.cjs",
+  "files": [
+    "color.cjs"
+  ],
+  "criteria": [
+    {
+      "id": "AC1",
+      "requirement": "The desktop client must now print Green.",
+      "examples": [
+        {
+          "argv": [
+            "desktop"
+          ],
+          "before": "Blue\n",
+          "after": "Green\n"
+        }
+      ]
+    },
+    {
+      "id": "AC2",
+      "requirement": "The web client must still print Blue.",
+      "examples": [
+        {
+          "argv": [
+            "web"
+          ],
+          "before": "Blue\n",
+          "after": "Blue\n"
+        }
+      ]
+    },
+    {
+      "id": "AC3",
+      "requirement": "With no arguments the default remains Blue.",
+      "examples": [
+        {
+          "argv": [],
+          "before": "Blue\n",
+          "after": "Blue\n"
+        }
+      ]
+    }
+  ]
+}

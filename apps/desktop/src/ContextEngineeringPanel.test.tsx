@@ -45,7 +45,7 @@ it('waits for the real setting, blocks duplicate clicks and restores the control
   let finishToggle!: (setting: { contextCollapseEnabled: boolean }) => void
   api.setContextCollapseEnabled.mockReturnValueOnce(new Promise(resolve => { finishToggle = resolve }))
   render(<ContextEngineeringPanel api={api} />)
-  const checkbox = await screen.findByRole('checkbox', { name: /默认关闭 · 仅在冷缓存\/安全边界提交/ })
+  const checkbox = await screen.findByRole('checkbox', { name: /默认关闭 · 在冷缓存、窗口阈值、手动压缩或溢出恢复时提交/ })
   fireEvent.click(checkbox)
   expect(api.setContextCollapseEnabled).toHaveBeenCalledWith(true)
   expect(checkbox).toBeDisabled()
@@ -95,4 +95,43 @@ it('supports missing or partial desktop APIs', async () => {
   view.rerender(<ContextEngineeringPanel api={{ getContextEngineeringTelemetry: api.getContextEngineeringTelemetry }} sessionId="one" />)
   expect(await screen.findByRole('checkbox')).toBeDisabled()
   expect(screen.getByRole('button', { name: /手动 \/compact/ })).toBeDisabled()
+})
+
+it('distinguishes reconstructed spans from prepared spans and labels the cost estimate', async () => {
+  const { state, api } = bridge()
+  state.recentReceipts.push({ ...receipt, collapse: { committedSpans: 2, rebuiltSpans: 1, pinnedSourceLines: 2, skippedStaleSpans: 0, tokensSaved: 400, latencyMs: 4.53 } })
+  render(<ContextEngineeringPanel api={api} />)
+  expect(await screen.findByText(/按需重建 1 段/)).toBeVisible()
+  expect(screen.getByText(/匹配源码 2 行/)).toBeVisible()
+  expect(screen.getByText(/估算值/)).toBeVisible()
+})
+
+it('distinguishes a rebuilt span from a pointer and reports estimates, including an unchanged repeat', async () => {
+  const { api } = bridge()
+  api.triggerManualCompact.mockResolvedValueOnce({ ok: true, receipt: {
+    ...receipt, collapse: { committedSpans: 2, rebuiltSpans: 1, pinnedSourceLines: 1, latencyMs: 4, skippedStaleSpans: 0, tokensSaved: 140 },
+  } })
+  render(<ContextEngineeringPanel api={api} sessionId="selected" />)
+  const button = await screen.findByRole('button', { name: /手动 \/compact/ })
+  fireEvent.click(button)
+  const summary = await screen.findByRole('status')
+  expect(summary).toHaveTextContent('估算减少 88.9%')
+  expect(summary).toHaveTextContent('折叠 2 段，其中按需重建 1 段')
+  expect(summary).toHaveTextContent('保留匹配源码 1 行')
+  expect(summary).toHaveTextContent('3 条结果改用索引')
+  api.triggerManualCompact.mockResolvedValueOnce({ ok: true, receipt: {
+    ...receipt, tokensBefore: 0, tokensAfter: 0, collapsedSpansCommitted: 0, compactedToolResults: 0,
+  } })
+  fireEvent.click(button)
+  expect(await screen.findByRole('status')).toHaveTextContent('没有可缩短的历史')
+  expect(screen.getByRole('status')).not.toHaveTextContent('%')
+})
+
+it('identifies summary replacement and recovery even without hovering the technical mode', async () => {
+  const { state, api } = bridge()
+  for (const reason of ['model_summary', 'rolling_summary', 'summary_output_limit'])
+    state.recentReceipts.push({ ...receipt, mode: 'collapse', boundary: 'window_threshold', reason })
+  render(<ContextEngineeringPanel api={api} />)
+  const table = await screen.findByRole('table', { name: '压缩回执记录' })
+  for (const label of ['编码摘要', '对话摘要', '摘要截断，改用历史索引']) expect(within(table).getByText(label)).toBeVisible()
 })

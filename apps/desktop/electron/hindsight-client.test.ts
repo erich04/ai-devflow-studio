@@ -159,6 +159,8 @@ it('recalls project memory text, preferring observations, and drops malformed re
   ])
   expect(bodies).toEqual([{ query: '删除', types: ['observation', 'world', 'experience'], prefer_observations: true,
     budget: 'low', max_tokens: 1_000, include: { entities: null } }])
+  await client.recallMemories('df-memory-1', { query: '原始证据', maxTokens: 1_000, preferObservations: false })
+  expect(bodies.at(-1)).toMatchObject({ prefer_observations: false, max_tokens: 1_000, budget: 'low' })
   await expect(client.recallMemories('df-memory-1', { query: '删除', maxTokens: 10 })).rejects.toThrow('protocol')
   fetcher.mockResolvedValueOnce(Response.json({ results: 'not a list' }))
   await expect(client.recallMemories('df-memory-1', { query: '删除', maxTokens: 1_000 })).rejects.toThrow('protocol')

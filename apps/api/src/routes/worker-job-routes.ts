@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
-  ExecutionJobError, executionChoice, executionDigest, executionExecutorKinds, executionIdentifier, executionInteger,
+  ExecutionJobError, deliveryReceipt, executionChoice, executionDigest, executionExecutorKinds, executionIdentifier, executionInteger,
   executionObject, executionRecord, isTenantIdentifier, parseExecutionJobSubmission, sandboxProviderKinds, executionJobStatuses, type ExecutionJobFilter,
   DEVFLOW_TRACE_HEADER, resolveOrCreateTraceId, digestExecutionJson, executionJobBudgetActor,
   parseModelCallQuote, parseModelCallSettlement, type ExecutionJob, type ExecutionRejectionCode,
@@ -215,8 +215,13 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
     }
     const fence = { jobId, workerId, leaseEpoch, inputDigest: executionDigest(body.inputDigest) }
     if (verb === 'complete') {
-      return { status: 200, body: { job: await repo.completeExecutionJob({ ...fence,
-        resultDigest: executionDigest(body.resultDigest), resultSummary: executionObject(body.resultSummary) }) } }
+      const resultSummary = executionObject(body.resultSummary)
+      const resultDigest = executionDigest(body.resultDigest)
+      if (job.payload.deliveryDigest !== undefined) {
+        deliveryReceipt(resultSummary.verification, executionDigest(job.payload.deliveryDigest), leaseEpoch)
+        if (await digestExecutionJson(resultSummary) !== resultDigest) throw new ExecutionJobError('INVALID_INPUT')
+      }
+      return { status: 200, body: { job: await repo.completeExecutionJob({ ...fence, resultDigest, resultSummary }) } }
     }
     if (typeof body.errorMessage !== 'string' || (body.retryable !== undefined && typeof body.retryable !== 'boolean')) {
       throw new ExecutionJobError('INVALID_INPUT')

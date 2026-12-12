@@ -8,18 +8,7 @@ export function withTenantTransaction<T>(client: TeamDbConnectionProvider, tenan
   if (!isTenantIdentifier(tenantId)) throw new Error('Invalid tenant ID')
   return withTeamDbTransaction(client, async tx => {
     await setTenantContext(tx, tenantId)
-    // A pg connection executes one statement at a time. Queue reads from existing
-    // Promise.all callers and drain them before rollback, commit, or pool release.
-    let tail: Promise<unknown> = Promise.resolve()
-    const serial: TeamDbTransactionClient = {
-      query<T>(sql: string, params?: unknown[]) {
-        const next = tail.then(() => tx.query<T>(sql, params))
-        // Each caller receives its own rejection. The drain tracks completion only.
-        tail = next.catch(() => undefined)
-        return next
-      },
-    }
-    try { return await work(serial) } finally { await tail }
+    return work(tx)
   }, options)
 }
 
@@ -56,12 +45,16 @@ export function tenantDatabase(pool: import('./client').TeamDbRepositoryClient, 
     async checkout() {
       const connection = await pool.checkout()
       return {
-        release: () => connection.release(),
+        release: discard => connection.release(discard),
         async query<T>(sql: string, params?: unknown[]) {
           const rows = await connection.query<T>(sql, params)
           if (/^BEGIN(?:\s|$)/i.test(sql)) {
             try { await setTenantContext(connection, orgId) }
-            catch (error) { await connection.query('ROLLBACK'); throw error }
+            catch (error) {
+              // The transaction wrapper discards a connection if BEGIN did not finish.
+              await connection.query('ROLLBACK').catch(() => undefined)
+              throw error
+            }
           }
           return rows
         },

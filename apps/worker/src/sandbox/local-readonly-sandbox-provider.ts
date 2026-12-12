@@ -7,6 +7,7 @@ import { fileLimit, openWorkspaceFile, sandboxEnvironment, SandboxReadOnlyError,
 
 export class LocalReadOnlySandboxProvider implements SandboxProvider {
   readonly kind = 'local_readonly'
+  readonly supportsFileRead = process.platform === 'linux' || process.platform === 'darwin'
   private readonly sessions = new Map<SandboxHandle, { root: string; dir: FileHandle }>()
   constructor(private readonly run: CommandRunner = runCommand) {}
 
@@ -30,10 +31,19 @@ export class LocalReadOnlySandboxProvider implements SandboxProvider {
     if (command.argv.length !== 1 || (name !== 'pwd' && name !== 'ls')) {
       throw new SandboxReadOnlyError('Only pwd and ls without arguments are supported')
     }
-    return this.run(`/bin/${name}`, [], { ...command, cwd: root, env: { LANG: 'C' } })
+    const options = { ...command, cwd: root, env: { LANG: 'C' } }
+    if (process.platform === 'win32') {
+      // No shell, PATH lookup or caller-supplied code. Keep the same output and time bounds.
+      const script = name === 'pwd'
+        ? "process.stdout.write(process.cwd() + '\\n')"
+        : "for (const name of require('node:fs').readdirSync('.')) if (!name.startsWith('.')) process.stdout.write(name + '\\n')"
+      return this.run(process.execPath, ['-e', script], options)
+    }
+    return this.run(`/bin/${name}`, [], options)
   }
   async readFile(handle: SandboxHandle, input: string, options?: SandboxFileOptions) {
     const { root, dir } = this.session(handle)
+    if (!this.supportsFileRead) throw new SandboxSecurityError('Secure descriptor traversal unavailable')
     const limit = fileLimit(options)
     const file = await openWorkspaceFile(root, dir, input)
     try {

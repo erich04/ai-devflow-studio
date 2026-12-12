@@ -21,7 +21,8 @@ export type TeamDbClient = {
 
 export type TeamDbCheckedOutClient = {
   query<T>(sql: string, params?: unknown[]): Promise<T[]>
-  release(): Promise<void> | void
+  /** Discard on an unconfirmed transaction or session cleanup. */
+  release(discard?: boolean): Promise<void> | void
 }
 
 export type TeamDbConnectionProvider = {

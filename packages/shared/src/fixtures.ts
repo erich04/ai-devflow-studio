@@ -950,3 +950,5 @@ export const knowledgeChunks = knowledgeIndex.chunks
 export const knowledgeEntities: KnowledgeEntity[] = knowledgeIndex.entities
 
 export const knowledgeRelations: KnowledgeRelation[] = knowledgeIndex.relations
+
+export { acceptanceTraceFixture } from './acceptance-trace.fixture'

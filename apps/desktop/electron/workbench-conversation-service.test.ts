@@ -1804,6 +1804,25 @@ describe('display text and per-turn material versions (FR-13.2, FR-13.6)', () =>
     expect(JSON.stringify(workflow).length).toBeLessThanOrEqual(6000)
   })
 
+  it('reclaims the duplicate current request at the compaction boundary without losing the tail or compacting it', () => {
+    const messages = [{ id: 'old', role: 'user' as const, text: 'x'.repeat(15_000), createdAt: created.run.createdAt },
+      { id: 'now', role: 'user' as const, text: '新'.repeat(1100), createdAt: created.run.createdAt }]
+    const session = { id: 's', version: 1, localProjectId: projectId, title: 'Direct', isOpen: true, inputDraft: '',
+      status: 'running' as const, createdAt: created.run.createdAt, updatedAt: created.run.updatedAt, messages }
+    const memory = { id: 'pm-retry', revision: 1, headVersion: 1, contentDigest: 'abc', statement: '重试'.repeat(360) }
+    const packed = packConversationContext({ session, history: messages.map(({ id, role, text }) => ({ id, role, text })),
+      facts: { runs: [], totalRuns: 0, observedAt: session.updatedAt }, observations: [], remainingSteps: 3, requirements: [],
+      systemPrompt: 'system', backgroundMemory: [memory], provider: { id: 'fake', model: 'fake', resolveRequestPolicy: () => ({
+        ...resolveRequestPolicy({ model: 'fixture' }), maxInputBytes: 9_000, contextTokens: 50_000 }) } })
+    expect(packed.compaction).toBeDefined()
+    const payload = JSON.parse(packed.prompt)
+    expect(payload.currentRequest.text).toBe(messages[1]!.text)
+    expect(payload.history.some((message: { id: string }) => message.id === 'now')).toBe(false)
+    expect(payload.backgroundMemory).toEqual([memory])
+    expect(packed.memories.map(m => m.id)).toEqual(['pm-retry'])
+    expect(packed.budget.overflow).toBe(false)
+  })
+
   it('restores memory and preferences that fit after Direct compacts the history, recording only the final prompt', () => {
     const messages = [{ id: 'old', role: 'user' as const, text: '旧讨论。'.repeat(6000), createdAt: created.run.createdAt },
       { id: 'now', role: 'user' as const, text: '现在的请求', createdAt: created.run.createdAt }]
