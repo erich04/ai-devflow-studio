@@ -57,7 +57,18 @@ it('the fake endpoint answers 400 when an earlier assistant turn lacks reasoning
   const provider = deepseek(fake.fetcher)
   const request = (assistant: object) => ({ systemPrompt: 'coding', tools, messages: [
     { role: 'user' as const, content: 'Inspect value.ts' }, { role: 'assistant' as const, content: 'Plain progress without a tool call.', ...assistant }, { role: 'user' as const, content: 'Continue' }] })
-  await expect(provider.completeNativeConversation!(request({}))).rejects.toMatchObject({ httpStatus: 400, deliveryState: 'response_received' })
+  // Break the actual wire representation after serialization for the negative
+  // control. An absent local field is now filled on dispatch, even for text.
+  const broken = deepseek(async (url, init) => {
+    const body = JSON.parse(String(init?.body)) as WireBody
+    for (const turn of assistants(body)) delete turn.reasoning_content
+    return fake.fetcher(url, { ...init, body: JSON.stringify(body) })
+  })
+  await expect(broken.completeNativeConversation!(request({}))).rejects.toMatchObject({ httpStatus: 400, deliveryState: 'response_received' })
+  const local = request({})
+  await expect(provider.completeNativeConversation!(local)).resolves.toMatchObject({ kind: 'text', text: 'Done.' })
+  expect(assistants(fake.requests.at(-1)!)[0]?.reasoning_content).toBe('')
+  expect(local.messages[1]).not.toHaveProperty('reasoning_content')
   await expect(provider.completeNativeConversation!(request({ reasoning_content: '' }))).resolves.toMatchObject({ kind: 'text', text: 'Done.' })
   expect(fake.rejected).toHaveLength(1)
 })
