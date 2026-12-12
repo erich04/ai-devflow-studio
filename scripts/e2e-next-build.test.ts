@@ -1,28 +1,35 @@
 // @vitest-environment node
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { createIsolatedNextBuild } from './e2e-next-build.mjs'
 
-it('isolates build directories and removes only its generated references during cleanup', async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'next-build-isolation-'))
+it('isolates the Next project including routes and tsconfig, even if a second suite starts after generation', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'next-build-isolation-'))
+  const web = path.join(root, 'apps/web')
   try {
-    const original = '/// <reference path="./.next/types/routes.d.ts" />\n'
-    await writeFile(path.join(directory, 'next-env.d.ts'), original)
-    await writeFile(path.join(directory, 'tsconfig.json'), JSON.stringify({ include: ['src/**/*.ts'] }))
-    const first = await createIsolatedNextBuild(directory), second = await createIsolatedNextBuild(directory)
-    const firstDir = first.env.DEVFLOW_E2E_NEXT_DIST_DIR, secondDir = second.env.DEVFLOW_E2E_NEXT_DIST_DIR
-    expect(firstDir).not.toBe(secondDir)
-    await writeFile(path.join(directory, firstDir, 'owned.txt'), 'owned')
-    await writeFile(path.join(directory, secondDir, 'other.txt'), 'other')
-    await writeFile(path.join(directory, 'next-env.d.ts'), `/// <reference path="./${firstDir}/types/routes.d.ts" />\n// independent edit\n`)
-    await writeFile(path.join(directory, 'tsconfig.json'), JSON.stringify({ include: ['src/**/*.ts', `${firstDir}/types/**/*.ts`, `${secondDir}/types/**/*.ts`], independent: true }))
+    await mkdir(path.join(web, 'app'), {recursive:true})
+    await mkdir(path.join(web, 'node_modules'))
+    await writeFile(path.join(web, 'node_modules/owned'), 'kept')
+    await writeFile(path.join(web, 'app/page.tsx'), 'export default function Page() {}')
+    for (const file of ['tsconfig.json','package.json','next.config.ts','next-env.d.ts']) await writeFile(path.join(web,file), '{}')
+    await writeFile(path.join(web, '.env.local'), 'PRIVATE=local')
+    const first = await createIsolatedNextBuild(web)
+    expect(first.directory).toBeDefined()
+    for (const file of ['tsconfig.json','next-env.d.ts']) await writeFile(path.join(first.directory,file), 'generated')
+    const second = await createIsolatedNextBuild(web)
+    expect(first.directory).not.toBe(second.directory)
+    expect(await readFile(path.join(second.directory,'tsconfig.json'), 'utf8')).toBe('{}')
+    expect(await readFile(path.join(second.directory,'app/page.tsx'), 'utf8')).toContain('Page')
+    await expect(readFile(path.join(second.directory,'.env.local'))).rejects.toThrow()
+    await writeFile(path.join(web, 'next-env.d.ts'), 'independent edit')
     await first.close()
-    expect(await readFile(path.join(directory, 'next-env.d.ts'), 'utf8')).toBe(original + '// independent edit\n')
-    expect(JSON.parse(await readFile(path.join(directory, 'tsconfig.json'), 'utf8'))).toEqual({ include: ['src/**/*.ts', `${secondDir}/types/**/*.ts`], independent: true })
-    expect(await readFile(path.join(directory, secondDir, 'other.txt'), 'utf8')).toBe('other')
-    await expect(readFile(path.join(directory, firstDir, 'owned.txt'))).rejects.toThrow()
+    await expect(readFile(path.join(first.directory,'tsconfig.json'))).rejects.toThrow()
+    expect(await readFile(path.join(second.directory,'node_modules/owned'), 'utf8')).toBe('kept')
     await second.close()
-  } finally { await rm(directory, { recursive: true, force: true }) }
+    expect(await readFile(path.join(web,'node_modules/owned'), 'utf8')).toBe('kept')
+    expect(await readFile(path.join(web, 'next-env.d.ts'), 'utf8')).toBe('independent edit')
+    expect(await readFile(path.join(web, 'tsconfig.json'), 'utf8')).toBe('{}')
+  } finally { await rm(root, { recursive: true, force: true }) }
 })

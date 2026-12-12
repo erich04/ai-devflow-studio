@@ -64,14 +64,18 @@ it.runIf(image)('Native V2 approves a persisted replacement and runs the same ex
   } finally { store.close(); await rm(root,{recursive:true,force:true,maxRetries:3}) }
 }, 100000)
 
-it.runIf(image)('Native V3 verifies the frozen candidate against both its own checks and the reviewed criteria', async () => {
+it.runIf(image).each([false, true])('Native V3 verifies reviewed criteria before delivery (repair needed: %s)', async repair => {
   const { files, fixed } = await seed()
   let step = 0
+  let repairPrompt = ''
   const fixture = await codingHarnessFixture(async request => {
-    if (++step === 1) return codingToolReply('read-color','read_file',{path:'color.cjs'})
-    if (step === 2) {
+    step++
+    if (step === 4) repairPrompt = JSON.stringify(request.messages)
+    if (step === 1 || step === 4) return codingToolReply('read-color-' + step,'read_file',{path:'color.cjs'})
+    if (step === 2 || step === 5) {
       const previous = JSON.parse(request.messages.filter(item => item.role === 'tool').at(-1)!.content!)
-      return codingToolReply('write-color','write_file',{path:'color.cjs',expectedHash:previous.hash,content:fixed})
+      const content = repair && step === 2 ? fixed.replace(": 'Blue'", ": 'Green'") : fixed
+      return codingToolReply('write-color-' + step,'write_file',{path:'color.cjs',expectedHash:previous.hash,content})
     }
     return codingToolReply('submit-color-' + step,'propose_changeset',{summary:'Desktop uses Green.'})
   }, 'npm test', {}, async () => codingToolReply('check-color', 'submit_independent_checks', { checks:[{criterionId:'objective',
@@ -80,11 +84,29 @@ it.runIf(image)('Native V3 verifies the frozen candidate against both its own ch
   try {
     await fixture.authorize({profile:'container'})
     await fixture.executor.settled('coding')
-    const view = (await fixture.get()).snapshot
-    expect(view.status, JSON.stringify(view.pauseReason)).toBe('review')
-    const result = await fixture.executor.harness!.command({protocolVersion:2,type:'approve',codingRunId:'coding',commandId:'review-color',
-      expectedVersion:view.version, objectiveVersion:view.objectiveVersion, revisionDigest:view.revision!.digest,
-      confirmedCriteria:view.acceptance?.map(item => item.id) ?? []},async () => {})
+    async function approve(commandId: string) {
+      const view = (await fixture.get()).snapshot
+      expect(view.status, JSON.stringify(view.pauseReason)).toBe('review')
+      return fixture.executor.harness!.command({protocolVersion:2,type:'approve',codingRunId:'coding',commandId,
+        expectedVersion:view.version, objectiveVersion:view.objectiveVersion, revisionDigest:view.revision!.digest,
+        confirmedCriteria:view.acceptance?.map(item => item.id) ?? []},async () => {})
+    }
+    if (repair) {
+      const initial = (await fixture.get()).snapshot.revision!.digest
+      const failed = await approve('review-regression')
+      await fixture.executor.settled('coding')
+      expect(failed.completion).toBeUndefined()
+      expect(await readFile(path.join(fixture.delivery, 'color.cjs'), 'utf8')).toBe(files['color.cjs'])
+      const session = await fixture.store.getNativeCodingSession('native-coding')
+      expect(session!.deliveryEvidence[0]).toMatchObject({ status:'test_failed', result: {
+        publicVerification: { status:'passed' }, execution:{ acceptance:{status:'failed', cases:[
+          { id:'AC1.1',candidate:'passed' }, {id:'AC2.1',candidate:'failed'},
+        ]} },
+      } })
+      expect(repairPrompt).toContain('AC2.1')
+      expect((await fixture.get()).snapshot.revision!.digest).not.toBe(initial)
+    }
+    const result = await approve('review-color')
     expect(result.snapshot.status, JSON.stringify(result.snapshot.evidence)).toBe('completed')
     await check(result.completion?.testEvidence)
     expect(await readFile(path.join(fixture.delivery, 'color.cjs'), 'utf8')).toBe(fixed)
