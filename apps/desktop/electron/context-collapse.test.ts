@@ -87,3 +87,40 @@ it('keeps synthetic evidence out of user turns and redacts complete fields befor
     expect(JSON.stringify(old)).toContain(secret)
   }
 })
+
+it('yields between chunks and discards a reset generation before more preparation', async () => {
+  const engine = new ContextCollapseEngine({enabled:true})
+  const history = Array.from({length:80}, (_, i): NativeToolMessage[] => [
+    { role:'assistant', content:null, tool_calls:[{ id:'call_' + i,type:'function',function:{name:'read_file',arguments:'{}'} }] },
+    { role:'tool', tool_call_id:'call_' + i, content:'event '.repeat(1800) },
+  ]).flat()
+  const jobs: Array<() => void> = []
+  vi.stubGlobal('setImmediate', (job: () => void) => jobs.push(job))
+  try {
+    const pending = engine.schedule(history)
+    expect(jobs).toHaveLength(1)
+    jobs.shift()!()
+    expect(engine.readySpans.length).toBeGreaterThan(0)
+    expect(engine.readySpans.length).toBeLessThan(80)
+    // An explicit commit can race background preparation without losing data.
+    const projected = engine.commitAtBoundary(history,'manual_compact')
+    expect(projected.committedSpans).toBe(80)
+    expect(projected.rebuiltSpans).toBeGreaterThan(0)
+    while (jobs.length) jobs.shift()!()
+    await pending
+    expect(engine.readySpans).toHaveLength(0)
+    validateNativeHistory(projected.messages)
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('keeps a snapshot of nested call arguments even when the caller mutates the pending job', async () => {
+  const engine = new ContextCollapseEngine({ enabled:true })
+  const active = messages()
+  const pending = engine.schedule(active)
+  const first = active[1]!
+  if (first.role !== 'assistant') throw new Error('fixture')
+  first.tool_calls![0]!.function.arguments = '{"path":"changed.ts"}'
+  await pending
+  expect(engine.readySpans[0]!.foldedText).toContain('src/api.ts')
+  expect(engine.commitAtBoundary(active,'manual_compact')).toMatchObject({ committedSpans:0, skippedStaleSpans:1 })
+})

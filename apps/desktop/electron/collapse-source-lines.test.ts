@@ -57,3 +57,29 @@ describe('user-directed source excerpts at a verified collapse boundary', () => 
     expect(excerpt.messages[1]!.content).not.toContain('MAX_RETRIES=1')
   })
 })
+
+it.each(['read_history','conversation_read'] as const)('directs duplicate source references to %s without picking a value', reader => {
+  const history: NativeToolMessage[] = [
+    {role:'user', content:'What sets the retryBackoffMs value?'},
+    ...fileRead('one', 'retryBackoffMs=12345\nretryBackoffMs=23456'),
+    ...fileRead('two', 'retryBackoffMs=55555\notherNameHere=77777'),
+  ]
+  const engine = new ContextCollapseEngine({enabled:true}, reader)
+  const result = engine.commitAtBoundary(history,'manual_compact')
+  const text = result.messages[1]!.content!
+  expect(text).toContain(reader + '({"toolCallId":"one","needle":"retryBackoffMs"})')
+  expect(text).not.toMatch(/12345|23456|55555|77777/u)
+  expect(result.pinnedSourceLines).toBe(1)
+  expect(result.messages[2]!.content).toContain('retryBackoffMs=55555')
+  expect(result.messages[2]!.content).not.toContain('needle')
+  expect(JSON.stringify(history)).not.toContain('needle')
+})
+
+it('does not derive a query or a value from different identifiers on competing lines', () => {
+  const history: NativeToolMessage[] = [
+    {role:'user', content:'Verify retryDelay and timeoutLimit'},
+    ...fileRead('one', 'retryDelay=12345\ntimeoutLimit=23456'),
+  ]
+  const result = new ContextCollapseEngine({enabled:true}).commitAtBoundary(history,'manual_compact')
+  expect(result.messages[1]!.content).not.toMatch(/12345|23456|needle/u)
+})

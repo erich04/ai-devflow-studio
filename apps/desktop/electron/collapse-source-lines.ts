@@ -39,22 +39,29 @@ function sourcePage(raw: string) {
   } catch { /* Skip incomplete file records. */ }
 }
 
-function uniqueLine(raw: string, names: Set<string>, head: string) {
+function sourceReference(raw: string, names: Set<string>, head: string) {
   const page = sourcePage(raw)
   if (!page || ![...names].some(name => page.text.includes(name))) return
   const safe = redactSensitiveText(page.text)
   if (safe.redacted || /-----BEGIN .*PRIVATE KEY-----/u.test(page.text)) return
   let match: { line?: number; text: string } | undefined
-  let row = 0
+  const terms = new Set<string>()
+  let duplicates = false, row = 0
   for (const line of safe.value.split('\n')) {
     const number = page.start === undefined ? undefined : page.start + row
     row++
-    if (!line.match(/\b[a-zA-Z][a-zA-Z0-9_]{3,63}\b/gu)?.some(name => names.has(name))) continue
+    const hits = line.match(/\b[a-zA-Z][a-zA-Z0-9_]{3,63}\b/gu)?.filter(name => names.has(name))
+    if (!hits?.length) continue
+    for (const term of hits) terms.add(term)
+    if (match) { duplicates = true; continue }
     const text = line.trim()
     // An ambiguous definition, clipped suffix or very long line requires reading the original.
-    if (match || !text || Buffer.byteLength(text) > 240 || /[\u0000-\u0008\u000b-\u001f]/u.test(text)) return
+    if (!text || Buffer.byteLength(text) > 240 || /[\u0000-\u0008\u000b-\u001f]/u.test(text)) return
     match = { ...(number === undefined ? {} : { line: number }), text }
   }
+  // Reuse only a literal already supplied by the user. Ambiguity cannot
+  // promote any matching value. Different terms require reading the page.
+  if (duplicates) return terms.size === 1 ? { needle:[...terms][0]! } : undefined
   if (match && !head.includes(match.text) && !head.includes(JSON.stringify(match.text).slice(1, -1))) return match
 }
 
@@ -77,7 +84,7 @@ export function sourceLinePicker(messages: readonly NativeToolMessage[]) {
       remaining -= bytes
       if (remaining < 0) return
       if (bytes > 128 * 1024) continue
-      const excerpt = uniqueLine(result.content, names, span.foldedText)
+      const excerpt = sourceReference(result.content, names, span.foldedText)
       if (excerpt) return { id: result.tool_call_id, ...excerpt }
     }
   }

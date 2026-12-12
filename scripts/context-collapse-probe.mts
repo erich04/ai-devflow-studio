@@ -109,7 +109,7 @@ async function run(arm: Arm) {
         delete (reader.parameters.properties as Record<string, unknown>).needle
         reader.description = '用 toolCallId 定位本会话折叠前的工具返回，按字符 offset、limit 分页，默认 6000 字，依 nextOffset 续读。省略 ID 时分页读会话历史。'
       }
-      return new NativeCodingLoop({ store, provider, tools, collapse: { enabled: collapse, includeSourceLines: arm !== 'head' }, ...(cold && compact ? { ttl: { cacheTtlMs: 0 } } : {}) })
+      return new NativeCodingLoop({ store, provider, tools, collapse: { enabled: collapse, includeSourceLines: arm !== 'head' && arm !== 'pages' }, ...(cold && compact ? { ttl: { cacheTtlMs: 0 } } : {}) })
     }
     const started = performance.now()
     const manual = !cold && compact ? await open().compact(session.id) : undefined
