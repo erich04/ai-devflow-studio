@@ -105,6 +105,10 @@ it.each([
   ['https://api.deepseek.com', 'deepseek-v4-flash', true],
   ['https://api.deepseek.com/v1/', 'deepseek-v4-flash', true],
   ['https://api.deepseek.com/v1', 'deepseek-flash', true],
+  ['https://api.deepseek.com', 'deepseek-v4-pro', true],
+  ['https://api.deepseek.com/v1', 'deepseek-v4-pro', true],
+  ['https://custom.example.com/v1', 'deepseek-v4-pro', false],
+  ['https://api.deepseek.com/tenant', 'deepseek-v4-pro', false],
   ['https://custom.example.com/v1', 'deepseek-v4-flash', false],
   ['https://api.deepseek.com', 'unverified', false],
 ] as const)('resolves implicit native tool support on %s for %s', (baseUrl, model, supported) => {
