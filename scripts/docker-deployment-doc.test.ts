@@ -22,10 +22,24 @@ describe('self-hosted Docker deployment files', () => {
     const postgresImage =
       'postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777'
 
+    const cloud = readFileSync('docker-compose.cloud.yml', 'utf8')
     expect(dockerfile.match(new RegExp(nodeImage, 'g'))).toHaveLength(3)
-    for (const source of [compose, lifecycle, releaseWorkflow, verifyWorkflow]) {
+    expect(cloud).toContain(nodeImage)
+    expect(cloud).toMatch(/FROM docker:cli@sha256:[a-f0-9]{64} AS docker_cli/u)
+    for (const source of [compose, cloud, lifecycle, releaseWorkflow, verifyWorkflow]) {
       expect(source).toContain(postgresImage)
     }
+  })
+
+  it('keeps source changes out of the frozen dependency layer', () => {
+    const dockerfile = readFileSync('Dockerfile', 'utf8')
+    const [dependencies, code] = dockerfile.split('RUN corepack pnpm install --frozen-lockfile')
+    for (const workspace of ['packages/shared', 'apps/api', 'apps/worker', 'apps/web', 'apps/desktop']) {
+      expect(dependencies).toContain('COPY ' + workspace + '/package.json ')
+    }
+    expect(dependencies).not.toContain('COPY apps ')
+    expect(code).toContain('COPY apps ')
+    expect(code).toContain('COPY packages ')
   })
 
   it('runs API and Web from minimal non-root production targets', () => {

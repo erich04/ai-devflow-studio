@@ -10,8 +10,8 @@ x-cloud-image: &cloud-image
   build:
     context: .
     dockerfile_inline: |
-      FROM docker:cli AS docker_cli
-      FROM node:24-bookworm-slim
+      FROM docker:cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 AS docker_cli
+      FROM node:24-bookworm-slim@sha256:235600a8101ab264e117b1768e925532262668dc9b581ef1dd7d96ced463b8e7
       WORKDIR /app
       ENV CI=1
       RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
@@ -31,7 +31,7 @@ x-db-env: &db-env
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a bootstrap password}
       DEVFLOW_DB_PASSWORD: ${DEVFLOW_DB_PASSWORD:?Set an application password}
