@@ -1,13 +1,23 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { DEVFLOW_TRACE_HEADER, resolveOrCreateTraceId } from '@ai-devflow/shared'
 
+// Bound incoming data only. Long-lived event streams and model responses may
+// remain open after the request body has arrived.
+export const ingressOptions = {
+  joinDuplicateHeaders: true, headersTimeout: 10_000, requestTimeout: 30_000, connectionsCheckingInterval: 5_000,
+}
+
+function counters() {
+  return { active: 0, peak: 0, admitted: 0, rejected: 0, completed: 0, disconnected: 0, serverErrors: 0 }
+}
+
 /** Per-listener load shedding before body buffering or a database checkout.
  * Durable organization and model quotas remain in Postgres. Never trust X-Forwarded-For.
  */
 export function createHttpGateway(webUrl?: string, capacity = { stream: 64, request: 256, lease: 32 }) {
   const webOrigin = webUrl && new URL(webUrl).origin
   const peers = new Map<string, { count: number; expires: number }>()
-  const active = { stream: 0, request: 0, lease: 0 }
+  const stats = { stream: counters(), request: counters(), lease: counters(), forbidden: 0, rateLimited: 0 }
 
   function pairingRetry(peer: string, now: number) {
     // Fixed windows in insertion order, bounded even under address churn.
@@ -26,7 +36,7 @@ export function createHttpGateway(webUrl?: string, capacity = { stream: 64, requ
     return 0
   }
 
-  return (request: IncomingMessage, response: ServerResponse, pathname: string) => {
+  function admit(request: IncomingMessage, response: ServerResponse, pathname: string) {
     const traceId = resolveOrCreateTraceId(request.headers[DEVFLOW_TRACE_HEADER])
     request.headers[DEVFLOW_TRACE_HEADER] = traceId
     response.setHeader(DEVFLOW_TRACE_HEADER, traceId)
@@ -41,12 +51,14 @@ export function createHttpGateway(webUrl?: string, capacity = { stream: 64, requ
     const site = request.headers['sec-fetch-site']
     if (['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(request.method ?? '') &&
         (site === 'cross-site' || (!trustedOrigin && (origin !== undefined || site !== undefined)))) {
+      stats.forbidden++
       return { status: 403, error: 'forbidden' }
     }
-    if (request.method === 'OPTIONS' || pathname === '/health' || pathname === '/ready') return
+    if (request.method === 'OPTIONS' || ((request.method === 'GET' || request.method === 'HEAD') && (pathname === '/health' || pathname === '/ready'))) return
     if (request.method === 'POST' && pathname === '/api/desktop/pairing/exchange') {
       const retry = pairingRetry(request.socket.remoteAddress ?? 'unknown', performance.now())
       if (retry) {
+        stats.rateLimited++
         response.setHeader('retry-after', retry)
         return { status: 429, error: 'rate_limited' }
       }
@@ -54,12 +66,54 @@ export function createHttpGateway(webUrl?: string, capacity = { stream: 64, requ
     const lease = request.method === 'POST' &&
       /^\/api\/worker\/jobs\/[^/]+\/(heartbeat|complete|fail|budget\/settle)$/.test(pathname)
     const kind = lease ? 'lease' : pathname === '/api/events/stream' ? 'stream' : 'request'
-    if (active[kind] >= capacity[kind]) {
+    const lane = stats[kind]
+    if (lane.active >= capacity[kind]) {
+      lane.rejected++
       response.setHeader('retry-after', 1)
       return { status: 503, error: 'gateway_busy' }
     }
-    active[kind]++
-    response.once('close', () => { active[kind]-- })
+    lane.active++
+    lane.admitted++
+    lane.peak = Math.max(lane.peak, lane.active)
+    response.once('close', () => {
+      lane.active--
+      if (response.writableFinished) {
+        lane.completed++
+        if (response.statusCode >= 500) lane.serverErrors++
+      } else lane.disconnected++
+    })
     return
+  }
+  return Object.assign(admit, { snapshot: () => structuredClone(stats) })
+}
+
+/** Process-lifetime totals. No path, user, peer, payload, or unbounded labels. */
+export function reportGatewayStats(gateway: ReturnType<typeof createHttpGateway>, shutdown: AbortSignal) {
+  if (shutdown.aborted) return
+  const report = () => console.info(JSON.stringify({ event: 'gateway_stats', ...gateway.snapshot() }))
+  const timer = setInterval(report, 60_000).unref()
+  shutdown.addEventListener('abort', () => { clearInterval(timer); report() }, { once: true })
+}
+
+/** Readiness bypasses ordinary admission. Share the in-flight database check
+ * across both slow and disconnected callers. A timeout is not cancellation.
+ * Keep returning that failure until the underlying check has actually settled.
+ */
+export function createReadinessProbe(check: () => Promise<void>, timeoutMs = 2000) {
+  let pending: Promise<void> | undefined
+  return () => {
+    if (pending) return pending
+    pending = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Readiness timeout')), timeoutMs)
+      const reset = () => {
+        clearTimeout(timer)
+        pending = undefined
+      }
+      Promise.resolve().then(check).then(
+        () => { reset(); resolve() },
+        error => { reset(); reject(error) },
+      )
+    })
+    return pending
   }
 }

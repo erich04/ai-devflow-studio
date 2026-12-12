@@ -84,6 +84,7 @@ services:
       DEVFLOW_WORKER_SIGNING_SECRET: ${DEVFLOW_WORKER_SIGNING_SECRET:?Set the worker bearer signing secret}
       DEVFLOW_SESSION_SECRET: ${DEVFLOW_SESSION_SECRET:?Set the browser session signing secret}
       DEVFLOW_AGENT_CREDENTIAL_KEY: ${DEVFLOW_AGENT_CREDENTIAL_KEY:?Set the provider credential encryption key}
+      DEVFLOW_GATEWAY_METRICS: ${DEVFLOW_GATEWAY_METRICS:-0}
       DEVFLOW_WEB_APP_URL: ${DEVFLOW_WEB_APP_URL:-https://localhost:${DEVFLOW_WEB_PORT:-4311}}
       # Set all three to enable the existing browser OAuth login routes.
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}

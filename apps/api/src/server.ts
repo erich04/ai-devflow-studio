@@ -2,7 +2,7 @@ import { createServer, type Server, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createDiagnosticLog } from '@ai-devflow/shared/node/diagnostic-log'
-import { createHttpGateway } from './http-gateway'
+import { createHttpGateway, createReadinessProbe, ingressOptions, reportGatewayStats } from './http-gateway'
 import { DIAGNOSTIC_HEADER, type DiagnosticRecord } from '@ai-devflow/shared'
 import { createBufferedApiDiagnostics, withApiDiagnostics } from './api-diagnostics'
 import { createGitHubOAuthClient, type GitHubOAuthClient } from './auth/github-oauth'
@@ -55,6 +55,7 @@ export type TeamApiServerOptions = {
   eventStreamKeepaliveMs?: number
   githubWebhook?: Omit<GitHubWebhookOptions, 'bus'> & { bus?: TenantEventBus }
   shutdownSignal?: AbortSignal
+  gatewayMetrics?: boolean
 }
 
 function sendJson(
@@ -91,9 +92,10 @@ function validateWorkerSigningSecret(secret: string | Buffer): string | Buffer {
 
 export function createTeamApiServer(options: TeamApiServerOptions): Server {
   const gateway = createHttpGateway(options.webAppUrl)
+  if (options.gatewayMetrics && options.shutdownSignal) reportGatewayStats(gateway, options.shutdownSignal)
   const eventBus = options.eventBus ?? new TenantEventBus()
   const diagnosticLog = options.diagnosticLog ?? noopDiagnosticLog
-  const checkReadiness = options.checkReadiness ?? (async () => undefined)
+  const checkReadiness = createReadinessProbe(options.checkReadiness ?? (async () => undefined))
   const workerSigningSecret =
     options.workerSigningSecret !== undefined
       ? validateWorkerSigningSecret(options.workerSigningSecret)
@@ -118,7 +120,7 @@ export function createTeamApiServer(options: TeamApiServerOptions): Server {
     }
   }
 
-  const server = createServer({ joinDuplicateHeaders: true }, async (request, response) => {
+  const server = createServer(ingressOptions, async (request, response) => {
     const controller = new AbortController()
     activeRequests.add(controller)
     response.once('close', () => {
@@ -147,7 +149,7 @@ export function createTeamApiServer(options: TeamApiServerOptions): Server {
       return
     }
 
-    if (url.pathname === '/health') {
+    if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname === '/health') {
       sendJson(response, 200, {
         status: 'ok',
         service: '@ai-devflow/api',
@@ -156,7 +158,7 @@ export function createTeamApiServer(options: TeamApiServerOptions): Server {
       return
     }
 
-    if (url.pathname === '/ready') {
+    if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname === '/ready') {
       try {
         await checkReadiness()
         sendJson(response, 200, {
@@ -419,6 +421,7 @@ export async function startTeamApiServer(): Promise<void> {
     ...(githubDeliveryService ? { githubDeliveryService } : {}),
     ...(workerSigningSecret ? { workerSigningSecret } : {}),
     ...(githubWebhook ? { githubWebhook } : {}),
+    gatewayMetrics: process.env.DEVFLOW_GATEWAY_METRICS === '1',
     shutdownSignal: shutdown.signal,
   })
 

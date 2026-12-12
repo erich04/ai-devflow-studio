@@ -19,7 +19,7 @@ import type { TeamRepository } from '../repositories/team-repository'
 import type { ExecutionJobRepository } from '../repositories/execution-job-repository'
 import { MAX_JSON_BODY_BYTES, RequestBodyTooLargeError } from '../http-json-body'
 import { isPilotAgentCredentialKey } from '../agent-credentials'
-import { createHttpGateway } from '../http-gateway'
+import { createHttpGateway, createReadinessProbe, ingressOptions, reportGatewayStats } from '../http-gateway'
 import { createCorsPreflightHeaders, resolveApiRouteRequest } from '../server-request'
 
 export interface WebhookAssignment { orgId: string; projectId: string; actorId: string; repositoryId?: string }
@@ -140,6 +140,7 @@ interface CloudIngressOptions extends GitHubWebhookOptions {
   sessionSecret: string
   webOrigin?: string
   shutdown?: AbortSignal
+  gatewayMetrics?: boolean
   githubOAuth?: GitHubOAuthClient
   checkReadiness(): Promise<void>
 }
@@ -163,6 +164,8 @@ async function jsonBody(req: IncomingMessage) {
 /** HTTP boundary for the cloud deployment, including the unparsed signed body and the open SSE socket. */
 export function createCloudIngressHandler(options: CloudIngressOptions) {
   const gateway = createHttpGateway(options.webOrigin)
+  if (options.gatewayMetrics && options.shutdown) reportGatewayStats(gateway, options.shutdown)
+  const checkReadiness = createReadinessProbe(() => options.checkReadiness())
   const resolveWorker = createWorkerPrincipalResolver({ signingSecret: options.workerSigningSecret })
   async function requestPrincipal(req: IncomingMessage): Promise<RequestPrincipal | null> {
     if (req.headers['x-devflow-worker-token'] !== undefined) return null
@@ -190,9 +193,9 @@ export function createCloudIngressHandler(options: CloudIngressOptions) {
       const method = req.method ?? ''
       if (Number(req.headers['content-length']) > MAX_JSON_BODY_BYTES) throw new RequestBodyTooLargeError()
       if (method === 'OPTIONS') { send(204, null, createCorsPreflightHeaders()); return }
-      if (method === 'GET' && url.pathname === '/health') { send(200, { status: 'ok', service: '@ai-devflow/api' }); return }
-      if (method === 'GET' && url.pathname === '/ready') {
-        try { await options.checkReadiness(); send(200, { status: 'ready', service: '@ai-devflow/api' }) }
+      if ((method === 'GET' || method === 'HEAD') && url.pathname === '/health') { send(200, { status: 'ok', service: '@ai-devflow/api' }); return }
+      if ((method === 'GET' || method === 'HEAD') && url.pathname === '/ready') {
+        try { await checkReadiness(); send(200, { status: 'ready', service: '@ai-devflow/api' }) }
         catch { send(503, { status: 'unavailable', service: '@ai-devflow/api' }) }
         return
       }
@@ -353,6 +356,7 @@ async function cloudIngressCli() {
     const githubOAuth = createGitHubOAuthClient.fromEnv()
     const handler = createCloudIngressHandler({ team: createPostgresTeamRepository(db), jobs: new PostgresExecutionJobRepository(db),
       ...(githubOAuth && { githubOAuth }),
+      gatewayMetrics: process.env.DEVFLOW_GATEWAY_METRICS === '1',
       workerSigningSecret, sessionSecret, shutdown: streams.signal, ...(process.env.DEVFLOW_WEB_APP_URL && { webOrigin: new URL(process.env.DEVFLOW_WEB_APP_URL).origin }),
       signingSecret: process.env.DEVFLOW_GITHUB_WEBHOOK_SECRET ?? '', deliveries: new PostgresGitHubDeliveryStore(db), bus: new TenantEventBus(),
       resolveAssignment: webhookAssignments(process.env.DEVFLOW_GITHUB_WEBHOOK_ASSIGNMENTS ?? '[]'),
@@ -360,7 +364,7 @@ async function cloudIngressCli() {
         const [ready] = await db.query("SELECT 1 FROM team_schema_migrations WHERE version=35 AND name='0035_ingress_webhooks'")
         if (!ready) throw new Error('Cloud schema unavailable')
       } })
-    const server = createServer({ joinDuplicateHeaders: true, cert: await readFile(process.env.DEVFLOW_TLS_CERT ?? '/tls/public/api.crt'),
+    const server = createServer({ ...ingressOptions, cert: await readFile(process.env.DEVFLOW_TLS_CERT ?? '/tls/public/api.crt'),
       key: await readFile(process.env.DEVFLOW_TLS_KEY ?? '/tls/private/api.key') }, handler)
     server.on('error', () => { process.exitCode = 1; void db.close() })
     server.listen(Number(process.env.PORT ?? 4310), process.env.HOST ?? '0.0.0.0')
