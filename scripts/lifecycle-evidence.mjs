@@ -11,6 +11,7 @@ export function loadArchive() {
   return {
     repeat: JSON.parse(read('memory-repeat.json')),
     conditions: JSON.parse(read('conditions.json')),
+    holdout: JSON.parse(read('holdout.json')),
     reviews: read('reviews.jsonl')
       .trimEnd()
       .split(/\r?\n/)
@@ -71,10 +72,6 @@ function matrix(trials, { tasks, image, callLimit, maxOutputTokens, provider }) 
   assert.match(image, /^node@sha256:[0-9a-f]{64}$/)
   assert.deepEqual([provider, callLimit, maxOutputTokens], ['deepseek', 18, 3072])
   assert.deepEqual(Object.keys(tasks).sort(), ['filter', 'filter-kit', 'syntax-kit', 'transport'])
-  for (const task of Object.values(tasks)) {
-    assert(task.baselineFailures.length > 0 && task.baselineFailures.every((id) => task.controls.includes(id)))
-    assert.equal(new Set(task.controls).size, task.controls.length)
-  }
   const expected = new Set()
   const arms = ['v2', 'v3', 'opencode']
   for (const model of ['deepseek-flash', 'deepseek-v4-pro']) {
@@ -86,6 +83,39 @@ function matrix(trials, { tasks, image, callLimit, maxOutputTokens, provider }) 
       }
     }
     for (const trial of [2, 3]) expected.add(['binding', 'transport', model, 'v2', trial].join('/'))
+  }
+  return validatedScores(trials, tasks, expected, callLimit)
+}
+
+function scoreHoldout({ revision, task, trials }, conditions) {
+  const { source, baseline, fileCount } = conditions.tasks.transport
+  assert.equal(revision, 'cba961c54c4157af6a4b8947cd6e71869f3b7aab')
+  assert.deepEqual([task.issue, task.source, task.baseline, task.fileCount], [316, source, baseline, fileCount])
+  assert.deepEqual(task.controls, [
+    'module-load',
+    'defaults',
+    'restart',
+    'graph-only',
+    'reranking-only',
+    'opt-out',
+    'bank-isolation',
+    'invalid-value',
+    'missing-overrides',
+    'version',
+    'confirmation',
+    'missions',
+  ])
+  const expected = new Set()
+  for (const model of ['deepseek-flash', 'deepseek-v4-pro']) {
+    for (const arm of ['v2', 'v3', 'opencode']) expected.add(['holdout', 'bank', model, arm, 1].join('/'))
+  }
+  return validatedScores(trials, { bank: task }, expected, conditions.callLimit)
+}
+
+function validatedScores(trials, tasks, expected, callLimit) {
+  for (const task of Object.values(tasks)) {
+    assert(task.baselineFailures.length > 0 && task.baselineFailures.every((id) => task.controls.includes(id)))
+    assert.equal(new Set(task.controls).size, task.controls.length)
   }
   for (const row of trials) {
     const id = [row.cohort, row.task, row.model, row.arm, count(row.trial)].join('/')
@@ -360,7 +390,17 @@ function infrastructure({ queue, workers, controls, sandbox: pools }) {
   }
 }
 
-export function summarizeLifecycle({ reviews, trials, conditions, deliveries, benchmarks, memory, repeat, handoff }) {
+export function summarizeLifecycle({
+  reviews,
+  trials,
+  holdout,
+  conditions,
+  deliveries,
+  benchmarks,
+  memory,
+  repeat,
+  handoff,
+}) {
   assert.deepEqual(
     deliveries.map((row) => [row.snapshot, row.web]),
     [
@@ -378,6 +418,7 @@ export function summarizeLifecycle({ reviews, trials, conditions, deliveries, be
   return {
     reviews: reviewsByPhase(reviews),
     trials: matrix(trials, conditions),
+    holdout: scoreHoldout(holdout, conditions),
     deliveries: deliveries.map(delivery),
     handoff,
     ...recall(memory, repeat),
@@ -391,6 +432,8 @@ if (import.meta.main) {
   else {
     console.log('离线复算 · 两轮对照、V2 定向复测及重复样本分开报告')
     console.table(report.trials)
+    console.log('锁定执行器后的独立任务 #316 · 每组各两个模型，各一次')
+    console.table(report.holdout)
     console.log('签署、执行、验收及复用 · 每批三个交付任务')
     console.table(report.deliveries)
     console.log(

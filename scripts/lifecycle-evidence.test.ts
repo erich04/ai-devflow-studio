@@ -85,3 +85,30 @@ it('rescores every simulated PR finding with strict conflict and missing-test ch
   for (const item of conflict.findings) item.sources = item.sources.filter((ref: string) => ref !== 'design-v3')
   expect(() => summarizeLifecycle(data)).toThrow()
 })
+
+it('keeps all six #316 holdout runs separate and pins the same public tree and judge', () => {
+  const data = loadArchive()
+  const { holdout } = summarizeLifecycle(data)
+  expect(Object.keys(holdout).sort()).toEqual(['holdout:opencode', 'holdout:v2', 'holdout:v3'])
+  for (const arm of Object.values(holdout)) expect(arm.total).toBe(2)
+  type Archive = ReturnType<typeof loadArchive>
+  for (const change of [
+    (copy: Archive) => copy.holdout.trials.pop(),
+    (copy: Archive) => {
+      copy.holdout.task.baseline = 'f'.repeat(64)
+    },
+    (copy: Archive) => {
+      copy.holdout.task.controls.splice(1, 1)
+    },
+    (copy: Archive) => {
+      copy.holdout.trials[0].task = 'transport'
+    },
+    (copy: Archive) => {
+      copy.holdout.trials[0].cohort = 'feedback'
+    },
+  ]) {
+    const copy = structuredClone(data)
+    change(copy)
+    expect(() => summarizeLifecycle(copy)).toThrow()
+  }
+})
