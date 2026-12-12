@@ -1,4 +1,4 @@
-import { type CodingLocation, boundedCodingPaths, locateCodingIdentifiers, privateCodingPath, rankCodingPaths } from './coding-repository-focus.js'
+import { type CodingLocation, boundedCodingPaths, codingIdentifiers, relatedCodingCall, locateCodingIdentifiers, privateCodingPath, rankCodingPaths } from './coding-repository-focus.js'
 import { buildChangeReviewPayload, parseChangeReviewOutput, parseTestOutput, testFailureSignal, testRepairHints } from '@ai-devflow/shared'
 import { createHash, randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
@@ -137,7 +137,7 @@ type ChangeProposal = {
 }
 
 /** `startLine` is present only when the excerpt does not begin at the first line of the file. */
-type Excerpt = { path: string; content: string; reason: 'selected' | 'search'; startLine?: number; focus?: string }
+type Excerpt = { path: string; content: string; reason: 'selected' | 'search'; startLine?: number; focus?: string; readOnlyCall?: ReturnType<typeof relatedCodingCall> }
 
 export type CreateNativeCodingExecutorV2Input = {
   store: LocalStore
@@ -552,7 +552,7 @@ export const NATIVE_CODING_V2_SYSTEM_PROMPT = [
   ],
   [
     'Phases "initial", "repair" and "revision" each propose one exact Change Set.',
-    'Use exactly this shape: {"stateVersion":2,"changes":[{"path":"one/exact/allowed/path","replacements":[{"oldText":"exact existing text","newText":"replacement text"}]}],"summary":"bounded change"}.',
+    'Use exactly this shape and write the summary before the changes: {"stateVersion":2,"summary":"bounded change","changes":[{"path":"one/exact/allowed/path","replacements":[{"oldText":"exact existing text","newText":"replacement text"}]}]}.',
     'The top-level keys are exactly stateVersion, changes, summary. Do not add extra keys.',
     'stateVersion must be the number 2. Each change has exactly path and replacements. Each replacement has exactly oldText and newText.',
     'oldText must be a non-empty string. newText must be a string. oldText and newText must not be identical. Do not include unchanged or placeholder replacements.',
@@ -563,6 +563,7 @@ export const NATIVE_CODING_V2_SYSTEM_PROMPT = [
   ],
   [
     'Phase "initial" implements the brief.',
+    'Treat analysisSummary as a hypothesis. When readOnlyCalls pair a literal with its likely local factory, check the argumentBinding against the definition. Compare the literal to the field that receives it, respecting any fixed fields. Only excerpts[].content supplies oldText.',
     'Hard limits: change at most 6 unique file paths with at most 12 replacements in total across all files. Include each path only once. summary is a non-empty string of at most 1000 characters.',
     'Plan the smallest complete implementation within those limits, including required tests and documentation. Reuse existing structure and styling; avoid unrelated refactoring or optional cosmetic edits. Check these counts before returning JSON.',
   ],
@@ -632,8 +633,11 @@ async function collectExcerpts(input: {
   manifest: string[]
   plan: SearchPlan
   hits?: CodingLocation[]
+  objective?: string
 }): Promise<Excerpt[]> {
   const excerpts: Excerpt[] = []
+  const identifiers = codingIdentifiers(safeText(input.objective ?? ''))
+  let callsLeft = 2
   const seen = new Set<string>()
   let remaining=MAX_EXCERPT_TOTAL_BYTES
   const matches=new Set<string>()
@@ -661,7 +665,9 @@ async function collectExcerpts(input: {
     const query = anchor && (!requested || anchor.includes(requested)) ? anchor : requested
     const excerpt=excerptAround(content,query,Math.min(MAX_EXCERPT_BYTES,remaining))
     if (!excerpt || (query && !excerpt.includes(query))) return false
-    excerpts.push({path:filePath,content:excerpt,reason,...(query?{focus:query}:{})})
+    const readOnlyCall = callsLeft > 0 ? relatedCodingCall(content, identifiers) : undefined
+    if (readOnlyCall) callsLeft--
+    excerpts.push({path:filePath,content:excerpt,reason,...(query?{focus:query}:{}),...(readOnlyCall ? { readOnlyCall } : {})})
     for (const search of input.plan.searches) if (!search.path && excerpt.includes(search.query)) matches.add(search.query)
     seen.add(filePath)
     remaining-=Buffer.byteLength(excerpt)
@@ -690,13 +696,25 @@ function nativePromptBudget(prompt: string, provider: NativePromptBudget = { id:
 function fitChangePrompt(input: Record<string, unknown> & { excerpts: Excerpt[] }, maxChars = MAX_PROMPT_CHARS, provider?: NativePromptBudget): string {
   const excerpts = input.excerpts.map((excerpt) => ({ ...excerpt }))
   while (excerpts.length > 0) {
-    const serialized = JSON.stringify({ ...input, excerpts: excerpts.map(({focus,...row})=>row),
-      allowedPaths: excerpts.map(item => item.path) })
+    const readOnlyCalls = excerpts.flatMap(({ path, content, readOnlyCall }) =>
+      readOnlyCall && (readOnlyCall.argumentBinding || !content.includes(readOnlyCall.call) || !content.includes(readOnlyCall.definition))
+        ? [{ path, ...readOnlyCall }] : [])
+    const { phase, limits, ...prefix } = input
+    const serialized = JSON.stringify({
+      ...prefix, excerpts: excerpts.map(({ focus, readOnlyCall, ...row }) => row),
+      allowedPaths: excerpts.map(item => item.path),
+      ...(readOnlyCalls.length ? { readOnlyCalls } : {}),
+      phase, limits,
+    })
     if (serialized.length <= maxChars && !nativePromptBudget(serialized, provider).overflow) return serialized
     const longest = excerpts.reduce((current, excerpt) =>
       excerpt.content.length > current.content.length ? excerpt : current,
     )
-    if (longest.content.length > 512) {
+    // Drop supplementary context before sacrificing the last editable window of any file.
+    const optional = excerpts.find(item => item.readOnlyCall)
+    if (optional && longest.content.length <= 2_048) {
+      delete optional.readOnlyCall
+    } else if (longest.content.length > 512) {
       const next=Math.max(512,longest.content.length-2_048)
       longest.content=longest.focus ? excerptAround(longest.content,longest.focus,next) : longest.content.slice(0,next)
     } else {
@@ -1408,7 +1426,7 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
       const excerpts = await collectExcerpts({
         worktreePath: context.workspace.worktreePath,
         manifest,
-        plan, hits,
+        plan, hits, objective: context.userInstruction ?? context.run.request,
       })
       const initialPrompt = fitChangePrompt({
         stateVersion: 2,

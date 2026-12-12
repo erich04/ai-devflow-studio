@@ -97,3 +97,65 @@ export async function locateCodingIdentifiers(
   }
   return results.sort((a, b) => b.matches - a.matches).slice(0, 6)
 }
+
+/**
+ * Look only in the already selected, fully redacted file for a short local
+ * producer of a value named by the caller. Text matches are hints, not symbol
+ * resolution. Do not guess across files, overloads or oversized bodies.
+ */
+export function relatedCodingCall(redacted: string, identifiers: readonly string[]) {
+  if (!identifiers.length) return
+  const rows = redacted.split('\n')
+  const definitions = new Map<string, number>()
+  const calls = new Map<string, string>()
+  for (const [index, row] of rows.entries()) {
+    if (row.length > 512) continue
+    const declaration = /^(?:export )?(?:async )?function ([\w$]+)\([^)]*\)\s*\{/u.exec(row)
+    if (declaration) {
+      const name = declaration[1]!
+      definitions.set(name, definitions.has(name) ? -1 : index)
+      continue
+    }
+    const literal = /^\s*(?:throw|return)\s+([\w$]+)\(\s*(['"])(\w+)\2\s*[,)]/u.exec(row)
+    if (literal && identifiers.includes(literal[3]!) && Buffer.byteLength(row) <= 256 && !calls.has(literal[1]!)) {
+      calls.set(literal[1]!, row.trim())
+    }
+  }
+  for (const [name, call] of calls) {
+    const start = definitions.get(name)
+    if (start === undefined || start < 0) continue
+    const body = rows.slice(start, start + 6)
+    const end = body.findIndex((row, i) => (i === 0 ? row.endsWith('}') : /^\}\s*$/u.test(row)))
+    if (end < 0) continue
+    const definition = body.slice(0, end + 1).join('\n')
+    if (Buffer.byteLength(definition) <= 512) {
+      return { call, definition, argumentBinding: factoryArgumentBinding(call, definition) }
+    }
+  }
+}
+
+// Optional syntax hint for a single literal flowing unchanged into a flat
+// object. No evaluation. Leave out the hint if the expression is nontrivial.
+function factoryArgumentBinding(call: string, definition: string) {
+  const value = /^(?:throw|return)\s+[\w$]+\(\s*(['"])(\w+)\1\s*\);?$/u.exec(call)?.[2]
+  const match =
+    /^(?:export )?(?:async )?function [\w$]+\(\s*([\w$]+)(?:\s*:\s*[\w$]+)?\s*\)\s*\{\s*return[ \t]+(.+?);?\s*\}$/u.exec(
+      definition,
+    )
+  if (!value || !match) return
+  const expression = match[2]!
+  const fields = /^\{([^{}]+)\}$/u.exec(expression)?.[1] ?? /^new [\w$]+\(\{([^{}]+)\}\)$/u.exec(expression)?.[1]
+  if (!fields) return
+  let field: string | undefined
+  const seen = new Set<string>()
+  for (const entry of fields.split(',')) {
+    const pair = /^([\w$]+)\s*:\s*([\w$]+|'\w+'|"\w+")$/u.exec(entry.trim())
+    if (!pair || seen.has(pair[1]!) || pair[1] === '__proto__') return
+    seen.add(pair[1]!)
+    if (pair[2] === match[1]) {
+      if (field) return
+      field = pair[1]
+    }
+  }
+  return field ? { field, value } : undefined
+}

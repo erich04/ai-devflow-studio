@@ -58,10 +58,46 @@ it('ranks co-located identifiers without forwarding source text, reading private
       return 'firstLine\nif (trialRun === "not_sent") return "input_limit" // ONLY_IN_SOURCE'
     return 'trialRun()\n'.repeat(10) + 'throw Error("not_sent")'
   })
-  expect(hits[0]).toEqual({ path: 'src/delivery.ts', line: 2, matches: 3, identifiers: ['trialRun','not_sent','input_limit'] })
+  expect(hits[0]).toEqual({
+    path: 'src/delivery.ts',
+    line: 2,
+    matches: 3,
+    identifiers: ['trialRun', 'not_sent', 'input_limit'],
+  })
   expect(hits.length).toBeLessThanOrEqual(6)
   expect(JSON.stringify(hits)).not.toContain('ONLY_IN_SOURCE')
   expect(read).not.toContain('.env.ts')
   expect(read).not.toContain('app/credentials/test.ts')
   expect(read.length).toBeLessThanOrEqual(128)
+})
+
+it('pairs an explicit literal with a short local definition and skips ambiguous or oversized evidence', async () => {
+  const { relatedCodingCall } = await import('./coding-repository-focus')
+  const factory = 'function tag(value: string) {\n  return { reason: value }\n}'
+  const call = "throw tag('storage_busy')"
+  const source = [factory, call, call].join('\n')
+  expect(relatedCodingCall(source, ['storage_busy'])).toEqual({
+    call,
+    definition: factory,
+    argumentBinding: { field: 'reason', value: 'storage_busy' },
+  })
+  const create = (body: string) => relatedCodingCall(source.replace('{ reason: value }', body), ['storage_busy'])
+  expect(create("new Retry({ status: 'later', cause: value, transient: true })")?.argumentBinding).toEqual({
+    field: 'cause',
+    value: 'storage_busy',
+  })
+  for (const ambiguous of [
+    '{ ...defaults, reason: value }',
+    '{ reason: value, reason: 4 }',
+    'other({ reason: value })',
+    '{ reason: map(value) }',
+    '{ reason: value, also: value }',
+    '{ reason: value } // a comment',
+    "{ reason: value, status: 'side, effect' }",
+  ])
+    expect(create(ambiguous)?.argumentBinding).toBeUndefined()
+  expect(relatedCodingCall(source, ['unrelated'])).toBeUndefined()
+  expect(relatedCodingCall(source + '\n' + factory, ['storage_busy'])).toBeUndefined()
+  expect(relatedCodingCall(source.replace('value }', '值'.repeat(300) + ' }'), ['storage_busy'])).toBeUndefined()
+  expect(relatedCodingCall(source.replaceAll('throw tag', '// throw tag'), ['storage_busy'])).toBeUndefined()
 })

@@ -109,7 +109,10 @@ describe('DevFlow Native Executor v2 runtime', () => {
     await writeFile(path.join(repositoryPath, '.gitignore'), 'node_modules\n', 'utf8')
     await writeFile(path.join(repositoryPath, '.npmrc'), 'audit=false\nfund=false\n', 'utf8')
     await writeFile(path.join(repositoryPath, 'src/message.ts'),
-      (scenario==='outside_excerpt' ? '// other text\n'.repeat(5500) : '') + 'export const message = "old"\n', 'utf8')
+      scenario === 'outside_excerpt'
+        ? '// other text\n'.repeat(5500) + 'function label(kind: string) {\n  const message = "old"\n  return {kind, message}\n}\n' +
+          'function status() {\n  return label("pending_review")\n}\n'
+        : 'export const message = "old"\n', 'utf8')
     await writeFile(
       path.join(repositoryPath, 'test.mjs'),
       !['unrepairable', 'invalid_repair', 'knowledge_revoked_before_repair'].includes(scenario)
@@ -302,11 +305,19 @@ describe('DevFlow Native Executor v2 runtime', () => {
       nodeId: run.currentNodeId,
       projectId: project.id,
       requestedBy: run.creatorId,
-      userInstruction: scenario==='success'?'Change the message from old to new. Verify renderMessage and userSelection.':'Change the message from old to new.',
+      userInstruction: scenario === 'outside_excerpt' ? 'Change the message for pending_review from old to new.' : scenario==='success'?'Change the message from old to new. Verify renderMessage and userSelection.':'Change the message from old to new.',
     })
     if (scenario === 'outside_excerpt') {
       await expect(starting).rejects.toMatchObject({ code: 'invalid_model_output', sanitizedCause: 'native_v2_old_text_invalid' })
-      expect(JSON.parse(providerPrompts[1]!).excerpts[0].content).not.toContain('message = "old"')
+      const excerpt = JSON.parse(providerPrompts[1]!).excerpts[0]
+      expect(excerpt.content).not.toContain('message = "old"')
+      expect(JSON.parse(providerPrompts[1]!).readOnlyCalls[0]).toMatchObject({
+        path: 'src/message.ts',
+        call: 'return label("pending_review")',
+        definition: expect.stringContaining('message = "old"'),
+      })
+      expect(providerPrompts[0]).not.toContain('function label')
+      expect(providerPrompts[1]!.length).toBeLessThanOrEqual(30_000)
       expect(await store.listCodingChangeSets()).toEqual([])
       expect((await store.listCodingAgentRuns(run.id))[0]?.status).toBe('failed')
       store.close()
