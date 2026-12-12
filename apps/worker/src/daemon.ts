@@ -58,6 +58,7 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
     throw new Error('Delivery requires a separate private catalog and pinned Docker image')
   const native = createCloudNativeExecutor({ provider, model,
     ...(catalog && { delivery: dockerDelivery(catalog, root, config.sandboxImage) }),
+    ...(config.contextTokens !== undefined && { contextTokens: config.contextTokens }),
     ...(config.maxTurns !== undefined && { maxTurns: config.maxTurns }),
     ...(config.maxToolOutputBytes !== undefined && { maxToolOutputBytes: config.maxToolOutputBytes }) })
   const queue = new HttpExecutionJobQueue(config.apiBaseUrl, typeof token === 'function' ? token : () => token)
@@ -198,6 +199,7 @@ export function cloudWorkerConfig(env = process.env): CloudWorkerConfig {
     apiBaseUrl: required('DEVFLOW_API_BASE_URL'), workerToken, workerId: required('DEVFLOW_WORKER_ID'),
     signingSecret: required('DEVFLOW_EGRESS_SIGNING_SECRET'), workspaceRoot: required('DEVFLOW_WORKSPACE_ROOT'),
     sandboxMode, provider, model: required('DEVFLOW_MODEL'), maxTurns: integer('DEVFLOW_MAX_TURNS', 12),
+    contextTokens: integer('DEVFLOW_WORKER_CONTEXT_TOKENS', 65536),
     budgetEnabled: budgetSetting === 'true',
     standbySandboxes: integer('DEVFLOW_WORKER_STANDBY_SANDBOXES', 0, 0),
     maxNativeSlots: integer('DEVFLOW_WORKER_MAX_NATIVE_SLOTS', 1),

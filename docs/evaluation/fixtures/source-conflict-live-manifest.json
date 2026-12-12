@@ -88,8 +88,8 @@
           {
             "targetPath": "apps/desktop/electron/prompt-cache-break-detector.ts",
             "lineRange": {
-              "startLine": 53,
-              "endLine": 65
+              "startLine": 54,
+              "endLine": 66
             },
             "anchorSha256": "02dcd9c61b7bccdc62f6194876c5f05029cb1e88516cff538f8a154fd609580b",
             "expectedSymbols": [
@@ -277,12 +277,12 @@
         "supersedes": [],
         "anchors": [
           {
-            "targetPath": "apps/desktop/electron/context-collapse.ts",
+            "targetPath": "packages/shared/src/node/context-collapse.ts",
             "lineRange": {
-              "startLine": 5,
-              "endLine": 10
+              "startLine": 9,
+              "endLine": 13
             },
-            "anchorSha256": "bd90d8fc41a72a86e6bdb68ac7ce9d8192d100dac7ad1743c18b425b12ab1498",
+            "anchorSha256": "6d4b48e2ccf4bf086585b034fd5762148d93177dfc41dd330f02b35866a13b31",
             "expectedSymbols": [
               "boundaries",
               "CollapseCommitBoundary"
@@ -407,8 +407,8 @@
           {
             "targetPath": "apps/desktop/electron/ttl-microcompact.ts",
             "lineRange": {
-              "startLine": 49,
-              "endLine": 52
+              "startLine": 50,
+              "endLine": 53
             },
             "anchorSha256": "6236ba29ca977c95b7d870a4f5cbb7090a123b6cd75ac1cb86227f7bdd991e35",
             "expectedSymbols": [
@@ -437,12 +437,12 @@
         "supersedes": [],
         "anchors": [
           {
-            "targetPath": "apps/desktop/electron/context-collapse.ts",
+            "targetPath": "packages/shared/src/node/context-collapse.ts",
             "lineRange": {
-              "startLine": 95,
-              "endLine": 105
+              "startLine": 135,
+              "endLine": 142
             },
-            "anchorSha256": "8e81a91b2e4594806c9d58f2efcd679382b0d1176491aed8f3d2a10095196c4d",
+            "anchorSha256": "e4095d94e48a9b801fa11c9cf18d0f9039933bea742966fa7ba20d4785f1ad97",
             "expectedSymbols": [
               "sourceDigest",
               "skippedStaleSpans"

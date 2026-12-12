@@ -46,6 +46,47 @@ function fixtureSandbox() {
     }) }
 }
 describe('cloud native coding executor', () => {
+  it('folds closed batches under pressure, keeps the current turn and lets the model retrieve only prior public results', async () => {
+    const sandbox = fixtureSandbox()
+    const secret = 'sk-' + 'a'.repeat(36)
+    sandbox.readFile.mockResolvedValueOnce('early '.repeat(1200) + 'TAIL_MARKER ' + secret)
+      .mockResolvedValueOnce('latest '.repeat(1050))
+    const replies = [
+      reply([tool('first','read_file',{path:'a.txt'})], {prompt_tokens:520,completion_tokens:10}),
+      reply([tool('second','read_file',{path:'b.txt'})], {prompt_tokens:3150,completion_tokens:10}),
+      reply([tool('recover','read_history',{toolCallId:'first',needle:'TAIL_MARKER'})]),
+      reply([]),
+    ]
+    const sent: string[] = []
+    const url = await proxy(async (req,res) => {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      sent.push(Buffer.concat(chunks).toString())
+      res.end(JSON.stringify(replies.shift()))
+    })
+    const result = await createCloudNativeExecutor({ provider:'deepseek',model:'mock',contextTokens:12288 })(await context(url,sandbox))
+    expect(sent).toHaveLength(4)
+    expect(sent[1]).toContain('TAIL_MARKER')
+    expect(sent[2]).toContain('Historical tool evidence')
+    expect(sent[2]).not.toContain('TAIL_MARKER')
+    expect(sent[2]).toContain('latest '.repeat(800))
+    expect(sent[3]).toContain('TAIL_MARKER')
+    expect(sent.join('')).not.toContain(secret)
+    expect(sent.every(body => body.includes('Edit hello.txt'))).toBe(true)
+    expect(result.resultSummary.context).toMatchObject({ restoredPages:1, windowTokens:12288 })
+    expect(JSON.stringify(result.resultSummary)).not.toContain('TAIL_MARKER')
+    expect(sandbox.readFile).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses an oversized pinned request before spending model budget', async () => {
+    const sandbox = fixtureSandbox()
+    const model = vi.fn<http.RequestListener>((_, res) => res.end(JSON.stringify(reply([]))))
+    const ctx = await context(await proxy(model), sandbox)
+    ctx.job.payload.prompt = 'big '.repeat(6000)
+    await expect(createCloudNativeExecutor({ provider:'openai',model:'mock',contextTokens:12288 })(ctx))
+      .rejects.toMatchObject({ code:'CONTEXT_LIMIT' })
+    expect(model).not.toHaveBeenCalled()
+  })
   it('rejects providers without a compatible chat protocol', () => {
     // @ts-expect-error Verify the runtime boundary for untyped configuration.
     expect(() => createCloudNativeExecutor({provider:'anthropic',model:'mock'})).toThrow('only openai and deepseek')
@@ -163,6 +204,7 @@ describe('cloud native coding executor', () => {
     const result = await createCloudNativeExecutor({provider:'openai',model:'mock'})(await context(url,sandbox))
     expect(result.resultSummary).toEqual({provider:'openai',model:'mock',turns:4,toolCalls:4,changedFiles:['hello.txt','verification.log'],
       traceId:expect.any(String), timing:expect.objectContaining({activeRatioPct:expect.any(Number)}), toolTimeoutDecisions:[],
+      context:expect.objectContaining({windowTokens:65536, collapsedSpans:0}),
       usage:{promptTokens:30,completionTokens:14,cacheHitTokens:11},finalMessage:'Verified the edit.'})
     expect(result.resultDigest).toBe(await digestExecutionJson(result.resultSummary))
     expect(sandbox.readFile).toHaveBeenCalledOnce()
@@ -176,7 +218,7 @@ describe('cloud native coding executor', () => {
       expect(request.headers['x-devflow-trace-id']).toBe(result.resultSummary.traceId)
       expect(request.headers.authorization).toBeUndefined()
       expect(request.headers['x-api-key']).toBeUndefined()
-      expect(request.tools).toHaveLength(4)
+      expect(request.tools).toHaveLength(5)
     }
     expect(seen[3]?.messages.at(-1)?.content).toContain('hola')
     expect(JSON.stringify([...sandbox.readFile.mock.calls,...sandbox.writeFile.mock.calls,...sandbox.exec.mock.calls])).not.toContain('scoped-run-token')
@@ -318,6 +360,32 @@ describe('per-turn cloud accounting', () => {
     return { reserve:vi.fn<CloudBudgetClient['reserve']>().mockResolvedValue({accepted:true}),
       settle:vi.fn<CloudBudgetClient['settle']>().mockResolvedValue(undefined) }
   }
+  it.each(['recovered', 'twice', 'other'] as const)('retries one explicit overflow without repeating tools (%s)', async scenario => {
+    const budget = client()
+    const sandbox = fixtureSandbox()
+    sandbox.readFile.mockResolvedValue('log '.repeat(1300))
+    const wire: string[] = []
+    const url = await proxy(async (req,res) => {
+      const chunks = []
+      for await (const part of req) chunks.push(part)
+      wire.push(Buffer.concat(chunks).toString())
+      if (wire.length === 1) return res.end(JSON.stringify(reply([tool('a','read_file',{path:'a.txt'})])))
+      if (wire.length === 2) return res.end(JSON.stringify(reply([tool('b','write_file',{path:'hello.txt',content:'new'})])))
+      if (wire.length === 3 || scenario === 'twice') {
+        res.statusCode = 400
+        return res.end(JSON.stringify({error:{code:scenario === 'other' ? 'invalid_request' : 'context_length_exceeded'}}))
+      }
+      res.end(JSON.stringify(reply([])))
+    })
+    const result = createCloudNativeExecutor({ provider:'openai', model:'mock', budgetClient:budget })(await context(url,sandbox))
+    if (scenario === 'recovered') await expect(result).resolves.toMatchObject({resultSummary:{context:{reactiveRetries:1}}})
+    else await expect(result).rejects.toThrow()
+    expect(wire).toHaveLength(scenario === 'other' ? 3 : 4)
+    if (wire.length === 4) expect(wire[3]).toContain('Historical tool evidence')
+    expect(sandbox.writeFile).toHaveBeenCalledOnce()
+    expect(budget.settle).toHaveBeenCalledTimes(wire.length)
+    expect(new Set(budget.reserve.mock.calls.map(([q]) => q.id)).size).toBe(wire.length)
+  })
   it.each(['openai','deepseek'] as const)('reserves and settles each %s call with its wire cap and reported usage', async provider => {
     const budget = client()
     const requests: string[] = []
@@ -407,16 +475,17 @@ describe('per-turn cloud accounting', () => {
       for await (const chunk of req) chunks.push(chunk)
       const request = JSON.parse(Buffer.concat(chunks).toString())
       if (++turns === 5) { res.end(JSON.stringify(reply([]))); return }
-      const calls = [tool('t', 'list_files', {})]
+      const calls = [tool('t' + turns, 'list_files', {})]
       const result = reply(calls)
       const message = Object.assign(result.choices[0]!.message, { reasoning_content: '' })
       const output = JSON.stringify({exitCode:0,timedOut:false,stdout:'hello.txt',stderr:''})
-      const next = { ...request, messages: [...request.messages, message, {role:'tool',tool_call_id:'t',content:output}] }
+      const next = { ...request, messages: [...request.messages, message, {role:'tool',tool_call_id:'t' + turns,content:output}] }
       const bytes = turns < 4 ? 500_000 : 2_000_000 + excess - REQUEST_TEMPLATE_TOKEN_MARGIN - Buffer.byteLength(JSON.stringify(next))
       message.reasoning_content = 'a'.repeat(bytes)
       res.end(JSON.stringify(result))
     })
-    const run = createCloudNativeExecutor({ provider:'openai',model:'mock',budgetClient:budget })(await context(url,fixtureSandbox()))
+    // Isolate the hard wire ceiling from the earlier context-window policy.
+    const run = createCloudNativeExecutor({ provider:'openai',model:'mock',contextTokens:1000000,budgetClient:budget })(await context(url,fixtureSandbox()))
     if (excess) await expect(run).rejects.toThrow('Model context exceeds size limit')
     else await expect(run).resolves.toHaveProperty('resultSummary')
     expect(turns).toBe(excess ? 4 : 5)

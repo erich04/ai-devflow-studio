@@ -15,7 +15,7 @@ const [{ offloadToolResults }, { applyTtlMicrocompact }, { ContextCollapseEngine
 ])
 
 const paths = ['tool-result-offload', 'context-collapse', 'ttl-microcompact', 'prompt-cache-break-detector', 'context-collapse']
-  .map(name => 'apps/desktop/electron/' + name + '.ts')
+  .map(name => name === 'context-collapse' ? 'packages/shared/src/node/context-collapse.ts' : 'apps/desktop/electron/' + name + '.ts')
 const allowedPaths = [...new Set(paths)]
 const root = fileURLToPath(new URL('../', import.meta.url))
 const session = 'devflow-live-prefix-review'

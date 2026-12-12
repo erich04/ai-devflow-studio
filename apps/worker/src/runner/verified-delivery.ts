@@ -12,7 +12,7 @@ type Binding = Pick<ExecutionJob, 'id' | 'orgId' | 'projectId' | 'leaseEpoch' | 
 type RunExample = (files: FileSet, entry: string, argv: string[]) => Promise<SandboxExecResult>
 export type DeliveryAttempt = Awaited<ReturnType<typeof prepareDelivery>>
 export class DeliveryError extends Error {
-  constructor(readonly code: 'PLAN_UNAVAILABLE' | 'BASELINE_MISMATCH' | 'VERIFICATION_FAILED' | 'VERIFIER_ERROR',
+  constructor(readonly code: 'CONTEXT_LIMIT' | 'PLAN_UNAVAILABLE' | 'BASELINE_MISMATCH' | 'VERIFICATION_FAILED' | 'VERIFIER_ERROR',
     message: string, readonly evidence?: Record<string, unknown>) { super(message) }
 }
 
