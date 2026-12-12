@@ -112,3 +112,14 @@ it('keeps all six #316 holdout runs separate and pins the same public tree and j
     expect(() => summarizeLifecycle(copy)).toThrow()
   }
 })
+
+it('does not count V3 discovery diagnostics as holdout trials or as fully metered calls', () => {
+  const archive = loadArchive()
+  const report = summarizeLifecycle(archive)
+  expect(report.holdout['holdout:v3']).toMatchObject({ total: 2, passed: 0 })
+  expect(report.discovery['diagnostic:v3']).toMatchObject({ total: 1, calls: 13, reported: 12, input: null })
+  expect(report.discovery['guidance:v3'].total).toBe(2)
+  const view = archive.discovery[0].views[0]
+  view.guided = true
+  expect(() => summarizeLifecycle(archive)).toThrow()
+})

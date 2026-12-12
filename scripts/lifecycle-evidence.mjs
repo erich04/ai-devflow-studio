@@ -12,6 +12,7 @@ export function loadArchive() {
     repeat: JSON.parse(read('memory-repeat.json')),
     conditions: JSON.parse(read('conditions.json')),
     holdout: JSON.parse(read('holdout.json')),
+    discovery: JSON.parse(read('discovery.json')),
     reviews: read('reviews.jsonl')
       .trimEnd()
       .split(/\r?\n/)
@@ -110,6 +111,29 @@ function scoreHoldout({ revision, task, trials }, conditions) {
     for (const arm of ['v2', 'v3', 'opencode']) expected.add(['holdout', 'bank', model, arm, 1].join('/'))
   }
   return validatedScores(trials, { bank: task }, expected, conditions.callLimit)
+}
+
+function scoreDiscovery(rows, task, limit) {
+  const expected = new Set([
+    'diagnostic/bank/deepseek-flash/v3/1',
+    'guidance/bank/deepseek-flash/v3/1',
+    'guidance/bank/deepseek-v4-pro/v3/1',
+  ])
+  for (const { views, calls, cohort } of rows) {
+    assert(views.length > 0 && views.length <= calls)
+    for (const view of views) {
+      count(view.errors)
+      assert.equal(typeof view.anchor, 'boolean')
+      assert.equal(typeof view.located, 'boolean')
+      assert(count(view.reads) || !view.anchor)
+      if (view.guided !== undefined) assert(view.guided === true && cohort === 'guidance')
+    }
+    assert.equal(
+      views.some((view) => view.guided),
+      cohort === 'guidance',
+    )
+  }
+  return validatedScores(rows, { bank: task }, expected, limit)
 }
 
 function validatedScores(trials, tasks, expected, callLimit) {
@@ -394,6 +418,7 @@ export function summarizeLifecycle({
   reviews,
   trials,
   holdout,
+  discovery,
   conditions,
   deliveries,
   benchmarks,
@@ -419,6 +444,7 @@ export function summarizeLifecycle({
     reviews: reviewsByPhase(reviews),
     trials: matrix(trials, conditions),
     holdout: scoreHoldout(holdout, conditions),
+    discovery: scoreDiscovery(discovery, holdout.task, conditions.callLimit),
     deliveries: deliveries.map(delivery),
     handoff,
     ...recall(memory, repeat),
@@ -434,6 +460,8 @@ if (import.meta.main) {
     console.table(report.trials)
     console.log('锁定执行器后的独立任务 #316 · 每组各两个模型，各一次')
     console.table(report.holdout)
+    console.log('V3 同题诊断与查找提醒复测 · 不计入独立任务')
+    console.table(report.discovery)
     console.log('签署、执行、验收及复用 · 每批三个交付任务')
     console.table(report.deliveries)
     console.log(

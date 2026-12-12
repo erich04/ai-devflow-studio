@@ -1,0 +1,340 @@
+[
+  {
+    "cohort": "diagnostic",
+    "task": "bank",
+    "trial": 1,
+    "model": "deepseek-flash",
+    "arm": "v3",
+    "baseline": "a038b32e920696aa377d0aac2250cd64cb84c4e45e7f5efab44727d758535774",
+    "fileCount": 445,
+    "ok": false,
+    "calls": 13,
+    "reported": 12,
+    "inputTokens": 155153,
+    "cacheReadTokens": 135040,
+    "outputTokens": 6398,
+    "elapsedMs": 32206,
+    "requestBytes": 651357,
+    "maxWireBytes": 64696,
+    "folds": 0,
+    "stage": "scope:reconciling",
+    "stop": "wire-cap",
+    "error": "AssertionError",
+    "retried": false,
+    "judgments": [],
+    "trace": [
+      "submit_independent_checks",
+      "read_file,read_file",
+      "read_file,search_text",
+      "glob_files,search_text",
+      "search_text,search_text",
+      "search_text,glob_files",
+      "glob_files",
+      "glob_files",
+      "search_text,read_file",
+      "read_file",
+      "read_file",
+      "stop:reconciling"
+    ],
+    "views": [
+      {
+        "located": true,
+        "reads": 0,
+        "anchor": false,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 1,
+        "anchor": false,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0
+      }
+    ]
+  },
+  {
+    "cohort": "guidance",
+    "task": "bank",
+    "trial": 1,
+    "model": "deepseek-flash",
+    "arm": "v3",
+    "baseline": "a038b32e920696aa377d0aac2250cd64cb84c4e45e7f5efab44727d758535774",
+    "fileCount": 445,
+    "ok": true,
+    "calls": 12,
+    "reported": 12,
+    "inputTokens": 151995,
+    "cacheReadTokens": 131840,
+    "outputTokens": 4610,
+    "elapsedMs": 23771,
+    "requestBytes": 585615,
+    "maxWireBytes": 62897,
+    "folds": 0,
+    "stage": "judge",
+    "stop": "",
+    "error": "",
+    "retried": false,
+    "judgments": [
+      {
+        "hash": "b7f5b5c2b088096dae7ff724f248fc16531109488ca0c0b8719e181fc2ade974",
+        "calls": 12,
+        "failed": []
+      }
+    ],
+    "trace": [
+      "submit_independent_checks",
+      "read_file,read_file",
+      "read_file,search_text",
+      "search_text,search_text",
+      "glob_files",
+      "search_text",
+      "search_text,search_text",
+      "read_file",
+      "search_text",
+      "apply_patch",
+      "read_file",
+      "propose_changeset",
+      "stop:review"
+    ],
+    "views": [
+      {
+        "located": true,
+        "reads": 0,
+        "anchor": false,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 1,
+        "anchor": false,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0,
+        "guided": true
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0,
+        "guided": true
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0,
+        "guided": true
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0,
+        "guided": true
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0,
+        "guided": true
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0,
+        "guided": true
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 3,
+        "anchor": true,
+        "errors": 0
+      }
+    ]
+  },
+  {
+    "cohort": "guidance",
+    "task": "bank",
+    "trial": 1,
+    "model": "deepseek-v4-pro",
+    "arm": "v3",
+    "baseline": "a038b32e920696aa377d0aac2250cd64cb84c4e45e7f5efab44727d758535774",
+    "fileCount": 445,
+    "ok": false,
+    "calls": 13,
+    "reported": 13,
+    "inputTokens": 157296,
+    "cacheReadTokens": 93056,
+    "outputTokens": 4882,
+    "elapsedMs": 48755,
+    "requestBytes": 610308,
+    "maxWireBytes": 65158,
+    "folds": 1,
+    "stage": "scope:reconciling",
+    "stop": "wire-cap",
+    "error": "AssertionError",
+    "retried": false,
+    "judgments": [],
+    "trace": [
+      "submit_independent_checks",
+      "read_file,read_file,read_file",
+      "read_file,read_file",
+      "glob_files,glob_files,search_text",
+      "glob_files,glob_files",
+      "glob_files,glob_files",
+      "list_directory",
+      "compact_context",
+      "list_directory",
+      "read_file",
+      "search_text,search_text,glob_files",
+      "apply_patch",
+      "read_file",
+      "stop:reconciling"
+    ],
+    "views": [
+      {
+        "located": true,
+        "reads": 0,
+        "anchor": false,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 1,
+        "anchor": false,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0,
+        "guided": true
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0,
+        "guided": true
+      },
+      {
+        "located": true,
+        "reads": 2,
+        "anchor": true,
+        "errors": 0,
+        "guided": true
+      },
+      {
+        "located": false,
+        "reads": 0,
+        "anchor": false,
+        "errors": 0
+      },
+      {
+        "located": false,
+        "reads": 0,
+        "anchor": false,
+        "errors": 0
+      },
+      {
+        "located": false,
+        "reads": 0,
+        "anchor": false,
+        "errors": 0
+      },
+      {
+        "located": false,
+        "reads": 1,
+        "anchor": true,
+        "errors": 0,
+        "guided": true
+      },
+      {
+        "located": false,
+        "reads": 1,
+        "anchor": true,
+        "errors": 0,
+        "guided": true
+      },
+      {
+        "located": false,
+        "reads": 1,
+        "anchor": true,
+        "errors": 1
+      }
+    ]
+  }
+]
