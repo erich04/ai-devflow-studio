@@ -470,3 +470,17 @@ describe('cloud HTTP ingress', () => {
     expect(await settle.json()).toEqual({ ok: true, traceId: 'trace-cloud-settle-1' })
   })
 })
+
+it('shares pairing admission with the main API and preserves health and trace under throttling', async () => {
+  const f = await ingress()
+  const post = (n: number) => fetch(f.url + '/api/desktop/pairing/exchange', {
+    method: 'POST', body: '{}',
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': '192.0.2.' + n, 'x-devflow-trace-id': 'pairing-' + n },
+  })
+  for (let n = 0; n < 10; n++) expect((await post(n)).status).not.toBe(429)
+  const blocked = await post(10)
+  expect(blocked.status).toBe(429)
+  expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0)
+  expect(blocked.headers.get('x-devflow-trace-id')).toBe('pairing-10')
+  expect((await fetch(f.url + '/health')).ok).toBe(true)
+})

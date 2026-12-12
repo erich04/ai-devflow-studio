@@ -371,6 +371,12 @@ export function resolveServerRuntimeConfig(
     }
   }
 
+  if (deploymentProfile === 'development' && !isLoopbackHost(listen.host)) {
+    if (!isPilotSessionSecret(sessionSecret)) throw new Error('A non-loopback API requires a strong DEVFLOW_SESSION_SECRET.')
+    const key = env['DEVFLOW_AGENT_CREDENTIAL_KEY']
+    if (!isPilotAgentCredentialKey(key) || sessionSecret.trim() === key?.trim())
+      throw new Error('A non-loopback API requires an independent DEVFLOW_AGENT_CREDENTIAL_KEY.')
+  }
   return {
     ...listen,
     deploymentProfile,

@@ -20,6 +20,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 
 COPY --from=builder --chown=node:node /app/apps/api/dist ./
+RUN install -d -m 0700 -o node -g node /app/data
 
 USER node
 EXPOSE 4310

@@ -448,3 +448,9 @@ describe('server listen config', () => {
     ).toThrow('Unsupported DEVFLOW_DEPLOYMENT_PROFILE: pilto')
   })
 })
+
+it('requires independent secrets off loopback even when the pilot profile was omitted', () => {
+  expect(() => resolveServerRuntimeConfig({ HOST: '0.0.0.0' })).toThrow(/DEVFLOW_SESSION_SECRET/)
+  expect(() => resolveServerRuntimeConfig({ HOST: '0.0.0.0', DEVFLOW_SESSION_SECRET: 'secure-and-distinct-session-for-testing' }))
+    .toThrow(/DEVFLOW_AGENT_CREDENTIAL_KEY/)
+})

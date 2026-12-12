@@ -19,6 +19,7 @@ import type { TeamRepository } from '../repositories/team-repository'
 import type { ExecutionJobRepository } from '../repositories/execution-job-repository'
 import { MAX_JSON_BODY_BYTES, RequestBodyTooLargeError } from '../http-json-body'
 import { isPilotAgentCredentialKey } from '../agent-credentials'
+import { createHttpGateway } from '../http-gateway'
 import { createCorsPreflightHeaders, resolveApiRouteRequest } from '../server-request'
 
 export interface WebhookAssignment { orgId: string; projectId: string; actorId: string; repositoryId?: string }
@@ -161,6 +162,7 @@ async function jsonBody(req: IncomingMessage) {
 
 /** HTTP boundary for the cloud deployment, including the unparsed signed body and the open SSE socket. */
 export function createCloudIngressHandler(options: CloudIngressOptions) {
+  const gateway = createHttpGateway(options.webOrigin)
   const resolveWorker = createWorkerPrincipalResolver({ signingSecret: options.workerSigningSecret })
   async function requestPrincipal(req: IncomingMessage): Promise<RequestPrincipal | null> {
     if (req.headers['x-devflow-worker-token'] !== undefined) return null
@@ -183,6 +185,8 @@ export function createCloudIngressHandler(options: CloudIngressOptions) {
     }
     try {
       const url = new URL(req.url ?? '/', 'http://localhost')
+      const rejected = gateway(req, res, url.pathname)
+      if (rejected) { send(rejected.status, { error: rejected.error }, { connection: 'close' }); return }
       const method = req.method ?? ''
       if (Number(req.headers['content-length']) > MAX_JSON_BODY_BYTES) throw new RequestBodyTooLargeError()
       if (method === 'OPTIONS') { send(204, null, createCorsPreflightHeaders()); return }

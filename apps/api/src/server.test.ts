@@ -428,3 +428,21 @@ describe('createTeamApiServer Phase-4 ingress, SSE, and worker wiring', () => {
     expect(await settleRes.json()).toEqual({ ok: true, traceId: 'trace-http-settle' })
   })
 })
+
+describe('HTTP gateway', () => {
+  it('limits credentialed browser requests to the configured Web origin and rejects simple cross-site writes', async () => {
+    const f = await startFixtureServer()
+    const target = f.baseUrl + '/api/team/projects'
+    const allowed = await fetch(target, { method: 'OPTIONS', headers: { origin: f.webAppUrl } })
+    expect(allowed.headers.get('access-control-allow-origin')).toBe(f.webAppUrl)
+    expect(allowed.headers.get('access-control-allow-credentials')).toBe('true')
+    expect(allowed.headers.get('access-control-allow-methods')).toContain('DELETE')
+    const headers = { origin: 'https://untrusted.invalid', cookie: f.cookie }
+    const denied = await fetch(target, { method: 'POST', headers, body: '{}' })
+    expect(denied.status).toBe(403)
+    expect(denied.headers.has('access-control-allow-origin')).toBe(false)
+    expect(denied.headers.get('x-devflow-trace-id')).toBeTruthy()
+    const form = await fetch(target, { method: 'POST', headers: { ...headers, origin: f.webAppUrl }, body: '{}' })
+    expect(form.status).toBe(415)
+  })
+})

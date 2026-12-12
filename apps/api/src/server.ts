@@ -2,8 +2,9 @@ import { createServer, type Server, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createDiagnosticLog } from '@ai-devflow/shared/node/diagnostic-log'
+import { createHttpGateway } from './http-gateway'
 import { DIAGNOSTIC_HEADER, type DiagnosticRecord } from '@ai-devflow/shared'
-import { withApiDiagnostics } from './api-diagnostics'
+import { createBufferedApiDiagnostics, withApiDiagnostics } from './api-diagnostics'
 import { createGitHubOAuthClient, type GitHubOAuthClient } from './auth/github-oauth'
 import { createWorkerPrincipalResolver } from './auth/worker-auth'
 import { createGitHubAppClientFromEnv } from './github-app-auth'
@@ -65,7 +66,6 @@ function sendJson(
   if (response.destroyed || response.writableEnded) return
   response.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
-    'access-control-allow-origin': '*',
     ...headers,
   })
   if (status === 204) {
@@ -90,6 +90,7 @@ function validateWorkerSigningSecret(secret: string | Buffer): string | Buffer {
 }
 
 export function createTeamApiServer(options: TeamApiServerOptions): Server {
+  const gateway = createHttpGateway(options.webAppUrl)
   const eventBus = options.eventBus ?? new TenantEventBus()
   const diagnosticLog = options.diagnosticLog ?? noopDiagnosticLog
   const checkReadiness = options.checkReadiness ?? (async () => undefined)
@@ -135,6 +136,11 @@ export function createTeamApiServer(options: TeamApiServerOptions): Server {
       return
     }
 
+    const rejected = gateway(request, response, url.pathname)
+    if (rejected) {
+      sendJson(response, rejected.status, { error: rejected.error }, { connection: 'close' })
+      return
+    }
     if (request.method === 'OPTIONS') {
       response.writeHead(204, createCorsPreflightHeaders())
       response.end()
@@ -269,6 +275,12 @@ export function createTeamApiServer(options: TeamApiServerOptions): Server {
         let requestBody: unknown
         if (request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH') {
           try {
+            // Empty form posts start local sign-in. The GitHub webhook uses its raw-body route above.
+            const mediaType = request.headers['content-type']?.split(';')[0]?.trim().toLowerCase()
+            const hasBody = request.headers['transfer-encoding'] || Number(request.headers['content-length']) > 0
+            if (hasBody && mediaType !== 'application/json' && url.pathname !== '/api/auth/local/start') {
+              return { status: 415, body: { error: 'unsupported_media_type' } }
+            }
             requestBody = await readBoundedJsonBody(request)
           } catch (error) {
             return error instanceof RequestBodyTooLargeError
@@ -358,9 +370,9 @@ async function startTeamApiServer(): Promise<void> {
       : undefined
   const repositoryRuntime = await createTeamRepositoryRuntime()
   const repository = repositoryRuntime.repository
-  const diagnosticLog = createDiagnosticLog(
+  const diagnosticLog = createBufferedApiDiagnostics(createDiagnosticLog(
     process.env['DEVFLOW_API_DIAGNOSTICS_PATH'] ?? path.resolve('data/api-diagnostics.json'),
-  )
+  ))
   const githubOAuth = createGitHubOAuthClient.fromEnv()
   const githubAppClient = createGitHubAppClientFromEnv({
     env: process.env,

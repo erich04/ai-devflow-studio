@@ -17,23 +17,30 @@ export function createDiagnosticLog(filePath: string) {
       throw new Error('Diagnostic history is unavailable')
     }
   }
+  function appendBatch(batch: readonly DiagnosticRecord[]) {
+    const safe = batch.map(record => sanitizeDiagnosticRecord(record))
+    const task = queue.then(async () => {
+      const records = new Map<string, DiagnosticRecord>()
+      for (const item of [...await read(), ...safe]) {
+        const key = item.source + ':' + item.id
+        records.delete(key)
+        records.set(key, item)
+      }
+      const next = [...records.values()].slice(-1000)
+      await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 })
+      const temporary = `${filePath}.${randomUUID()}.tmp`
+      try {
+        await writeFile(temporary, JSON.stringify(next), { mode: 0o600 })
+        await rename(temporary, filePath)
+      } finally { await rm(temporary, { force: true }).catch(() => {}) }
+    })
+    queue = task.catch(() => {})
+    return task
+  }
   return {
     async list() { await queue; return read() },
-    append(record: DiagnosticRecord) {
-      const safe = sanitizeDiagnosticRecord(record)
-      const task = queue.then(async () => {
-        const records = await read()
-        const next = [...records.filter((item) => !(item.id === safe.id && item.source === safe.source)), safe].slice(-1000)
-        await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 })
-        const temporary = `${filePath}.${randomUUID()}.tmp`
-        try {
-          await writeFile(temporary, JSON.stringify(next), { mode: 0o600 })
-          await rename(temporary, filePath)
-        } finally { await rm(temporary, { force: true }).catch(() => {}) }
-      })
-      queue = task.catch(() => {})
-      return task
-    },
+    appendBatch,
+    append(record: DiagnosticRecord) { return appendBatch([record]) },
     flush() { return queue },
   }
 }
