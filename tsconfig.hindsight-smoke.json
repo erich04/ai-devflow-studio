@@ -26,6 +26,7 @@
     "scripts/project-memory-full-fixtures.mts",
     "scripts/project-memory-retry-probe.mts",
     "scripts/project-memory-full-validation.mts",
+    "scripts/project-memory-fusion-eval.test.ts",
     "scripts/project-memory-validation-budget.test.ts",
     "scripts/project-memory-segments-smoke.mts"
   ]

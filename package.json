@@ -44,6 +44,7 @@
     "test:local-auth-postgres-smoke": "node scripts/local-auth-postgres-smoke.mjs",
     "delivery:tests": "tsx scripts/acceptance-cases.mts",
     "delivery:catalog": "tsx scripts/delivery-catalog.mts",
+    "test:recall-coding": "tsx scripts/recall-coding-pairs.mts",
     "test:context-collapse": "tsx scripts/context-collapse-probe.mts",
     "test:harness-delivery": "tsx scripts/opencode-task-contract.mts --delivery && vitest run scripts/harness-delivery.test.ts apps/desktop/electron/acceptance-verification.test.ts",
     "test:delivery-docker": "tsx scripts/delivery-docker-smoke.mts",

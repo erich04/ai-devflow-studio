@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import type { ModelCallQuote } from '@ai-devflow/shared'
+import type { ModelCallQuote } from '../packages/shared/src/index.ts'
 import { openValidationBudget } from './project-memory-validation-budget'
 
 const active: Array<() => void> = []

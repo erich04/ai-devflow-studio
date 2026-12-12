@@ -10,6 +10,7 @@
   "include": [
     "scripts/acceptance-cases.mts",
     "scripts/harness-delivery.test.ts",
+    "scripts/recall-coding-pairs.mts",
     "scripts/context-collapse-probe.mts",
     "scripts/delivery-catalog.mts",
     "scripts/delivery-docker-smoke.mts",

@@ -69,6 +69,7 @@ async function teamPost(route, body) {
 }
 let run
 let failureSeen = false
+let unknownBillSeen = false
 let malformedAttempts = 0
 let releaseReasoning
 const reportedUsage = (prompt = 40, completion = 12) => ({ prompt_tokens: prompt, completion_tokens: completion,
@@ -91,6 +92,7 @@ const server = createServer(async (request, response) => {
     return
   }
   if (user.includes('失败重试') && !failureSeen) { failureSeen = true; response.writeHead(503); response.end('{}'); return }
+  if (user.includes('账单未知') && !unknownBillSeen) { unknownBillSeen = true; response.writeHead(502); response.end('{}'); return }
   if (user.includes('停止调查')) {
     const timer = setTimeout(() => { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ text: '延迟响应' }) } }], usage: reportedUsage(10, 2) })) }, 5000)
     response.once('close', () => clearTimeout(timer)); return
@@ -459,11 +461,18 @@ try {
   await expect(page.getByText(/本步骤调用未完成；正在自动重试/)).toBeVisible()
   await expect(page.getByRole('button', { name: '重试这一步', exact: true })).toHaveCount(0)
   await page.screenshot({ scale: 'css', path: path.join(output, '07-format-recovery.png') })
-  // A failed call retains its known bound. The same operation can recover without reconciling a fake bill.
+  // A confirmed overload rejection releases its reservation. A 502 after
+  // possible dispatch retains the known ceiling across recovery.
   const beforeTransient = requests.length
   await send('失败重试场景，请查询测试进度。')
   await readyText('测试节点尚未执行')
   expect(requests.length - beforeTransient).toBe(3)
+  const afterRefusal = await page.evaluate((projectId) => window.aiDevFlowDesktop.getModelCostRecovery({ projectId }), project.id)
+  expect(afterRefusal.overview.pendingBoundedCostUsd).toBe(0)
+  const beforeUnknown = requests.length
+  await send('账单未知场景，请查询测试进度。')
+  await expect.poll(() => requests.length - beforeUnknown, { timeout: 30_000 }).toBe(3)
+  await expect(page.getByRole('button', { name: '停止调查', exact: true })).toHaveCount(0)
   const afterTransient = await page.evaluate((projectId) => window.aiDevFlowDesktop.getModelCostRecovery({ projectId }), project.id)
   expect(afterTransient.overview.pendingBoundedCostUsd).toBeGreaterThan(0)
   expect(afterTransient.overview.records.some(row => row.costUsd === null && row.verifiedHoldUsd > 0)).toBe(true)
@@ -537,9 +546,14 @@ try {
   await expect(directActive).toBeFocused()
   await expect(page.locator('.conversation-head')).toHaveCount(0)
   const tabStrip = await page.locator('.workspace-tab-strip').boundingBox()
-  // The one-line context chip (design §5.10) sits directly under the tab strip; the messages follow it.
+  // The closed diagnostics disclosure sits between the tabs and the one-line chip.
+  const disclosure = page.locator('details.context-disclosure')
+  await expect(disclosure.locator('summary')).toHaveText('上下文诊断')
+  await expect(disclosure).toHaveJSProperty('open', false)
+  const diagnostics = await disclosure.boundingBox()
   const contextChip = await page.getByTestId('conversation-context-chip').boundingBox()
-  expect(Math.abs(contextChip.y - tabStrip.y - tabStrip.height)).toBeLessThanOrEqual(8)
+  expect(Math.abs(diagnostics.y - tabStrip.y - tabStrip.height)).toBeLessThanOrEqual(8)
+  expect(Math.abs(contextChip.y - diagnostics.y - diagnostics.height)).toBeLessThanOrEqual(8)
   expect(Math.abs(paneBefore.y - contextChip.y - contextChip.height)).toBeLessThanOrEqual(2)
   expect(requests.length).toBe(callsBeforeOpenCode)
   await page.screenshot({ scale: 'css', path: path.join(output, '03-restored-tabs.png') })

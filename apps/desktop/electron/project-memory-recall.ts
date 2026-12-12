@@ -91,6 +91,21 @@ export function projectMemoryStatement(memory: HindsightMemory, now: Date = new 
   const kind = memory.type === 'observation' ? 'observation' : `fact${date ? ` ${date}，${memoryAge(date, now)}` : ''}`
   return `[${kind}] ${redactSensitiveText(memory.text).value.replace(/\s+/gu, ' ').trim()}`
 }
+// A shared entity such as "worker" does not mean a new timeout replaces a
+// concurrency limit. Only veto the tie-break when both quantities are typed.
+function quantityKinds(text: string): Set<string> {
+  const kinds = new Set<string>()
+  const units = /[0-9]{1,16}(?:\.[0-9]{1,8})?\s{0,6}(毫秒|秒钟?|分钟|小时|天|ms\b|s\b|milliseconds?\b|seconds?\b|minutes?\b|hours?\b|days?\b|px\b|像素|(?:[kmgt]i?)?b\b|字节|%|％|jobs?\b|条|行|次|个)/giu
+  for (const [, raw] of text.matchAll(units)) {
+    const unit = raw!.toLowerCase()
+    if (/^(?:毫秒|秒钟?|分钟|小时|天|ms|s|milliseconds?|seconds?|minutes?|hours?|days?)$/u.test(unit)) kinds.add('duration')
+    else if (/^(?:px|像素)$/u.test(unit)) kinds.add('pixels')
+    else if (/^(?:字节|[kmgt]?i?b)$/u.test(unit)) kinds.add('bytes')
+    else if (/^[%％]$/u.test(unit)) kinds.add('percentage')
+    else kinds.add('count')
+  }
+  return kinds
+}
 /**
  * Only break a close tie at the head of a lane. An isolated, week-old fact can
  * outrank the observation describing its replacement. Keep the fact immediately
@@ -104,6 +119,9 @@ export function preferNearbyRevision(query: string, hits: readonly HindsightMemo
   if (revision.occurredAt && Date.parse(revision.occurredAt) < Date.parse(fact.occurredAt)) return hits
   const text = redactSensitiveText(revision.text).value.toLowerCase()
   if (!/取代|替代|推翻|改为|改成|调整为|变更为|不再|现行|\b(?:replac(?:es?|ed|ing)|supersed(?:es?|ed|ing)|changed to|now uses?|no longer)\b/iu.test(text)) return hits
+  const priorKinds = quantityKinds(fact.text)
+  const nextKinds = quantityKinds(text)
+  if (priorKinds.size && nextKinds.size && ![...priorKinds].some(unit => nextKinds.has(unit))) return hits
   const terms = query.toLowerCase().matchAll(/(?=([\p{Script=Han}]{2}))|\b([a-z][a-z0-9_-]{3,})\b/gu)
   for (const [, pair, word] of terms) {
     if (word && /^(?:this|that|with|what|does|many|from|have|current|should|which|will)$/u.test(word)) continue
@@ -111,8 +129,9 @@ export function preferNearbyRevision(query: string, hits: readonly HindsightMemo
   }
   return hits
 }
-/** Keep each intent's first result ahead of reciprocal-rank fusion. Otherwise
- * consensus on a generic hit can hide the one fact unique to a sub-question.
+/** Respect best rank before using reciprocal rank to break ties. Even a
+ * three-way consensus far down long recall lists must not displace the first
+ * few hits of a single intent. At rank 1 preserve the original intent order.
  * Only an exact ID votes across queries. Repeated text does not create votes. */
 export function fuseRecalledMemories(lists: readonly (readonly HindsightMemory[])[]) {
   type Candidate = { memory: HindsightMemory; rank: number; lane: number; score: number }
@@ -129,14 +148,13 @@ export function fuseRecalledMemories(lists: readonly (readonly HindsightMemory[]
       }
       if (voted.has(memory.id)) return
       voted.add(memory.id)
-      const score = (prior?.score ?? 0) + 1 / (60 + rank + 1)
+      const score = (prior?.score ?? 0) + 1 / (4 + rank + 1)
       if (prior && prior.rank <= rank) prior.score = score
       else entries.set(memory.id, { memory, rank, lane, score })
     })
   })
   const ranked = [...entries.values()].filter(c => !conflicts.has(c.memory.id)).sort((a, b) =>
-    a.rank === 0 || b.rank === 0 ? a.rank - b.rank || a.lane - b.lane :
-      b.score - a.score || a.rank - b.rank || a.lane - b.lane)
+    a.rank - b.rank || (a.rank > 0 ? b.score - a.score : 0) || a.lane - b.lane)
   const seen = new Set<string>()
   const memories: HindsightMemory[] = []
   for (const { memory } of ranked) {

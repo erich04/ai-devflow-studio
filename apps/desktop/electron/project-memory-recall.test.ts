@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { CODING_MEMORY_RECALL_BUDGET, CONVERSATION_MEMORY_RECALL_BUDGET } from '@ai-devflow/shared'
 import { HindsightError, type HindsightClient, type HindsightMemory } from './hindsight-client'
 import { createLocalStore, type LocalStore } from './local-store'
-import { createProjectMemoryRecall, PROJECT_MEMORY_ESSENTIALS_ID, projectMemoryStatement } from './project-memory-recall'
+import { createProjectMemoryRecall, fuseRecalledMemories, PROJECT_MEMORY_ESSENTIALS_ID, projectMemoryStatement } from './project-memory-recall'
 
 const directories: string[] = []
 const stores: LocalStore[] = []
@@ -216,12 +216,26 @@ it('deduplicates the actual UTF-8 query on the wire and splits one auxiliary all
   expect(sent.map(item => item.query).join('')).not.toContain('�')
 })
 
+it('does not bury an early per-intent answer under a long tail shared by unrelated questions', () => {
+  const m = (id: string): HindsightMemory => ({ id, text: id, type: 'observation' })
+  const tail = Array.from({ length: 30 }, (_, i) => m('shared-' + i))
+  const revised = m('revised')
+  const { memories } = fuseRecalledMemories([
+    // The new value appeared at #4 and #2 in the archive workload. The
+    // second language preference was much farther down both other lists.
+    [m('overall'), m('timer'), m('original'), revised, ...tail, m('style')],
+    [m('original'), revised, ...tail, m('style')],
+    [m('language'), m('style'), ...tail],
+  ])
+  expect(memories.slice(0, 4).map(x => x.id)).toEqual(['overall', 'original', 'language', 'revised'])
+})
+
 it('preserves unique first hits before rank fusion, discounts repeats and rejects inconsistent revisions', async () => {
   const { recall, client, owner, config, store } = await fixture()
   const m = (id: string, text = id): HindsightMemory => ({ id, text, type: 'world' })
   const lists: Record<string, HindsightMemory[]> = {
     'combined': [m('all'), m('only'), m('shared'), m('old', 'unverified')],
-    'path': [m('path'), m('copy', ' only '), m('shared'), m('old', 'revised')],
+    'path': [m('path'), m('shared'), m('copy', ' only '), m('old', 'revised')],
     'gateway': [m('rare'), m('noise'), m('noise'), m('noise'), m('noise')],
   }
   client.recallMemories.mockImplementation(async (_, { query }) => lists[query]!)
@@ -270,4 +284,7 @@ it('lets a nearby explicit revision precede an old single fact without hiding th
   expect(await result(query, { ...old, occurredAt: new Date().toISOString() })).toEqual(['pm-then', 'pm-now'])
   expect(await result(query, old, { ...changed, text: 'Font color changed to green.' })).toEqual(['pm-then', 'pm-now'])
   expect(await result(query, old, { ...changed, text: 'A worker belongs to a pool.' })).toEqual(['pm-then', 'pm-now'])
+  expect(await result(query, old, { ...changed, text: 'Worker timeout changed to 2 seconds.' })).toEqual(['pm-then', 'pm-now'])
+  expect(await result('新超时是多少？', { ...old, text: '超时为 1200 ms' },
+    { ...changed, text:'超时改为 3 秒。' })).toEqual(['pm-now','pm-then'])
 })

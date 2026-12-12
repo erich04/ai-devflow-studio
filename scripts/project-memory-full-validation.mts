@@ -28,6 +28,7 @@ import {
 import { assertCodingContextCurrent, buildCodingMemoryQuery, recallCodingMemory, recallScopedMemory, registerProjectMemoryRecall } from '../apps/desktop/electron/coding-context.js'
 import { createCodingRuntime } from '../apps/desktop/electron/coding-runtime.js'
 import { CODING_BRIEF_MAX_BYTES } from '../apps/desktop/electron/coding-runtime-configuration.js'
+import { captureFusionPairs, measureFusionPairs } from './project-memory-fusion-eval.js'
 import { createHindsightClient } from '../apps/desktop/electron/hindsight-client.js'
 import { createKnowledgeReviewRuntime } from '../apps/desktop/electron/knowledge-review-runtime.js'
 import { createLocalStore } from '../apps/desktop/electron/local-store.js'
@@ -526,6 +527,14 @@ async function recallPhase() {
     observationShare: +(rows.reduce((sum, row) => sum + row.observations, 0) / Math.max(1, rows.reduce((sum, row) => sum + row.returned, 0))).toFixed(3),
     holdout: { ...quality(holdout), missedInDiscussion: holdout.filter((row) => !row.found.discussion).map((row) => `${row.query} (rank ${row.firstMatchRank ?? '-'})`) },
   }
+  const { bankId } = await config()
+  const fetch = (ask: { query: string; maxTokens: number }) => client.recallMemories(bankId, ask)
+  const fusion = {
+    known: measureFusionPairs(RECALL_QUERIES, await captureFusionPairs(RECALL_QUERIES, fetch)),
+    holdout: measureFusionPairs(RECALL_HOLDOUT_QUERIES, await captureFusionPairs(RECALL_HOLDOUT_QUERIES, fetch)),
+  }
+  section('recall').fusion = fusion
+  observe('paired recall coverage on identical candidates', fusion)
   section('recall').queries = rows
   section('recall').holdoutQueries = holdout
   section('recall').metrics = metrics

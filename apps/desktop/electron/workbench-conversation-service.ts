@@ -286,7 +286,18 @@ export function packConversationContext(input: {
       for (const item of input[key] ?? []) {
         const previous: BackgroundMemory[] | undefined = context[key]
         context[key] = [...(previous ?? []), item]
-        if (tooLarge()) context[key] = previous
+        if (!tooLarge()) continue
+        // Reclaim a redundant copy only if it actually lets a whole item fit.
+        // currentRequest stays verbatim at the end. Never discard additional
+        // history metadata such as a question, tool ID or draft.
+        const tail = context.history.at(-1)
+        if (tail && tail.id === currentUser.id && tail.role === 'user' && tail.text === currentUser.text &&
+            Object.keys(tail).every(field => ['id', 'role', 'text'].includes(field))) {
+          context.history.pop()
+          if (!tooLarge()) continue
+          context.history.push(tail)
+        }
+        context[key] = previous
       }
     }
   }
