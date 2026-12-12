@@ -1,5 +1,6 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import https from 'node:https'
+import { DEVFLOW_TRACE_HEADER, isValidTraceId, redactSecrets } from '@ai-devflow/shared'
 import { once } from 'node:events'
 import { isIP, type TcpSocketConnectOpts } from 'node:net'
 import { verifyRunToken, type EgressScope, type RunTokenClaims } from './run-token'
@@ -14,10 +15,13 @@ const providers = {
   github: { origin: 'https://api.github.com', scope: 'git:github' },
 } as const
 export type EgressProvider = keyof typeof providers
+// Issued by the host proxy only. Upstream response headers are never passed through.
+export const EGRESS_DELIVERY_HEADER = 'x-devflow-egress-delivery'
 export interface CredentialStore {
   getCredential(orgId: string, provider: EgressProvider): string | null | Promise<string | null>
 }
 export interface EgressAuditRecord {
+  traceId: string | null
   timestamp: string
   orgId: string | null
   projectId: string | null
@@ -111,6 +115,7 @@ export class EgressCredentialProxy {
     let claims: RunTokenClaims | undefined
     let host: string | null = null, scope: EgressScope | null = null
     let token = '', credential = ''
+    let dispatched = false
     let status = 502, reason = 'upstream_failure', decision: 'allow' | 'deny' = 'deny'
     const controller = new AbortController()
     const abort = () => controller.abort()
@@ -145,6 +150,7 @@ export class EgressCredentialProxy {
         signal: controller.signal, headers: requestHeaders(req, provider, credential),
       }
       const outbound = transport.request(target.url, options)
+      dispatched = true
       const received = once(outbound, 'response')
       // Keep a listener for late socket errors after response headers have arrived.
       outbound.on('error', () => {})
@@ -175,7 +181,8 @@ export class EgressCredentialProxy {
       res.end(output.bytes)
     } catch (error) {
       if (error instanceof EgressDenied) { status = error.status; reason = error.reason }
-      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' })
+      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close',
+        ...(!dispatched && { [EGRESS_DELIVERY_HEADER]: 'not_sent' }) })
       res.end(JSON.stringify({ error: reason }))
     } finally {
       clearTimeout(timer)
@@ -183,7 +190,11 @@ export class EgressCredentialProxy {
       controller.abort()
       const scrub = (value: string | undefined | null) =>
         value && [credential, token].some(secret => secret && value.includes(secret)) ? '[REDACTED]' : value ?? null
-      const record: EgressAuditRecord = { timestamp: new Date().toISOString(), orgId: scrub(claims?.orgId),
+      const header = req.headers[DEVFLOW_TRACE_HEADER]
+      const credentials = [req.headers['x-devflow-run-token'], req.headers.authorization?.replace(/^Bearer /i, ''), credential]
+      const traceId = isValidTraceId(header) && !redactSecrets(header).redacted &&
+        !credentials.some(value => typeof value === 'string' && value && header.includes(value)) ? header : null
+      const record: EgressAuditRecord = { traceId, timestamp: new Date().toISOString(), orgId: scrub(claims?.orgId),
         projectId: scrub(claims?.projectId), runId: scrub(claims?.runId), host: scrub(host), scope, statusCode: status, reason, decision }
       if (this.capacity) {
         if (this.audits.length >= this.capacity) this.audits.shift()

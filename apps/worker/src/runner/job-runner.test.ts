@@ -62,13 +62,15 @@ describe('cloud job runner',()=>{
     const proxyUrl=await proxy.listen()
     cleanup.push(()=>proxy.close())
     const bearer='host-only-worker-authentication'
+    const traces: Array<[string, unknown]> = []
     const api=await listener(async(req,res)=>{
+      traces.push([req.url!, req.headers['x-devflow-trace-id']])
       const chunks=[]
       for await(const chunk of req) chunks.push(chunk)
       const body=JSON.parse(Buffer.concat(chunks).toString())
       const principal=req.headers.authorization==='Bearer '+bearer ?
         {kind:'worker',workerId:'worker',orgIds:['org'],permissions:['claim','heartbeat','complete','fail','reconcile']} : null
-      const result=await resolveWorkerJobRoute(req.method,req.url,queue,{principal,body})
+      const result=await resolveWorkerJobRoute(req.method,req.url,queue,{principal,body,headers:req.headers})
       res.writeHead(result.status,{'content-type':'application/json'});res.end(JSON.stringify(result.body))
     })
     const transport=new HttpExecutionJobQueue(api,()=>bearer)
@@ -79,7 +81,8 @@ describe('cloud job runner',()=>{
       await vi.waitFor(async()=>expect((await queue.listExecutionJobEvents(job.id)).some(e=>e.eventType==='heartbeat')).toBe(true))
       const pwd=await context.sandbox.exec(context.handle,{argv:['pwd'],signal:context.signal})
       expect(pwd.exitCode).toBe(0)
-      const response=await fetch(context.proxyUrl+'/v1/llm/openai/v1/responses',{method:'POST',headers:{'x-devflow-run-token':context.runToken},signal:context.signal})
+      const response=await fetch(context.proxyUrl+'/v1/llm/openai/v1/responses',{method:'POST',headers:{
+        'x-devflow-run-token':context.runToken,'x-devflow-trace-id':context.trace!.traceId},signal:context.signal})
       if(!response.ok) throw new Error('Unexpected proxy status')
       return {reply:await response.text(),exitCode:pwd.exitCode}
     }})
@@ -90,9 +93,12 @@ describe('cloud job runner',()=>{
     expect(JSON.stringify(env)).not.toContain(realKey)
     expect(JSON.stringify(env)).not.toContain(bearer)
     expect(upstream).toHaveBeenCalledOnce()
-    expect(proxy.getAuditRecords()).toMatchObject([{runId:job.id,decision:'allow'}])
-    const summary={reply:'model result',exitCode:0}
-    expect(await queue.getExecutionJob(job.id)).toMatchObject({status:'completed',resultSummary:summary,resultDigest:await digestExecutionJson(summary)})
+    const completed = await queue.getExecutionJob(job.id)
+    const summary = completed!.resultSummary!
+    expect(summary).toMatchObject({reply:'model result',exitCode:0,traceId:expect.any(String),timing:{totalMs:expect.any(Number)}})
+    expect(proxy.getAuditRecords()).toMatchObject([{runId:job.id,decision:'allow',traceId:summary.traceId}])
+    expect(traces.every(([,id]) => id === summary.traceId)).toBe(true)
+    expect(completed).toMatchObject({status:'completed',resultDigest:await digestExecutionJson(summary)})
     const events=(await queue.listExecutionJobEvents(job.id)).map(e=>e.eventType)
     expect(events.slice(0,2)).toEqual(['enqueued','claimed'])
     expect(events).toContain('heartbeat')

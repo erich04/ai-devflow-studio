@@ -1,12 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import {
-  canonicalExecutionJson, digestExecutionJson, ExecutionJobError, executionObject, type ExecutionJob,
+  canonicalExecutionJson, digestExecutionJson, ExecutionJobError, executionObject, verifyExecutionJobPayload, type ExecutionJob,
   type ExecutionJobFilter, type ExecutionJobQueue, type ExecutionObject,
 } from '@ai-devflow/shared'
 import { mintRunToken, maxTokenLifetimeSeconds, type EgressScope } from '../proxy/run-token'
 import { boundedInteger, type SandboxHandle, type SandboxProvider } from '../sandbox/sandbox-provider'
+import { CloudBudgetError, type CloudBudgetClient, type LeaseBudgetClient } from './cloud-budget'
+import { RunTrace } from './run-trace'
 
 export interface TaskExecutionContext {
+  trace?: RunTrace
+  budgetClient?: CloudBudgetClient
+  /** Finish any in-flight accounting before releasing the lease on cancellation. */
+  trackModelCall?(call: Promise<unknown>): void
+  toolTimeoutDecisions?: ExecutionObject[]
   job: ExecutionJob
   sandbox: SandboxProvider
   handle: SandboxHandle
@@ -16,6 +23,7 @@ export interface TaskExecutionContext {
   proxyUrl: string
 }
 export interface JobRunnerOptions {
+  budgetClient?: LeaseBudgetClient
   queue: ExecutionJobQueue
   workerId: string
   sandbox: SandboxProvider
@@ -77,17 +85,22 @@ export class JobRunner {
   async runOnce(stop?: AbortSignal): Promise<RunnerEvent> {
     const { queue, workerId, sandbox, proxyUrl } = this.options
     stop?.throwIfAborted()
-    const job = await queue.claimNextExecutionJob(workerId, this.duration, { ...this.options.filter, sandboxMode: sandbox.kind })
+    const traceId = randomUUID()
+    const job = await queue.claimNextExecutionJob(workerId, this.duration, { ...this.options.filter, sandboxMode: sandbox.kind }, traceId)
     if (!job) return this.emit('idle')
-    const fence = { jobId: job.id, workerId, leaseEpoch: job.leaseEpoch, inputDigest: job.inputDigest }
+    const trace = new RunTrace(job, traceId)
+    const toolTimeoutDecisions: ExecutionObject[] = []
+    const fence = { jobId: job.id, workerId, leaseEpoch: job.leaseEpoch, inputDigest: job.inputDigest, traceId }
+    const budgetClient = this.options.budgetClient?.(fence)
     const controller = new AbortController()
     const signal = stop ? AbortSignal.any([stop, controller.signal]) : controller.signal
-    const timer = setTimeout(() => controller.abort(new Error('Task deadline reached')), this.timeout)
+    const timer = setTimeout(() => controller.abort(new DOMException('Task deadline reached', 'TimeoutError')), this.timeout)
     let lost: 'fenced' | 'lease_uncertain' | undefined
     let pending: Promise<void> | undefined
+    let accounting: Promise<unknown> | undefined
     const heartbeat = setInterval(() => {
-      if (pending || signal.aborted) return
-      pending = Promise.resolve().then(() => queue.heartbeatExecutionJob(job.id, workerId, job.leaseEpoch, this.duration))
+      if (pending || lost || (signal.aborted && !accounting)) return
+      pending = Promise.resolve().then(() => queue.heartbeatExecutionJob(job.id, workerId, job.leaseEpoch, this.duration, undefined, traceId))
         .then(() => {}, error => {
           lost = isFenced(error) ? 'fenced' : 'lease_uncertain'
           controller.abort(new Error('Lease lost'))
@@ -98,19 +111,28 @@ export class JobRunner {
     let failureCode = 'TASK_FAILED'
     try {
       signal.throwIfAborted()
-      if (job.sandboxMode !== sandbox.kind || await digestExecutionJson(job.payload) !== job.inputDigest) throw new Error('Invalid claimed input')
+      if (job.sandboxMode !== sandbox.kind || !await verifyExecutionJobPayload(job)) throw new Error('Invalid claimed input')
       const workspacePath = await raceAbort(async () => this.options.workspaceFor(job), signal)
       const runToken = mintRunToken({ ...this.options.egressFor(job), orgId: job.orgId, projectId: job.projectId,
         runId: job.id, jti: randomUUID(), exp: Math.ceil((Date.now() + this.timeout) / 1000) + 1 }, this.options.signingSecret)
-      handle = await sandbox.acquire({ workspacePath, env: { DEVFLOW_PROXY_URL: proxyUrl, DEVFLOW_RUN_TOKEN: runToken }, signal })
-      const context = { job, sandbox, handle, signal, timeoutMs: this.timeout, runToken, proxyUrl }
+      // Budgeted native calls are host-dispatched. Sandbox commands do not need a model bearer.
+      const env = { DEVFLOW_PROXY_URL: proxyUrl, ...(!budgetClient && { DEVFLOW_RUN_TOKEN: runToken }) }
+      handle = await sandbox.acquire({ workspacePath, env, signal })
+      const context: TaskExecutionContext = { job, sandbox, handle, signal, timeoutMs: this.timeout, runToken, proxyUrl,
+        trace, toolTimeoutDecisions, ...(budgetClient && { budgetClient }),
+        trackModelCall(call) { accounting = call } }
       const result = await raceAbort(() => (this.options.taskExecutor ?? executeCommand)(context), signal)
       const json = canonicalExecutionJson(result)
       summary = executionObject(JSON.parse(json.replaceAll(runToken, '[REDACTED]')))
-    } catch {
+    } catch (error) {
       if (stop?.aborted) failureCode = 'WORKER_STOPPED'
       else if (signal.aborted) failureCode = 'TASK_TIMEOUT'
+      else if (error instanceof CloudBudgetError) failureCode = error.code
+      else if (toolTimeoutDecisions.at(-1)?.retry === false) failureCode = 'TOOL_TIMEOUT_REQUIRES_VERIFICATION'
     } finally {
+      await accounting?.catch(error => {
+        if (error instanceof CloudBudgetError) failureCode = error.code
+      })
       try { if (handle) await sandbox.release(handle) }
       catch { summary = undefined; failureCode = 'SANDBOX_RELEASE_FAILED' }
       clearInterval(heartbeat)
@@ -120,11 +142,13 @@ export class JobRunner {
     if (lost) return this.emit(lost, job.id)
     try {
       if (summary) {
+        Object.assign(summary, trace.summary())
         await queue.completeExecutionJob({ ...fence, resultSummary: summary, resultDigest: await digestExecutionJson(summary) })
         return this.emit('completed', job.id)
       }
       const failed = await queue.failExecutionJob({ ...fence, errorCode: failureCode, errorMessage: 'Worker execution did not complete',
-        retryable: failureCode === 'WORKER_STOPPED' })
+        resultSummary: { ...trace.summary('error'), toolTimeoutDecisions },
+        retryable: failureCode === 'WORKER_STOPPED' && !toolTimeoutDecisions.some(d => d.action === 'probe_or_confirm') })
       return this.emit(failed.status === 'queued' ? 'requeued' : 'failed', job.id)
     } catch (error) {
       if (isFenced(error)) return this.emit('fenced', job.id)

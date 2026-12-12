@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { open, realpath, type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
-import type { SandboxProviderKind } from '@ai-devflow/shared'
+import type { SandboxProviderKind, ToolTimeoutDeliveryState } from '@ai-devflow/shared'
 export type { SandboxProviderKind }
 
 export interface SandboxAcquireOptions {
@@ -12,6 +12,8 @@ export interface SandboxAcquireOptions {
 export interface SandboxHandle { readonly id: string }
 export interface SandboxExecRequest {
   argv: readonly string[]
+  /** Keep the sandbox usable for a bounded retry of the host's root listing. */
+  readOnlyListing?: boolean
   timeoutMs?: number
   maxOutputBytes?: number
   signal?: AbortSignal
@@ -34,6 +36,9 @@ export interface SandboxProvider {
 }
 
 export class SandboxSecurityError extends Error {}
+export class SandboxDeliveryError extends Error {
+  constructor(readonly deliveryState: ToolTimeoutDeliveryState) { super('Sandbox tool delivery: ' + deliveryState) }
+}
 export class SandboxReadOnlyError extends SandboxSecurityError {}
 
 export function safeRelativePath(input: string) {

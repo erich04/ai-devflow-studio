@@ -4,7 +4,8 @@ import { once } from 'node:events'
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import { digestExecutionJson, parseExecutionJobInput } from '@ai-devflow/shared'
 import type { SandboxProvider } from '../sandbox/sandbox-provider'
-import { SandboxSecurityError } from '../sandbox/sandbox-provider'
+import { SandboxDeliveryError, SandboxSecurityError } from '../sandbox/sandbox-provider'
+import type { CloudBudgetClient } from './cloud-budget'
 import { createCloudNativeExecutor } from './cloud-native-executor'
 import type { TaskExecutionContext } from './job-runner'
 
@@ -146,6 +147,7 @@ describe('cloud native coding executor', () => {
     })
     const result = await createCloudNativeExecutor({provider:'openai',model:'mock'})(await context(url,sandbox))
     expect(result.resultSummary).toEqual({provider:'openai',model:'mock',turns:4,toolCalls:4,changedFiles:['hello.txt','verification.log'],
+      traceId:expect.any(String), timing:expect.objectContaining({activeRatioPct:expect.any(Number)}), toolTimeoutDecisions:[],
       usage:{promptTokens:30,completionTokens:14,cacheHitTokens:11},finalMessage:'Verified the edit.'})
     expect(result.resultDigest).toBe(await digestExecutionJson(result.resultSummary))
     expect(sandbox.readFile).toHaveBeenCalledOnce()
@@ -156,6 +158,7 @@ describe('cloud native coding executor', () => {
     for (const request of seen) {
       expect(request.path).toBe('/v1/llm/openai/chat/completions')
       expect(request.headers['x-devflow-run-token']).toBe('scoped-run-token')
+      expect(request.headers['x-devflow-trace-id']).toBe(result.resultSummary.traceId)
       expect(request.headers.authorization).toBeUndefined()
       expect(request.headers['x-api-key']).toBeUndefined()
       expect(request.tools).toHaveLength(4)
@@ -239,4 +242,98 @@ describe('cloud native coding executor', () => {
     })
     await expect(execute({ ...base, job: { ...base.job, ...invalidInput } })).rejects.toThrow('Invalid native job prompt')
   })
+})
+
+describe('native tool timeout handling', () => {
+  it.each(['timed_out', 'unknown_delivery'] as const)('retries a read once on %s and records that decision', async state => {
+    const sandbox = fixtureSandbox()
+    sandbox.readFile.mockRejectedValueOnce(new SandboxDeliveryError(state))
+    let turns = 0
+    const url = await proxy((_,res) => res.end(JSON.stringify(reply(turns++ ? [] : [tool('r','read_file',{path:'hello.txt'})]))))
+    const result = await createCloudNativeExecutor({provider:'openai',model:'mock'})(await context(url,sandbox))
+    expect(sandbox.readFile).toHaveBeenCalledTimes(2)
+    expect(result.resultSummary.toolTimeoutDecisions).toEqual([expect.objectContaining({
+      toolName:'read_file', attempt:0, deliveryState:state, sideEffectClass:'read_only', retry:true,
+    })])
+  })
+
+  it.each(['list_files','write_file','run_command'] as const)('stops at the retry bound for %s', async name => {
+    const sandbox = fixtureSandbox()
+    const exec = sandbox.exec.getMockImplementation()!
+    let count = 0
+    sandbox.exec.mockImplementation((handle, req) => {
+      if (req.argv[0] === '/usr/local/bin/python3') return exec(handle, req)
+      count++
+      return Promise.resolve({timedOut:true,exitCode:null,stdout:'',stderr:'',truncated:false})
+    })
+    sandbox.writeFile.mockRejectedValue(new SandboxDeliveryError('unknown_delivery'))
+    const args = name === 'write_file' ? { path:'file', content:'x' } : name === 'run_command' ? { argv:['task'] } : {}
+    const url = await proxy((_,res) => res.end(JSON.stringify(reply([tool('t',name,args)]))))
+    const ctx = await context(url,sandbox)
+    ctx.toolTimeoutDecisions = []
+    await expect(createCloudNativeExecutor({provider:'openai',model:'mock'})(ctx)).rejects.toThrow(
+      name === 'list_files' ? 'auto_retry_limit_reached' : 'non_idempotent_timeout_requires_verification')
+    expect(sandbox.writeFile).toHaveBeenCalledTimes(name === 'write_file' ? 1 : 0)
+    expect(count).toBe(name === 'list_files' ? 2 : name === 'run_command' ? 1 : 0)
+    expect(ctx.toolTimeoutDecisions.at(-1)).toMatchObject({toolName:name,retry:false,action:'probe_or_confirm'})
+  })
+})
+
+describe('per-turn cloud accounting', () => {
+  function client() {
+    return { reserve:vi.fn<CloudBudgetClient['reserve']>().mockResolvedValue({accepted:true}),
+      settle:vi.fn<CloudBudgetClient['settle']>().mockResolvedValue(undefined) }
+  }
+  it.each(['openai','deepseek'] as const)('reserves and settles each %s call with its wire cap and reported usage', async provider => {
+    const budget = client()
+    const requests: string[] = []
+    const url = await proxy(async (req,res) => {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      requests.push(Buffer.concat(chunks).toString())
+      const usage = provider === 'deepseek' ? {prompt_cache_hit_tokens:4,prompt_cache_miss_tokens:6} : {prompt_tokens_details:{cached_tokens:4}}
+      res.end(JSON.stringify(reply(requests.length === 1 ? [tool('r','list_files',{})] : [], {prompt_tokens:10,completion_tokens:3,...usage})))
+    })
+    await createCloudNativeExecutor({provider,model:'mock',budgetClient:budget})(await context(url,fixtureSandbox()))
+    expect(budget.reserve).toHaveBeenCalledTimes(2)
+    expect(budget.settle).toHaveBeenCalledTimes(2)
+    const [first, second] = budget.reserve.mock.calls
+    expect(first![0].id).not.toBe(second![0].id)
+    expect(budget.settle.mock.invocationCallOrder[0]).toBeLessThan(budget.reserve.mock.invocationCallOrder[1]!)
+    for (const [i, body] of requests.entries()) {
+      const quote = budget.reserve.mock.calls[i]![0]
+      expect(quote.maxOutputTokens).toBe(JSON.parse(body)[provider === 'openai' ? 'max_completion_tokens' : 'max_tokens'])
+      expect(quote.inputTokens).toBeGreaterThanOrEqual(Buffer.byteLength(body))
+      expect(budget.settle.mock.calls[i]![0]).toMatchObject({id:quote.id,projectId:'p',state:'completed',
+        usage:{inputTokens:10,outputTokens:3,cacheReadTokens:4,cacheMissTokens:6}})
+    }
+  })
+
+  it.each(['reserve error','org blocked','budget blocked','pre-send abort','network error','HTTP error','settlement error'] as const)(
+    'accounts for %s and prevents any further dispatch', async scenario => {
+      const budget = client(), controller = new AbortController()
+      const upstream = vi.fn<http.RequestListener>((req,res) => {
+        if (scenario === 'network error') { req.socket.destroy(); return }
+        res.statusCode = scenario === 'HTTP error' ? 429 : 200
+        res.end(JSON.stringify(reply([], {prompt_tokens:4,completion_tokens:2})))
+      })
+      const url = await proxy(upstream)
+      if (scenario === 'reserve error') budget.reserve.mockRejectedValue(new Error('service offline'))
+      if (scenario === 'org blocked') budget.reserve.mockResolvedValue({accepted:false,orgQuota:{reason:'concurrency',warning:false}})
+      if (scenario === 'budget blocked') budget.reserve.mockResolvedValue({accepted:false})
+      if (scenario === 'pre-send abort') budget.reserve.mockImplementation(async () => {controller.abort(); return {accepted:true}})
+      if (scenario === 'settlement error') budget.settle.mockRejectedValue(new Error('offline'))
+      const ctx = await context(url,fixtureSandbox(),controller.signal)
+      const call = createCloudNativeExecutor({provider:'openai',model:'mock',budgetClient:budget})(ctx)
+      const blocked = ['reserve error','org blocked','budget blocked'].includes(scenario)
+      if (blocked) await expect(call).rejects.toThrow(scenario === 'org blocked' ? 'ORG_QUOTA_BLOCKED' : 'BUDGET_BLOCKED')
+      else await expect(call).rejects.toThrow()
+      expect(upstream).toHaveBeenCalledTimes(blocked || scenario === 'pre-send abort' ? 0 : 1)
+      expect(budget.settle).toHaveBeenCalledTimes(blocked ? 0 : 1)
+      const settlement = budget.settle.mock.calls[0]?.[0]
+      if (scenario === 'pre-send abort') expect(settlement).toMatchObject({state:'not_sent'})
+      if (scenario === 'network error') expect(settlement).toMatchObject({state:'failed'})
+      if (scenario === 'HTTP error') expect(settlement).toMatchObject({state:'failed',usage:{inputTokens:4,outputTokens:2}})
+      if (scenario === 'settlement error') expect(settlement).toMatchObject({state:'completed'})
+    })
 })

@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { digestExecutionJson, type EnqueueExecutionJobInput, type ExecutionJob } from '@ai-devflow/shared'
+import { digestExecutionJson, type EnqueueExecutionJobInput, type ExecutionJob, type ModelCallSettlement } from '@ai-devflow/shared'
 import { runCloudWorkerCli, startCloudWorkerDaemon } from './daemon'
 import { LocalReadOnlySandboxProvider } from './sandbox/local-readonly-sandbox-provider'
 
@@ -30,24 +30,32 @@ async function server(handler: http.RequestListener) {
   return 'http://127.0.0.1:' + address.port
 }
 
-async function fixture(hang: boolean, fail = false) {
+async function fixture(hang: boolean, fail = false, budgetMode?: 'accept' | 'block' | 'missing') {
   const root = await mkdtemp(path.join(tmpdir(),'devflow-daemon-'))
   closes.push(() => rm(root,{force:true,recursive:true}))
   const repo = new SeedExecutionJobRepository({projectExists:()=>true})
   const input: EnqueueExecutionJobInput = { orgId:'org',projectId:'proj',sandboxMode:'local_readonly',executorKind:'native',
     idempotencyKey:'native',payload:{prompt:'Inspect workspace'} }
-  const {job} = await repo.enqueueExecutionJob(input) as {job:ExecutionJob}
+  const {job} = await repo.enqueueExecutionJob({...input, ...(budgetMode && {requestedByUserId:'u-enqueue'})}) as {job:ExecutionJob}
   const {job:command} = await repo.enqueueExecutionJob({...input,executorKind:'command',idempotencyKey:'command',payload:{argv:['ls']}}) as {job:ExecutionJob}
   const secret = 'daemon-worker-signing-fixture-32-bytes'
   const bearer = mintWorkerToken({workerId:'w',orgIds:['org'],permissions:['claim','heartbeat','complete','fail','reconcile'],
     exp:Math.floor(Date.now()/1000)+60},secret)
   const worker = createWorkerPrincipalResolver({signingSecret:secret})
   const apiHeaders: http.IncomingHttpHeaders[] = []
+  const apiCalls: Array<{path:string;traceId:unknown}> = []
+  const budget = {
+    reserveModelCall: vi.fn(async () => ({ accepted:budgetMode !== 'block', decision:{blocksRun:budgetMode === 'block'},
+      orgQuota:{reason:budgetMode === 'block' ? 'concurrency' : 'allowed',warning:false} })),
+    settleModelCall: vi.fn(async (_settlement: ModelCallSettlement) => ({status:'settled'})),
+  }
   const api = await server(async (req,res) => {
     apiHeaders.push(req.headers)
+    apiCalls.push({path:req.url!,traceId:req.headers['x-devflow-trace-id']})
     const chunks = []
     for await (const part of req) chunks.push(part)
-    const result = await resolveWorkerJobRoute(req.method,req.url,repo,{principal:worker(req.headers),body:JSON.parse(Buffer.concat(chunks).toString())})
+    const result = await resolveWorkerJobRoute(req.method,req.url,repo,{principal:worker(req.headers),body:JSON.parse(Buffer.concat(chunks).toString()),
+      headers:req.headers, ...(budgetMode && budgetMode !== 'missing' && {budget})}) ?? {status:404,body:{error:'not_found'}}
     res.writeHead(result.status,{'content-type':'application/json'}).end(JSON.stringify(result.body))
   })
   const upstreamKey = 'sk-host-side-test-key'
@@ -73,12 +81,43 @@ async function fixture(hang: boolean, fail = false) {
   }
   const daemon = await startCloudWorkerDaemon({apiBaseUrl:api,workerToken:async () => currentBearer,workerId:'w',workspaceRoot:root,sandboxMode:'local_readonly',
     signingSecret:'daemon-egress-signing-fixture-32-bytes',credentialStore:{getCredential:()=>upstreamKey},
-    testUpstreamOverrides:{openai:upstream},provider:'openai',model:'mock',pollIntervalMs:10,leaseDurationMs:750,taskTimeoutMs:5000})
+    testUpstreamOverrides:{openai:upstream},provider:'openai',model:'mock',pollIntervalMs:10,leaseDurationMs:750,taskTimeoutMs:5000,
+    budgetEnabled:budgetMode !== undefined})
   closes.push(daemon.stop)
-  return { daemon, apiHeaders, bearer, rotate, root, repo, job, command, upstreamKey, upstreamRequests, release, acquire }
+  return { daemon, apiHeaders, apiCalls, budget, bearer, rotate, root, repo, job, command, upstreamKey, upstreamRequests, release, acquire }
 }
 
 describe('standalone worker daemon', () => {
+  it.each(['accept','block','missing'] as const)('enforces configured budget routes over HTTP (%s)', async mode => {
+    const f = await fixture(false,false,mode)
+    const success = mode === 'accept'
+    await vi.waitFor(async () => expect((await f.repo.getExecutionJob(f.job.id)).status).toBe(success ? 'completed' : 'failed'))
+    const job: ExecutionJob = await f.repo.getExecutionJob(f.job.id)
+    expect(f.upstreamRequests).toHaveLength(success ? 2 : 0)
+    const calls = f.apiCalls.filter(call => call.path.includes('/' + job.id + '/'))
+    expect(calls.every(call => call.traceId === job.resultSummary?.traceId)).toBe(true)
+    expect(calls.map(c => c.path.split('/').at(-1)).filter(action => action !== 'heartbeat')).toEqual(
+      success ? ['reserve','settle','reserve','settle','complete'] : ['reserve','fail'])
+    if (success) {
+      expect(f.budget.settleModelCall).toHaveBeenCalledTimes(2)
+      for (const [settled] of f.budget.settleModelCall.mock.calls)
+        expect(settled).toMatchObject({state:'completed',usage:{inputTokens:3,outputTokens:2}})
+      const acquired = f.acquire.mock.calls.find(([options]) => options.workspacePath.includes(job.id))
+      expect(acquired?.[0].env).not.toHaveProperty('DEVFLOW_RUN_TOKEN')
+    } else {
+      expect(job.failureCode).toBe(mode === 'block' ? 'ORG_QUOTA_BLOCKED' : 'BUDGET_BLOCKED')
+      expect(f.budget.settleModelCall).not.toHaveBeenCalled()
+    }
+  })
+
+  it('settles an interrupted model call while its lease is still held', async () => {
+    const f = await fixture(true,false,'accept')
+    await vi.waitFor(() => expect(f.upstreamRequests).toHaveLength(1))
+    await f.daemon.stop()
+    expect(f.budget.settleModelCall.mock.calls[0]?.[0]).toMatchObject({state:'failed'})
+    const calls = f.apiCalls.filter(call => call.path.includes('/' + f.job.id + '/')).map(c => c.path.split('/').at(-1))
+    expect(calls.filter(action => action !== 'heartbeat')).toEqual(['reserve','settle','fail'])
+  })
   it('preserves the cost rollup entry without cloud configuration', () => {
     const stdout = execFileSync(process.execPath, ['--import','tsx',fileURLToPath(new URL('./index.ts',import.meta.url))], {
       env:{PATH:process.env.PATH},encoding:'utf8'})
