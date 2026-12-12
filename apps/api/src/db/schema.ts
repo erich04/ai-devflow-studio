@@ -1,4 +1,4 @@
-export const TEAM_SCHEMA_VERSION = 36
+export const TEAM_SCHEMA_VERSION = 37
 
 export const requiredTeamTableNames = [
   'team_schema_migrations',

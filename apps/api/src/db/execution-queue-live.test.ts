@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { digestExecutionJson } from '@ai-devflow/shared'
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createPostgresPoolClient } from './postgres-client'
@@ -120,5 +121,36 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
       expect((await jobs.claimNextExecutionJob('pool', 30000, { allowedOrgIds }))?.idempotencyKey).toBe(idempotencyKey)
     }
     expect((await demand({}))?.body).toEqual({ claimable: 0 })
+  })
+
+  it('serializes owner corrections across replicas and derives recall from current project leases only', async () => {
+    const a = await tenant('5041'), b = await tenant('5042')
+    const one = new PostgresExecutionJobRepository(db), two = new PostgresExecutionJobRepository(second)
+    const deliveryDigest = 'b'.repeat(64)
+    async function claim({orgId,projectId,session}:typeof a, key:string) {
+      await one.enqueueExecutionJob({orgId,projectId,requestedByUserId:session.userId,idempotencyKey:key,
+        executorKind:'native',sandboxMode:'docker',payload:{prompt:'Fix',deliveryDigest}})
+      const job = await two.claimNextExecutionJob('w',30000,{orgId,projectId})
+      return {orgId,projectId,jobId:job!.id,workerId:'w',inputDigest:job!.inputDigest,leaseEpoch:1}
+    }
+    const first = await claim(a,'first')
+    const resultSummary = {verification:{status:'passed', deliveryDigest,leaseEpoch:1,artifactDigest:'c'.repeat(64),
+      cases:[{id:'one',criterionId:'first',kind:'change',passed:true}]}}
+    await one.completeExecutionJob({...first,resultSummary,resultDigest:await digestExecutionJson(resultSummary)})
+    const next = await claim(a,'next')
+    expect((await two.deliveryHistory(next)).evidence[0]?.id).toBe(first.jobId)
+    expect((await two.deliveryHistory(await claim(b,'next'))).evidence).toEqual([])
+    const team = createPostgresTeamRepository(db,{multiOrganizationEnabled:true})
+    const other = await team.createProject({name:'Other',repository:'test/other',slug:'other',description:''},a.session)
+    expect((await one.deliveryHistory(await claim({...a,projectId:other.id},'other'))).evidence).toEqual([])
+    const request = { ...first,reviewer:a.session.userId,action:'quarantine' as const,expectedRevision:0 }
+    const results = await Promise.allSettled([one.reviewLesson(request),two.reviewLesson(request)])
+    expect(results.map(r=>r.status).sort()).toEqual(['fulfilled','rejected'])
+    expect(await one.deliveryHistory(next)).toEqual({ evidence:[],quarantined:1,invalid:0 })
+    await two.reviewLesson({...request,action:'restore',expectedRevision:1})
+    expect((await one.deliveryHistory(next)).evidence).toHaveLength(1)
+    await db.query("UPDATE execution_jobs SET lease_expires_at=clock_timestamp() WHERE id=$1",[next.jobId])
+    await expect(two.deliveryHistory(next)).rejects.toMatchObject({code:'FENCED'})
+    await expect(one.deliveryHistory(first)).rejects.toMatchObject({code:'FENCED'})
   })
 })

@@ -1,7 +1,8 @@
+import { lessonHistory, requireDelivery, reviewChange, type HistoryQuery, type LessonReview } from './delivery-lessons'
 import { summarizeUsage, usageEvents, usageLimit, type UsageScope, type Attempt } from './execution-usage'
 import { randomUUID } from 'node:crypto'
 import {
-  ExecutionJobError, type ExecutionJob, type ExecutionJobEvent,
+  ExecutionJobError, deliveryHistoryLimit, verifiedReference, type ExecutionJob, type ExecutionJobEvent,
   type ExecutionObject, type ExecutionJobFilter, type EnqueueExecutionJobInput, type ExecutionEventType,
   type CompleteExecutionJobInput, type FailExecutionJobInput, type LeaseReconciliation,
 } from '@ai-devflow/shared'
@@ -22,6 +23,33 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
   private readonly events: ExecutionJobEvent[] = []
   private readonly now: () => Date
   constructor(private readonly options: SeedOptions) { this.now = options.now ?? (() => new Date()) }
+
+  private lastReview(jobId:string) {
+    for (let i=this.events.length - 1; i>=0; i--) {
+      const row = this.events[i]!
+      if (row.jobId === jobId && (row.eventType === 'lesson_quarantined' || row.eventType === 'lesson_restored')) return row
+    }
+  }
+
+  async reviewLesson(input:LessonReview) {
+    const job = this.jobs.get(input.jobId)
+    if (!job || job.orgId !== input.orgId || job.projectId !== input.projectId) throw new ExecutionJobError('NOT_FOUND')
+    if (!await verifiedReference(job)) throw new ExecutionJobError('INVALID_STATE')
+    const detail = reviewChange(input,this.lastReview(job.id))
+    this.record(job,detail.quarantined ? 'lesson_quarantined' : 'lesson_restored',null,this.now(),detail)
+    return detail
+  }
+
+  async deliveryHistory(input:HistoryQuery) {
+    validateFence(input,'settlement')
+    const job = this.leased(input.jobId,input.workerId,input.leaseEpoch,this.now(),input.inputDigest)
+    if (job.orgId !== input.orgId || job.projectId !== input.projectId) throw new ExecutionJobError('FENCED')
+    requireDelivery(job)
+    return lessonHistory([...this.jobs.values()].filter(row => row.orgId === input.orgId && row.projectId === input.projectId &&
+      row.status === 'completed' && row.executorKind === 'native' && row.sandboxMode === 'docker' && row.payload.deliveryDigest)
+      .sort((a,b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id)).slice(0,deliveryHistoryLimit)
+      .map(row=>({job:row, quarantined:this.lastReview(row.id)?.eventType === 'lesson_quarantined'})))
+  }
 
   async executionUsage(scope: UsageScope) {
     const actors = new Map<string, string | null>()

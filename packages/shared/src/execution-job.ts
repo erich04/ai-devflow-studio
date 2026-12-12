@@ -3,7 +3,7 @@ import { sha256Text } from './digest'
 export const executionJobStatuses = ['queued', 'leased', 'completed', 'failed', 'failed_timeout', 'cancelled'] as const
 export const executionExecutorKinds = ['native', 'opencode', 'command'] as const
 export const sandboxProviderKinds = ['docker', 'local_readonly', 'e2b', 'daytona', 'microvm'] as const
-export const executionEventTypes = ['enqueued', 'claimed', 'heartbeat', 'fenced_rejection', 'requeued_expired', 'requeued_failure', 'failed_timeout', 'completed', 'failed', 'cancelled'] as const
+export const executionEventTypes = ['enqueued', 'claimed', 'heartbeat', 'fenced_rejection', 'requeued_expired', 'requeued_failure', 'failed_timeout', 'completed', 'failed', 'cancelled', 'lesson_quarantined', 'lesson_restored'] as const
 export const executionRejectionCodes = ['FENCED', 'NOT_FOUND', 'INVALID_STATE', 'IDEMPOTENCY_CONFLICT', 'FORBIDDEN', 'INVALID_INPUT', 'QUEUE_RATE_LIMIT', 'QUEUE_FULL'] as const
 export type ExecutionJobStatus = typeof executionJobStatuses[number]
 export type ExecutionExecutorKind = typeof executionExecutorKinds[number]

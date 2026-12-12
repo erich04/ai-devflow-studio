@@ -69,7 +69,7 @@ describe.skipIf(!url)('tenant RLS on PostgreSQL', () => {
       }]
       await runTeamMigrations(db, migrations.filter(m => m.version < 33))
       await db.query("INSERT INTO organizations(id,name,slug) VALUES ('legacy-org','Existing team','legacy-org')")
-      expect((await runTeamMigrations(db, migrations)).appliedVersions).toEqual([33, 34, 35, 36])
+      expect((await runTeamMigrations(db, migrations)).appliedVersions).toEqual([33, 34, 35, 36, 37])
       expect((await runTeamMigrations(db, migrations)).appliedVersions).toEqual([])
       const repo = createPostgresTeamRepository(db, { multiOrganizationEnabled: true })
       expect(await repo.security.getQuota('legacy-org')).toMatchObject({ orgId: 'legacy-org', maxConcurrentRuns: 32 })

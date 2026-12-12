@@ -1,4 +1,5 @@
-import type { ProjectCompute } from '@ai-devflow/shared'
+import type { HistoryQuery, LessonReview } from './delivery-lessons'
+import type { DeliveryHistory, ProjectCompute } from '@ai-devflow/shared'
 import type { UsageScope } from './execution-usage'
 import {
   ExecutionJobError, executionCompute, executionChoice, executionDigest, executionIdentifier, executionInteger, executionObject,
@@ -10,6 +11,8 @@ import {
 export interface ExecutionJobRepository extends ExecutionJobQueue {
   // The API's legacy unavailable-queue sentinel has no listing capability.
   listExecutionJobs?(filter: ExecutionJobListFilter): Promise<ExecutionJob[]>
+  deliveryHistory?(input: HistoryQuery): Promise<DeliveryHistory>
+  reviewLesson?(input: LessonReview): Promise<ReturnType<typeof import('./delivery-lessons').reviewChange>>
   executionUsage?(scope: UsageScope): Promise<ProjectCompute>
   enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?: string): Promise<{ job: ExecutionJob; created: boolean }>
   getExecutionJob(jobId: string, orgId?: string): Promise<ExecutionJob | null>

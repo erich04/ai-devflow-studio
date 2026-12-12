@@ -110,7 +110,7 @@ function filterFromBody(body: Record<string, unknown>, worker: WorkerPrincipal):
 export async function resolveWorkerJobRoute(method: string, pathname: string, repo: ExecutionJobRepository,
   options: WorkerJobRouteOptions = {}): Promise<{ status: number; body: unknown; headers?: Record<string, string> } | null> {
   const [path, query] = pathname.split(/\?(.*)/s, 2)
-  const match = /^\/api\/worker\/jobs(?:\/([^/]+)(?:\/(heartbeat|complete|fail|events|budget\/reserve|budget\/settle))?)?$/.exec(path!)
+  const match = /^\/api\/worker\/jobs(?:\/([^/]+)(?:\/(heartbeat|complete|fail|events|lesson|context|budget\/reserve|budget\/settle))?)?$/.exec(path!)
   if (!match) return null
   const header = options.traceId ?? readHeaderValue(options.headers, DEVFLOW_TRACE_HEADER)
   const traceId = header !== undefined || options.onAudit ? resolveOrCreateTraceId(header) : undefined
@@ -195,12 +195,13 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
       const result = await repo.enqueueExecutionJob(input, user.session.userId)
       return { status: result.created ? 201 : 200, body: result }
     }
-    const action = reading ? 'read' : globalAction === 'demand' ? 'claim' : globalAction ?? verb
+    const action = reading ? 'read' : globalAction === 'demand' || verb === 'context' ? 'claim' : globalAction ?? verb
     const permitted = budgetAction ? worker?.permissions.some(p => p === 'heartbeat' || p === 'complete')
       : worker?.permissions.includes(action as WorkerAction)
     if (worker && (!worker.orgIds.length || !permitted ||
         (body.workerId !== undefined && body.workerId !== worker.workerId))) forbidden()
-    if (!worker && !reading) forbidden()
+    if (verb === 'lesson' && (!user || user.session.role !== 'owner' || user.authentication.kind !== 'session_cookie')) forbidden()
+    if (!worker && !reading && verb !== 'lesson') forbidden()
     if (worker && globalAction) {
       const filter = filterFromBody(body, worker)
       if (globalAction === 'demand') {
@@ -219,6 +220,14 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
     if (worker && !worker.orgIds.includes(job.orgId)) forbidden()
     if (user && (job.orgId !== user.session.organizationId || !canAccessProject(user.session, job.projectId))) forbidden()
     if (reading) return { status: 200, body: verb === 'events' ? { events: await repo.listExecutionJobEvents(jobId, job.orgId) } : { job } }
+    if (verb === 'lesson' && user) {
+      if (!repo.reviewLesson) return { status:503, body:{error:'service_unavailable'} }
+      if (Object.keys(body).length !== 2) throw new ExecutionJobError('INVALID_INPUT')
+      const review = await repo.reviewLesson({ orgId:job.orgId,projectId:job.projectId,jobId,reviewer:user.session.userId,
+        action:executionChoice(body.action,['quarantine','restore'] as const,'action'),
+        expectedRevision:body.expectedRevision === 0 ? 0 : executionInteger(body.expectedRevision,'expectedRevision') })
+      return { status:200, body:{ ...review, job } }
+    }
     if (!worker) forbidden()
     const workerId = worker.workerId
     if (budgetAction && options.budget)
@@ -229,6 +238,10 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
         executionInteger(body.leaseDurationMs, 'leaseDurationMs', 86_400_000)) } }
     }
     const fence = { jobId, workerId, leaseEpoch, inputDigest: executionDigest(body.inputDigest) }
+    if (verb === 'context') {
+      if (!repo.deliveryHistory) return { status:503, body:{error:'service_unavailable'} }
+      return { status:200, body:await repo.deliveryHistory({ ...fence, orgId:job.orgId, projectId:job.projectId }) }
+    }
     if (verb === 'complete') {
       const resultSummary = executionObject(body.resultSummary)
       const resultDigest = executionDigest(body.resultDigest)

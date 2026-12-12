@@ -1,7 +1,8 @@
+import { lessonHistory, requireDelivery, reviewChange, type HistoryQuery, type LessonReview } from './delivery-lessons'
 import { summarizeUsage, usageEvents, usageLimit, type UsageScope, type Attempt } from './execution-usage'
 import { randomUUID } from 'node:crypto'
 import {
-  ExecutionJobError, isTenantIdentifier, type CompleteExecutionJobInput, type EnqueueExecutionJobInput,
+  ExecutionJobError, deliveryHistoryLimit, verifiedReference, isTenantIdentifier, type CompleteExecutionJobInput, type EnqueueExecutionJobInput,
   type ExecutionEventType, type ExecutionJob, type ExecutionJobEvent, type ExecutionJobFilter, type ExecutionObject,
   type FailExecutionJobInput, type LeaseReconciliation,
 } from '@ai-devflow/shared'
@@ -34,6 +35,44 @@ async function record(db: TeamDbTransactionClient, job: JobRow, event: Execution
 }
 export class PostgresExecutionJobRepository implements ExecutionJobRepository {
   constructor(private readonly db: TeamDbRepositoryClient) {}
+
+  async reviewLesson(input:LessonReview) {
+    return withTenantTransaction(this.db,input.orgId,async tx => {
+      // Serialize corrections even when the job has no review events yet.
+      const [job] = await tx.query<JobRow>(`SELECT ${columns} FROM execution_jobs
+        WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE`,[input.jobId,input.orgId,input.projectId])
+      if (!job) throw new ExecutionJobError('NOT_FOUND')
+      if (!await verifiedReference(fromRow(job))) throw new ExecutionJobError('INVALID_STATE')
+      const [last] = await tx.query<Pick<ExecutionJobEvent,'eventType'|'detail'>>(`
+        SELECT event_type AS "eventType",detail_json AS detail FROM execution_job_events
+        WHERE job_id=$1 AND org_id=$2 AND event_type IN ('lesson_quarantined','lesson_restored')
+        ORDER BY id DESC LIMIT 1`,[job.id,job.orgId])
+      const detail = reviewChange(input,last)
+      await record(tx,job,detail.quarantined ? 'lesson_quarantined' : 'lesson_restored',null,detail)
+      return detail
+    })
+  }
+
+  async deliveryHistory(input:HistoryQuery) {
+    validateFence(input,'settlement')
+    const rows = await withTenantTransaction(this.db,input.orgId,async tx => {
+      const [job] = await tx.query<JobRow>(`SELECT ${columns} FROM execution_jobs
+        WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR SHARE`,[input.jobId,input.orgId,input.projectId])
+      const [clock] = await tx.query<{now:Date}>('SELECT clock_timestamp() AS now')
+      if (!job || job.status !== 'leased' || job.leaseOwner !== input.workerId || job.leaseEpoch !== input.leaseEpoch ||
+          job.inputDigest !== input.inputDigest || !job.leaseExpiresAt || job.leaseExpiresAt <= clock!.now)
+        throw new ExecutionJobError('FENCED')
+      requireDelivery(fromRow(job))
+      return tx.query<JobRow & {quarantined:boolean}>(`SELECT ${columns},
+        COALESCE((SELECT e.event_type='lesson_quarantined' FROM execution_job_events e
+          WHERE e.job_id=j.id AND e.org_id=j.org_id AND e.event_type IN ('lesson_quarantined','lesson_restored')
+          ORDER BY e.id DESC LIMIT 1),false) AS quarantined
+        FROM execution_jobs j WHERE org_id=$1 AND project_id=$2 AND status='completed'
+        AND executor_kind='native' AND sandbox_mode='docker' AND payload_json ? 'deliveryDigest'
+        ORDER BY updated_at DESC,id DESC LIMIT $3`,[job.orgId,job.projectId,deliveryHistoryLimit])
+    })
+    return lessonHistory(rows.map(row=>({ job:fromRow(row),quarantined:row.quarantined })))
+  }
 
   async executionUsage(scope: UsageScope) {
     return withTenantTransaction(this.db, scope.orgId, async tx => {

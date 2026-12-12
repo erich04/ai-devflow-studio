@@ -127,6 +127,7 @@ export const teamMigrationCatalog = [
   { version: 34, name: '0034_execution_jobs_and_leases', fileName: '0034_execution_jobs_and_leases.sql' },
   { version: 35, name: '0035_ingress_webhooks', fileName: '0035_ingress_webhooks.sql' },
   { version: 36, name: '0036_execution_queue_limits', fileName: '0036_execution_queue_limits.sql' },
+  { version: 37, name: '0037_delivery_lesson_reviews', fileName: '0037_delivery_lesson_reviews.sql' },
 ] as const
 
 export function splitSqlStatements(sql: string): string[] {

@@ -356,7 +356,7 @@ async function cloudIngressCli() {
       signingSecret: process.env.DEVFLOW_GITHUB_WEBHOOK_SECRET ?? '', deliveries: new PostgresGitHubDeliveryStore(db), bus: new TenantEventBus(),
       resolveAssignment: webhookAssignments(process.env.DEVFLOW_GITHUB_WEBHOOK_ASSIGNMENTS ?? '[]'),
       async checkReadiness() {
-        const [ready] = await db.query("SELECT 1 FROM team_schema_migrations WHERE version=36 AND name='0036_execution_queue_limits'")
+        const [ready] = await db.query("SELECT 1 FROM team_schema_migrations WHERE version=37 AND name='0037_delivery_lesson_reviews'")
         if (!ready) throw new Error('Cloud schema unavailable')
       } })
     const server = createServer({ ...ingressOptions, cert: await readFile(process.env.DEVFLOW_TLS_CERT ?? '/tls/public/api.crt'),

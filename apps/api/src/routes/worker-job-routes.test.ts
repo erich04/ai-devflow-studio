@@ -329,3 +329,49 @@ it('binds verified delivery jobs to a Docker plan, its candidate evidence and th
   expect((await complete(proof, 'e'.repeat(64))).status).toBe(400)
   expect((await complete(proof)).status).toBe(200)
 })
+
+it('discloses only settled lesson references to the lease holder and only accepts versioned owner reviews', async () => {
+  const { call } = setup()
+  const owner: RequestPrincipal = { ...user, session: { ...user.session, role:'owner', userId:'owner' } }
+  const deliveryDigest = 'a'.repeat(64)
+  const create = async (idempotencyKey: string) => {
+    const { job } = (await call('', user, { ...input, idempotencyKey,
+      payload: { prompt:'private source prompt', deliveryDigest } })).body as { job: ExecutionJob }
+    await call('/claim', worker, { leaseDurationMs:30_000 })
+    return { path:'/' + job.id, fence:{ inputDigest:job.inputDigest, leaseEpoch:1 } }
+  }
+  const first = await create('first')
+  const review = first.path + '/lesson'
+  const action = { action:'quarantine', expectedRevision:0 }
+  expect((await call(review,owner,action)).status).toBe(409)
+  const verification = { status:'passed', deliveryDigest, artifactDigest:'c'.repeat(64), leaseEpoch:1,
+    cases:[{ id:'A.1', criterionId:'A', kind:'change', passed:true }],
+    repairs:[{ failed:[{id:'A.1'}, {id:'private-failure'}] }] }
+  const resultSummary = { verification, note:'private note' }
+  expect((await call(first.path+'/complete',worker,{...first.fence, resultSummary,
+    resultDigest:await digestExecutionJson(resultSummary)})).status).toBe(200)
+  const next = await create('repeat')
+  const path = next.path+'/context'
+  for (const principal of [user,{ ...worker, orgIds:['else'] }, { ...worker, permissions:['read'] as const }])
+    expect((await call(path,principal,next.fence)).status).toBe(403)
+  for (const [principal,body] of [[{...worker,workerId:'stale'},next.fence],
+    [worker,{...next.fence,leaseEpoch:2}],[worker,{...next.fence,inputDigest:'d'.repeat(64)}]] as const)
+    expect((await call(path,principal,body)).status).toBe(409)
+  const context = () => call(path,worker,next.fence).then(r=>r.body)
+  const before = await context()
+  expect(before).toMatchObject({ evidence:[{ id:first.path.slice(1),repaired:['A.1'] }],quarantined:0 })
+  expect(JSON.stringify(before)).not.toContain('private')
+  for (const principal of [worker,user,{...owner,session:{...owner.session,organizationId:'else'}}])
+    expect((await call(review,principal,action)).status).toBe(403)
+  expect((await call(review,owner,{...action, reviewer:'attacker'})).status).toBe(400)
+  expect((await call(review,owner,action)).body).toMatchObject({ revision:1, quarantined:true })
+  expect(await context()).toMatchObject({ evidence:[],quarantined:1 })
+  expect((await call(review,owner,{...action,action:'restore'})).status).toBe(409)
+  expect((await call(review,owner,{action:'restore',expectedRevision:1})).status).toBe(200)
+  expect(await context()).toEqual(before)
+  const events = (await call(first.path+'/events',owner,{},'GET')).body as {events:unknown[]}
+  expect(events.events.slice(-2)).toMatchObject([
+    {eventType:'lesson_quarantined',detail:{reviewer:'owner',revision:1}},
+    {eventType:'lesson_restored',detail:{reviewer:'owner',revision:2}},
+  ])
+})

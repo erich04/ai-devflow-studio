@@ -201,7 +201,9 @@ describe('Postgres execution SQL',()=>{
     const sql=await readFile(new URL('../db/migrations/0034_execution_jobs_and_leases.sql',import.meta.url),'utf8')
     const statements=splitSqlStatements(sql)
     expect(statements.find(s=>s.includes('CREATE FUNCTION'))).toContain("RAISE EXCEPTION 'execution job events are append-only'; END; $$")
-    for(const term of [...executionJobStatuses,...sandboxProviderKinds,...executionExecutorKinds,...executionEventTypes]) expect(sql).toContain("'" + term + "'")
+    const reviews=await readFile(new URL('../db/migrations/0037_delivery_lesson_reviews.sql',import.meta.url),'utf8')
+    for(const term of executionEventTypes) expect(reviews).toContain("'" + term + "'")
+    for(const term of [...executionJobStatuses,...sandboxProviderKinds,...executionExecutorKinds]) expect(sql).toContain("'" + term + "'")
     for(const text of ['CREATE TABLE execution_jobs','UNIQUE (org_id, idempotency_key)','REFERENCES projects(id, organization_id)',
       'REFERENCES work_requests(id, organization_id, project_id)','CHECK (lease_epoch = attempt_count',
       'CREATE TABLE execution_job_events','BEFORE UPDATE OR DELETE OR TRUNCATE','ON execution_jobs (status, lease_expires_at)',
