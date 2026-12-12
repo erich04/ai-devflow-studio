@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
-  acceptancePlanPath, compileNodeAcceptancePlan, digestExecutionJson,
+  acceptanceArguments, acceptancePlanPath, compileNodeAcceptancePlan, digestExecutionJson, nodeAcceptanceTarget,
   type AcceptanceReceipt, type NodeAcceptancePlan,
 } from '@ai-devflow/shared'
 import { codingFilePath } from './coding-candidate-workspace'
@@ -82,19 +82,19 @@ export async function prepareAcceptance(base: AcceptanceBase, cwd: string): Prom
   return { ...base, candidate }
 }
 
-export async function verifyAcceptance(bundle: Bundle, profile: Extract<CodingExecutionProfile, {kind:'container'}>,
-  signal: AbortSignal): Promise<AcceptanceReceipt> {
+type OfflineProfile = Extract<CodingExecutionProfile, {kind:'container'}>
+type ProbeInput = { entry: string; cases: ReadonlyArray<{ argv: string[] }> }
+
+/** Each case gets a fresh container. Expected output stays outside that container.
+ * Verification only consumes stdout hashes. Drafts can request bounded UTF-8 text.
+ */
+async function runExamples(plan: ProbeInput, files: Files, profile: OfflineProfile, signal: AbortSignal,
+  onResult: (i: number, digest: string | null, read: () => Promise<string>) => Promise<void>) {
   if (profile.network !== 'none') throw new Error('Acceptance must be offline')
-  const { plan, baseline, candidate } = bundle
-  const result: AcceptanceReceipt = {
-    baseCommitSha: bundle.baseCommitSha, planDigest: bundle.planDigest,
-    baselineDigest: await acceptanceFilesDigest(baseline), candidateDigest: await acceptanceFilesDigest(candidate), status: 'unavailable',
-    cases: plan.cases.map(({ id, criterionId, kind }) => ({ id, criterionId, kind, baseline: 'not_run', candidate: 'not_run' })),
-  }
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'df-acceptance-')))
   const commands = new CodingCommandRunner(path.join(root, 'receipts'))
-  async function check(files: Files, phase: 'baseline' | 'candidate') {
-    const dir = path.join(root, phase)
+  const dir = path.join(root, 'source')
+  try {
     await mkdir(dir, { mode: 0o755 })
     await chmod(dir, 0o755)
     for (const [name, bytes] of files) {
@@ -110,25 +110,58 @@ export async function verifyAcceptance(bundle: Bundle, profile: Extract<CodingEx
       const receipt = await commands.wait(id)
       if (!receipt.stdoutDigest || receipt.temporaryCleanupStatus !== 'completed' || !['passed', 'failed'].includes(receipt.status) ||
           receipt.exitCode === null || [125, 126, 127].includes(receipt.exitCode)) throw new Error('Incomplete case execution')
-      const ok = receipt.status === 'passed' && receipt.exitCode === 0 &&
-        receipt.stdoutDigest === sha(phase === 'baseline' ? test.before : test.after)
-      if (phase === 'baseline') result.cases[i]!.baseline = ok ? 'matched' : 'mismatch'
-      else result.cases[i]!.candidate = ok ? 'passed' : 'failed'
+      const digest = receipt.status === 'passed' && receipt.exitCode === 0 ? receipt.stdoutDigest : null
+      await onResult(i, digest, async () => {
+        const log = await commands.read(id, 0, 8192, { signal })
+        // The command log combines both streams. Do not guess if stderr was
+        // nonempty, bytes were truncated or the output could not round-trip.
+        if (log.nextOffset !== null || sha(log.output) !== digest) throw new Error('Expected bounded UTF-8 stdout only')
+        return log.output
+      })
     }
+  } finally {
+    try { await commands.cancelAll() }
+    finally { await rm(root, { recursive: true, force: true, maxRetries: 3 }) }
+  }
+}
+
+export async function observeAcceptanceBaseline(cwd: string, commit: string, target: { entry: string; files: string[] },
+  inputs: Array<{ argv: string[] }>, profile: OfflineProfile, signal: AbortSignal) {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit)) throw new Error('Expected the full base commit')
+  const { entry, files } = nodeAcceptanceTarget(target)
+  if (!inputs.length || inputs.length > 24) throw new Error('Invalid example count')
+  const cases = inputs.map(input => ({ argv: acceptanceArguments(input.argv) }))
+  const baseline = await readFiles(files, name => blob(cwd, commit, name, fileLimit, signal))
+  const outputs: string[] = []
+  await runExamples({ entry, cases }, baseline, profile, signal, async (i, digest, read) => {
+    if (!digest) throw new Error('Baseline must exit successfully for example ' + (i + 1))
+    outputs.push(await read())
+  })
+  return { outputs, baselineDigest: await acceptanceFilesDigest(baseline) }
+}
+
+export async function verifyAcceptance(bundle: Bundle, profile: OfflineProfile, signal: AbortSignal): Promise<AcceptanceReceipt> {
+  if (profile.network !== 'none') throw new Error('Acceptance must be offline')
+  const { plan, baseline, candidate } = bundle
+  const result: AcceptanceReceipt = {
+    baseCommitSha: bundle.baseCommitSha, planDigest: bundle.planDigest,
+    baselineDigest: await acceptanceFilesDigest(baseline), candidateDigest: await acceptanceFilesDigest(candidate), status: 'unavailable',
+    cases: plan.cases.map(({ id, criterionId, kind }) => ({ id, criterionId, kind, baseline: 'not_run', candidate: 'not_run' })),
   }
   try {
-    await check(baseline, 'baseline')
+    await runExamples(plan, baseline, profile, signal, async (i, digest) => {
+      result.cases[i]!.baseline = digest === sha(plan.cases[i]!.before) ? 'matched' : 'mismatch'
+    })
     if (result.cases.some(test => test.baseline !== 'matched')) result.status = 'baseline_mismatch'
     else {
-      await check(candidate, 'candidate')
+      await runExamples(plan, candidate, profile, signal, async (i, digest) => {
+        result.cases[i]!.candidate = digest === sha(plan.cases[i]!.after) ? 'passed' : 'failed'
+      })
       result.status = result.baselineDigest !== result.candidateDigest && result.cases.every(test => test.candidate === 'passed')
         ? 'passed' : 'failed'
     }
   } catch {
     result.status = 'unavailable'
-  } finally {
-    await commands.cancelAll()
-    await rm(root, { recursive: true, force: true, maxRetries: 3 })
   }
   return result
 }

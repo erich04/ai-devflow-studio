@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { acceptancePlanPath } from '@ai-devflow/shared'
 import { generatePublicNodeTests, loadBaseAcceptance, prepareAcceptance } from './acceptance-verification'
 import { runConfiguredTestCommand } from './test-runner'
+import { draftNodeAcceptance, proposeNodeExamples } from './acceptance-drafting'
 
 const exec = promisify(execFile)
 const plan = { version: 1, entry: 'hello.cjs', files: ['hello.cjs'], criteria: [
@@ -98,4 +99,58 @@ it.runIf(image)('does not accept a fresh implementation when the old behavior ca
     cases: [{ id:'AC1.1', baseline:'mismatch', candidate:'not_run' }] })
   expect(result.stderr).toContain('AC1.1')
   expect(JSON.stringify(result)).not.toContain('invented')
+}, 40000)
+
+const request = {
+  version: 1, entry: plan.entry, files: plan.files,
+  contract: 'Input is NAME, output is NAME and a newline. Empty NAME should print guest.',
+  criteria: [
+    { id: 'AC1', kind: 'change', requirement: 'Greet guests' },
+    { id: 'AC2', kind: 'regression', requirement: 'Preserve names', examples: [{ argv: ['Ada'], after: 'Ada\n' }] },
+  ],
+}
+const suggestion = { criteria: [{ id: 'AC1', examples: [{ argv: [''], after: 'guest\n' }] }] }
+
+it('exposes just the contract and incomplete requirements, retaining all locally authored control cases', async () => {
+  const input = structuredClone(request)
+  const cases = await proposeNodeExamples(input, async prompt => {
+    expect(JSON.stringify(prompt)).not.toMatch(/Ada|hello\.cjs|files|console\.log/)
+    expect(prompt).toEqual({ contract: input.contract, criteria: [input.criteria[0]] })
+    input.criteria[1]!.examples![0]!.after = 'mutated'
+    return suggestion
+  })
+  expect(cases.criteria[1]!.examples).toEqual([{ argv: ['Ada'], after: 'Ada\n' }])
+  await expect(proposeNodeExamples(request)).rejects.toThrow(/example/i)
+})
+
+it('rejects missing criteria, invented baselines, extra instructions, duplicate inputs and unsafe drafts', async () => {
+  const answer = suggestion.criteria[0]!
+  for (const bad of [
+    {}, { criteria: [] }, { criteria: [answer, answer] }, { criteria: [{ ...answer, id:'AC2' }] },
+    { criteria: [answer], entry: 'foreign.cjs' }, { criteria: [{ ...answer, kind: 'regression' }] },
+    { criteria: [{ id:'AC1', examples: [{ argv:[''], after:'guest\n', before:'invented' }] }] },
+    { criteria: [{ id:'AC1', examples: [{ argv:['Ada'], after:'guest\n' }] }] },
+    { criteria: [{ id:'AC1', examples: [{ argv:[''], after:'x'.repeat(8193) }] }] },
+  ]) await expect(proposeNodeExamples(request, async () => bad)).rejects.toThrow()
+  let calls = 0
+  for (const bad of [
+    { ...request, contract:'MY_API_KEY=' + 'D'.repeat(40) },
+    { ...request, files:['../hello.cjs'] }, { ...request, criteria: [] },
+    { ...request, criteria: [request.criteria[0], request.criteria[0]] },
+  ]) await expect(proposeNodeExamples(bad, async () => { calls++; return suggestion })).rejects.toThrow()
+  expect(calls).toBe(0)
+})
+
+it.runIf(image)('records the committed baseline in offline containers and refuses incorrect regression labels', async () => {
+  const options = { cwd, baseCommitSha: base, image: image!, signal: AbortSignal.timeout(35000) }
+  await source(fixed)
+  const receipt = await draftNodeAcceptance(request, options, async () => suggestion)
+  expect(receipt.draft).toEqual(plan)
+  expect(receipt.baseCommitSha).toBe(base)
+  expect(receipt.baselineDigest).toMatch(/^[0-9a-f]{64}$/)
+  expect(await readFile(path.join(cwd, acceptancePlanPath), 'utf8')).toBe(JSON.stringify(plan))
+  const manual = structuredClone(request)
+  manual.criteria[0]!.examples = suggestion.criteria[0]!.examples
+  manual.criteria[1]!.examples![0]!.after = 'wrong'
+  await expect(draftNodeAcceptance(manual, options)).rejects.toThrow('AC2.1')
 }, 40000)

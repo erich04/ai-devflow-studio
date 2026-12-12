@@ -7,6 +7,13 @@ function boundedString(value: unknown, max: number) {
   return value
 }
 
+export function acceptanceArguments(value: unknown) {
+  if (!Array.isArray(value) || value.length > 16) throw new Error('Invalid example arguments')
+  return value.map(arg => boundedString(arg, 2048))
+}
+
+export const acceptanceText = boundedString
+
 /** A reviewed criterion always yields one or more concrete black-box tests.
  * Expected outputs belong to the verifier, not to a model or command parser.
  */
@@ -27,8 +34,7 @@ export function compileAcceptanceCases(criteria: unknown) {
     return criterion.examples.map((item, index) => {
       const data = executionRecord(item)
       if (Object.keys(data).some(key => !['argv', 'before', 'after'].includes(key))) throw new Error('Invalid example field')
-      if (!Array.isArray(data.argv) || data.argv.length > 16) throw new Error('Invalid example arguments')
-      const argv = data.argv.map(arg => boundedString(arg, 2048))
+      const argv = acceptanceArguments(data.argv)
       const key = JSON.stringify(argv)
       if (inputs.has(key) || inputs.size >= 24) throw new Error('Duplicate or excessive examples')
       inputs.add(key)
@@ -47,8 +53,13 @@ export type NodeAcceptancePlan = ReturnType<typeof compileNodeAcceptancePlan>
 
 export function compileNodeAcceptancePlan(value: unknown) {
   const plan = executionRecord(value)
-  if (plan.version !== 1 || Object.keys(plan).some(key => !['version', 'entry', 'files', 'criteria'].includes(key)) ||
-      !Array.isArray(plan.files) || !plan.files.length || plan.files.length > 32) throw new Error('Invalid Node acceptance plan')
+  if (plan.version !== 1 || Object.keys(plan).some(key => !['version', 'entry', 'files', 'criteria'].includes(key)))
+    throw new Error('Invalid Node acceptance plan')
+  return { ...nodeAcceptanceTarget(plan), ...compileAcceptanceCases(plan.criteria) }
+}
+
+export function nodeAcceptanceTarget(plan: Record<string, unknown>) {
+  if (!Array.isArray(plan.files) || !plan.files.length || plan.files.length > 32) throw new Error('Invalid Node acceptance plan')
   const files = plan.files.map(value => {
     const name = boundedString(value, 180)
     if (!/\.(?:[cm]?js|json)$/u.test(name) ||
@@ -61,7 +72,7 @@ export function compileNodeAcceptancePlan(value: unknown) {
   const entry = boundedString(plan.entry, 180)
   if (new Set(files.map(file => file.toLowerCase())).size !== files.length || !files.includes(entry) || !/\.[cm]?js$/u.test(entry))
     throw new Error('Invalid Node acceptance entry')
-  return { entry, files, ...compileAcceptanceCases(plan.criteria) }
+  return { entry, files }
 }
 
 export type AcceptanceReceipt = {
