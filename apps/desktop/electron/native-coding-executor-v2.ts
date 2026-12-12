@@ -1313,6 +1313,7 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
         stdout: result.stdout,
         stderr: result.stderr,
         summary: result.summary,
+        ...(result.execution ? { execution: result.execution } : {}),
         redacted: result.redacted,
         createdAt: context.createdAt,
       }),

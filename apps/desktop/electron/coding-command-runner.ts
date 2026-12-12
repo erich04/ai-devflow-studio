@@ -182,12 +182,15 @@ export class CodingCommandRunner {
     const containerName = `devflow-${codingDigest(id).slice(0, 24)}`
     if (plan.profile.kind === 'container') {
       if (!/^\S+@sha256:[a-f0-9]{64}$/u.test(plan.profile.image)) throw new Error('Container image must be pinned by digest')
-      await exec('docker', ['image', 'inspect', plan.profile.image], { timeout: 10_000 })
+      if (cwd.includes(',') || plan.profile.image.startsWith('-')) throw new Error('Unsupported container bind path or image')
+      await exec('docker', ['image', 'inspect', '--format', '{{.Id}}', plan.profile.image], { timeout: 10_000, ...(signal ? { signal } : {}) })
+      const uid = process.getuid?.() || 65534, gid = process.getgid?.() || 65534
       const profile = plan.profile
-      commands = commands.map(command => ({ executable: 'docker', args: ['run', '--rm', '--name', containerName, '--network', profile.network, '--cap-drop=ALL', '--security-opt=no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev',
+      commands = commands.map(command => ({ executable: 'docker', args: ['run', '--rm', '--init', '--pull=never', '--name', containerName, '--network', profile.network,
+        '--memory=2g', '--memory-swap=2g', '--cpus=2', '--pids-limit=256', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m,mode=1777',
         '--mount', `type=bind,source=${cwd},target=/workspace`, '--workdir', '/workspace', '--env', 'HOME=/tmp',
         ...(corepackDirectory ? ['--env', `COREPACK_HOME=/workspace/${codingCorepackHome}`, '--env', 'COREPACK_DEFAULT_TO_LATEST=0'] : []),
-        ...(process.getuid ? ['--user', `${process.getuid()}:${process.getgid!()}`] : []), profile.image, command.executable, ...command.args] }))
+        '--user', `${uid}:${gid}`, profile.image, command.executable, ...command.args] }))
     }
     const receipt: CodingCommandReceipt = { schemaVersion: 1, id, plan, planDigest, cwd, status: 'starting', exitCode: null, outputBytes: 0, startedAt: new Date().toISOString(), workerToken: randomUUID() }
     if (!transport || plan.profile.kind === 'os_sandbox') receipt.temporaryDirectory = await createCommandTemporaryDirectory(receipt)

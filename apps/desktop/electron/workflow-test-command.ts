@@ -32,6 +32,7 @@ export async function runWorkflowTestCommand<T>(input: {
   store: WorkflowTestStore
   workspaceCoordinator: WorkspaceOperationCoordinator
   timeoutMs: number
+  runCommand?: typeof runLocalTestCommand
   /** Runs only after validating the node and acquiring/verifying its workspace. */
   prepareKnowledge?: () => Promise<void>
   /** Source receipt only: knowledge is never interpolated into the shell command. */
@@ -107,7 +108,7 @@ export async function runWorkflowTestCommand<T>(input: {
     const cwd = workspace ? await verifyManagedWorkspace(workspace) : project.path
     await input.prepareKnowledge?.()
     await input.assertKnowledgeCurrent?.()
-    const { value: result, digest } = await withSourceTreeDigest(cwd, () => runLocalTestCommand({
+    const { value: result, digest } = await withSourceTreeDigest(cwd, () => (input.runCommand ?? runLocalTestCommand)({
       command: safety.normalizedCommand,
       cwd,
       timeoutMs: input.timeoutMs,

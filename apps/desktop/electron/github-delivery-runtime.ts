@@ -221,6 +221,7 @@ export function createGitHubDeliveryRuntime(
       stdout: testResult.stdout,
       stderr: testResult.stderr,
       summary: testResult.summary,
+      ...(testResult.execution ? { execution: testResult.execution } : {}),
       redacted: testResult.redacted,
       sourceCommitSha: committed.expectedCommitSha,
       createdAt,

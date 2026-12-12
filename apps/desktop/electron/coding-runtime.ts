@@ -206,6 +206,7 @@ export type CodingRuntimePublisher = {
 }
 
 export type CodingRuntimeTestCommandResult = {
+  execution?: NonNullable<TestEvidence['execution']>
   status: TestEvidenceStatus
   exitCode: number | null
   durationMs: number
@@ -1081,6 +1082,7 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
       stdout: result.stdout,
       stderr: result.stderr,
       summary: result.summary,
+      ...(result.execution ? { execution: result.execution } : {}),
       redacted: result.redacted,
       ...(digest ? { sourceTree: { digest, workspaceId: input.workspace.id } } : {}),
       createdAt: input.timestamp,

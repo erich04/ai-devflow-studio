@@ -1314,7 +1314,18 @@ export type ProjectGitStatus =
 
 export type TestEvidenceStatus = 'running' | 'passed' | 'failed' | 'timed_out'
 
+export type TestExecutionReceipt = {
+  mode: 'container' | 'os_sandbox'
+  network: 'none'
+  snapshotDigest: string
+  planDigest: string
+  imageDigest?: string
+  sandbox?: { backend: 'seatbelt' | 'bubblewrap' | 'landlock'; policyDigest: string }
+}
+
 export type TestEvidence = {
+  /** Host execution details stay in the local test record. */
+  execution?: TestExecutionReceipt
   reusedFrom?: { evidenceId: string; codingRunId: string; verifiedAt: string }
   id: string
   runId: string

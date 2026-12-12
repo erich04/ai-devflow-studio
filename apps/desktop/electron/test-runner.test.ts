@@ -147,3 +147,21 @@ describe('runLocalTestCommand', () => {
     expect(childAlive).toBe(false)
   })
 })
+
+it('passes only the local test environment and never inherits account, relay or runtime overrides', () => {
+  const env = createLocalCommandEnv({
+    PATH: '/bin', HOME: '/home/test', LANG: 'zh_CN.UTF-8', OPENAI_API_KEY: 'fixture', DEEPSEEK_API_KEY: 'fixture',
+    NODE_OPTIONS: '--import=untrusted', DEVFLOW_MEMORY_RELAY_TOKEN: 'fixture', GITHUB_TOKEN: 'fixture',
+    OPENCODE_SERVER_PASSWORD: 'fixture', CUSTOM_TOKEN: 'fixture', NODE_AUTH_TOKEN: 'fixture',
+  })
+  expect(env.LANG).toBe('zh_CN.UTF-8')
+  expect(env.HOME).toBe('/home/test')
+  expect(JSON.stringify(env)).not.toMatch(/fixture|untrusted/)
+})
+it('never launches a command cancelled before admission', async () => {
+  const cwd = await makeProject({})
+  const controller = new AbortController()
+  controller.abort()
+  const result = await runLocalTestCommand({ cwd, command: 'echo run', timeoutMs: 1000, signal: controller.signal })
+  expect(result).toMatchObject({ status: 'timed_out', exitCode: null, stdout: '', summary: expect.stringMatching(/cancelled before/i) })
+})

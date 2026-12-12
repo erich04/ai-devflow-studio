@@ -252,3 +252,14 @@ describe('runWorkflowTestCommand', () => {
     expect(cleanup).toHaveBeenCalledOnce()
   })
 })
+
+it('executes through the host-selected test runner inside the workspace lease', async () => {
+  const { input } = await fixture()
+  let seen = ''
+  const execution = await runWorkflowTestCommand({ ...input, runCommand: async request => {
+    seen = request.cwd
+    return {status:'passed',exitCode:0,durationMs:3,stdout:'host verified',stderr:'',summary:'os_sandbox',redacted:false}
+  } })
+  expect(seen).toBe(execution.cwd)
+  expect(execution.result.summary).toBe('os_sandbox')
+})

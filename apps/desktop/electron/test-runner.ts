@@ -11,7 +11,10 @@ import {
   type PackageManager,
   type ProjectFileSnapshot,
   type TestEvidenceStatus,
+  type TestExecutionReceipt,
 } from '@ai-devflow/shared'
+import { loadNativeCodingProfile } from './native-coding-profile.js'
+import { runIsolatedTestCommand } from './isolated-test-command.js'
 import { terminateProcessTree } from './opencode-process.js'
 
 const PROJECT_FILES = [
@@ -36,6 +39,7 @@ export type LocalTestCommandInput = {
 }
 
 export type LocalTestCommandResult = {
+  execution?: TestExecutionReceipt
   status: TestEvidenceStatus
   exitCode: number | null
   durationMs: number
@@ -87,10 +91,14 @@ export function createLocalCommandEnv(baseEnv: NodeJS.ProcessEnv = process.env):
     appendUniquePath(pathEntries, candidate)
   }
 
-  return {
-    ...baseEnv,
-    PATH: pathEntries.join(path.delimiter),
+  // The user's local package tooling may rely on HOME. Provider credentials,
+  // loader overrides and the managing application's environment are not test inputs.
+  const env: NodeJS.ProcessEnv = { PATH: pathEntries.join(path.delimiter) }
+  for (const key of ['HOME','USERPROFILE','SystemRoot','WINDIR','COMSPEC','PATHEXT','APPDATA','LOCALAPPDATA',
+    'TEMP','TMP','TMPDIR','LANG','LC_ALL','LC_CTYPE','TZ','CI','TERM','COREPACK_HOME','PNPM_HOME']) {
+    if (baseEnv[key] !== undefined) env[key] = baseEnv[key]
   }
+  return env
 }
 
 async function readProjectSnapshot(projectPath: string): Promise<ProjectFileSnapshot> {
@@ -158,7 +166,17 @@ function appendBounded(previous: string, chunk: string): string {
   return next.slice(next.length - MAX_OUTPUT_CHARS)
 }
 
+/** Electron supplies a private host profile, never a repository or model path. */
+export async function runConfiguredTestCommand(input: LocalTestCommandInput, profileFile: string) {
+  const host = await loadNativeCodingProfile(profileFile)
+  if (host.testExecution === 'container') return runIsolatedTestCommand(input, host.container!)
+  if (host.testExecution === 'os_sandbox') return runIsolatedTestCommand(input, { kind: 'os_sandbox', network: 'none' })
+  return runLocalTestCommand(input)
+}
+
 export function runLocalTestCommand(input: LocalTestCommandInput): Promise<LocalTestCommandResult> {
+  if (input.signal?.aborted) return Promise.resolve({ status: 'timed_out', exitCode: null, durationMs: 0,
+    stdout: '', stderr: '', summary: 'Tests cancelled before start', redacted: false })
   const startedAt = Date.now()
 
   return new Promise((resolve, reject) => {

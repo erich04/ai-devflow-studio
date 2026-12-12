@@ -222,7 +222,7 @@ import {
   type RemoteSyncClient,
 } from './remote-sync.js'
 import { createDesktopWorkRequestService } from './work-request-service.js'
-import { inspectProjectDirectory, runLocalTestCommand } from './test-runner.js'
+import { inspectProjectDirectory, runConfiguredTestCommand, type LocalTestCommandInput } from './test-runner.js'
 import { isGitWorkingTreeRoot } from './git-repository-boundary.js'
 import { runWorkflowTestCommand } from './workflow-test-command.js'
 import { evaluateTestEvidenceFreshness } from './test-evidence-freshness.js'
@@ -800,6 +800,10 @@ async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStat
   }
 }
 
+function runHostTestCommand(input: LocalTestCommandInput) {
+  return runConfiguredTestCommand(input, path.join(app.getPath('userData'), 'native-coding-profile.json'))
+}
+
 const codingBudgetProxies = new Set<Awaited<ReturnType<typeof createGovernedOpencodeProxy>>>()
 
 /** Tool binaries (ripgrep) shared by the short-lived read-only OpenCode profiles (#209). */
@@ -899,7 +903,7 @@ async function resolveCodingExecutorForProject(projectId: string): Promise<{
         return createNativeCodingExecutor({
           store,
           decisionProvider: createDeterministicNativeCodingDecisionProvider(),
-          runSavedTest: runLocalTestCommand,
+          runSavedTest: runHostTestCommand,
         })
       }
       if (selection.source === 'project' && selection.configuration.executor === 'native-model' && selection.configuration.nativeVersion === 3) {
@@ -916,7 +920,7 @@ async function resolveCodingExecutorForProject(projectId: string): Promise<{
           await resolveAgentProvider(store, selection.providerId!, projectId),
         ),
         configVersion: Math.max(1, selection.configVersion),
-        runSavedTest: runLocalTestCommand,
+        runSavedTest: runHostTestCommand,
         testTimeoutMs: DEFAULT_TEST_TIMEOUT_MS,
       })
     })()
@@ -944,7 +948,7 @@ function getGitHubDeliveryRuntime() {
   githubDeliveryRuntimePromise ??= getStore().then((store) =>
     createGitHubDeliveryRuntime({
       store,
-      runTestCommand: runLocalTestCommand,
+      runTestCommand: runHostTestCommand,
       testTimeoutMs: DEFAULT_TEST_TIMEOUT_MS,
       idGenerator: (prefix) => `${prefix}-${randomUUID()}`,
       workspaceCoordinator: workspaceOperationCoordinator,
@@ -1953,7 +1957,7 @@ async function createCodingRuntimeForRequest(
       })
     },
     cleanupWorkspace: async (input) => (await getManagedWorkspaceCleanup())(input),
-    runTestCommand: runLocalTestCommand,
+    runTestCommand: runHostTestCommand,
     runDependencyBootstrap: ({
       codingRun,
       project,
@@ -1970,7 +1974,7 @@ async function createCodingRuntimeForRequest(
         worktreePath: workspace.worktreePath,
         ...(previousDependencyHash ? { previousDependencyHash } : {}),
         ...(approvedNonFrozenInstall ? { approvedNonFrozenInstall } : {}),
-        runCommand: runLocalTestCommand,
+        runCommand: runHostTestCommand,
         timeoutMs: DEFAULT_TEST_TIMEOUT_MS,
         now: timestamp,
       }),
@@ -3171,6 +3175,7 @@ function registerIpcHandlers() {
     }
     let testKnowledge: Awaited<ReturnType<typeof prepareRetrievedKnowledge>>
     return runWorkflowTestCommand({
+      runCommand: runHostTestCommand,
       project,
       run,
       nodeId: input.nodeId,
@@ -3200,6 +3205,7 @@ function registerIpcHandlers() {
           stdout: result.stdout,
           stderr: result.stderr,
           summary: result.summary,
+          ...(result.execution ? { execution: result.execution } : {}),
           redacted: result.redacted,
           ...(sourceTree ? { sourceTree } : {}),
           ...(testKnowledge ? { knowledgeContext: { retrievedKnowledge: testKnowledge.manifest } } : {}),
