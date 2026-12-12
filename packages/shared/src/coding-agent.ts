@@ -215,6 +215,17 @@ export function canRunCodingAgentOnNode(node: WorkflowNode): boolean {
   return node.stage === 'build' && node.kind === 'task'
 }
 
+/** Generating assertions against a test double also means implementing its
+ * observable contract. Keep these hints out of unrelated tasks. */
+export function codingTestGuidance(instruction:string):string[] {
+  if (!/\b(?:test|tests|regression|spec|fixture|mock|mocks)\b|测试|用例|断言|回归/iu.test(instruction)) return []
+  const guidance=['Exercise the public behavior with a minimal regression. Check that a known-good control passes and the relevant defect fails for the intended reason.']
+  if (/\b(?:DOM|document|render|browser)\b|渲染|浏览器/iu.test(instruction)) {
+    guidance.push('Use the real browser when available. With a DOM double use fresh state per example, model the browser effects you assert (assigning textContent replaces children), and trigger only events actually registered by the component.')
+  }
+  return guidance
+}
+
 export function buildCodingBrief(input: CodingBriefInput): CodingBrief {
   if (input.retrievedKnowledge && (input.retrievedKnowledge.manifest.scope.projectId !== input.project.id ||
       input.retrievedKnowledge.manifest.stage !== input.node.stage)) {
@@ -342,6 +353,7 @@ export function buildCodingBrief(input: CodingBriefInput): CodingBrief {
       '- Work under the initial candidate-edit grant and current tool authority. Additional commands, dependency changes, and external actions require the applicable explicit permission.',
       '- Final delivery always requires human approval of the exact revision. propose_changeset submits actual candidate files for review; it does not complete the task.',
     ] : ['- Ask permission before bash, edit, install, patch, or external-directory actions.']),
+    ...codingTestGuidance(userInstruction).map(hint=>'- '+hint),
     '- Do not include secrets, raw local paths, stdout, stderr, or provider keys in summaries.',
     input.executionModel === 'native-harness-v3'
       ? '- Produce focused changes and report only checks actually run. For automatic verification, the host independently reruns the saved test plan after revision approval; exploratory checks are not final acceptance.'
