@@ -59,6 +59,8 @@ export type NativeCodingSession = {
   writer?: { owner: string; processId: number; epoch: number; expiresAt: string }
   writerEpoch: number
   progressFingerprints: string[]
+  /** The bounded fingerprint window contains only completed read-only batches. */
+  progressReads?: true
   /** Set when repeated fingerprints first trigger a warning to the model; the same fingerprint again pauses. */
   progressNudge?: { fingerprint: string; delivered: boolean }
   /** Consecutive model replies whose tool batch was rejected; the first gets an explanation, the second pauses. */
@@ -197,6 +199,7 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
     earlierAttempts.add(attempt.id)
   }
   if ((session.invalidToolBatches !== undefined && (!natural(session.invalidToolBatches) || session.invalidToolBatches < 1)) ||
+    (session.progressReads !== undefined && session.progressReads !== true) ||
     (session.progressNudge !== undefined && (!digest(session.progressNudge.fingerprint) || typeof session.progressNudge.delivered !== 'boolean'))) throw new Error('Invalid coding progress state')
   for (const receipt of session.toolReceipts) if (!receipt.name || !digest(receipt.inputDigest) || !['read', 'write', 'command'].includes(receipt.effect) || !['started', 'completed', 'unknown'].includes(receipt.status) || !receipt.input || typeof receipt.input !== 'object' || !natural(receipt.objectiveVersion) || receipt.objectiveVersion > session.objectiveVersion) throw new Error('Invalid coding tool receipt')
   for (const command of session.commands) if (!digest(command.digest)) throw new Error('Invalid coding command receipt')

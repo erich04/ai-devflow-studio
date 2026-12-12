@@ -334,14 +334,57 @@ it('nudges once after repeated identical steps and pauses only when the step rep
   try {
     const loop = new NativeCodingLoop({ store, provider: model.provider, tools: discover })
     expect(await loop.runBatch('session')).toMatchObject({ status: 'paused', pauseReason: 'no_progress' })
-    // Eight identical results make the fingerprint stable; the third repeat warns and the fourth pauses.
-    expect(model.requests).toHaveLength(12)
+    // Each completed read is compared with its own result, independent of history length.
+    expect(model.requests).toHaveLength(4)
+    expect((await store.getNativeCodingSession('session'))!.toolReceipts).toHaveLength(4)
     const saved = (await store.getNativeCodingSession('session'))!
     const nudges = saved.transcript.flatMap((message, index) => message.role === 'user' && message.content.startsWith(notice) ? [index] : [])
     expect(nudges).toHaveLength(1)
-    expect(saved.transcript[nudges[0]! - 1]).toMatchObject({ role: 'tool', tool_call_id: 'read-11' })
-    expect(String(model.requests[11]!.messages.at(-1)!.content).startsWith(notice)).toBe(true)
+    expect(saved.transcript[nudges[0]! - 1]).toMatchObject({ role: 'tool', tool_call_id: 'read-3' })
+    expect(String(model.requests[3]!.messages.at(-1)!.content).startsWith(notice)).toBe(true)
     expect(saved.progressNudge).toMatchObject({ delivered: true })
+  } finally { await store.close() }
+})
+
+it.each([2, 3])('detects a cycle of %i reads across a batch boundary and closes the final result', async period => {
+  const { store } = await sessionStore()
+  const names = ['one', 'two', 'three'].slice(0, period)
+  const tools: CodingLoopTools = {
+    definitions: names.map(name => ({ type:'function', function:{ ...discover.definitions[0]!.function, name } })),
+    effects: Object.fromEntries(names.map(name => [name, 'read' as const])),
+    execute: async name => ({ path:name, hash:'unchanged' }),
+  }
+  const model = scriptedModel(Array.from({ length: 12 }, (_, i) => () => call('read-' + i, names[i % period]!, {})))
+  try {
+    const session = (await store.getNativeCodingSession('session'))!
+    session.limits.batchSteps = period * 3
+    await store.saveNativeCodingSession({ ...session, version: session.version + 1 }, session.version)
+    const loop = new NativeCodingLoop({ store, provider:model.provider, tools })
+    await loop.runBatch('session')
+    const saved = await new NativeCodingLoop({ store, provider:model.provider, tools }).runBatch('session')
+    expect(saved).toMatchObject({ status:'paused', pauseReason:'no_progress' })
+    expect(model.requests).toHaveLength(period * 3 + 1)
+    expect(String(model.requests.at(-1)!.messages.at(-1)!.content).startsWith(notice)).toBe(true)
+    expect(saved.transcript.at(-1)).toMatchObject({ role:'tool', tool_call_id:'read-' + (period * 3) })
+  } finally { await store.close() }
+})
+
+it('treats a changing result after a warning as progress even with the same arguments', async () => {
+  const { store } = await sessionStore()
+  let count = 0
+  const model = scriptedModel([
+    ...Array.from({ length: 7 }, (_, i) => () => call('read-' + i, 'discover', {})),
+    () => call('stop', 'report_blocked', { reason:'No remaining sources to consult' }),
+  ])
+  try {
+    const loop = new NativeCodingLoop({ store, provider:model.provider, tools:{
+      ...discover, execute: async () => ({ revision:Math.max(3, ++count) }),
+    } })
+    const saved = await loop.runBatch('session')
+    expect(count).toBe(7)
+    expect(saved.progressNudge).toBeUndefined()
+    expect(saved.pauseReason).not.toBe('no_progress')
+    expect(saved.transcript.filter(m => m.role === 'user' && m.content.startsWith(notice))).toHaveLength(1)
   } finally { await store.close() }
 })
 

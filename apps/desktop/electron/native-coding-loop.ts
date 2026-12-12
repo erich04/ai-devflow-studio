@@ -1,3 +1,4 @@
+import { isObservation, recordCodingProgress } from './native-coding-progress'
 import { contextEngineeringState, liveCollapseConfig, NothingToCompact, summaryReceipt } from './context-engineering-state'
 import { DEFAULT_CACHE_TTL_MS, type ContextCollapseConfig, type TtlMicrocompactConfig, type ToolResultOffloadConfig } from '@ai-devflow/shared'
 import { applyTtlMicrocompact, compactAtBoundary, providerOverflowFailure, ReactiveOverflowController, runManualCompact } from './ttl-microcompact'
@@ -45,7 +46,7 @@ function sessionControlTools(session: NativeCodingSession) {
 const terminal = (session: NativeCodingSession) => ['completed', 'cancelled', 'failed'].includes(session.status)
 const hostNotice = '[DevFlow 宿主状态通知，并非用户的新指令]\n'
 const invalidBatchNotice = (problem: string) => `${hostNotice}上一轮回复中的工具调用无效（${problem}），宿主没有执行其中任何调用。请重新发出这一步：只调用已声明的工具，每个调用使用新的 id，arguments 是符合参数定义的 JSON 对象字符串，一轮最多 16 个调用；request_user_input、report_blocked、update_plan、propose_changeset、report_findings、await_task 必须单独调用。如果下一轮仍然无效，任务会暂停，等待人工处理。`
-const noProgressNotice = (steps: number) => `${hostNotice}最近 ${steps} 步的回复和得到的结果都没有变化，任务没有进展。请换一种做法，例如换检索条件或文件，或者直接修改并运行测试；确实无法推进时调用 report_blocked 说明原因。如果下一步仍然重复，任务会暂停，等待人工处理。`
+const noProgressNotice = (steps: number) => `${hostNotice}同一种操作或一组操作已重复 ${steps} 次，结果没有变化。请换一种做法，例如换检索条件或文件，或者直接修改并运行测试；确实无法推进时调用 report_blocked 说明原因。如果下一步仍然重复，任务会暂停，等待人工处理。`
 const envelopeProblems: Record<string, string> = {
   'Invalid native call envelope': '一轮需要 1 到 16 个调用',
   'Invalid native call identity': '工具必须是已声明的工具，调用 id 不能与之前的重复，arguments 必须是字符串',
@@ -256,7 +257,7 @@ export class NativeCodingLoop {
     return this.change(id, session => {
       if (session.status !== 'paused' || session.attempts.some(item => item.status === 'started' || (item.status === 'unknown' && !item.acknowledgedBy))) throw new Error('Reconciliation required before resuming')
       session.status = session.question ? 'waiting_input' : session.permissions.some(permission => permission.objectiveVersion === session.objectiveVersion && permission.decision === 'pending') ? 'waiting_permission' : 'ready'
-      delete session.pauseReason; session.progressFingerprints = []; delete session.progressNudge; delete session.invalidToolBatches
+      delete session.pauseReason; session.progressFingerprints = []; delete session.progressReads; delete session.progressNudge; delete session.invalidToolBatches
     })
   }
   async runBatch(id: string): Promise<NativeCodingSession> {
@@ -320,6 +321,7 @@ export class NativeCodingLoop {
               }
             }
             draft.objectiveVersion++; draft.pendingInput = []
+            draft.progressFingerprints = []; delete draft.progressReads
             delete draft.progressNudge // Human input replaces the host's warning.
           } else if (draft.progressNudge && !draft.progressNudge.delivered) {
             // Tool results close the repeated calls first; the warning follows them.
@@ -556,19 +558,14 @@ export class NativeCodingLoop {
             if (draft.status !== 'running' || draft.writer?.owner !== this.owner || draft.writer.epoch !== epoch || controller.signal.aborted) { attempt.error = 'Late response received after interruption'; return }
             draft.transcript.push(response.assistantMessage)
             if (response.kind === 'text') delete draft.invalidToolBatches
-            // Source/result identity matters: repeated polling that produces new output is progress.
+            if (response.kind === 'tools' && isObservation(response.toolCalls, this.host.tools.effects)) return
             const lastResults = draft.transcript.filter(message => message.role === 'tool').slice(-8)
-            const fingerprint = codingDigest(JSON.stringify({ request: response.kind === 'tools' ? response.toolCalls.map(call => call.function) : 'text_without_tool_action',
-              results: lastResults.map(message => message.content) }))
-            draft.progressFingerprints.push(fingerprint)
-            const recent = draft.progressFingerprints.slice(-draft.limits.noProgressLimit)
-            if (draft.progressNudge && draft.progressNudge.fingerprint !== fingerprint) delete draft.progressNudge
-            // Warn once first; only the same fingerprint after the warning pauses.
-            if (draft.progressNudge?.delivered) { draft.status = 'paused'; draft.pauseReason = 'no_progress' }
-            else if (!draft.progressNudge && recent.length === draft.limits.noProgressLimit && recent.every(item => item === fingerprint)) {
-              draft.progressNudge = { fingerprint, delivered: response.kind === 'text' }
-              if (response.kind === 'text') draft.transcript.push({ role: 'user', content: noProgressNotice(draft.limits.noProgressLimit) })
-            }
+            recordCodingProgress(draft, response.kind === 'text' ? 'text' : 'tool', {
+              request: response.kind === 'tools' ? response.toolCalls.map(call => call.function) : 'text_without_tool_action',
+              results: lastResults.map(message => message.content),
+            })
+            if (response.kind === 'text' && draft.status === 'running' && draft.progressNudge?.delivered)
+              draft.transcript.push({ role: 'user', content: noProgressNotice(draft.limits.noProgressLimit) })
           })
         } catch (error) {
           const rejection = !received && !planning && !context.compact ? providerOverflowFailure(error) : undefined
@@ -680,6 +677,13 @@ export class NativeCodingLoop {
             receipt.status = 'completed'; receipt.result = results.get(output.toolCallId)
           }
           draft.transcript.push({ role: 'tool', tool_call_id: output.toolCallId, content: output.content })
+        }
+        if (!draft.pendingInput.length && batch.length === pending.length && isObservation(pending, this.host.tools.effects)) {
+          // Use the result before offload adds a call-specific path. Ignore
+          // tool call IDs, transport formatting and unrelated older results.
+          recordCodingProgress(draft, 'read', pending.map((call, i) => [
+            call.function.name, JSON.parse(call.function.arguments), batch[i]!.content,
+          ]))
         }
       })
     }
