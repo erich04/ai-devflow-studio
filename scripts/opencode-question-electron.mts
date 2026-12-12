@@ -35,8 +35,11 @@ export async function verifyQuestionInElectron(input: { root: string; directory:
   const store = await createLocalStore({ dbPath: path.join(userData, 'devflow.sqlite') })
   await store.upsertProject({ id: run.projectId, name: 'Question fixture', path: input.directory, packageManager: 'npm', testCommand: 'npm test', createdAt: now, updatedAt: now })
   await store.saveRun(run)
-  await store.saveProviderCredential({ providerId: 'question-fixture', name: 'Local synthetic model', model: 'fixture', baseUrl: input.endpoint, maskedCredential: 'synthetic-only', updatedAt: now }, Buffer.from('synthetic-not-billed').toString('base64'))
-  await store.saveCodingRuntimeConfiguration({ projectId: run.projectId, executor: 'opencode-http', providerId: 'question-fixture', modelId: 'fixture',
+  // Use the team's known estimate for admission only. The loopback stub omits
+  // cache details, so the coding receipt must still show incomplete usage.
+  const fixtureModel = 'gpt-4.1-mini'
+  await store.saveProviderCredential({ providerId: 'question-fixture', name: 'Local synthetic model', model: fixtureModel, baseUrl: input.endpoint, maskedCredential: 'synthetic-only', updatedAt: now }, Buffer.from('synthetic-not-billed').toString('base64'))
+  await store.saveCodingRuntimeConfiguration({ projectId: run.projectId, executor: 'opencode-http', providerId: 'question-fixture', modelId: fixtureModel,
     binaryPath, detectedVersion: input.version, version: 1, updatedAt: now })
   await store.saveSettings({ selectedAgentProviderId: 'question-fixture', themePreference: 'dark' })
   store.close()
@@ -156,7 +159,7 @@ export async function verifyQuestionInElectron(input: { root: string; directory:
     assert.equal(current.runtimeCostSummary?.inputTokens, providerEvents.length * 50)
     assert.equal(current.runtimeCostSummary?.outputTokens, providerEvents.length * 10)
     assert.equal(current.runtimeCostSummary?.providerCallIds?.length, providerEvents.length)
-    assert.equal(current.runtimeCostSummary?.costStatus, 'unknown', 'Synthetic model has no tariff; usage is known, price is unknown')
+    assert.equal(current.runtimeCostSummary?.costStatus, 'unknown', 'A budget estimate is not an authoritative settled coding price')
     assert.equal(current.runtimeCostSummary?.usageStatus, 'incomplete', 'Synthetic fixture intentionally omits the cache split')
     const callUsage = current.runtimeCostSummary.providerCallSettlements
     assert.equal(callUsage?.length, providerEvents.length)

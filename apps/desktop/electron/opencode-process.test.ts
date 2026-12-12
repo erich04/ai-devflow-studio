@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -72,7 +73,19 @@ describe('opencode process manager', () => {
       expect(documentServer).not.toBe(server)
       expect(spawnProcess).toHaveBeenCalledTimes(3)
       const documentConfig = JSON.parse(spawnProcess.mock.calls[2]![2]!.env!.OPENCODE_CONFIG_CONTENT!)
-      expect(await readFile(fileURLToPath(documentConfig.plugin[0]), 'utf8')).toContain('devflow_document: tool(')
+      expect(spawnProcess.mock.calls[2]![2]!.env!.npm_config_offline).toBe('true')
+      const sourceWithDocs = await readFile(fileURLToPath(documentConfig.plugin[0]), 'utf8')
+      expect(sourceWithDocs).toContain('devflow_document:')
+      expect(sourceWithDocs).not.toContain('@opencode-ai/plugin')
+      expect(sourceWithDocs).toContain('opencode-document-schema.js')
+      // Use the Node loader on the actual private file, outside Vitest's module graph.
+      const parsed = execFileSync(process.execPath, ['--input-type=module', '-e', `
+        const plugin = await import(process.argv[1])
+        const { tool } = await plugin.default({ directory: '/fixture', client: {} })
+        const values = ['', 'a'.repeat(2049), 'https://nodejs.org/api/']
+        console.log(JSON.stringify(values.map(v => tool.devflow_document.args.url.safeParse(v).success)))
+      `, documentConfig.plugin[0]], { encoding: 'utf8', timeout: 5000 })
+      expect(JSON.parse(parsed)).toEqual([false, false, true])
     } finally { await manager.stopAll() }
   })
 

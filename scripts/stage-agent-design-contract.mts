@@ -28,8 +28,8 @@ const server = createServer((request, response) => {
     const tools = (body.tools ?? []).map((tool: { function: { name: string } }) => tool.function.name)
     const prompt = JSON.stringify(body.messages)
     requests.push({ prompt, tools })
-    // The desktop's governed relay (#168) forwards each OpenCode round with stream:false and
-    // expects one JSON completion; OpenCode itself streams.
+    // Exercise both the direct compatible response and the governed streaming request.
+    const usage = { prompt_tokens: 50, completion_tokens: 25, total_tokens: 75, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 50 }
     const streaming = body.stream === true
     response.writeHead(200, { 'Content-Type': streaming ? 'text/event-stream' : 'application/json' })
     if (hold) { if (streaming) response.write(': held\n\n'); releaseHeld(); return }
@@ -66,13 +66,13 @@ const server = createServer((request, response) => {
         : delta
       response.end(JSON.stringify({ id: 'contract', object: 'chat.completion', model: body.model,
         choices: [{ index: 0, message, finish_reason: finishReason }],
-        usage: { prompt_tokens: 50, completion_tokens: 25, total_tokens: 75 } }))
+        usage }))
       return
     }
     for (const [value, reason] of [[delta, null], [{}, finishReason]] as const) {
       response.write(`data: ${JSON.stringify({ id: 'contract', object: 'chat.completion.chunk', model: body.model,
         choices: [{ index: 0, delta: value, finish_reason: reason }],
-        ...(reason ? { usage: { prompt_tokens: 50, completion_tokens: 25, total_tokens: 75 } } : {}),
+        ...(reason ? { usage } : {}),
       })}\n\n`)
     }
     response.end('data: [DONE]\n\n')

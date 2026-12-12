@@ -271,12 +271,9 @@ export function createOpencodeProcessManager(deps: OpencodeProcessManagerDeps = 
       if (stopping) {
         throw stoppingError
       }
-      // OpenCode 1.18.15 waits for its plugin SDK installation when a local
-      // plugin is configured. A fresh private task profile needs a bounded
-      // initialization window; other profiles keep their existing 30 seconds.
       await Promise.race([
         deps.waitUntilReady ? deps.waitUntilReady(baseUrl, transport.fetcher) :
-          waitForOpencodeReady(baseUrl, input.taskPolicy ? 60_000 : 30_000, transport.fetcher, deps.fetcher ?? fetch),
+          waitForOpencodeReady(baseUrl, 30_000, transport.fetcher, deps.fetcher ?? fetch),
         startupFailure,
       ])
       if (stopping) {
@@ -491,8 +488,7 @@ async function taskEnvironment(input: EnsureManagedOpencodeServerInput, runtimeR
   if (!config.provider || typeof config.provider !== 'object' || !(policy.providerID in config.provider)) {
     throw new Error('Bounded tasks require a saved, governed Provider binding')
   }
-  // OpenCode installs its matched plugin SDK in this private config directory.
-  // Keeping the file alongside node_modules makes resolution independent of user/repo packages.
+  // The guard only imports built-ins and DevFlow's prebuilt document schema.
   const pluginDirectory = join(runtimeRoot, 'config', 'opencode')
   await mkdir(pluginDirectory, { recursive: true, mode: 0o700 })
   const pluginPath = join(pluginDirectory, 'devflow-task-guard.mjs')
@@ -506,10 +502,9 @@ async function taskEnvironment(input: EnsureManagedOpencodeServerInput, runtimeR
     'DevFlow independently runs the configured final test after your edits. Report the changes and any uncompleted work accurately; do not claim tests passed without evidence or spend the remaining budget repeating the same check.',
   ].join('\n')
   const env: NodeJS.ProcessEnv = { ...effectiveEnvironment(input), ...isolatedOpencodeProfileEnv(runtimeRoot, { isolateHome: true }),
-    // OpenCode installs the plugin SDK in the disposable config directory
-    // before loading any plugin. Keep its registry retries within readiness.
-    npm_config_fetch_retries: '1', npm_config_fetch_retry_mintimeout: '1000',
-    npm_config_fetch_timeout: '15000', npm_config_audit: 'false', npm_config_fund: 'false',
+    // 1.18.15 waits for a background SDK install before loading local plugins.
+    // The private profile never needs to fetch packages. Host tests run separately.
+    npm_config_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false',
     OPENCODE_DISABLE_PROJECT_CONFIG: 'true', OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'false',
     OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...config, plugin: [pathToFileURL(pluginPath).href],
       model, small_model: model, default_agent: 'devflow-coding', subagent_depth: 1,
