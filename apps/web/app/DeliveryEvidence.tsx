@@ -12,6 +12,31 @@ const label = (v: unknown) => (typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_
 const names = (v: unknown) => (Array.isArray(v) ? v.slice(0, 32).map(label).filter(Boolean).join('、') : '')
 const layers = { unit: '单元', api: '接口', browser: '浏览器' }
 
+function failureLabel(item: Record<string, unknown>) {
+  switch (item.dimension) {
+    case 'http_status':
+      return 'HTTP 状态码不符'
+    case 'response_body':
+      return '接口响应内容不符'
+    case 'return_value':
+      return '返回值不符'
+    case 'return_type':
+      return '返回类型不符'
+    case 'page_contract':
+      return '未能读取页面结果'
+    case 'rendered_text':
+      return '页面文字不符'
+    case 'exit_code':
+      return '退出码不符'
+    case 'stdout':
+      return '标准输出不符'
+    case 'stderr':
+      return '错误输出不符'
+    default:
+      return item.reason === 'application_exit' ? '程序异常退出' : '结果不符'
+  }
+}
+
 function ExecutionDetails({ job }: { job: ExecutionJob }) {
   const summary = job.resultSummary
   if (!summary) return null
@@ -63,14 +88,7 @@ function ExecutionDetails({ job }: { job: ExecutionJob }) {
             <p key={index}>
               第 {index + 1} 轮修复 ·{' '}
               {records(repair.failed)
-                .map(
-                  (item) =>
-                    label(item.id) +
-                    ' ' +
-                    (item.reason === 'application_exit' ? '程序异常退出' : '结果不符') +
-                    ' ' +
-                    names(item.inspect),
-                )
+                .map((item) => label(item.id) + ' ' + failureLabel(item) + ' ' + names(item.inspect))
                 .join('，')}
             </p>
           ))}
@@ -79,7 +97,7 @@ function ExecutionDetails({ job }: { job: ExecutionJob }) {
               未通过 ·{' '}
               {records(proof.cases)
                 .filter((c) => c.passed === false)
-                .map((c) => label(c.id))
+                .map((c) => label(c.id) + ' ' + failureLabel(c))
                 .join('、') || '没有有效变更'}
             </p>
           )}

@@ -7,7 +7,7 @@ import {
   canonicalExecutionJson, isApplicationExit, sameCliOutcome, digestExecutionJson, executionDigest, executionIdentifier, executionRecord, sha256Text, type ExecutionJob,
 } from '@ai-devflow/shared'
 import { recallDelivery, reviewedKnowledge } from './delivery-memory'
-import { compileChecks, impactPlan, type DeliveryCase, type ServiceProbe } from './service-checks'
+import { compileChecks, impactPlan, mismatchDimension, type DeliveryCase, type ServiceProbe } from './service-checks'
 import { lineCoverage, type LineTrace, type Observation } from './service-probe'
 
 export type FileSet = Record<string, string>
@@ -170,9 +170,10 @@ export async function prepareDelivery(root: string, job: Binding, deliveryDigest
         const passed = sameCliOutcome(actual, row.after)
         if (passed) failed.delete(row.id)
         else failed.add(row.id)
+        const dimension = passed ? undefined : mismatchDimension(row,actual)
         return { id:row.id, criterionId:row.criterionId, kind:row.kind, passed,
           ...(row.probe && { layer:row.probe.layer }),
-          ...(!passed && { reason:typeof actual !== 'string' && (row.probe || actual.exitCode !== 0) ? 'application_exit' : 'unexpected_result',
+          ...(dimension && { dimension, reason:dimension==='service_execution'||(dimension==='exit_code'&&typeof actual!=='string'&&actual.exitCode!==0) ? 'application_exit' : 'unexpected_result',
             inspect:row.paths }) }
       }
       const cases = []

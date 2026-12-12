@@ -99,7 +99,8 @@ it('checks negative CLI behavior without mistaking transport failures for applic
       ...(name === 'message' && { stderr:'different' }), ...(name === 'oom' && { exitCode:137 }),
       ...(name === 'wrong-bytes' && { invalidUtf8:true }), ...(name === 'infra' && { exitCode:125 }) }
   })
-  for (const label of ['other','status','message']) expect((await attempt.check({ 'main.py':label })).status).toBe('failed')
+  for (const [label,dimension] of [['other','stdout'],['status','exit_code'],['message','stderr']] as const)
+    expect(await attempt.check({ 'main.py':label })).toMatchObject({status:'failed',cases:[{dimension}]})
   for (const label of ['infra','oom','wrong-bytes']) await expect(attempt.check({ 'main.py':label })).rejects.toMatchObject({ code:'VERIFIER_ERROR' })
   const receipt = await attempt.check({ 'main.py':'fixed' })
   expect(receipt.status).toBe('passed')
@@ -134,6 +135,7 @@ it('generates three independent layers, focuses repairs and still requires the f
   expect(attempt.brief).not.toContain('hidden')
   const failed = await attempt.check({ ...service.files, 'domain.py':'wrong' })
   expect(failed).toMatchObject({ status:'failed', coverage:{ executed:2, total:3, skipped:['labels.3'] } })
+  expect(failed.cases).toMatchObject([{dimension:'return_value'},{dimension:'response_body'}])
   expect(executed.splice(0)).toEqual(['unit','api'])
   expect(JSON.stringify(failed)).not.toContain('hidden')
   const passed = await attempt.check({ ...service.files, 'domain.py':'fixed' })
@@ -154,4 +156,21 @@ it('rejects undeclared gaps, unsafe probe targets and arbitrary snippets at plan
     {examples:[{...unit,paths:['unknown.py']},api,web]},
     {examples:[unit,unit,api,web]},
   ]) await expect(publishDeliveryPlan(root, { ...service, criteria:[{...criterion,...change}] })).rejects.toThrow()
+})
+
+it('reports only bounded service mismatch categories without promoting candidate output into feedback',async()=>{
+  const root=await directory()
+  const digest=await publishDeliveryPlan(root,service)
+  const attempt=await prepareDelivery(root,job,digest,async(files,_entry,_argv,probe)=>{
+    const example=service.criteria[0]!.examples.find(e=>e.probe.layer===probe!.layer)!
+    const value=files['app.py']==='old'?example.before:probe!.layer==='unit'?123:
+      probe!.layer==='api'?{status:403,body:{private:'untrusted'}}:
+      files['app.py']==='missing'?null:'untrusted'
+    return {exitCode:0,stdout:JSON.stringify(value),stderr:'',timedOut:false,truncated:false}
+  })
+  for(const [source,dimension] of [['missing','page_contract'],['present','rendered_text']] as const){
+    const outcome=await attempt.check({...service.files,'app.py':source,'domain.py':'new'},'complete')
+    expect(outcome.cases).toMatchObject([{dimension:'return_type'},{dimension:'http_status'},{dimension}])
+    expect(JSON.stringify(outcome.cases)).not.toMatch(/untrusted|private|hidden|403/)
+  }
 })

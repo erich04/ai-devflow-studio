@@ -55,6 +55,7 @@ export class DeliveryProgress {
       throw new DeliveryError('VERIFICATION_FAILED', 'Candidate rejected', { ...diagnostics, executionPlan, verification })
     const failed = proof.cases.filter(row => !row.passed).map(row => ({
       id:row.id, layer:row.layer ?? 'cli', reason:row.reason ?? 'unexpected_result', inspect:row.inspect ?? [],
+      ...(row.dimension && {dimension:row.dimension}),
     }))
     this.repairs.push({ revision, failed, skipped:proof.coverage.skipped })
     return { status:'repair' as const,

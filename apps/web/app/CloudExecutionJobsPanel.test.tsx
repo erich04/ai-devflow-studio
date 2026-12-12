@@ -305,7 +305,7 @@ it('presents reviewed checks, repairs and recall without rendering model prose a
       rejected:{stale:2,quarantined:1}},
     verification:{status:'passed',deliveryDigest:digest,artifactDigest:'b'.repeat(64),leaseEpoch:job.leaseEpoch,
       cases:[{id:'B.1',criterionId:'B',layer:'api',kind:'change',passed:true}],
-      repairs:[{failed:[{id:'B.1',reason:'unexpected_result',inspect:['app.py'],private:'PRIVATE'}]}],
+      repairs:[{failed:[{id:'B.1',reason:'unexpected_result',dimension:'http_status',inspect:['app.py'],private:'PRIVATE'}]}],
       coverage:{total:1,executed:1,criteria:1,skipped:[],focused:['B.1'],lines:{total:12,executed:10,uncovered:{'app.py':[7,8]}}}}}}
   mockApi((url,init)=>{
     if (url.pathname.endsWith('/jobs')) return Response.json({jobs:[checked]})
@@ -323,7 +323,7 @@ it('presents reviewed checks, repairs and recall without rendering model prose a
   expect(screen.getByText(/代码行.*10.*12/)).toBeVisible()
   expect(screen.getByText(/app.py.*7.*8/)).toBeVisible()
   expect(screen.getByText(/折叠 3.*恢复 1/)).toBeVisible()
-  expect(screen.getByText(/第 1 轮.*B.1/)).toBeVisible()
+  expect(screen.getByText(/第 1 轮.*B.1.*HTTP 状态码/)).toBeVisible()
   expect(screen.getByText('已排除 · 停用 1 · 规则或代码变化 2')).toBeVisible()
   expect(screen.getByText('变更 1 项 · 回归 0 项 · 修复 1 轮')).toBeVisible()
   expect(screen.getByText(/docs\/shipping.md/)).toBeVisible()

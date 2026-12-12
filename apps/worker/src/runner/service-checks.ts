@@ -1,5 +1,5 @@
 import {
-  acceptanceText, canonicalExecutionJson, compileAcceptanceCases, executionChoice, executionRecord,
+  type AcceptanceExpectation, cliOutcome, acceptanceText, canonicalExecutionJson, compileAcceptanceCases, executionChoice, executionRecord,
 } from '@ai-devflow/shared'
 
 export type ServiceProbe =
@@ -106,4 +106,25 @@ export function impactPlan(cases: DeliveryCase[], files: string[], changed: stri
   const all = !changed.length || changed.some(path => !mapped.has(path))
   const focus = cases.filter(row => all || failed.has(row.id) || row.paths.some(file => changed.includes(file)))
   return { focus, remaining:cases.filter(row => !focus.includes(row)), unmapped }
+}
+
+// Only the failed comparison crosses the private oracle boundary. Neither
+// the candidate's output nor the expected status, values or inputs do.
+export function mismatchDimension(row:DeliveryCase, observed:AcceptanceExpectation) {
+  if(!row.probe) {
+    const actual=cliOutcome(observed),expected=cliOutcome(row.after)
+    return actual.exitCode!==expected.exitCode?'exit_code':actual.stdout!==expected.stdout?'stdout':'stderr'
+  }
+  if(typeof observed!=='string'||typeof row.after!=='string')return 'service_execution'
+  const actual=JSON.parse(observed), expected=JSON.parse(row.after)
+  switch(row.probe.layer) {
+    case 'api':
+      return actual?.status!==expected.status?'http_status':'response_body'
+    case 'browser':
+      return typeof actual==='string'?'rendered_text':'page_contract'
+    case 'unit':{
+      const shape=(value:unknown)=>value===null?'null':Array.isArray(value)?'array':typeof value
+      return shape(actual)===shape(expected)?'return_value':'return_type'
+    }
+  }
 }

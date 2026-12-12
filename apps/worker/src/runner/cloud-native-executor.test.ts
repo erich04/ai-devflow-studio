@@ -534,7 +534,7 @@ it('rechecks the frozen candidate after bounded repair and keeps private answers
   expect(result.resultSummary).toMatchObject({ turns:3, changedFiles:['main.py'],
     verification:{status:'passed',repairRounds:1,deliveryDigest,cases:[{id:'AC.1',passed:true}]} })
   expect(result.resultSummary).toMatchObject({
-    verification:{repairs:[{failed:[{id:'AC.1',layer:'cli',reason:'unexpected_result',inspect:['main.py']}]}]},
+    verification:{repairs:[{failed:[{id:'AC.1',layer:'cli',reason:'unexpected_result',dimension:'stdout',inspect:['main.py']}]}]},
     executionPlan:{source:'criteria',steps:[{criterionId:'AC',files:['main.py']}]},
   })
   expect(records[1]).toContain('AC.1')
