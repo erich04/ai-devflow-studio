@@ -321,7 +321,9 @@ it('binds verified delivery jobs to a Docker plan, its candidate evidence and th
   }
   const proof = { status: 'passed', deliveryDigest, artifactDigest: 'c'.repeat(64), leaseEpoch: 1,
     cases: [{ id: 'C1', criterionId: 'AC1', kind: 'change', passed: true }] }
-  for (const partial of [{}, { ...proof, cases: [] }, { ...proof, leaseEpoch: 2 },
+  for (const partial of [{}, { ...proof, coverage:{total:2,executed:1,criteria:1,skipped:['C2'],focused:['C1']} },
+    { ...proof, cases:[{ ...proof.cases[0],layer:'other' }] },
+    { ...proof, cases: [] }, { ...proof, leaseEpoch: 2 },
     { ...proof, deliveryDigest: 'b'.repeat(64) }, { ...proof, cases: [{...proof.cases[0], passed:false}] }])
     expect((await complete(partial)).status).toBe(400)
   expect((await complete(proof, 'e'.repeat(64))).status).toBe(400)

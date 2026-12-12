@@ -529,7 +529,36 @@ it('rechecks the frozen candidate after bounded repair and keeps private answers
   const result = await executor(ctx)
   expect(result.resultSummary).toMatchObject({ turns:3, changedFiles:['main.py'],
     verification:{status:'passed',repairRounds:1,deliveryDigest,cases:[{id:'AC.1',passed:true}]} })
+  expect(result.resultSummary).toMatchObject({
+    verification:{repairs:[{failed:[{id:'AC.1',layer:'cli',reason:'unexpected_result',inspect:['main.py']}]}]},
+    executionPlan:{source:'criteria',steps:[{criterionId:'AC',files:['main.py']}]},
+  })
   expect(records[1]).toContain('AC.1')
+  expect(records[1]).toContain('unexpected_result')
   expect(records.join('')).not.toContain('hidden-value')
   expect(JSON.stringify(result)).not.toMatch(/fixed-source|hidden-value|Verified the edit/)
+})
+
+it('accepts a bounded agent plan and stops a repeated failed revision before another verifier run', async () => {
+  const { prepareDelivery, publishDeliveryPlan } = await import('./verified-delivery')
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'delivery-stop-'))
+  close.push(() => rm(dir, { recursive:true, force:true }))
+  const deliveryDigest = await publishDeliveryPlan(dir, {
+    version:1, orgId:'o', projectId:'p', entry:'main.py', files:{'main.py':'old'},
+    criteria:[{ id:'AC', requirement:'normalize output', examples:[{argv:['example'],before:'old',after:'hidden-value'}] }],
+  })
+  const check = vi.fn(async () => ({ stdout:'old',stderr:'',exitCode:0,timedOut:false,truncated:false }))
+  const plan = tool('plan','set_plan',{ steps:[{criterionId:'AC',files:['main.py']}] })
+  const responses = [reply([plan]), reply([]), reply([]), reply([])]
+  const ctx = await context(await proxy((_,res) => res.end(JSON.stringify(responses.shift()))), fixtureSandbox())
+  ctx.job.payload.deliveryDigest = deliveryDigest
+  const run = createCloudNativeExecutor({provider:'openai',model:'mock',
+    delivery: (ctx, digest) => prepareDelivery(dir, ctx.job, digest, check)})
+  await expect(run(ctx)).rejects.toMatchObject({ code:'VERIFICATION_FAILED',
+    evidence:{ stopReason:'unchanged_candidate', executionPlan:{ source:'agent' } } })
+  expect(check).toHaveBeenCalledTimes(2)
+  expect(responses).toHaveLength(1)
 })

@@ -3,13 +3,14 @@ import { link, lstat, mkdir, open, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import {
-  canonicalExecutionJson, compileAcceptanceCases, isApplicationExit, sameCliOutcome, digestExecutionJson, executionDigest, executionIdentifier, executionRecord, sha256Text, type ExecutionJob,
+  canonicalExecutionJson, isApplicationExit, sameCliOutcome, digestExecutionJson, executionDigest, executionIdentifier, executionRecord, sha256Text, type ExecutionJob,
 } from '@ai-devflow/shared'
-import type { SandboxExecResult } from '../sandbox/sandbox-provider'
+import { compileChecks, impactPlan, type DeliveryCase, type ServiceProbe } from './service-checks'
+import { lineCoverage, type LineTrace, type Observation } from './service-probe'
 
 export type FileSet = Record<string, string>
-type Binding = Pick<ExecutionJob, 'id' | 'orgId' | 'projectId' | 'leaseEpoch' | 'inputDigest'>
-type RunExample = (files: FileSet, entry: string, argv: string[]) => Promise<SandboxExecResult>
+export type Binding = Pick<ExecutionJob, 'id' | 'orgId' | 'projectId' | 'leaseEpoch' | 'inputDigest'>
+type RunExample = (files: FileSet, entry: string, argv: string[], probe?: ServiceProbe) => Promise<Observation>
 export type DeliveryAttempt = Awaited<ReturnType<typeof prepareDelivery>>
 export class DeliveryError extends Error {
   constructor(readonly code: 'CONTEXT_LIMIT' | 'PLAN_UNAVAILABLE' | 'BASELINE_MISMATCH' | 'VERIFICATION_FAILED' | 'VERIFIER_ERROR',
@@ -48,10 +49,10 @@ export function compileDeliveryPlan(value: unknown) {
     throw new Error('Unexpected delivery plan field')
   const files = fileSet(plan.files)
   const entry = boundedString(plan.entry, 180)
-  if (plan.version !== 1 || !Object.hasOwn(files, entry) || !entry.endsWith('.py'))
+  if ((plan.version !== 1 && plan.version !== 2) || !Object.hasOwn(files, entry) || !entry.endsWith('.py'))
     throw new Error('Invalid delivery plan')
-  const { requirements, cases } = compileAcceptanceCases(plan.criteria)
-  return { orgId: executionIdentifier(plan.orgId, 'orgId'), projectId: executionIdentifier(plan.projectId, 'projectId'),
+  const { requirements, cases } = compileChecks(plan.version, plan.criteria, Object.keys(files))
+  return { version:plan.version, orgId: executionIdentifier(plan.orgId, 'orgId'), projectId: executionIdentifier(plan.projectId, 'projectId'),
     files, entry, requirements, cases }
 }
 
@@ -108,34 +109,55 @@ export async function prepareDelivery(root: string, job: Binding, deliveryDigest
   if (plan.orgId !== job.orgId || plan.projectId !== job.projectId) throw new Error('Delivery scope mismatch')
   const { id, orgId, projectId, leaseEpoch, inputDigest } = job
   const binding = { id, orgId, projectId, leaseEpoch, inputDigest, deliveryDigest }
-  async function observe(files: FileSet, argv: string[]) {
-    const result = await run(files, plan.entry, argv)
+  async function observe(files: FileSet, row: DeliveryCase, traces?: LineTrace[]) {
+    const result = await run(files, plan.entry, row.argv, row.probe)
+    if (result.lines) traces?.push(...result.lines)
     if (result.timedOut || result.truncated || result.invalidUtf8 || !isApplicationExit(result.exitCode))
       throw new DeliveryError('VERIFIER_ERROR', 'No complete observation')
+    if (row.probe && result.exitCode === 0 && !result.stderr) {
+      try { return canonicalExecutionJson(JSON.parse(result.stdout)) }
+      catch { throw new DeliveryError('VERIFIER_ERROR', 'Invalid service observation') }
+    }
     return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode }
   }
   for (const row of plan.cases) {
-    const actual = await observe(plan.files, row.argv)
+    const actual = await observe(plan.files, row)
     if (!sameCliOutcome(actual, row.before))
       throw new DeliveryError('BASELINE_MISMATCH', 'Cannot reproduce baseline', { caseId: row.id })
   }
+  const steps = [...new Set(plan.cases.map(row => row.criterionId))].map(criterionId => ({
+    criterionId, files:[...new Set(plan.cases.filter(row => row.criterionId === criterionId).flatMap(row => row.paths))],
+  }))
+  const failed = new Set<string>()
   return {
-    files: { ...plan.files },
+    files: { ...plan.files }, steps,
     brief: [...plan.requirements, 'Deliver only these files: ' + Object.keys(plan.files).join(', ')].join('\n'),
     async check(candidate: FileSet) {
       const files = fileSet(candidate)
       if (canonicalExecutionJson(Object.keys(files).sort()) !== canonicalExecutionJson(Object.keys(plan.files).sort()))
         throw new DeliveryError('VERIFICATION_FAILED', 'Unexpected delivery paths')
-      const cases = []
       const changedFiles = Object.keys(files).filter(name => files[name] !== plan.files[name]).sort()
-      for (const row of plan.cases) {
-        const actual = await observe(files, row.argv)
-        cases.push({ id: row.id, criterionId: row.criterionId, kind: row.kind,
-          passed: sameCliOutcome(actual, row.after) })
+      const { focus, remaining, unmapped } = impactPlan(plan.cases, Object.keys(files), changedFiles, failed)
+      const traces: LineTrace[] = []
+      async function test(row: DeliveryCase) {
+        const actual = await observe(files, row, traces)
+        const passed = sameCliOutcome(actual, row.after)
+        if (passed) failed.delete(row.id)
+        else failed.add(row.id)
+        return { id:row.id, criterionId:row.criterionId, kind:row.kind, passed,
+          ...(row.probe && { layer:row.probe.layer }),
+          ...(!passed && { reason:typeof actual !== 'string' && actual.exitCode !== 0 ? 'application_exit' : 'unexpected_result',
+            inspect:row.paths }) }
       }
-      const receipt = { deliveryDigest, leaseEpoch, cases, changedFiles }
-      if (!changedFiles.length || cases.some(row => !row.passed)) return { ...receipt, status: 'failed' as const }
-      const artifactDigest = await publish(root, 'artifacts', { ...binding, files, cases })
+      const cases = []
+      for (const row of focus) cases.push(await test(row))
+      const skipped = failed.size ? remaining.map(row => row.id) : []
+      if (!skipped.length) for (const row of remaining) cases.push(await test(row))
+      const coverage = { lines:lineCoverage(traces), total:plan.cases.length, executed:cases.length, focused:focus.map(row => row.id),
+        skipped, unmapped, criteria:new Set(plan.cases.map(row => row.criterionId)).size }
+      const receipt = { deliveryDigest, leaseEpoch, cases, changedFiles, coverage }
+      if (!changedFiles.length || failed.size || skipped.length) return { ...receipt, status: 'failed' as const }
+      const artifactDigest = await publish(root, 'artifacts', { ...binding, files, cases, coverage })
       return { ...receipt, status: 'passed' as const, artifactDigest }
     },
   }

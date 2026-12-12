@@ -34,7 +34,7 @@ const receipt = await withDatabase(async ({ db, connectionString }) => {
       children.push(child)
       replicas.push(value)
     }
-    const teams = []
+    const teams: Team[] = []
     for (let i = 0; i < tenants; i++) teams.push(await createTenant(db, sessionSecret, i))
     type Team = Awaited<ReturnType<typeof createTenant>>
     const post = async (replica: number, team: Team, key: string) => {

@@ -235,8 +235,16 @@ export function deliveryReceipt(value: unknown, deliveryDigest: string, leaseEpo
     if (ids.has(id) || row.passed !== true) invalid('delivery case')
     ids.add(id)
     return { id, criterionId: executionIdentifier(row.criterionId, 'criterion'),
+      ...(row.layer !== undefined && { layer: executionChoice(row.layer, ['unit','api','browser'] as const, 'layer') }),
       kind: executionChoice(row.kind, ['change', 'regression'] as const, 'kind'), passed: true }
   })
   if (!cases.some(row => row.kind === 'change')) invalid('delivery witness')
+  // Legacy CLI workers did not report coverage. Service checks must prove a full final pass.
+  if (receipt.coverage !== undefined || cases.some(row => row.layer)) {
+    const c = executionRecord(receipt.coverage)
+    if (c.total !== cases.length || c.executed !== cases.length || c.criteria !== new Set(cases.map(row => row.criterionId)).size ||
+        !Array.isArray(c.skipped) || c.skipped.length || !Array.isArray(c.focused) ||
+        new Set(c.focused).size !== c.focused.length || !c.focused.every(id => ids.has(id))) invalid('delivery coverage')
+  }
   return { cases, deliveryDigest, leaseEpoch, artifactDigest: executionDigest(receipt.artifactDigest) }
 }

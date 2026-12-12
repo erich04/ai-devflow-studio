@@ -5,6 +5,7 @@ import { buffer } from 'node:stream/consumers'
 import { pathToFileURL } from 'node:url'
 import { executionIdentifier, type ExecutionJob } from '@ai-devflow/shared'
 import { EgressCredentialProxy, validateProviderOrigin, type CredentialStore, type EgressProxyOptions } from './proxy/egress-credential-proxy'
+import type { ServiceBrowser } from './runner/service-probe'
 import { dockerDelivery } from './runner/docker-delivery'
 import { createCloudNativeExecutor, type CloudNativeOptions } from './runner/cloud-native-executor'
 import { HttpExecutionJobQueue } from './runner/http-execution-job-queue'
@@ -15,6 +16,7 @@ import type { SandboxProvider, SandboxHandle } from './sandbox/sandbox-provider'
 
 export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClient' | 'delivery'> {
   deliveryRoot?: string
+  browserCheck?: ServiceBrowser
   sandboxImage?: string
   /** Enable only with an API configured with the worker budget routes. */
   budgetEnabled?: boolean
@@ -57,7 +59,7 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
       catalog.startsWith(root + path.sep) || root.startsWith(catalog + path.sep)))
     throw new Error('Delivery requires a separate private catalog and pinned Docker image')
   const native = createCloudNativeExecutor({ provider, model,
-    ...(catalog && { delivery: dockerDelivery(catalog, root, config.sandboxImage) }),
+    ...(catalog && { delivery: dockerDelivery(catalog, root, config.sandboxImage, config.browserCheck) }),
     ...(config.contextTokens !== undefined && { contextTokens: config.contextTokens }),
     ...(config.maxTurns !== undefined && { maxTurns: config.maxTurns }),
     ...(config.maxToolOutputBytes !== undefined && { maxToolOutputBytes: config.maxToolOutputBytes }) })
@@ -217,8 +219,8 @@ export function cloudWorkerConfig(env = process.env): CloudWorkerConfig {
   }
 }
 
-export async function runCloudWorkerCli(env = process.env) {
-  const daemon = await startCloudWorkerDaemon(cloudWorkerConfig(env))
+export async function runCloudWorkerCli(env = process.env, browserCheck?: ServiceBrowser) {
+  const daemon = await startCloudWorkerDaemon({ ...cloudWorkerConfig(env), ...(browserCheck && { browserCheck }) })
   const stop = () => daemon.stop().finally(() => {
     process.off('SIGTERM', shutdown)
     process.off('SIGINT', shutdown)

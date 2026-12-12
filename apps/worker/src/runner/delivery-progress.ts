@@ -1,0 +1,60 @@
+import { digestExecutionJson, executionRecord, type ExecutionObject } from '@ai-devflow/shared'
+import { DeliveryError, type DeliveryAttempt, type FileSet } from './verified-delivery'
+
+type Step = { criterionId:string; files:string[] }
+export const planTool = { type:'function', function:{ name:'set_plan',
+  description:'Plan which declared files to inspect for each approved criterion. Include every criterion exactly once. This does not change any checks.',
+  parameters:{ type:'object', additionalProperties:false, required:['steps'], properties:{ steps:{
+    type:'array', minItems:1, maxItems:12, items:{ type:'object', required:['criterionId','files'], additionalProperties:false,
+      properties:{ criterionId:{type:'string'}, files:{type:'array',minItems:1,items:{type:'string'}} } },
+  } } },
+} }
+
+export function planAction(args: Record<string,unknown>, allowed: Step[]) {
+  if (Object.keys(args).length !== 1 || !Array.isArray(args.steps) || args.steps.length !== allowed.length)
+    throw new Error('Incomplete delivery plan')
+  const criteria = new Set(allowed.map(row => row.criterionId))
+  const paths = new Set(allowed.flatMap(row => row.files))
+  const steps = args.steps.map(raw => {
+    const row = executionRecord(raw)
+    if (Object.keys(row).length !== 2 || typeof row.criterionId !== 'string' || !criteria.delete(row.criterionId) ||
+        !Array.isArray(row.files) || !row.files.length || new Set(row.files).size !== row.files.length ||
+        !row.files.every((file): file is string => typeof file === 'string' && paths.has(file)))
+      throw new Error('Invalid plan step')
+    return { criterionId:row.criterionId, files:row.files }
+  })
+  return {name:'set_plan' as const, steps}
+}
+
+export class DeliveryProgress {
+  private readonly seen = new Set<string>()
+  private readonly repairs: ExecutionObject[] = []
+  private plan: {source:'criteria'|'agent'; steps:Step[]}
+  constructor(private readonly delivery: DeliveryAttempt) {
+    this.plan = { source:'criteria', steps:delivery.steps }
+  }
+  setPlan(steps:Step[]) {
+    this.plan = { source:'agent',steps }
+    return 'Plan recorded. Only independent checks determine acceptance.'
+  }
+
+  async verify(files:FileSet, lastTurn:boolean, diagnostics:ExecutionObject) {
+    const revision = await digestExecutionJson(files)
+    const executionPlan = this.plan
+    if (this.seen.has(revision)) throw new DeliveryError('VERIFICATION_FAILED', 'No new candidate to check',
+      { ...diagnostics, executionPlan, repairs:this.repairs, stopReason:'unchanged_candidate' })
+    this.seen.add(revision)
+    const proof = await this.delivery.check(files)
+    const verification = { ...proof, repairRounds:this.repairs.length, repairs:[...this.repairs] }
+    if (proof.status === 'passed') return { status:'passed' as const, executionPlan, verification }
+    if (this.repairs.length >= 2 || lastTurn)
+      throw new DeliveryError('VERIFICATION_FAILED', 'Candidate rejected', { ...diagnostics, executionPlan, verification })
+    const failed = proof.cases.filter(row => !row.passed).map(row => ({
+      id:row.id, layer:row.layer ?? 'cli', reason:row.reason ?? 'unexpected_result', inspect:row.inspect ?? [],
+    }))
+    this.repairs.push({ revision, failed, skipped:proof.coverage.skipped })
+    return { status:'repair' as const,
+      feedback:'Independent acceptance failed: ' + (failed.length ? JSON.stringify(failed) : 'unchanged revision') +
+        '. Inspect these code paths and repair your implementation. Only the declared files are delivered.' }
+  }
+}

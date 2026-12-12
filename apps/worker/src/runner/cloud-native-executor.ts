@@ -7,6 +7,7 @@ import type { TaskExecutionContext } from './job-runner'
 import { CloudBudgetError, settleCloudModelCall, type CloudBudgetClient } from './cloud-budget'
 import { untilAborted } from './abortable-operation'
 import { DeliveryError, type DeliveryAttempt, type FileSet } from './verified-delivery'
+import { DeliveryProgress, planAction, planTool } from './delivery-progress'
 import { CloudContext, historyAction, historyTool } from './cloud-context'
 import { RunTrace } from './run-trace'
 import { EGRESS_DELIVERY_HEADER } from '../proxy/egress-credential-proxy'
@@ -250,7 +251,6 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
     const prompt = job.payload.prompt ?? job.payload.task
     if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 65536) throw new Error('Invalid native job prompt')
     let delivery: DeliveryAttempt | undefined
-    let repairRounds = 0
     const deliveryDigest = job.payload.deliveryDigest
     if (deliveryDigest !== undefined) {
       if (!options.delivery || ctx.sandbox.kind !== 'docker' || typeof deliveryDigest !== 'string')
@@ -266,7 +266,8 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         throw new DeliveryError('PLAN_UNAVAILABLE', 'Cannot initialize delivery plan')
       }
     }
-    const tools = ctx.sandbox.kind === 'docker' ? dockerTools :
+    const progress = delivery && new DeliveryProgress(delivery)
+    const tools = progress ? [...dockerTools, planTool] : ctx.sandbox.kind === 'docker' ? dockerTools :
       ctx.sandbox.supportsFileRead === false ? listingTools : readOnlyTools
     const system = { role: 'system', content: ctx.sandbox.kind === 'local_readonly' ? 'Inspect the assigned read-only workspace using the available tools.' :
       'Perform the requested task in the assigned sandbox. Use the tools to inspect files, apply edits and verify the result.' }
@@ -317,28 +318,23 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
       if (!calls.length) {
         if ((choice.finish_reason != null && choice.finish_reason !== 'stop') || typeof message.content !== 'string' || !message.content.trim())
           throw new Error('Model did not finish the task')
-        if (delivery) {
+        if (delivery && progress) {
           const files: FileSet = {}
           for (const name of Object.keys(delivery.files)) {
             signal.throwIfAborted()
             const bytes = await ctx.sandbox.readFile(ctx.handle, name, { maxBytes: 128 * 1024, encoding: 'buffer' })
             files[name] = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(bytes))
           }
-          const proof = await delivery.check(files)
+          const review = await progress.verify(files, turns === maxTurns, {usage, turns, toolCalls,
+            ...(history && { context:history.summary() })})
           signal.throwIfAborted()
-          const verification = { ...proof, repairRounds }
-          if (proof.status === 'failed') {
-            if (repairRounds >= 2 || turns === maxTurns)
-              throw new DeliveryError('VERIFICATION_FAILED', 'Candidate rejected', { verification, usage, turns, toolCalls })
-            repairRounds++
-            const failed = proof.cases.filter(row => !row.passed).map(row => row.id)
-            messages.push({ role: 'assistant', content: message.content },
-              { role: 'user', content: 'Independent acceptance failed: ' + (failed.join(', ') || 'unchanged revision') +
-                '. Inspect your implementation and repair it. Only the declared files are delivered.' })
+          if (review.status === 'repair') {
+            messages.push({ role:'assistant', content:message.content }, { role:'user', content:review.feedback })
             continue
           }
           // Only the independently checked files are delivered. Free-form model text can contain source.
-          const resultSummary = { provider, model, turns, toolCalls, changedFiles: proof.changedFiles, usage,
+          const { verification, executionPlan } = review
+          const resultSummary = { provider, model, turns, toolCalls, changedFiles:verification.changedFiles, usage, executionPlan,
             ...(history && { context:history.summary() }),
             verification, finalMessage: 'Independent acceptance passed', ...trace.summary(), toolTimeoutDecisions } satisfies ExecutionObject
           return { resultSummary, resultDigest: await digestExecutionJson(resultSummary) }
@@ -369,7 +365,8 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         if (callIds.has(id) || !/^[A-Za-z0-9_-]{1,160}$/.test(id)) id = 'call_' + crypto.randomUUID()
         callIds.add(id)
         wireCalls.push({ id, type:'function', function:{ name:fn.name as string, arguments:fn.arguments } })
-        return { id, action: parseAction(fn.name, executionRecord(JSON.parse(fn.arguments))) }
+        const args = executionRecord(JSON.parse(fn.arguments))
+        return { id, action: fn.name === 'set_plan' ? planAction(args, delivery!.steps) : parseAction(fn.name, args) }
       })
       if (message.content != null && typeof message.content !== 'string') throw new Error('Invalid tool message')
       messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: wireCalls,
@@ -380,7 +377,8 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         if (!delivery && before === undefined && ctx.sandbox.kind === 'docker' && (action.name === 'write_file' || action.name === 'run_command'))
           before = await inventory(ctx)
         ranCommand ||= action.name === 'run_command'
-        const output = action.name === 'read_history' ? history!.recover(action)
+        const output = action.name === 'set_plan' ? progress!.setPlan(action.steps)
+          : action.name === 'read_history' ? history!.recover(action)
           : await executeWithTimeoutPolicy(ctx, action, changed, limit, toolTimeoutDecisions)
         if (action.name !== 'read_history') history?.remember(id, output)
         signal.throwIfAborted()
