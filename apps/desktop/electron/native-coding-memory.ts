@@ -3,7 +3,7 @@ import { registeredProjectMemory } from './coding-context'
 import type { LocalStore } from './local-store'
 import type { CodingLoopTools } from './native-coding-loop'
 import { mutateNativeCodingSession, type NativeCodingSession } from './native-coding-session'
-import { PROJECT_MEMORY_IDENTITY_PREFIX, isProjectMemoryIdentity, projectMemoryIdentity } from './project-memory-recall'
+import { PROJECT_MEMORY_IDENTITY_PREFIX, isProjectMemoryIdentity, codingMemoryMatcher, projectMemoryIdentity } from './project-memory-recall'
 
 const unavailable = () => ({ status: 'unavailable', items: [] })
 const stale = () => new Error('project_memory_stale')
@@ -56,8 +56,10 @@ export async function bindCodingMemorySearch(store: LocalStore, session: NativeC
       const result = await port.recall({ projectId, userId, query, budget, expectedScopeDigest: scopeDigest, signal })
       signal.throwIfAborted()
       if (!result || result.degraded || await port.scopeDigest!(projectId, userId) !== scopeDigest) return unavailable()
+      const matches = codingMemoryMatcher(query)
       const safe = result.items.filter(item => isProjectMemoryIdentity(item.id) && item.id.length <= 256)
         .map(item => projectMemoryIdentity({ id: item.id.slice(PROJECT_MEMORY_IDENTITY_PREFIX.length) }, redactSensitiveText(item.statement).value))
+        .filter(item => matches(item.statement))
       const selected = selectMemoryWithinBudget(safe, item => item.statement, budget)
       if (!selected.length) return { status: 'empty', items: [] }
       const references = selected.map(({ id, contentDigest }) => ({ id, contentDigest }))

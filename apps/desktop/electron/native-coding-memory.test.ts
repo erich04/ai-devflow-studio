@@ -205,3 +205,61 @@ it('builds the live memory comparison with the same V3 authority as the desktop 
     expect(prompts[0]).not.toContain('Ask permission before bash')
   } finally { await cleanup(f) }
 })
+
+it('keeps prefix collisions and different casing out of a bare configuration search, with a natural-language fallback', async () => {
+  const port = memory()
+  const near = projectMemoryIdentity({id:'longer'}, '[fact] PUBLISH_DELAY_MS_MAX is 8051 ms')
+  const other = projectMemoryIdentity({id:'lower'}, '[fact] publish_delay_ms changed')
+  const exact = projectMemoryIdentity({id:'right'}, '[observation] PUBLISH_DELAY_MS 由 3612 毫秒改为 7121 毫秒')
+  port.recall.mockResolvedValueOnce({items:[near, other], degraded:false})
+    .mockResolvedValueOnce({items:[near, other, exact], degraded:false})
+    .mockResolvedValueOnce({items:[near], degraded:false})
+  const seen: string[] = []
+  const f = await codingHarnessFixture(async request => {
+    seen.push(JSON.stringify(request.messages))
+    if (seen.length > 3) return stop()
+    const query = ['PUBLISH_DELAY_MS', 'PUBLISH_DELAY_MS', 'What is related to PUBLISH_DELAY_MS?'][seen.length - 1]!
+    return codingToolReply('lookup-' + seen.length, 'memory_search', {query, limit:1})
+  })
+  try {
+    registerProjectMemoryRecall(f.store, port)
+    await f.authorize()
+    await f.executor.settled('coding')
+    const session = (await f.store.getNativeCodingSession('native-coding'))!
+    const queries = session.toolReceipts.filter(x => x.name === 'memory_search')
+    expect(queries.map(q => q.result)).toMatchObject([
+      { status:'empty', items:[] },
+      { status:'found', items:[{id:'pm-right'}] },
+      { status:'found', items:[{id:'pm-longer'}] },
+    ])
+    expect(seen[1]).not.toContain('8051')
+    expect(seen[2]).toContain('7121')
+    expect(seen[2]).not.toContain('8051')
+    expect(seen[3]).toContain('8051')
+    expect(session.memoryReads?.flatMap(read => read.references.map(ref => ref.id))).toEqual(['pm-right','pm-longer'])
+  } finally { await cleanup(f) }
+})
+
+it('flags a source key whose only recalled match is a different setting, without disclosing the memory in the file result', async () => {
+  const statement = '[fact] PUBLISH_DELAY_MS_MAX was changed from 3612 to 8051.'
+  const seen: string[] = []
+  const f = await codingHarnessFixture(async request => {
+    seen.push(request.messages.map(m => m.content).join('\n'))
+    if (seen.length === 1) return codingToolReply('inspect', 'read_file', {path:'settings.env',startLine:2})
+    return stop()
+  }, 'npm test', {}, undefined, {
+    userInstruction:'Synchronize PUBLISH_DELAY_MS as discussed.',
+    memoryContext:[{id:'pm-q', revision:1, statement}],
+    baselineFiles:{'settings.env':'PUBLISH_DELAY_MS=1\nPUBLISH_DELAY_MS=2\nPUBLISH_DELAY_MS_MAX=3\npublish_delay_ms_max=4\nOTHER_COUNT=5\n'},
+  })
+  try {
+    await f.authorize()
+    await f.executor.settled('coding')
+    const session = (await f.store.getNativeCodingSession('native-coding'))!
+    const read = session.toolReceipts.find(r => r.name === 'read_file')
+    expect(read?.result).toMatchObject({initialMemoryCheck:{kind:'similar_identifier_only',lines:[2,4]}})
+    expect(seen[1]).toContain('similar_identifier_only')
+    expect(JSON.stringify(read?.result)).not.toContain('8051')
+    expect(JSON.stringify(read?.result)).not.toContain('pm-q')
+  } finally { await cleanup(f) }
+})

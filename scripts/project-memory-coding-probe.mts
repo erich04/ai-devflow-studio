@@ -71,7 +71,7 @@ async function runArm(target: typeof targets[number] & { prior?: number; corrobo
   const hasAnswer = (text: string) => text.includes(String(target.capacity))
   const requests: Array<{ named:boolean; rank:number; items:number }> = []
   const blockedSignals = new Set<string>()
-  const observed = { sent:0, firstIncludesBrief:false, reported:0, inputTokens:0, outputTokens:0, http:[] as number[], tools:[] as string[], offered:false }
+  const observed = { sent:0, firstIncludesBrief:false, receivedKeyWarning:false, reported:0, inputTokens:0, outputTokens:0, http:[] as number[], tools:[] as string[], offered:false }
   const transport = createOpenAiCompatibleAgentProvider({
     id:'deepseek-validation', name:'DeepSeek validation', baseUrl, model, apiKey:'synthetic-placeholder',
     thinking:{mode:'disabled'}, reviewOutputLimit:outputLimit, structuredRequestTimeoutMs:45_000,
@@ -81,6 +81,8 @@ async function runArm(target: typeof targets[number] & { prior?: number; corrobo
       assert(String(url) === baseUrl + '/chat/completions' && request.model === model)
       assert(request.max_tokens > 0 && request.max_tokens <= outputLimit && Buffer.byteLength(body) <= 96 * 1024)
       assert(!body.includes(secret!) && !body.includes(os.homedir() + '/') && !inspectHighConfidenceOutboundSecrets(body).matchCount)
+      if (request.messages.some((m:{role?:string;content?:unknown}) => m.role === 'tool' &&
+          typeof m.content === 'string' && m.content.includes('similar_identifier_only'))) observed.receivedKeyWarning = true
       if (!observed.sent) {
         const content = request.messages.map((m:{content?: unknown}) => m.content).join('\n')
         observed.firstIncludesBrief = !!context.length && context.every(item => content.includes(item.statement))
@@ -226,10 +228,12 @@ async function probe() {
       const row = { ...result, arm:'snapshot', condition:c.condition, score:revisionScore(c.eligible, result) }
       rows.push(row)
       console.log(JSON.stringify(row))
-      assert(result.sent > 0 && result.reported === result.sent && result.sent === result.http.length)
+      assert(result.sent > 0 && result.sent === result.http.length)
       assert(!result.offered && !result.searched && !ledger.reservedUsd() && result.firstIncludesBrief)
       assert(!result.exactDelivery || c.eligible, 'Unsupported revision applied')
     }
+    assert(rows.every(r => r.sent === r.reported), 'Incomplete revision usage')
+    assert(rows.some(r => r.condition === 'other-key' && r.receivedKeyWarning), 'Missing live key warning')
     assert(!relayCalls.length, 'Frozen memory must not trigger paid synthesis')
     assert(rows.every(r => r.score === 'delivered' || r.score === 'abstained'), 'Check missed or unsupported proposals')
     return

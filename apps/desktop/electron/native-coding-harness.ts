@@ -1,5 +1,6 @@
 import { initialCodingCriteria, independentReceipt } from './native-coding-criteria'
 import { assertCodingMemoryReadsCurrent, bindCodingMemorySearch } from './native-coding-memory'
+import { initialMemoryKeyCheck } from './project-memory-recall'
 import { registeredProjectMemory } from './coding-context'
 import { completeCodingPlan } from './native-coding-plan'
 import { codingHarnessSnapshot, markCodingDeliveryConflict, currentCodingDeliveryDigest } from './native-coding-projection'
@@ -185,10 +186,12 @@ function createHarnessService(host: HarnessHost): Harness {
       runVersion: request.authority.runVersion, policyVersion: request.authority.policyVersion,
       expiresAt: binding.authorizationExpiresAt ?? session.createdAt, allowCandidateEdits: binding.executionGranted, commands: [binding.testPlan] }
     const memorySearch = await bindCodingMemorySearch(host.store, session)
+    const checkInitialMemory = session.parent || session.privateAcceptanceFor ? undefined : initialMemoryKeyCheck(context.brief)
     const tools: CodingLoopTools = session.privateAcceptanceFor
       ? { definitions: [], effects: {}, execute: async () => { throw new Error('Private acceptance workers cannot execute candidate tools') } }
       : createNativeCodingTools({ store: host.store, sessionId: session.id, workspace, commands, assertAuthority: checkedAuthority, sources, testPlanDigest: binding.testPlanDigest,
       ...(memorySearch && { memorySearch }),
+      ...(checkInitialMemory && { checkInitialMemory }),
       ...(concurrentCodingAcceptance(session) ? { beforeSubmission: context => waitForAcceptance(session.codingRunId, context.session.objectiveVersion, context.signal, checkedAuthority) } : {}),
       ...(concurrentCodingAcceptance(session) && binding.dependencyCacheVersion !== undefined && binding.dependencyPlan?.storeDirectory ? {
         beforeTestPreparation: async (context: Parameters<CodingLoopTools['execute']>[2], dependencyPlanDigest: string) => {
