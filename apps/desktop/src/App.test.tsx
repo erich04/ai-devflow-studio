@@ -2613,9 +2613,12 @@ describe('App', () => {
     await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('新版方案已生成，旧版已保留'))
     expect(state.runs[0]).toMatchObject({ status: 'paused_at_gate', currentNodeId: f.run.currentNodeId })
     expect(state.artifacts).toContainEqual(f.design)
-    // The new version is the page's version; the used proposal is no longer listed.
-    await waitFor(() => expect(screen.getByTestId('gate-decision-bar')).toHaveTextContent('方案 v2 · 你的决定'))
-    expect(screen.getByTestId('gate-decision-bar')).toHaveTextContent('修订清单 0 项')
+    // The title changes before the design digest resolves and the new list count is available.
+    await waitFor(() => {
+      const currentBar = screen.getByTestId('gate-decision-bar')
+      expect(currentBar).toHaveTextContent('方案 v2 · 你的决定')
+      expect(currentBar).toHaveTextContent('修订清单 0 项')
+    })
     expect(api.approveGate).not.toHaveBeenCalled()
     expect(api.runCodingAgent).not.toHaveBeenCalled()
     expect(api.runKnowledgeReview).not.toHaveBeenCalled()
