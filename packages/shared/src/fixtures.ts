@@ -746,14 +746,14 @@ summary: PR 审查应绑定交付包、精确批准的提交、核实后的草�
   },
   {
     sourcePath: 'docs/knowledge/checklists/electron-demo-readiness.md',
-    updatedAt: '2026-06-20T08:00:00.000Z',
+    updatedAt: '2026-12-12T22:33:00.000Z',
     markdown: `---
 title: Electron 演示就绪检查清单
 category: review_checklist
 stages: [test, accept]
 ownerId: u-erich
 tags: electron, demo, smoke, local, github-delivery
-summary: Electron 演示应证明 Desktop schema v26、生产权限边界、持久化运行时上下文与本地 MCP 审计恢复、受控 GitHub 交付以及凭据隔离。
+summary: Electron 演示应证明 Desktop schema v43、生产权限边界、持久化运行时上下文与本地 MCP 审计恢复、受控 GitHub 交付以及凭据隔离。
 ---
 
 <a id="electron-demo-readiness-checklist"></a>
@@ -765,9 +765,9 @@ summary: Electron 演示应证明 Desktop schema v26、生产权限边界、持�
 - 使用 \`corepack pnpm dev:electron\` 启动应用。
 - 确认窗口标题为 \`AI DevFlow Studio\` 或 \`ai-devflow-studio\`。
 - 确认 Electron 启动了 \`apps/desktop\`，而非 \`default_app.asar\`。
-- 确认目标桌面渲染进程监听 \`127.0.0.1:5173\`。
-- 在信任演示结果前，清理 \`5173\` 上残留的 DevFlow 监听进程。
-- 确认本地 SQLite 数据库报告 Desktop schema v26；运行时操作的纯元数据升级保留 v20 发件箱；迁移 v21 时不伪造检索索引行；拒绝未知的更新数据库结构版本。
+- 核对实际渲染进程和开发服务器显示的地址，默认端口是 5173。若已有监听进程，先辨明归属，避免误连其他工作区。
+- 确认本地 SQLite 报告 Desktop schema v43，对照 \`apps/desktop/electron/local-store-schema.ts\`。保留 v20 发件箱，迁移 v21 时不伪造检索索引，升级 v42 时保留已有的编码会话与修订。未知的更新版本应拒绝打开。
+- 变更涉及项目记忆时，用独立目录和测试 bank 运行 \`corepack pnpm test:memory-settings-electron\`，比较重启前后的检索设置与讨论常驻约定。
 - 运行打包试点版运行时探针，确认冷启动后已接受动作数仍精确为一，并保留各一条 started 和 succeeded 的本地 MCP 工具审计，绑定精确的安装修订版。
 - 打开工作台并选择 Gate 节点，确认节点详情状态来自实时数据。
 - 使用 \`corepack pnpm test:electron-smoke\` 自动验证 preload、主进程、SQLite 和本地执行行为。
@@ -787,14 +787,14 @@ summary: Electron 演示应证明 Desktop schema v26、生产权限边界、持�
   },
   {
     sourcePath: 'docs/knowledge/checklists/postgres-smoke-readiness.md',
-    updatedAt: '2026-06-20T08:00:00.000Z',
+    updatedAt: '2026-12-12T22:33:00.000Z',
     markdown: `---
 title: Postgres 冒烟测试就绪检查清单
 category: review_checklist
 stages: [test, accept]
 ownerId: u-erich
 tags: postgres, api, smoke, policy, github-delivery
-summary: Postgres 冒烟测试应证明 Team schema v21、数据保留迁移、有界本地开发身份与原生编码摘要引擎、受控 GitHub 交付、运行时/记忆/协作投影、策略、同步与脱敏。
+summary: Postgres 冒烟测试应证明 Team schema v37、数据保留迁移、有界本地开发身份与原生编码摘要引擎、受控 GitHub 交付、运行时/记忆/协作投影、策略、同步与脱敏。
 ---
 
 <a id="postgres-smoke-readiness-checklist"></a>
@@ -804,7 +804,7 @@ summary: Postgres 冒烟测试应证明 Team schema v21、数据保留迁移、�
 当 API、仓储层、迁移、策略、例外审批、同步、GitHub 交付或管理摘要代码变化时，使用本清单。
 
 - 运行 Postgres 冒烟测试前，显式设置 \`DEVFLOW_DATABASE_URL\`。
-- 证明可丢弃的新数据库达到 Team schema v21。
+- 证明可丢弃的新数据库达到 Team schema v37，版本与 \`apps/api/src/db/schema.ts\` 一致。
 - 证明包含数据的 v11-to-v12 迁移完整保留仓库绑定、交付请求、审批、发布、恢复和审计数据。
 - 证明失败的 v11-to-v12 迁移事务性回滚，显式重试后成功一次且不产生重复行。
 - 证明包含数据的 v12-to-v13 迁移将每个旧版已签发凭据的契约版本保留为 \`0\`，\`provider_credential_expires_at\` 与 \`provider_expiry_observed_at\` 均为 NULL；因此在无法确认时拒绝放行，不伪造由提供方确认的过期时间。
@@ -816,6 +816,8 @@ summary: Postgres 冒烟测试应证明 Team schema v21、数据保留迁移、�
 - 证明 v18-to-v19 创建空的 \`agent_coordination_summaries\` 和 \`agent_coordination_projection_audits\` 表，不伪造协作生命周期行。
 - 证明 v19-to-v20 保留已有 GitHub 认证账号、接受 \`local-development\` 并拒绝所有未知认证提供方。
 - 证明 v20-to-v21 保留已有编码摘要、接受 \`native\` 并继续拒绝所有未知编码引擎。
+- 升级到当前版本时，核对既有任务、租约和事件仍可读。迁移 0036 应补齐已有任务组织的容量行，0037 应允许隔离和恢复经验事件，不改写旧验收。
+- 变更涉及调度时，用 \`corepack pnpm bench:queue\` 在临时数据库验证共享额度、跨副本重放与过期接管。该实验与常规 Postgres 冒烟分别记录。
 - 运行 \`DEVFLOW_DATABASE_URL=postgres://... corepack pnpm test:local-auth-postgres-smoke\`，在隔离的数据库结构中证明固定本地 Owner 登录、空团队概览、团队项目和预算写入、仅可复制一次的配对码，以及已配对桌面 Bearer 读取。
 - 验证预置团队数据可经 API 仓储边界读取。
 - 验证策略保存/读取和执行评估行为。
