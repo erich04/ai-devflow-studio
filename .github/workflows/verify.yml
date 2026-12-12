@@ -151,6 +151,18 @@ jobs:
         env:
           DEVFLOW_CODING_SMOKE_NO_SANDBOX: 'true'
 
+      # Use the existing namespace-enabled runner for isolated Chromium service checks.
+      - name: Check service mutations and repeat a signed delivery through the Web queue
+        timeout-minutes: 8
+        env:
+          DEVFLOW_SERVICE_BROWSER: '1'
+          DEVFLOW_TEST_CLOUD_SANDBOX_IMAGE: python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5
+        run: |
+          docker pull "$DEVFLOW_TEST_CLOUD_SANDBOX_IMAGE"
+          corepack pnpm exec playwright install chromium
+          corepack pnpm exec vitest run scripts/service-delivery.test.ts
+          corepack pnpm test:task-lifecycle --browser
+
   postgres-integration:
     name: Postgres integration
     runs-on: ubuntu-latest
@@ -227,6 +239,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          # The frozen transport issue reads the public Git tree at b9411fdd.
+          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v5
         with:
@@ -249,6 +263,7 @@ jobs:
       - name: Verify delivery in fresh containers with local model fixtures
         timeout-minutes: 12
         env:
+          DEVFLOW_ISSUE_JUDGE: '1'
           DEVFLOW_ACCEPTANCE_IMAGE: node@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
           DEVFLOW_SANDBOX_IMAGE: python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5
           OPENCODE_SHA512: skbLGoflCqUSjSN60lXau6t6F0d1kpcf3N9L76hZsRfKJJeyqv+rybhLK6XUdnBzI1jDgg7+zw9bCvDr+UaI8A==
@@ -267,6 +282,8 @@ jobs:
           corepack pnpm test:harness-delivery
           corepack pnpm test:harness-trial --fixture
           corepack pnpm test:harness-trial --fixture --errors
+          corepack pnpm exec vitest run scripts/issue-judge.test.ts
+          corepack pnpm test:harness-trial --fixture --issue=filter --kit
           corepack pnpm test:recall-coding --top-one
       - name: Dispatch a reviewed task through Web, TLS API, Postgres and a disposable Worker
         timeout-minutes: 20
