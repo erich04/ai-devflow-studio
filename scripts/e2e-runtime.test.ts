@@ -1,7 +1,24 @@
 import { describe, expect, it, vi } from 'vitest'
-import { resolveE2eRuntime } from './e2e-runtime.mjs'
+import { isolatedE2eEnv, resolveE2eRuntime } from './e2e-runtime.mjs'
 
 describe('E2E runtime isolation', () => {
+  it('starts the demo from explicit settings and keeps operator credentials out of child processes', () => {
+    const inherited = {
+      Path: 'bin', SystemRoot: 'windows', TMPDIR: 'test-tmp', CI: 'true', PLAYWRIGHT_BROWSERS_PATH: 'browsers',
+      DEVFLOW_CAPTURE_DOC_SCREENSHOTS: '1', COREPACK_HOME: 'tools',
+      DEVFLOW_DATABASE_URL: 'postgres://prod', DATABASE_URL: 'postgres://old', PgUser: 'other',
+      DEVFLOW_E2E_SESSION_SECRET: 'old', DEVFLOW_SESSION_SECRET: 'production', DEVFLOW_WORKER_SIGNING_SECRET: 'key',
+      DEVFLOW_DEPLOYMENT_PROFILE: 'pilot', DEVFLOW_LOCAL_AUTH_ENABLED: 'true',
+      GITHUB_OAUTH_CLIENT_SECRET: 'secret', HINDSIGHT_ENDPOINT: 'internal', DEEPSEEK_API_KEY: 'example',
+      NEXT_PUBLIC_DEVFLOW_API_URL: 'external', NODE_OPTIONS: '--env-file=.env', SOME_NEW_SECRET: 'private',
+    }
+    expect(isolatedE2eEnv(inherited, { DEVFLOW_SESSION_SECRET: 'ephemeral', PORT: '5000' })).toEqual({
+      Path: 'bin', SystemRoot: 'windows', TMPDIR: 'test-tmp', CI: 'true', PLAYWRIGHT_BROWSERS_PATH: 'browsers',
+      DEVFLOW_CAPTURE_DOC_SCREENSHOTS: '1', COREPACK_HOME: 'tools', DEVFLOW_SESSION_SECRET: 'ephemeral', PORT: '5000',
+    })
+    expect(inherited.DEVFLOW_SESSION_SECRET).toBe('production')
+  })
+
   it('uses one explicit private port block when requested', async () => {
     const choosePortBase = vi.fn(async () => 49000)
 

@@ -1,5 +1,23 @@
 import { createServer } from 'node:net'
 
+// Only toolchain, platform and explicit test controls are inherited. Starting
+// from the operator environment could silently turn the seed API into a live
+// Postgres server, or expose provider keys to the renderer and test runner.
+const inheritedKeys = new Set([
+  'PATH', 'HOME', 'USER', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'SYSTEMDRIVE',
+  'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'SHELL', 'TMP', 'TEMP', 'TMPDIR', 'TMPPREFIX',
+  'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM', 'CI', 'NO_COLOR', 'FORCE_COLOR', 'DISPLAY', 'WAYLAND_DISPLAY',
+  'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'XDG_DATA_HOME', 'COREPACK_HOME', 'PNPM_HOME', 'NEXT_TELEMETRY_DISABLED',
+  'PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD', 'PWDEBUG', 'DEVFLOW_CAPTURE_DOC_SCREENSHOTS',
+])
+
+export function isolatedE2eEnv(inherited, explicit) {
+  return {
+    ...Object.fromEntries(Object.entries(inherited).filter(([name]) => inheritedKeys.has(name.toUpperCase()))),
+    ...explicit,
+  }
+}
+
 const MIN_PRIVATE_PORT = 1024
 const MAX_PORT_BASE = 65533
 
