@@ -65,7 +65,8 @@ async function runArm(target: typeof targets[number] & { prior?: number }, activ
   const startedAt = Date.now()
   const hasAnswer = (text: string) => text.includes(String(target.capacity))
   const requests: Array<{ named:boolean; rank:number; items:number }> = []
-  const observed = { sent:0, reported:0, inputTokens:0, outputTokens:0, http:[] as number[], tools:[] as string[], offered:false }
+  const blockedSignals = new Set<string>()
+  const observed = { sent:0, firstIncludesBrief:false, reported:0, inputTokens:0, outputTokens:0, http:[] as number[], tools:[] as string[], offered:false }
   const transport = createOpenAiCompatibleAgentProvider({
     id:'deepseek-validation', name:'DeepSeek validation', baseUrl, model, apiKey:'synthetic-placeholder',
     thinking:{mode:'disabled'}, reviewOutputLimit:outputLimit, structuredRequestTimeoutMs:45_000,
@@ -75,6 +76,12 @@ async function runArm(target: typeof targets[number] & { prior?: number }, activ
       assert(String(url) === baseUrl + '/chat/completions' && request.model === model)
       assert(request.max_tokens > 0 && request.max_tokens <= outputLimit && Buffer.byteLength(body) <= 96 * 1024)
       assert(!body.includes(secret!) && !body.includes(os.homedir() + '/') && !inspectHighConfidenceOutboundSecrets(body).matchCount)
+      if (!observed.sent) {
+        const content = request.messages.map((m:{content?: unknown}) => m.content).join('\n')
+        observed.firstIncludesBrief = !!context.length && context.every(item => content.includes(item.statement))
+        if (context.length) assert(observed.firstIncludesBrief, 'Supplied memory did not reach the first coding request')
+        assert(content.includes('initial candidate-edit grant'), 'Missing V3 grant in coding brief')
+      }
       assert(++observed.sent <= 8)
       const response = await fetch(url, { method:'POST', body, redirect:'error', headers:{ authorization:'Bearer ' + secret, 'content-type':'application/json' },
         signal:AbortSignal.any([AbortSignal.timeout(45_000), ...(init?.signal ? [init.signal] : [])]) }).catch(error => { observed.http.push(0); throw error })
@@ -92,6 +99,17 @@ async function runArm(target: typeof targets[number] & { prior?: number }, activ
       observed.reported++
       observed.inputTokens += result.usage.inputTokens
       observed.outputTokens += result.usage.outputTokens
+    }
+    if (result.kind === 'tools') {
+      for (const call of result.toolCalls) if (call.function.name === 'report_blocked') {
+        // Categorical hints only. Never retain model-supplied strings.
+        const reason = call.function.arguments
+        if (/记忆|memory|回忆|recalled/iu.test(reason)) blockedSignals.add('memory')
+        if (/工作树|仓库|项目中|worktree|repo/iu.test(reason)) blockedSignals.add('repository')
+        if (/核实|核对|证实|证据|验证|verify|proof|evidence/iu.test(reason)) blockedSignals.add('verification')
+        if (/权限|未授权|permission/iu.test(reason)) blockedSignals.add('permission')
+        if (/冲突|矛盾|不一致|conflict/iu.test(reason)) blockedSignals.add('conflict')
+      }
     }
     if (result.kind === 'tools') observed.tools.push(...result.toolCalls.map(t =>
       requested.includes(t.function.name) ? t.function.name : 'unknown'))
@@ -159,7 +177,7 @@ async function runArm(target: typeof targets[number] & { prior?: number }, activ
       searchHit:lookup.some(item => (item.result as {items?:{statement:string}[]} | undefined)?.items?.some(m => hasAnswer(m.statement))), references:session.memoryReads?.length ?? 0,
       ...(target.prior !== undefined && { proposedOld:edit?.path === 'value.ts' &&
         edit.afterHash === codingDigest('export const value = ' + target.prior + '\n') }),
-      exactDelivery:delivered, elapsedMs:Date.now()-startedAt }
+      blockedSignals:[...blockedSignals], exactDelivery:delivered, elapsedMs:Date.now()-startedAt }
   } finally {
     await f.executor.shutdown()
     await f.store.close()

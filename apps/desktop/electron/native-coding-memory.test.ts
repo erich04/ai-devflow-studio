@@ -189,3 +189,19 @@ it('keeps usage but discards late model instructions when their memory was edite
     expect(session.attempts.at(-1)).toMatchObject({ status:'completed',usage:{inputTokens:10,outputTokens:5} })
   } finally { await cleanup(f) }
 })
+
+it('builds the live memory comparison with the same V3 authority as the desktop runtime', async () => {
+  const prompts: string[] = []
+  const statement = '[observation] The setting relay.readWindow was changed to 24580 ms, replacing 4200 ms.'
+  const f = await codingHarnessFixture(async request => {
+    prompts.push(request.messages.map(m => m.content).join('\n'))
+    return stop()
+  }, 'npm test', {}, undefined, { memoryContext:[{ id:'pm-test-setting', statement, revision:1 }] })
+  try {
+    await f.authorize()
+    await f.executor.settled('coding')
+    expect(prompts[0]).toContain(statement)
+    expect(prompts[0]).toContain('initial candidate-edit grant')
+    expect(prompts[0]).not.toContain('Ask permission before bash')
+  } finally { await cleanup(f) }
+})
