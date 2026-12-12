@@ -1,3 +1,4 @@
+import { scoreReview } from './review-markers.mjs'
 import { timingSummary } from './recall-timings.mjs'
 import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
@@ -10,6 +11,10 @@ export function loadArchive() {
   return {
     repeat: JSON.parse(read('memory-repeat.json')),
     conditions: JSON.parse(read('conditions.json')),
+    reviews: read('reviews.jsonl')
+      .trimEnd()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line)),
     trials: read('trials.jsonl')
       .trimEnd()
       .split(/\r?\n/)
@@ -32,6 +37,34 @@ const sorted = (values) => values.toSorted((a, b) => a - b)
 function median(rows, key) {
   const values = sorted(rows.map((row) => count(row[key])))
   return (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2
+}
+
+function reviewsByPhase(rows) {
+  assert.deepEqual(
+    rows.map((row) => row.phase),
+    ['linked', 'linked', 'citations', 'body', 'body', 'typed', 'typed'],
+  )
+  for (const row of rows) {
+    assert.deepEqual(
+      row.results.map((result) => result.scenario),
+      ['unsigned', 'signed', 'conflict'],
+    )
+    assert(row.attempts === row.reported && row.attempts >= 3 && row.attempts <= 6)
+    for (const { scenario, findings, ok } of row.results) {
+      assert.equal(ok, scoreReview(scenario, findings).ok)
+      for (const finding of findings)
+        assert(finding.sources.every((id) => ['run-request', 'delivery-current', 'design-v3'].includes(id)))
+    }
+  }
+  return Object.fromEntries(
+    Object.entries(Object.groupBy(rows, (row) => row.phase)).map(([phase, group]) => {
+      const results = group.flatMap((row) => row.results)
+      return [
+        phase,
+        { calls: sum(group, 'attempts'), passed: results.filter((row) => row.ok).length, total: results.length },
+      ]
+    }),
+  )
 }
 
 function matrix(trials, { tasks, image, callLimit, maxOutputTokens, provider }) {
@@ -327,7 +360,7 @@ function infrastructure({ queue, workers, controls, sandbox: pools }) {
   }
 }
 
-export function summarizeLifecycle({ trials, conditions, deliveries, benchmarks, memory, repeat, handoff }) {
+export function summarizeLifecycle({ reviews, trials, conditions, deliveries, benchmarks, memory, repeat, handoff }) {
   assert.deepEqual(
     deliveries.map((row) => [row.snapshot, row.web]),
     [
@@ -343,6 +376,7 @@ export function summarizeLifecycle({ trials, conditions, deliveries, benchmarks,
   assert.equal(handoff.sizes.length, 2)
   assert(handoff.sizes.every((bytes) => count(bytes) >= handoff.after.minimumBytes && bytes <= 24000))
   return {
+    reviews: reviewsByPhase(reviews),
     trials: matrix(trials, conditions),
     deliveries: deliveries.map(delivery),
     handoff,
@@ -391,6 +425,8 @@ if (import.meta.main) {
     )
     console.log('长期约定 · 每批八个冲突任务')
     console.table(report.agreements)
+    console.log('PR 评审 · 历史意见、签收方案与真实冲突')
+    console.table(report.reviews)
     const { queue, workers } = report
     console.log(
       '入队',

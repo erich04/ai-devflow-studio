@@ -76,3 +76,12 @@ it('checks recall denominators, agreement phases, ledger reconciliation, case si
     expect(() => summarizeLifecycle(data)).toThrow()
   }
 })
+
+it('rescores every simulated PR finding with strict conflict and missing-test checks', () => {
+  const data = loadArchive()
+  const result = summarizeLifecycle(data).reviews
+  expect([result.linked.passed, result.citations.passed, result.body.passed, result.typed.passed]).toEqual([5, 2, 5, 6])
+  const conflict = data.reviews.at(-1).results[2]
+  for (const item of conflict.findings) item.sources = item.sources.filter((ref: string) => ref !== 'design-v3')
+  expect(() => summarizeLifecycle(data)).toThrow()
+})

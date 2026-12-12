@@ -4,11 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import {
-  createOpenAiCompatibleAgentProvider,
-  inspectHighConfidenceOutboundSecrets,
-  parseOpenAiCompatibleProviderUsage,
-} from '../packages/shared/src/index.ts'
+import { syntheticFlash } from './synthetic-flash.mts'
 import { createLocalStore } from '../apps/desktop/electron/local-store.ts'
 import { createHindsightClient } from '../apps/desktop/electron/hindsight-client.ts'
 import { standingEditor } from '../apps/desktop/electron/project-memory-store.ts'
@@ -16,74 +12,7 @@ import { registerProjectMemoryRecall } from '../apps/desktop/electron/coding-con
 import { createProjectMemoryRecall } from '../apps/desktop/electron/project-memory-recall.ts'
 import { WorkbenchConversationService } from '../apps/desktop/electron/workbench-conversation-service.ts'
 
-const key = process.argv[2] === '--deepseek' && process.argv.length === 3 ? process.env.DEEPSEEK_API_KEY : undefined
-delete process.env.DEEPSEEK_API_KEY
-if (!key) throw new Error('Use --deepseek with an approved DEEPSEEK_API_KEY.')
-const baseUrl = 'https://api.deepseek.com'
-const model = 'deepseek-v4-flash'
-let attempts = 0,
-  reported = 0,
-  inputTokens = 0,
-  outputTokens = 0,
-  cacheTokens = 0,
-  bytes = 0
-const fetcher: typeof fetch = async (url, init) => {
-  const body = JSON.parse(String(init?.body))
-  assert(String(url) === baseUrl + '/chat/completions' && body.model === model && init?.method === 'POST')
-  const wire = JSON.stringify({
-    ...body,
-    thinking: { type: 'disabled' },
-    max_tokens: Math.min(body.max_tokens ?? 768, 768),
-  })
-  const size = Buffer.byteLength(wire)
-  if (attempts >= 12 || size > 64000 || size + bytes > 384000) throw new Error('Model budget cap')
-  if (wire.includes(key) || wire.includes(os.homedir() + '/') || inspectHighConfidenceOutboundSecrets(wire).matchCount)
-    throw new Error('Unsafe outbound request')
-  bytes += size
-  attempts++
-  const response = await fetch(url, {
-    method: 'POST',
-    body: wire,
-    redirect: 'error',
-    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-    signal: AbortSignal.any([AbortSignal.timeout(45000), ...(init?.signal ? [init.signal] : [])]),
-  })
-  if (response.ok) {
-    const raw = await response.clone().text()
-    const chunks = body.stream
-      ? raw
-          .split(/\r?\n/u)
-          .filter((r) => r.startsWith('data:') && !r.includes('[DONE]'))
-          .map((row) => row.slice(5))
-      : [raw]
-    for (const chunk of chunks.reverse()) {
-      const value = JSON.parse(chunk)
-      if (!value.usage) continue
-      const usage = parseOpenAiCompatibleProviderUsage(value.usage, { model, baseUrl })
-      if (
-        usage?.inputTokens !== undefined &&
-        usage.outputTokens !== undefined &&
-        usage.usageCompleteness !== 'partial'
-      ) {
-        inputTokens += usage.inputTokens
-        outputTokens += usage.outputTokens
-        cacheTokens += usage.cacheReadTokens ?? 0
-        reported++
-      }
-      break
-    }
-  }
-  return response
-}
-const provider = createOpenAiCompatibleAgentProvider({
-  id: 'deepseek',
-  model,
-  baseUrl,
-  apiKey: 'host-placeholder',
-  fetcher,
-  thinking: { mode: 'disabled' },
-  structuredRequestTimeoutMs: 45000,
-})
+const { provider, usage } = syntheticFlash('standing')
 const dir = await mkdtemp(path.join(os.tmpdir(), 'standing-smoke-'))
 const store = await createLocalStore({ dbPath: path.join(dir, 'temp.sqlite') })
 const projectId = 'synthetic-project'
@@ -221,9 +150,10 @@ try {
       console.error(native ? 'native' : 'structured', trial.code, c.status, ok ? 'ok' : 'failed')
     }
   }
+  const { attempts, reported } = usage()
   if (results.some((row) => !row.ok) || attempts !== reported || attempts === 0) process.exitCode = 1
 } finally {
-  console.log(JSON.stringify({ model, attempts, reported, bytes, inputTokens, outputTokens, cacheTokens, results }))
+  console.log(JSON.stringify({ ...usage(), results }))
   store.close()
   await rm(dir, { recursive: true, force: true })
 }

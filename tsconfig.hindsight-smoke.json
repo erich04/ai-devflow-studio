@@ -26,6 +26,7 @@
     "scripts/project-memory-full-fixtures.mts",
     "scripts/project-memory-rerank-eval.mts",
     "scripts/standing-agreement-live.mts",
+    "scripts/pr-design-review-live.mts",
     "scripts/project-memory-retry-probe.mts",
     "scripts/project-memory-full-validation.mts",
     "scripts/project-memory-coding-probe.mts",

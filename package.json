@@ -52,6 +52,7 @@
     "test:summary-window": "tsx scripts/context-window-probe.mts",
     "test:context-scheduling": "tsx scripts/context-collapse-scheduling.mts",
     "test:context-collapse": "tsx scripts/context-collapse-probe.mts",
+    "test:pr-review-decisions": "tsx scripts/pr-design-review-live.mts",
     "test:standing-agreements": "tsx scripts/standing-agreement-live.mts",
     "test:memory-ranking": "node scripts/build-memory-similarity.mjs && tsx scripts/project-memory-rerank-eval.mts",
     "test:harness-trial": "tsx scripts/harness-delivery-live.mts",
