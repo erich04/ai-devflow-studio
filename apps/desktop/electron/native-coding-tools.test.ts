@@ -37,6 +37,17 @@ it('pages beyond the initial files and applies a digest-bound edit through the e
   await tools.execute('apply_patch', { path: '14.txt', before: 'updated', after: 'repaired', expectedHash: refreshed.hash }, context('repair'))
   // Arbitrary handler errors still use the registry's redacted failure boundary.
   await expect(tools.execute('read_file', { path: '../private-secret-name' }, context('outside-scope'))).rejects.toThrow('Native Tool execution failed: handler_failed')
+  // Safe diagnostics must stay inside the same audited failure boundary.
+  for (const [id, file] of [['dot', './14.txt'], ['absolute', '/private-not-for-the-model/14.txt'], ['drive', 'C:/private-not-for-the-model/14.txt']] as const) {
+    await expect(tools.execute('read_file', { path: file }, context(id))).rejects.toMatchObject({
+      message: 'Use a repository-relative file path such as README.md or src/index.ts, without a leading ./, drive or workspace prefix.',
+    })
+  }
+  await expect(tools.execute('read_ranges', { path: 'missing-folder/14.txt', ranges:[{ startLine:1, limit:2 }] }, context('no-file'))).rejects.toMatchObject({
+    message: 'File unavailable. Check the exact name and spelling relative to the repository root before retrying.',
+  })
+  await expect(tools.execute('read_file', { path: '.env' }, context('sensitive'))).rejects.toThrow('Native Tool execution failed: handler_failed')
+  expect(await tools.execute('read_file', { path:'14.txt' }, context('fixed-path'))).toMatchObject({ content:'repaired' })
   const authorized = await tools.authorize!('write_file', { path: '14.txt', content: 'late', expectedHash: codingDigest('repaired') }, context('late'))
   await mutateNativeCodingSession(store, session.id, draft => { draft.status = 'paused' })
   await expect(authorized()).rejects.toThrow('superseded')

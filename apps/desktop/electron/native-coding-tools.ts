@@ -52,13 +52,13 @@ function definition(name: string, description: string, properties: Record<string
 const builtinDefinitions = [
   definition('list_directory', '分页发现目录及文件；根目录省略 path。默认 100 项，nextOffset 为下一页；不受初始文件清单限制。', { path: string(1000), offset: integer(200000), limit: integer(200) }, []),
   definition('glob_files', '按仓库相对路径 glob 查找文件。*.ts 仅匹配根目录，**/*.ts 包括子目录。返回总数及下一页；空文件范围不等于文字没有命中。', { pattern: string(1000), offset: integer(200000), limit: integer(200) }, ['pattern']),
-  definition('read_file', '按行读取文本，默认 100 行，最多 400 行；用 nextLine 续读。返回文件摘要供编辑校验；二进制不冒充文本。persisted-output 的 path 可直接读取，用 nextOffset 续读超长行。', { path: string(1000), startLine: integer(10000000), limit: integer(400), offset: integer(100000000) }, ['path']),
-  definition('read_ranges', '一次读取同一文件的多组行范围，返回当前内容身份。', { path: string(1000), ranges: { type: 'array', maxItems: 16, items: { type: 'object', properties: { startLine: integer(10000000), limit: integer(400) }, required: ['startLine', 'limit'], additionalProperties: false } } }, ['path', 'ranges']),
+  definition('read_file', '从仓库根目录读取相对路径，如 README.md 或 src/index.ts，不加 ./、绝对路径或工作区前缀。按行读取文本，默认 100 行，最多 400 行；用 nextLine 续读。返回文件摘要供编辑校验；二进制不冒充文本。persisted-output 的 path 可直接读取，用 nextOffset 续读超长行。', { path: string(1000), startLine: integer(10000000), limit: integer(400), offset: integer(100000000) }, ['path']),
+  definition('read_ranges', '使用仓库相对路径（无 ./ 或工作区前缀），一次读取同一文件的多组行范围，返回当前内容身份。', { path: string(1000), ranges: { type: 'array', maxItems: 16, items: { type: 'object', properties: { startLine: integer(10000000), limit: integer(400) }, required: ['startLine', 'limit'], additionalProperties: false } } }, ['path', 'ranges']),
   definition('search_text', '检索文字（默认）或 regex=true 的正则。glob 按仓库相对路径匹配，**/*.ts 包含子目录；单页最多 30 个命中，每行展示最多 500 字，返回总数、扫描范围及 nextOffset。完整内容用 read_file 读取。', { query: string(2000), regex: { type: 'boolean' }, contextLines: integer(5), glob: string(1000), offset: integer(200000), limit: integer(200) }, ['query']),
   definition('find_symbol', '查询带版本的 TypeScript/JavaScript 语义索引；其他语言会说明不可用。', { query: string(500), offset: integer(200000), limit: integer(100) }, ['query']),
   definition('find_references', '按已读文件摘要及行列定位 TypeScript/JavaScript 符号引用。', { path: string(1000), expectedHash: string(64), line: integer(10000000), column: integer(10000000), offset: integer(200000), limit: integer(100) }, ['path', 'expectedHash', 'line', 'column']),
   definition('repo_status', '读取当前候选的真实内容身份和变化。', {}, []),
-  definition('memory_search', '按需查询当前项目中与实现有关的历史决定。每次 1 到 8 条，默认 4 条，每个根任务最多 4 次。只传问题，勿传凭证或源文件。结果仅作背景。', { query: string(500), limit: { type:'integer', minimum:1, maximum:8 } }, ['query']),
+  definition('memory_search', '按需查询当前项目中与实现有关的历史决定，优先用文件中读到的准确名称或标识符查询。每次 1 到 8 条，默认 4 条，每个根任务最多 4 次。只传问题，勿传凭证或源文件。结果仅作背景。', { query: string(500), limit: { type:'integer', minimum:1, maximum:8 } }, ['query']),
   definition('read_history', '用 toolCallId 定位本会话折叠前的工具返回，按字符 offset、limit 分页，默认 6000 字，依 nextOffset 续读。省略 ID 时分页读会话历史。', { toolCallId: string(160), offset: integer(100000000), limit: integer(16000) }, []),
   definition('write_file', '写入候选文本或明确 base64 字节。expectedHash 来自读取；创建时用空字符串；mode 可为 644/755。JS/TS 写入后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), content: string(120000), encoding: { type: 'string', enum: ['utf8', 'base64'] }, mode: { type: 'integer', minimum: 420, maximum: 493 }, expectedHash: string(64) }, ['path', 'content', 'expectedHash'], 'write'),
   definition('apply_patch', '在已读文件中精确替换唯一片段，要求读取时摘要。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), before: string(60000), after: string(60000) }, ['path', 'expectedHash', 'before', 'after'], 'write'),
@@ -139,7 +139,8 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     await saveEffect(effect); return effect.result
   }
   // Reads of one group run at the same time, so each handler finds its own call by the action id.
-  const contexts = new Map<string, Parameters<CodingLoopTools['execute']>[2] & { editFailure?: CodingEditPreconditionError }>()
+  type ExecutionContext = Parameters<CodingLoopTools['execute']>[2] & { safeFailure?: Error }
+  const contexts = new Map<string, ExecutionContext>()
   const run = async (name: string, input: Record<string, unknown>, signal: AbortSignal, operationId: string | undefined): Promise<unknown> => {
     const context = operationId === undefined ? undefined : contexts.get(operationId)
     if (!context) throw new Error('Coding tool call has no active context')
@@ -195,8 +196,18 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         return { path: relative, content: page.slice(offset, offset + 16000), nextOffset: page.length > offset + 16000 ? offset + 16000 : null,
           nextLine: start - 1 + count < lines.length ? start + count : null, hash: codingDigest(bytes) }
       }
-      readable(relative)
-      const file = await workspace.read(relative)
+      // Limit the diagnostics to fixed strings. Do not include host paths, fs
+      // messages, excluded names, or directory listings in a tool error.
+      try { readable(relative) } catch (error) {
+        if (/^(?:\.\/|\/|[a-z]:|\\)/iu.test(relative))
+          context.safeFailure = new Error('Use a repository-relative file path such as README.md or src/index.ts, without a leading ./, drive or workspace prefix.')
+        throw error
+      }
+      const file = await workspace.read(relative).catch(error => {
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT')
+          context.safeFailure = new Error('File unavailable. Check the exact name and spelling relative to the repository root before retrying.')
+        throw error
+      })
       if (file.bytes.includes(0)) return { path: relative, hash: file.hash, binary: true, bytes: file.bytes.length }
       const text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes), lines = text.split('\n'), start = Math.max(1, Number(input.startLine ?? 1))
       const count = Math.min(limit, 400)
@@ -332,7 +343,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     try { return { data: JSON.stringify(await invocation) } }
     catch (error) {
       const context = runtime.activeAction && contexts.get(runtime.activeAction.id)
-      if (context && error instanceof CodingEditPreconditionError) context.editFailure = error
+      if (context && error instanceof CodingEditPreconditionError) context.safeFailure = error
       throw error
     } finally { handlers.delete(invocation) }
   } }))
@@ -412,7 +423,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           await host.assertAuthority(); context.signal.throwIfAborted()
           const latest = await host.store.getNativeCodingSession(host.sessionId)
           if (latest?.objectiveVersion !== context.session.objectiveVersion || latest.status !== 'running' || latest.pendingInput.length) throw new Error('Coding tool authority was superseded before execution')
-          const executionContext: Parameters<CodingLoopTools['execute']>[2] & { editFailure?: CodingEditPreconditionError } = { ...context }
+          const executionContext: ExecutionContext = { ...context }
           contexts.set(context.operationId, executionContext)
           try {
             const output = await registry.execute({ grant, runtime: requested.runtime, actionId: context.operationId, input, signal: context.signal })
@@ -421,7 +432,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
             // The registry still consumes the grant and records a failed audit.
             // Cancellation, unknown effects and all other handler errors retain
             // their original redacted semantics.
-            if (error instanceof NativeToolExecutionError && error.code === 'handler_failed' && executionContext.editFailure) throw executionContext.editFailure
+            if (error instanceof NativeToolExecutionError && error.code === 'handler_failed' && executionContext.safeFailure) throw executionContext.safeFailure
             throw error
           } finally { contexts.delete(context.operationId) }
         }
