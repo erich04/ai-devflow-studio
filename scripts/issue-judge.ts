@@ -74,6 +74,40 @@ async function observe(files: IssueFiles, argv: string[], image: string) {
   }
 }
 
+const bankProbe = `
+import {createHindsightClient} from './apps/desktop/electron/hindsight-client.ts'
+const g='enable_graph_retrieval', r='enable_reranking'
+const bank='release/β', url='https://stub.invalid', root=url+'/v1/default/banks/'+encodeURIComponent(bank)
+const missions={retain:'ingest',observations:'combine',reflect:'review'}
+const results=[]
+for (const [overrides, fault] of [
+  [{}], [{[g]:true,[r]:true}], [{[g]:true}], [{[r]:true}], [{[r]:false,[g]:false}],
+  [{},'foreign'], [{[g]:'false'}], [undefined], [{},'version'], [{},'confirmation'], [null], [{[r]:1}]
+]) {
+  let writes=0, created=false, updated={}, rejected=false
+  const resolved={ [g]: true, [r]: true, ...overrides }
+  const fetcher=async (path,{method,body}) => {
+    if (path===url+'/version' && method==='GET') return Response.json({api_version:fault==='version'?'99':'1.0.0'})
+    if (path===root && method==='PUT') {
+      created=true
+      return Response.json({bank_id:bank})
+    }
+    if (path!==root+'/config'||!created) throw new Error()
+    if (method==='GET') return Response.json({bank_id:fault==='foreign'?'other':bank,config:resolved,overrides})
+    if (method!=='PATCH') throw new Error()
+    writes++
+    updated=JSON.parse(body).updates
+    return Response.json({bank_id:bank,config:{...resolved,...updated,...(fault==='confirmation'?{retain_mission:''}:{})}})
+  }
+  try {await createHindsightClient({endpoint:url,fetcher}).configureMemoryBank(bank,missions)}
+  catch {rejected=true}
+  results.push([rejected,writes,updated[g]??null,updated[r]??null,updated.retain_mission,updated.observations_mission,
+    updated.reflect_mission,updated.enable_observations,updated.enable_auto_consolidation,updated.entities_allow_free_form,updated.retain_extraction_mode,
+    Object.hasOwn(updated,g),Object.hasOwn(updated,r)])
+}
+console.log(JSON.stringify(results))
+`
+
 const transportProbe = `
 import {registerHooks} from 'node:module'
 registerHooks({resolve(spec,context,next) {
@@ -152,7 +186,46 @@ export async function judgeIssue(task: IssueWorkload, files: IssueFiles) {
     return []
   }
   const run = (argv: string[], source = files) => observe(source, argv, image)
-  if (task.id === 'transport') {
+  if (task.id === 'bank') {
+    const client = task.allowed[0]!
+    const result = await run(['--experimental-transform-types', '--input-type=module', '-e', bankProbe], {
+      'package.json': files['package.json']!,
+      [client]: files[client]!,
+    })
+    const actual = rows(result)
+    const row = (index: number) => (Array.isArray(actual[index]) ? (actual[index] as unknown[]) : [])
+    check('module-load', result.exit === 0 && actual.length === 12)
+    const startup = (index: number, graph: boolean, rerank: boolean) => {
+      const a = row(index)
+      return (
+        a[0] === false &&
+        a[1] === 1 &&
+        a[11] === graph &&
+        a[12] === rerank &&
+        (!graph || a[2] === false) &&
+        (!rerank || a[3] === false)
+      )
+    }
+    check('defaults', startup(0, true, true))
+    check('restart', startup(1, false, false))
+    check('graph-only', startup(2, false, true))
+    check('reranking-only', startup(3, true, false))
+    check('opt-out', startup(4, false, false))
+    const rejected = (index: number, writes = 0) => row(index)[0] === true && row(index)[1] === writes
+    check('bank-isolation', rejected(5))
+    check('invalid-value', rejected(6) && rejected(11))
+    check('missing-overrides', rejected(7) && rejected(10))
+    check('version', rejected(8))
+    check('confirmation', rejected(9, 1))
+    check(
+      'missions',
+      [0, 1, 2, 3, 4].every(
+        (index) =>
+          JSON.stringify(row(index).slice(4, 11)) ===
+          JSON.stringify(['ingest', 'combine', 'review', true, true, true, 'concise']),
+      ),
+    )
+  } else if (task.id === 'transport') {
     const shared = Object.fromEntries(
       Object.entries(files).filter(([name]) => name.startsWith('packages/shared/') || name === 'package.json'),
     )

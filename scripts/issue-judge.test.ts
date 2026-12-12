@@ -109,3 +109,32 @@ it('keeps a bounded tool-only trace on an OpenCode failure and preserves the ori
   await expect(runTracedSession(async () => {},broken,trace)).rejects.toThrow('transcript unavailable')
   expect(trace).toEqual(['read','other'])
 })
+
+it.skipIf(!live)(
+  'detects startup resets and rejects partial #316 fixes even if both switches survive one restart',
+  async () => {
+    const task = await issueWorkload('bank')
+    expect(task.issue).toBe(316)
+    expect(Object.keys(task.files).length).toBeGreaterThan(400)
+    const file = task.allowed[0]!
+    const before = await judgeIssue(task, task.files)
+    expect(before.failed).toContain('restart')
+    expect(before.passed).toContain('defaults')
+    const control = referenceFiles(task)
+    const good = await judgeIssue(task, control)
+    expect(good.failed).toEqual([])
+    expect(good.passed.length).toBeGreaterThanOrEqual(7)
+    const mutate = async (from: string, to: string) => {
+      expect(control[file]).toContain(from)
+      return judgeIssue(task, { ...control, [file]: control[file]!.replace(from, to) })
+    }
+    const cross = await mutate('current.bank_id !== bank', 'false')
+    expect(cross.passed).toContain('restart')
+    expect(cross.failed).toContain('bank-isolation')
+    const inherited = await mutate('object(current.overrides)', 'object(current.config)')
+    expect(inherited.passed).toContain('restart')
+    expect(inherited.failed).toContain('defaults')
+    await expect(issueWorkload('bank', true)).rejects.toThrow()
+  },
+  60000,
+)

@@ -100,7 +100,7 @@ export function issueReplay(
     if (names.at(-1) !== 'read_file') return { name: 'read_file', input: { path } }
     const expectedHash = JSON.parse(body.messages.filter((m) => m.role === 'tool').at(-1)?.content ?? '{}').hash
     assert(typeof expectedHash === 'string')
-    if (task.id === 'transport')
+    if (task.id === 'transport' || task.id === 'bank')
       return { name: 'apply_patch', input: { path, expectedHash, before: edits[0]!.before, after: edits[0]!.after } }
     return { name: 'write_file', input: { path, expectedHash, content: referenceFiles(task)[path] } }
   }
@@ -145,6 +145,14 @@ export function repairRequest(failures: string[], diagnostic?: TestFailureSignal
           network.join(', ') +
           '. Network failures must remain network_error even if delivery is not_sent.',
       )
+    if (['defaults', 'restart', 'graph-only', 'reranking-only', 'opt-out'].some(failed))
+      instructions.push(
+        'The startup request does not preserve per-bank choices and initialize missing switches independently.',
+      )
+    if (['bank-isolation', 'invalid-value', 'missing-overrides'].some(failed))
+      instructions.push('Reject invalid bank configuration before sending any updates.')
+    if (['version', 'confirmation', 'missions'].some(failed))
+      instructions.push('Preserve the existing version check, mission updates and confirmation checks.')
     if (failed('capacity'))
       instructions.push(
         'The input_capacity_exceeded case still fails. Verify its cause maps to input_limit, separately from transport and output errors.',

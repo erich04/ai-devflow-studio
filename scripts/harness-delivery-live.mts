@@ -32,7 +32,7 @@ const [flag, ...options] = process.argv.slice(2)
 const errors = options[0] === '--errors'
 const selected = scenarios.find(id=>options[0]==='--issue='+id)
 const pro = !!selected && options[1]==='--pro'
-const kit = !!selected && selected!=='transport' && options[pro?2:1]==='--kit'
+const kit = (selected==='filter'||selected==='syntax') && options[pro?2:1]==='--kit'
 const [only, ...extra] = options.slice(Number(!!selected || errors)+Number(pro)+Number(kit))
 const replay = flag === '--fixture'
 const key = flag === '--deepseek' ? process.env.DEEPSEEK_API_KEY : undefined
@@ -40,7 +40,7 @@ delete process.env.DEEPSEEK_API_KEY
 const image = process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''
 const arms = ['v2','v3','opencode']
 if ((!replay && !key) || (only !== undefined && !arms.includes(only)) || extra.length)
-  throw new Error('Choose --fixture or --deepseek [--errors | --issue=transport|filter|syntax [--pro] [--kit]] [v2|v3|opencode]. Paid mode needs DEEPSEEK_API_KEY.')
+  throw new Error('Choose --fixture or --deepseek [--errors | --issue=transport|bank|filter|syntax [--pro] [--kit]] [v2|v3|opencode]. Paid mode needs DEEPSEEK_API_KEY.')
 if (!/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(image)) throw new Error('Set DEVFLOW_ACCEPTANCE_IMAGE')
 const model = pro ? 'deepseek-v4-pro' : 'deepseek-flash', baseUrl = 'https://api.deepseek.com'
 const task = selected ? await issueWorkload(selected,kit) : undefined
@@ -284,7 +284,7 @@ async function opencode(root: string) {
     { permission:'*',pattern:'*',action:'deny' },
     ...(task ? [
       ...['read','grep','glob'].map(permission=>({permission,pattern:'*',action:'allow' as const})),
-      ...['edit','write'].flatMap(permission=>(task.id==='transport'?['*.ts']:['src/*.js','test/*.js'])
+      ...['edit','write'].flatMap(permission=>(task.id==='transport'||task.id==='bank'?['*.ts']:['src/*.js','test/*.js'])
         .map(pattern=>({permission,pattern,action:'allow' as const}))),
       {permission:'read',pattern:'.git/*',action:'deny' as const},
     ] : ['read','edit','write'].map(permission => ({ permission,pattern:file,action:'allow' as const }))),

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 
 export const historicalCommit = 'b9411fdd68aa7e8ff7120ba4322d73bd2aa8d2ad'
-export const scenarios = ['transport', 'filter', 'syntax'] as const
+export const scenarios = ['transport', 'filter', 'syntax', 'bank'] as const
 export type Scenario = (typeof scenarios)[number]
 export type IssueFiles = Record<string, string>
 export type Edit = { path: string; before: string; after: string }
@@ -93,11 +93,40 @@ test('render keeps the global remaining count in every filter', () => {
 });
 `
 
+// Independent holdout. The approved source is the public snapshot before #316.
+// Neither this reference edit nor the simulated service is in that tree.
+const bankEdit = {
+  path: 'apps/desktop/electron/hindsight-client.ts',
+  before:
+    "      // Recall order is Hindsight's fusion of its vector, keyword and time-based searches\n      // (docs/engineering/project-memory.md). No cross-encoder: the image's is an English model,\n      // and a multilingual one takes 2 to 8 seconds per recall on two CPUs. No graph expansion:\n      // nearly every memory of a project shares its entities, so the expansion adds the same\n      // well-linked memories to every answer and they push the vector matches down.\n      const updates = { enable_observations: true, enable_auto_consolidation: true, entities_allow_free_form: true,\n        retain_extraction_mode: 'concise', retain_mission: missions.retain, observations_mission: missions.observations,\n        reflect_mission: missions.reflect, enable_reranking: false, enable_graph_retrieval: false }\n",
+  after:
+    "      const current = await request('GET', `${bankPath(bank)}/config`)\n      if (current.bank_id !== bank) throw new HindsightError('protocol')\n      const overrides = object(current.overrides)\n      const defaults: Record<string, false> = {}\n      for (const field of ['enable_reranking', 'enable_graph_retrieval']) {\n        if (!Object.hasOwn(overrides, field)) defaults[field] = false\n        else if (typeof overrides[field] !== 'boolean') throw new HindsightError('protocol')\n      }\n      const updates = { enable_observations: true, enable_auto_consolidation: true, entities_allow_free_form: true,\n        retain_extraction_mode: 'concise', retain_mission: missions.retain, observations_mission: missions.observations,\n        reflect_mission: missions.reflect, ...defaults }\n",
+}
+
 export async function issueWorkload(id: Scenario, kit = false): Promise<IssueWorkload> {
-  if (id === 'transport') {
+  if (id === 'transport' || id === 'bank') {
     assert(!kit)
     const files = historicalSources()
     files['package.json'] = JSON.stringify({ private: true, type: 'module', scripts: { test: 'node --test' } })
+    if (id === 'bank') {
+      assert(files[bankEdit.path]!.includes(bankEdit.before))
+      return {
+        id,
+        issue: 316,
+        source: historicalCommit,
+        files,
+        allowed: [bankEdit.path],
+        edits: [bankEdit],
+        objective:
+          'Fix the Hindsight client startup configureMemoryBank bug in the desktop project memory path. ' +
+          'Restarting must preserve explicit per-bank enable_graph_retrieval and enable_reranking choices independently. ' +
+          'After creating the bank, GET its /config returns {bank_id,config,overrides}. Resolved config includes inherited server defaults. ' +
+          'Only initialize switches missing from overrides to false. Never PATCH an explicitly configured switch, even if false. ' +
+          'Reject a mismatched bank or malformed overrides (including non-boolean switch values) before any PATCH. ' +
+          'Keep version checks, missions, automatic observations and consolidation, and existing PATCH response validation. ' +
+          'Only edit the Hindsight client, no UI or unrelated changes.',
+      }
+    }
     const file = 'packages/shared/src/workflow-agent.ts'
     assert(files[file]!.includes(transportAnchor))
     return {
