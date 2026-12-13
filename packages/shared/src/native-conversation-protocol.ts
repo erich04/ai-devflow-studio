@@ -40,3 +40,21 @@ export function validateNativeHistory(messages: NativeToolMessage[], allowPendin
   }
   if (pending.size && !allowPending) throw new Error('Incomplete native tool pair')
 }
+
+/** DeepSeek tool turns require a string field on every assistant message.
+ * A locally generated collapse marker has no provider reasoning to replay.
+ * Project only on the wire, leaving persisted transcripts and digests intact. */
+export function deepSeekToolHistory(messages:readonly NativeToolMessage[]) {
+  return messages.map(message=>message.role==='assistant' && message.reasoning_content===undefined ?
+    {...message,reasoning_content:''} : message)
+}
+
+/** If the last N complete cycles match, return the next expected observation.
+ * A warning alone never establishes that the *next* read will be unchanged. */
+export function repeatedObservation(fingerprints:readonly string[], limit:number, maxPeriod:number) {
+  for (let period=1; period<=maxPeriod; period++) {
+    const recent = fingerprints.slice(-period*limit)
+    if (recent.length===period*limit && recent.every((value,i)=>value===recent[i%period])) return recent[0]
+  }
+  return undefined
+}

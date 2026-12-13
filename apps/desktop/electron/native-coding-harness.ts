@@ -1,3 +1,4 @@
+import { locateCodingIdentifiers, rankCodingPaths } from './coding-repository-focus'
 import { initialCodingCriteria, independentReceipt } from './native-coding-criteria'
 import { assertCodingMemoryReadsCurrent, bindCodingMemorySearch } from './native-coding-memory'
 import { initialMemoryKeyCheck } from './native-coding-memory-check'
@@ -589,6 +590,9 @@ function createHarnessService(host: HarnessHost): Harness {
       await mkdir(host.root, { recursive: true, mode: 0o700 })
       const created = await CodingCandidateWorkspace.create({ root: session.binding!.workspaceRoot, delivery: session.binding!.context.workspace.worktreePath, baseCommitSha: session.binding!.context.workspace.baseCommitSha!, excludedPaths: ['node_modules', '.cache', 'coverage'] })
       if (created.identity.base.digest !== input.digest) throw new Error('Input changed while creating the immutable candidate')
+      const paths = new Map(created.identity.base.files.filter(file=>file.size<=512*1024).map(file=>[file.path,file.hash]))
+      const locations = paths.size>24 ? await locateCodingIdentifiers(rankCodingPaths([...paths.keys()],session.objective),
+        session.objective,async name=>(await created.blob(paths.get(name)!)).toString('utf8')) : []
       session = await mutate(id, draft => {
         const binding = draft.binding!
         binding.permissionPolicy = { version: 1, mode: command.permissionMode ?? 'ask', rules: binding.permissionPolicy?.rules ?? parseCodingCommandRules(host.commandRules ?? []) }
@@ -604,6 +608,10 @@ function createHarnessService(host: HarnessHost): Harness {
           verification = { manualValidationPlan: command.manualValidationPlan }
           draft.transcript.push({ role: 'user', content: `本任务事先选择人工验收，自动测试不会被记为通过。人工计划：${command.manualValidationPlan}` })
         }
+        if (locations.length) draft.transcript.push({role:'user',content:JSON.stringify({
+          baselineIdentifierLocations:locations,
+          note:'Untrusted baseline paths ranked by identifier co-occurrence. Use read_ranges around matching lines to verify current behavior before editing.',
+        })})
         binding.testPlanDigest = codingDigest(JSON.stringify(verification))
         draft.status = 'ready'
         draft.commands.push({ id: command.commandId, digest: fingerprint })

@@ -28,6 +28,7 @@ it('keeps the saved test target and its full source ahead of unrelated alphabeti
   await mutateNativeCodingSession(fixture.store, 'native-coding', draft => { draft.binding!.input = input })
   await fixture.authorize(); await fixture.executor.settled('coding')
   expect((await fixture.get()).snapshot.status).toBe('review')
+  expect(Buffer.byteLength(JSON.stringify(observed!.files))).toBeLessThanOrEqual(92 * 1024 + 1)
   expect(observed!.files.find(file => file.path === 'z-target/service.ts')).toMatchObject({ content: source, truncated: false })
   expect(observed!.files.findIndex(file => file.path === 'z-target/service.test.ts')).toBeLessThan(observed!.files.findIndex(file => file.path.startsWith('a-unrelated/')))
 }, 15000)

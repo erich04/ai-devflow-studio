@@ -12,6 +12,8 @@ export type ResolvedRequestPolicy = {
   outputTokenCap: number
   contextTokens: number
   maxInputBytes: number
+  /** Optional task-wide HTTP budget snapshot before dispatch. The transport still enforces both limits. */
+  dispatchRemaining?: { calls: number; bytes: number; previousBytes: number }
   contentBytes: number
   reasoningBytes: number
   envelopeBytes: number

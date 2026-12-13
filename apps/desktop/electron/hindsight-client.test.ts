@@ -109,18 +109,18 @@ it('configures a project memory bank with its missions and verifies the saved co
     requests.push({ method: init?.method ?? 'GET', url: String(url), body })
     if (String(url).endsWith('/version')) return Response.json({ api_version: '1.0.0' })
     if (init?.method === 'PATCH') { saved = body.updates; return Response.json({ bank_id: 'df-memory-1', config: saved }) }
-    return Response.json({ bank_id: 'df-memory-1' })
+    return Response.json({ bank_id: 'df-memory-1', overrides: {} })
   })
   const client = createHindsightClient({ endpoint: 'http://127.0.0.1:8890', fetcher })
   const missions = { retain: 'Keep project decisions.', observations: 'Consolidate conventions.', reflect: 'Answer as a senior engineer.' }
   await client.configureMemoryBank('df-memory-1', missions)
   expect(requests.map((item) => `${item.method} ${new URL(item.url).pathname}`)).toEqual([
-    'GET /version', 'PUT /v1/default/banks/df-memory-1', 'PATCH /v1/default/banks/df-memory-1/config'])
-  expect(requests[2]!.body).toEqual({ updates: { enable_observations: true, enable_auto_consolidation: true, entities_allow_free_form: true,
+    'GET /version', 'PUT /v1/default/banks/df-memory-1', 'GET /v1/default/banks/df-memory-1/config', 'PATCH /v1/default/banks/df-memory-1/config'])
+  expect(requests[3]!.body).toEqual({ updates: { enable_observations: true, enable_auto_consolidation: true, entities_allow_free_form: true,
     retain_extraction_mode: 'concise', retain_mission: missions.retain, observations_mission: missions.observations, reflect_mission: missions.reflect,
     enable_reranking: false, enable_graph_retrieval: false } })
   fetcher.mockImplementation(async (url, init) => String(url).endsWith('/version') ? Response.json({ api_version: '1.0.0' })
-    : init?.method === 'PATCH' ? Response.json({ bank_id: 'df-memory-1', config: { ...saved, enable_observations: false } }) : Response.json({}))
+    : init?.method === 'PATCH' ? Response.json({ bank_id: 'df-memory-1', config: { ...saved, enable_observations: false } }) : Response.json({ bank_id: 'df-memory-1', overrides: {} }))
   await expect(client.configureMemoryBank('df-memory-1', missions)).rejects.toThrow('protocol')
 })
 it('retains a project memory document that replaces its earlier revision in one shared belief set', async () => {
@@ -242,4 +242,50 @@ it('creates, updates, lists, empties and refreshes knowledge pages (mental model
   await expect(client.clearMentalModel('df-memory-1', 'missing')).resolves.toBeUndefined()
   expect(await client.refreshMentalModel('df-memory-1', 'devflow-decisions')).toBe('op-refresh')
   expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/v1/default/banks/df-memory-1/mental-models/devflow-decisions/refresh' })
+})
+
+it('does not overwrite explicit project retrieval switches when the desktop starts again', async () => {
+  const overrides = { enable_reranking: true, enable_graph_retrieval: true }
+  const patch = vi.fn()
+  const client = createHindsightClient({ endpoint: 'http://127.0.0.1:8890', fetcher: async (url, init) => {
+    if (String(url).endsWith('/version')) return Response.json({ api_version: '1.0.0' })
+    if (init?.method === 'PATCH') {
+      const { updates } = JSON.parse(String(init.body))
+      patch(updates)
+      return Response.json({ bank_id: 'project', config: { ...overrides, ...updates } })
+    }
+    return Response.json({ bank_id: 'project', config: { ...overrides }, overrides })
+  } })
+  const missions = { retain: 'History', observations: 'Agreements', reflect: 'Explain' }
+  await client.configureMemoryBank('project', missions)
+  expect(patch.mock.calls[0]![0]).not.toHaveProperty('enable_reranking')
+  expect(patch.mock.calls[0]![0]).not.toHaveProperty('enable_graph_retrieval')
+  Reflect.deleteProperty(overrides, 'enable_graph_retrieval')
+  await client.configureMemoryBank('project', missions)
+  expect(patch.mock.calls[1]![0]).not.toHaveProperty('enable_reranking')
+  expect(patch.mock.calls[1]![0]).toHaveProperty('enable_graph_retrieval', false)
+  Object.assign(overrides, { enable_reranking: 'invalid' })
+  await expect(client.configureMemoryBank('project', missions)).rejects.toThrow('protocol')
+  expect(patch).toHaveBeenCalledTimes(2)
+})
+
+it('reads only the effective bank retrieval flags and rejects absent, malformed or foreign settings', async () => {
+  let restored: unknown = {
+    bank_id: 'mem',
+    config: { enable_graph_retrieval: true, enable_reranking: false, unrelated: 'secret' },
+    overrides: {},
+  }
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(restored))
+  const client = createHindsightClient({ endpoint: 'http://127.0.0.1:8888', fetcher })
+  await expect(client.memoryRetrieval('mem')).resolves.toEqual({ graph: true, reranking: false })
+  expect(fetcher.mock.calls[0]?.[0]).toBe('http://127.0.0.1:8888/v1/default/banks/mem/config')
+  expect(fetcher.mock.calls[0]?.[1]?.method).toBe('GET')
+  for (const row of [
+    { bank_id: 'other', config: { enable_graph_retrieval: true, enable_reranking: true } },
+    { bank_id: 'mem', config: {} },
+    { bank_id: 'mem', config: { enable_graph_retrieval: true, enable_reranking: 'true' } },
+  ]) {
+    restored = row
+    await expect(client.memoryRetrieval('mem')).rejects.toThrow('protocol')
+  }
 })

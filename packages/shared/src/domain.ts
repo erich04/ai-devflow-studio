@@ -441,6 +441,23 @@ export type AgentEvent = {
   clarificationAudit?: ClarificationAuditRecord
   /** Which design version a design-review approval confirmed (plan S4, Z2). */
   designAudit?: DesignAuditRecord
+  /** Main measured the protected context after optional memory fallback, before reserving a run. */
+  briefOverflow?: CodingBriefOverflow
+  /** A return to review never overwrites the earlier signature. */
+  briefRecovery?: {
+    actorId: string
+    fromVersion: number
+    overflow?: CodingBriefOverflow
+    design: DesignRevisionIdentity
+    size: import('./coding-brief-capacity').CodingBriefFootprint
+  }
+}
+
+export type CodingBriefOverflow = {
+  runVersion: number
+  design: DesignRevisionIdentity
+  requiredBytes: number
+  limitBytes: number
 }
 
 /** Design material identity: designs have no revision number (plan §9.1, S4 Z1). */
@@ -715,7 +732,13 @@ export type AgentReviewSubjectArtifact = {
   redacted: boolean
 }
 
+/** Authority is limited to an upstream design decision. Never a second PR subject or proof of delivery. */
+export type ApprovedReviewDesignReceipt =
+  | { status: 'unverified' | 'omitted_budget' }
+  | (DesignRevisionIdentity & { status: 'included'; sequence: number; bodyDigest: string })
+
 export type AgentReviewContextManifest = {
+  approvedDesign?: ApprovedReviewDesignReceipt
   version: 1
   stage: NodeStage
   coverage: AgentReviewCoverageState
@@ -760,6 +783,7 @@ export type AgentReviewContextManifest = {
 }
 
 export type AgentReviewContext = {
+  approvedDesign?: Pick<AgentReviewSubjectArtifact, 'id' | 'title' | 'summary' | 'content' | 'updatedAt' | 'contentDigest'>
   run: Pick<WorkflowRun, 'id' | 'title' | 'request' | 'projectId' | 'status' | 'branchName' | 'pullRequestUrl'>
   node: Pick<WorkflowNode, 'id' | 'stage' | 'title' | 'subtitle' | 'kind' | 'status' | 'requiredRole'>
   artifacts: Array<Pick<Artifact, 'id' | 'kind' | 'title' | 'summary' | 'content' | 'redacted'>>

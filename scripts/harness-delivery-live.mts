@@ -1,5 +1,6 @@
-/** Compare a synthetic task with either a local replay or an explicit paid provider. No access to the developer's project.
- * Only the precomputed exact solution can pass the lab approval step.
+/** Replay fixtures or explicitly opt into paid calls on bounded public or synthetic inputs.
+ * Only exact CLI fixtures are approved. Issue proposals stop before approval,
+ * and their behavior is measured in a separate offline Docker judge.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -7,10 +8,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  createOpenAiCompatibleAgentProvider, inspectHighConfidenceOutboundSecrets,
+  codingTestGuidance, createOpenAiCompatibleAgentProvider, inspectHighConfidenceOutboundSecrets, parseOpenAiCompatibleProviderUsage,
   type AcceptanceReceipt, type AgentProviderUsage, type WorkflowRun,
 } from '../packages/shared/src/index.ts'
-import { codingDigest } from '../apps/desktop/electron/coding-candidate-workspace.ts'
+import { mutateNativeCodingSession } from '../apps/desktop/electron/native-coding-session.ts'
+import { trialNativeProvider, issueLimits, fixtureLimits, checkTrialDispatch, searchOutcomes } from './harness-trial-budget.mts'
+import { codingTestInputUpdate } from '../apps/desktop/electron/coding-test-inputs.ts'
+import { codingDigest, CodingCandidateWorkspace } from '../apps/desktop/electron/coding-candidate-workspace.ts'
 import { createCodingRuntime } from '../apps/desktop/electron/coding-runtime.ts'
 import { createLocalStore } from '../apps/desktop/electron/local-store.ts'
 import { codingHarnessFixture } from '../apps/desktop/electron/native-coding-test-fixture.ts'
@@ -18,33 +22,48 @@ import { createNativeCodingExecutorV2, createAgentProviderNativeCodingV2Decision
 import { createOpencodeProcessManager } from '../apps/desktop/electron/opencode-process.ts'
 import { isolatedOpencodeProfileEnv } from '../apps/desktop/electron/opencode-profile-isolation.ts'
 import { opencodeProviderBindingEnv } from '../apps/desktop/electron/opencode-provider-binding.ts'
-import { createOpencodeSession, listOpencodeMessages, sendOpencodeMessage, type OpencodePermissionRule } from '../apps/desktop/electron/opencode-http-adapter.ts'
+import { OpencodeMessageResponseError, createOpencodeSession, listOpencodeMessages, sendOpencodeMessage, type OpencodePermissionRule } from '../apps/desktop/electron/opencode-http-adapter.ts'
 import { createGovernedOpencodeProxy } from '../apps/desktop/electron/governed-opencode-proxy.ts'
 import { deliveryFixtureResponse } from './harness-delivery-replay.ts'
+import { issueControls, issueEvidence, issueReplay, readEdits, repairRequest, runTracedSession } from './harness-issue.ts'
+import { applyEdits, issueWorkload, scenarios, type IssueFiles } from './issue-workloads.ts'
+import { judgeIssue } from './issue-judge.ts'
 import { seed, savedCheck, instruction, errorInstruction } from './harness-delivery-fixture.ts'
 
 const [flag, ...options] = process.argv.slice(2)
 const errors = options[0] === '--errors'
-const [only, ...extra] = options.slice(errors ? 1 : 0)
+const selected = scenarios.find(id=>options[0]==='--issue='+id)
+const pro = !!selected && options[1]==='--pro'
+const kit = (selected==='filter'||selected==='syntax') && options[pro?2:1]==='--kit'
+const [only, ...extra] = options.slice(Number(!!selected || errors)+Number(pro)+Number(kit))
 const replay = flag === '--fixture'
 const key = flag === '--deepseek' ? process.env.DEEPSEEK_API_KEY : undefined
 delete process.env.DEEPSEEK_API_KEY
 const image = process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''
 const arms = ['v2','v3','opencode']
 if ((!replay && !key) || (only !== undefined && !arms.includes(only)) || extra.length)
-  throw new Error('Choose --fixture or --deepseek [--errors] [v2|v3|opencode]. Only the latter requires DEEPSEEK_API_KEY.')
+  throw new Error('Choose --fixture or --deepseek [--errors | --issue=transport|bank|filter|syntax [--pro] [--kit]] [v2|v3|opencode]. Paid mode needs DEEPSEEK_API_KEY.')
 if (!/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(image)) throw new Error('Set DEVFLOW_ACCEPTANCE_IMAGE')
-const model = 'deepseek-v4-flash', baseUrl = 'https://api.deepseek.com'
-const { files, fixed } = await seed(errors)
+const model = pro ? 'deepseek-v4-pro' : 'deepseek-flash', baseUrl = 'https://api.deepseek.com'
+const task = selected ? await issueWorkload(selected,kit) : undefined
+const { files:example, fixed } = await seed(errors)
+let files:IssueFiles = task?.files ?? example
+let candidate:IssueFiles|undefined
+let round=0
 const file = 'color.cjs'
-const maxOutputTokens = 1536
-const modelLimit = 10
-const objective = (errors ? errorInstruction : instruction) + ' Use the minimal edit. Do not run commands, create files or delegate. The host runs all checks.'
-const empty = () => ({ toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
+const {output:maxOutputTokens, calls:modelLimit, perRequest} = task ? issueLimits : fixtureLimits
+const baseObjective = (task?.objective ?? (errors ? errorInstruction : instruction)) + ' Use the minimal edit. Do not run commands, create files or delegate. The host runs all checks.'
+let objective = baseObjective
+let previousBytes = 0
+type Preflight = { measured:number; fullTools:number; hint:boolean }
+const pendingNative = new Map<string,Preflight>()
+const empty = () => ({ searches: undefined as ReturnType<typeof searchOutcomes>[]|undefined, preflight: undefined as Preflight[]|undefined, evidenceViews:undefined as ReturnType<typeof issueEvidence>[] | undefined, readOnlyBindings:0, kitReferenced:false, folds:0, blocked:'', maxWireBytes:0, awaitingTestApproval:false, manifestPaths:undefined as number|undefined, includesTarget:undefined as boolean|undefined, selectedTarget:undefined as boolean|undefined, toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
   planCoverage:[] as { required:number; submitted:number; unknown:number; extraFields:boolean }[], stage:'setup', status:0, steps:undefined as number | undefined, version:'', trace:[] as string[], pause:'' })
 let metrics = empty()
 let activeArm = ''
-function meter(usage?: AgentProviderUsage) {
+const pendingUsage: Promise<void>[]=[]
+function meter(usage?: AgentProviderUsage, remote=false) {
+  if (task && !replay && !remote) return
   if (usage?.inputTokens === undefined || usage.outputTokens === undefined || usage.usageCompleteness === 'partial') return
   metrics.reported++
   metrics.inputTokens += usage.inputTokens
@@ -59,14 +78,26 @@ const fetcher: typeof fetch = async (url, init) => {
   assert(body.model === model && body.max_tokens >= 1 && body.max_tokens <= maxOutputTokens)
   const wire = JSON.stringify({ ...body, thinking: { type:'disabled' } })
   const size = Buffer.byteLength(wire)
-  assert(metrics.calls < modelLimit && size <= 96 * 1024)
-  assert((!key || !wire.includes(key)) && !wire.includes(os.homedir() + '/') && !inspectHighConfidenceOutboundSecrets(wire).matchCount)
+  const preflight = activeArm==='v3' ? pendingNative.get(codingDigest(wire)) : undefined
+  if (activeArm === 'v3' && !preflight) {
+    metrics.blocked='projection-mismatch'
+    checkTrialDispatch(metrics.blocked)
+  }
+  if (metrics.calls>=modelLimit) metrics.blocked='model-call-cap'
+  else if (size>perRequest || (task && metrics.requestBytes+size>issueLimits.bytes)) metrics.blocked='wire-cap'
+  else if ((key && wire.includes(key)) || wire.includes(os.homedir()+'/') || inspectHighConfidenceOutboundSecrets(wire).matchCount)
+    metrics.blocked='outbound-review'
+  checkTrialDispatch(metrics.blocked)
+  metrics.maxWireBytes=Math.max(metrics.maxWireBytes,size)
+  if (task && preflight) (metrics.preflight ??= []).push(preflight)
+  if (task && activeArm==='v3' && metrics.stage==='implementation') (metrics.evidenceViews ??= []).push(issueEvidence(task,body.messages))
   metrics.calls++
   metrics.requestBytes += size
+  previousBytes = size
   // Keep the real adapter, capability checks and request format for replay.
   // Intercept before the network boundary. A key can exist only in paid mode.
   if (replay) {
-    const response = deliveryFixtureResponse(activeArm, metrics.stage, body, fixed, errors ? files[file] : undefined)
+    const response = task ? issueReplay(task,files,round,activeArm,metrics.stage,body) : deliveryFixtureResponse(activeArm, metrics.stage, body, fixed, errors ? files[file] : undefined)
     metrics.status = response.status
     return response
   }
@@ -75,6 +106,17 @@ const fetcher: typeof fetch = async (url, init) => {
     headers:{ 'content-type':'application/json', authorization:'Bearer ' + key },
     signal: AbortSignal.any([AbortSignal.timeout(45000), ...(init?.signal ? [init.signal] : [])]) })
   metrics.status = response.status
+  // Count HTTP attempts, including retries rejected by a higher-level
+  // tool parser. Missing usage stays visible and prevents a paid success.
+  if (task && response.ok) pendingUsage.push(response.clone().text().then(text=>{
+    const chunks=body.stream ? text.split(/\r?\n/u).filter(row=>row.startsWith('data:') && !row.includes('[DONE]')).map(row=>row.slice(5)) : [text]
+    for (const chunk of chunks.reverse()) {
+      const value=JSON.parse(chunk)
+      if (!value.usage) continue
+      meter(parseOpenAiCompatibleProviderUsage(value.usage,{model,baseUrl}),true)
+      break
+    }
+  }).catch(()=>{}))
   return response
 }
 function agent() {
@@ -113,10 +155,23 @@ async function v2(root: string) {
     const executor = createNativeCodingExecutorV2({store,configVersion:1,runSavedTest:check,decisionProvider:{
       ...provider, async complete(input) {
         metrics.stage = input.phase
+        if (task) {
+          const prompt=JSON.parse(input.userPrompt)
+          if (input.phase==='analysis') {
+            metrics.manifestPaths=prompt.repositoryManifest.length
+            metrics.includesTarget=prompt.repositoryManifest.includes(task.allowed[0])
+          } else if (input.phase==='initial') {
+            metrics.selectedTarget=prompt.allowedPaths.includes(task.allowed[0])
+            metrics.readOnlyBindings += prompt.readOnlyCalls?.filter((row:{ argumentBinding?:unknown })=>row.argumentBinding).length ?? 0
+          }
+        }
         const result = await provider.complete({ ...input, maxOutputTokens })
         meter(result.usage)
         // V2 proposes typed decisions rather than making model tool calls.
         metrics.trace.push(input.phase)
+        if (task && input.phase==='initial') {
+          for (const key of ['stateVersion','summary','changes']) if (!Object.hasOwn(result.value,key)) metrics.trace.push('missing_'+key)
+        }
         if (Array.isArray(result.value.files)) metrics.proposedReads = (metrics.proposedReads ?? 0) + result.value.files.length
         if (Array.isArray(result.value.changes)) metrics.proposedEdits = (metrics.proposedEdits ?? 0) + result.value.changes.length
         return result
@@ -128,8 +183,14 @@ async function v2(root: string) {
     metrics.stage = 'scope'
     const [permission] = await store.listCodingPermissionRequests(codingRun.id)
     const [changes] = await store.listCodingChangeSets(codingRun.id)
+    if (task) {
+      assert(permission?.origin === 'coding_executor' && changes?.changes.length)
+      candidate = applyEdits(files,changes.changes.flatMap(edit=>edit.replacements.map(item=>
+        ({path:edit.path,before:item.oldText,after:item.newText}))))
+      return
+    }
     assert(permission?.origin === 'coding_executor' && changes?.changes.length === 1 && changes.changes[0]?.path === file)
-    let projected = files[file]
+    let projected = files[file]!
     for (const item of changes.changes[0].replacements) projected = projected.replace(item.oldText, () => item.newText)
     assert(projected === fixed)
     metrics.stage = 'verify'
@@ -141,11 +202,22 @@ async function v2(root: string) {
 
 async function v3() {
   const raw = agent()
+  const projected = trialNativeProvider(raw,task ? () => ({calls:metrics.calls,requestBytes:metrics.requestBytes,previousBytes}) : undefined)
   const complete: NonNullable<typeof raw.completeNativeConversation> = async input => {
     const author = input.nativeOperation?.purpose === 'coding-acceptance-plan'
     metrics.stage = author ? 'independent-author' : 'implementation'
-    const tools = input.tools.filter(t => ['read_file','write_file','apply_patch','propose_changeset','submit_independent_checks'].includes(t.function.name))
-    const result = await raw.completeNativeConversation!({ ...input, tools, maxOutputTokens })
+    const serialized = projected.serializeNativeRequest!(input)
+    const nativeDigest = input.nativeOperation?.version
+    assert(nativeDigest && nativeDigest===codingDigest(serialized))
+    const {tools} = JSON.parse(serialized) as Pick<typeof input,'tools'>
+    if (input.nativeOperation?.purpose==='coding-compaction') assert(tools.some(tool=>tool.function.name==='compact_context'))
+    pendingNative.set(nativeDigest,{
+      measured: Buffer.byteLength(serialized), fullTools: Buffer.byteLength(raw.serializeNativeRequest!(input)),
+      hint: !author && input.nativeOperation?.purpose==='coding' && (input.messages.at(-1)?.content?.includes(
+        '"dispatchRemaining":{"calls":'+(modelLimit-metrics.calls)+',"bytes":'+(issueLimits.bytes-metrics.requestBytes)+','
+      ) ?? false),
+    })
+    const result = await projected.completeNativeConversation!(input).finally(()=>pendingNative.delete(nativeDigest))
     meter(result.usage)
     metrics.toolRequests = (metrics.toolRequests ?? 0) + (result.kind === 'tools' ? result.toolCalls.length : 0)
     if (author && result.kind === 'tools') {
@@ -162,18 +234,57 @@ async function v3() {
     return result
   }
   const fixture = await codingHarnessFixture(complete, 'npm test',
-    { ...raw, resolveRequestPolicy: input => raw.resolveRequestPolicy!({ ...input, maxOutputTokens }) }, complete,
-    { containerImage:image, userInstruction:objective, omitSampleSource:true, baselineFiles:files, taskTokens:100000 })
+    projected, complete,
+    { containerImage:image, userInstruction:objective, omitSampleSource:true, baselineFiles:files, taskTokens:task?200000:100000 })
   try {
+    // A fresh repair run inherits only the remaining calls. The transport
+    // counts retries and enforces the aggregate limit across both workspaces.
+    await mutateNativeCodingSession(fixture.store,'native-coding',session=>{
+      assert(session.status==='waiting_permission' && session.steps===0 && metrics.calls<modelLimit)
+      session.limits.maxSteps=Math.min(session.limits.maxSteps,modelLimit-metrics.calls)
+      session.limits.batchSteps=Math.min(session.limits.batchSteps,session.limits.maxSteps)
+    })
     await fixture.authorize({profile:'container'})
     await fixture.executor.settled('coding')
     const view = (await fixture.get()).snapshot
     metrics.steps = view.steps
+    metrics.folds+=(await fixture.store.getNativeCodingSession('native-coding'))?.compactions.length ?? 0
     if (view.pauseReason && /^[a-z_]{1,60}$/u.test(view.pauseReason)) metrics.pause = view.pauseReason
+    if (task) metrics.trace.push('stop:'+view.status)
     metrics.stage = 'scope:' + view.status
+    if (task) {
+      const session=await fixture.store.getNativeCodingSession('native-coding')
+      if (session) (metrics.searches ??= []).push(searchOutcomes(session.transcript))
+      const workspace=session?.binding?.workspaceRoot
+      assert(workspace && workspace.startsWith(fixture.root+path.sep))
+      if (view.status==='waiting_permission') {
+        // Existing test inputs need human approval. Score only the staged
+        // bytes, without granting permission or touching the delivery tree.
+        const pending=session.permissions.at(-1)
+        assert(pending?.kind==='test_inputs' && pending.decision==='pending')
+        const tree=await CodingCandidateWorkspace.open(workspace)
+        const target=await tree.inspect()
+        const base=tree.identity.base
+        const value=codingTestInputUpdate(base,target)
+        assert(value && pending.digest===codingDigest(JSON.stringify({kind:'test_inputs',value})))
+        assert(target.files.length===base.files.length)
+        const previous=new Map(base.files.map(item=>[item.path,item]))
+        const edits=target.files.flatMap(item=>{
+          const before=previous.get(item.path)
+          assert(before && before.mode===item.mode)
+          return before.hash===item.hash?[]:[{path:item.path,beforeHash:before.hash,afterHash:item.hash}]
+        })
+        metrics.awaitingTestApproval=true
+        candidate=await readEdits(tree.candidatePath,files,task.allowed,edits)
+        return
+      }
+      assert(view.status==='review' && view.revision && view.revision.files.length===view.revisionPage?.total)
+      candidate=await readEdits(path.join(workspace,'candidate'),files,task.allowed,view.revision.files)
+      return
+    }
     const edit = view.revision?.files[0]
     assert(view.status === 'review' && view.revision?.files.length === 1 && view.revisionPage?.total === 1 &&
-      edit?.path === file && edit.beforeHash === codingDigest(files[file]) && edit.afterHash === codingDigest(fixed))
+      edit?.path === file && edit.beforeHash === codingDigest(files[file]!) && edit.afterHash === codingDigest(fixed))
     metrics.stage = 'verify'
     const result = await fixture.executor.harness!.command({protocolVersion:2,type:'approve',codingRunId:'coding',commandId:'approve-fixture',
       expectedVersion:view.version, objectiveVersion:view.objectiveVersion, revisionDigest:view.revision.digest,
@@ -196,7 +307,12 @@ async function opencode(root: string) {
   const providerID = 'lab-provider'
   const rules: OpencodePermissionRule[] = [
     { permission:'*',pattern:'*',action:'deny' },
-    ...['read','edit','write'].map(permission => ({ permission,pattern:file,action:'allow' as const })),
+    ...(task ? [
+      ...['read','grep','glob'].map(permission=>({permission,pattern:'*',action:'allow' as const})),
+      ...['edit','write'].flatMap(permission=>(task.id==='transport'||task.id==='bank'?['*.ts']:['src/*.js','test/*.js'])
+        .map(pattern=>({permission,pattern,action:'allow' as const}))),
+      {permission:'read',pattern:'.git/*',action:'deny' as const},
+    ] : ['read','edit','write'].map(permission => ({ permission,pattern:file,action:'allow' as const }))),
   ]
   const manager = createOpencodeProcessManager()
   let reserved = 0
@@ -215,33 +331,34 @@ async function opencode(root: string) {
   })
   try {
     const env = { PATH:process.env.PATH, ...isolatedOpencodeProfileEnv(root, { isolateHome:true }), ...opencodeProviderBindingEnv(proxy.binding) }
-    const policy = { owner:'lab',providerID,modelID:model,maxTasks:1,maxToolTurns:10,maxModelCalls:modelLimit,parentRules:rules,childRules:rules }
+    const policy = { owner:'lab',providerID,modelID:model,maxTasks:1,maxToolTurns:modelLimit,maxModelCalls:modelLimit,parentRules:rules,childRules:rules }
     metrics.stage = 'startup'
     const server = await manager.ensure({projectId:'lab',binaryPath,env,profile:'coding',taskPolicy:policy})
     const common = { directory,baseUrl:server.baseUrl,fetcher:server.fetcher!,agent:'devflow-coding' }
-    const session = await createOpencodeSession({ ...common, title:'CLI example', model:{providerID,id:model},permissionRules:rules,
+    const session = await createOpencodeSession({ ...common, title:task?'Repair a reported regression':'CLI example', model:{providerID,id:model},permissionRules:rules,
       metadata:{ devflow:{owner:policy.owner,codingRunId:'lab-run',workspaceId:'lab-workspace'} } })
     metrics.stage = 'implementation'
     try {
-      await sendOpencodeMessage({ ...common,sessionId:session.id,model:{providerID,modelID:model},text:objective,signal:AbortSignal.timeout(90000) })
-      const messages = await listOpencodeMessages({ ...common, sessionId:session.id, signal:AbortSignal.timeout(5000) })
-      for (const message of messages) {
-        if (message.info.role !== 'assistant') continue
-        for (const part of message.parts) {
-          if (!part || typeof part !== 'object' || !('type' in part) || part.type !== 'tool') continue
-          const name = 'tool' in part && typeof part.tool === 'string' ? part.tool : ''
-          // Never emit free text, project details, arguments or results in a lab trace.
-          metrics.trace.push(['read','edit','write','apply_patch'].includes(name) ? name : 'other')
-        }
-      }
-      metrics.toolRequests = metrics.trace.length
+      await runTracedSession(
+        () => sendOpencodeMessage({ ...common, sessionId:session.id, model:{providerID,modelID:model},
+          text:[objective,...codingTestGuidance(objective)].join('\n'),signal:AbortSignal.timeout(task?210000:90000) }),
+        () => listOpencodeMessages({ ...common, sessionId:session.id, signal:AbortSignal.timeout(5000) }),
+        metrics.trace,
+      )
     } finally {
+      metrics.toolRequests = metrics.trace.filter(item=>item!=='blind-repair').length
       const usage = proxy.usageAfter(0)
       meter(usage)
-      if (metrics.reported && !usage?.missingUsageCount) metrics.reported = settled.size
+      if ((!task||replay) && metrics.reported && !usage?.missingUsageCount) metrics.reported += settled.size - 1
     }
     await manager.stopAll()
     metrics.stage = 'scope'
+    if (task) {
+      const changes=git('status','--porcelain','-z','--untracked-files=all').split('\0').filter(Boolean)
+      const edits=changes.map(line=>{assert(line.startsWith(' M '));return {path:line.slice(3)}})
+      candidate=await readEdits(directory,files,task.allowed,edits)
+      return
+    }
     assert(git('status','--porcelain','--untracked-files=all').trim() === 'M color.cjs')
     assert(await readFile(path.join(directory,file),'utf8') === fixed)
     metrics.stage = 'verify'
@@ -254,16 +371,56 @@ async function opencode(root: string) {
   }
 }
 
+async function propose(arm:string,root:string) {
+  candidate=undefined
+  const receipt=await (arm==='v2'?v2(root):arm==='v3'?v3():opencode(root))
+  return {receipt,proposal:candidate as IssueFiles|undefined}
+}
+const controls = task ? await issueControls(task) : undefined
 let reference: string | undefined
 for (const arm of only ? [only] : arms) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'df-delivery-lab-'))
   metrics = empty()
+  previousBytes = 0
+  pendingNative.clear()
   activeArm = arm
   const started = performance.now()
   let receipt: AcceptanceReceipt | undefined
   let ok = false
+  const assessments:Array<{hash:string;passed:string[];failed:string[];calls:number;changed:number;diagnostic:{kind:string;locations:string[]}|undefined}>=[]
   try {
-    receipt = await (arm === 'v2' ? v2(root) : arm === 'v3' ? v3() : opencode(root))
+    if (task) {
+      files=task.files
+      objective=baseObjective
+      for (round=0;round<2;round++) {
+        const working=path.join(root,String(round))
+        await mkdir(working)
+        const {proposal}=await propose(arm,working)
+        assert(proposal)
+        metrics.stage='scope-check'
+        if (Object.keys(proposal).some(name=>!task.allowed.includes(name) && files[name]!==proposal[name])) {
+          metrics.blocked='out-of-scope'
+          throw new Error('Unexpected write location')
+        }
+        metrics.stage='judge'
+        const {hash,passed,failed,diagnostic}=await judgeIssue(task,proposal)
+        if (kit) metrics.kitReferenced=Boolean(proposal['test/remaining.test.js']?.includes('dom-test-kit.ts'))
+        const changed=Object.keys(files).filter(name=>files[name]!==proposal[name]).length
+        assert(changed>0)
+        await Promise.all(pendingUsage.splice(0))
+        assessments.push({hash,passed,failed,calls:metrics.calls,changed,diagnostic})
+        if (!failed.length) break
+        if (round===0 && metrics.calls<modelLimit && metrics.reported===metrics.calls) {
+          objective=baseObjective+repairRequest(failed,diagnostic)
+          files=proposal
+          metrics.trace.push('blind-repair')
+        } else break
+      }
+      assert(assessments.at(-1)?.failed.length===0 && metrics.calls>0 && metrics.reported===metrics.calls)
+      ok=true
+      continue
+    }
+    receipt = (await propose(arm,root)).receipt
     assert(receipt?.status === 'passed')
     assert.deepEqual(receipt.cases.map(test => [test.id, test.baseline, test.candidate]),
       (errors ? ['AC1.1','AC2.1','AC2.2','AC3.1','AC3.2'] : ['AC1.1','AC2.1','AC3.1']).map(id => [id,'matched','passed']))
@@ -281,13 +438,18 @@ for (const arm of only ? [only] : arms) {
   } catch (error) {
     // Never print the provider payload, prompt, code, headers or subprocess environment.
     const kind = error instanceof Error ? error.name : 'error'
+    if (error instanceof OpencodeMessageResponseError && !metrics.blocked) metrics.blocked='opencode_'+error.code
+    const cause=error && typeof error==='object' && 'sanitizedCause' in error ? error.sanitizedCause : null
+    if (typeof cause==='string' && /^native_v2_[a-z_]{3,60}$/u.test(cause)) metrics.blocked=cause
     console.error(JSON.stringify({arm, kind: /^[A-Za-z]+$/u.test(kind) ? kind : 'error'}))
     process.exitCode = 1
   } finally {
+    await Promise.all(pendingUsage.splice(0))
     // Hide synthetic usage to keep replay reports out of cost comparisons.
     const { inputTokens, cacheReadTokens, outputTokens, ...trace } = metrics
     console.log(JSON.stringify({
-      arm, scenario:errors ? 'errors' : 'color', provider:replay ? 'fixture' : 'deepseek', model:replay ? 'synthetic' : model, ok, ...trace,
+      arm, scenario:task?.id ?? (errors ? 'errors' : 'color'),
+      ...(task && {issue:task.issue,source:task.source,kit,callLimit:modelLimit,maxOutputTokens,fileCount:Object.keys(task.files).length,...controls,assessments}), provider:replay ? 'fixture' : 'deepseek', model:replay ? 'synthetic' : model, ok, ...trace,
       ...(!replay && { inputTokens, cacheReadTokens, outputTokens }),
       elapsedMs: Math.round(performance.now() - started), receipt,
     }))

@@ -1,11 +1,13 @@
+import { lessonHistory, requireDelivery, reviewChange, type HistoryQuery, type LessonReview } from './delivery-lessons'
+import { summarizeUsage, usageEvents, usageLimit, type UsageScope, type Attempt } from './execution-usage'
 import { randomUUID } from 'node:crypto'
 import {
-  ExecutionJobError, type ExecutionJob, type ExecutionJobEvent,
+  ExecutionJobError, deliveryHistoryLimit, verifiedReference, type ExecutionJob, type ExecutionJobEvent,
   type ExecutionObject, type ExecutionJobFilter, type EnqueueExecutionJobInput, type ExecutionEventType,
   type CompleteExecutionJobInput, type FailExecutionJobInput, type LeaseReconciliation,
 } from '@ai-devflow/shared'
 import {
-  completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
+  attemptDetail, completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
   validateLeaseDuration, parseJobListFilter, type ExecutionJobListFilter, type ExecutionJobRepository,
 } from './execution-job-repository'
 
@@ -22,6 +24,49 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
   private readonly now: () => Date
   constructor(private readonly options: SeedOptions) { this.now = options.now ?? (() => new Date()) }
 
+  private lastReview(jobId:string) {
+    for (let i=this.events.length - 1; i>=0; i--) {
+      const row = this.events[i]!
+      if (row.jobId === jobId && (row.eventType === 'lesson_quarantined' || row.eventType === 'lesson_restored')) return row
+    }
+  }
+
+  async reviewLesson(input:LessonReview) {
+    const job = this.jobs.get(input.jobId)
+    if (!job || job.orgId !== input.orgId || job.projectId !== input.projectId) throw new ExecutionJobError('NOT_FOUND')
+    if (!await verifiedReference(job)) throw new ExecutionJobError('INVALID_STATE')
+    const detail = reviewChange(input,this.lastReview(job.id))
+    this.record(job,detail.quarantined ? 'lesson_quarantined' : 'lesson_restored',null,this.now(),detail)
+    return detail
+  }
+
+  async deliveryHistory(input:HistoryQuery) {
+    validateFence(input,'settlement')
+    const job = this.leased(input.jobId,input.workerId,input.leaseEpoch,this.now(),input.inputDigest)
+    if (job.orgId !== input.orgId || job.projectId !== input.projectId) throw new ExecutionJobError('FENCED')
+    requireDelivery(job)
+    return lessonHistory([...this.jobs.values()].filter(row => row.orgId === input.orgId && row.projectId === input.projectId &&
+      row.status === 'completed' && row.executorKind === 'native' && row.sandboxMode === 'docker' && row.payload.deliveryDigest)
+      .sort((a,b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id)).slice(0,deliveryHistoryLimit)
+      .map(row=>({job:row, quarantined:this.lastReview(row.id)?.eventType === 'lesson_quarantined'})))
+  }
+
+  async executionUsage(scope: UsageScope) {
+    const actors = new Map<string, string | null>()
+    for (const e of this.events) {
+      if (e.eventType !== 'enqueued' || e.orgId !== scope.orgId || this.jobs.get(e.jobId)?.projectId !== scope.projectId) continue
+      const actor = typeof e.detail.submittedBy === 'string' ? e.detail.submittedBy : null
+      if (!scope.userId || scope.userId === actor) actors.set(e.jobId, actor)
+    }
+    const attempts: Attempt[] = []
+    for (let i = this.events.length - 1; i >= 0 && attempts.length <= usageLimit; i--) {
+      const event = this.events[i]!
+      if (actors.has(event.jobId) && usageEvents.includes(event.eventType))
+        attempts.push({ actor: actors.get(event.jobId)!, compute: event.detail.compute })
+    }
+    return summarizeUsage(scope, attempts)
+  }
+
   async listExecutionJobs(input: ExecutionJobListFilter) {
     const filter = parseJobListFilter(input)
     if (filter.projectId && !await this.options.projectExists(filter.orgId, filter.projectId)) throw new ExecutionJobError('FORBIDDEN')
@@ -37,7 +82,7 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
       leaseEpoch: job.leaseEpoch, workerId, detail, createdAt: now.toISOString() })
   }
 
-  async enqueueExecutionJob(input: EnqueueExecutionJobInput) {
+  async enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?: string) {
     const { parsed, digestMismatch } = await prepareEnqueue(input)
     if (!await this.options.projectExists(parsed.orgId, parsed.projectId) ||
         (parsed.workRequestId && !await this.options.workRequestExists?.(parsed.orgId, parsed.projectId, parsed.workRequestId))) {
@@ -53,19 +98,26 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
       failureMessage: null, createdAt: now.toISOString(), updatedAt: now.toISOString() }
     this.keys.set(key, job.id)
     this.jobs.set(job.id, job)
-    this.record(job, 'enqueued', null, now)
+    this.record(job, 'enqueued', null, now, submittedBy ? { submittedBy } : {})
     return { job: structuredClone(job), created: true }
   }
 
-  async claimNextExecutionJob(workerId: string, leaseDurationMs: number, filter: ExecutionJobFilter = {}) {
-    validateLease(workerId, leaseDurationMs)
-    const candidates = [...this.jobs.values()].filter(job => job.status === 'queued' &&
+  private candidates(filter: ExecutionJobFilter) {
+    return [...this.jobs.values()].filter(job => job.status === 'queued' &&
       (filter.orgId === undefined || filter.orgId === job.orgId) &&
       (filter.projectId === undefined || filter.projectId === job.projectId) &&
       (filter.sandboxMode === undefined || filter.sandboxMode === job.sandboxMode) &&
       (filter.executorKind === undefined || filter.executorKind === job.executorKind) &&
       (!filter.allowedOrgIds || filter.allowedOrgIds.includes(job.orgId)))
-    const job = candidates.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))[0]
+  }
+
+  async claimableExecutionJobs(filter: ExecutionJobFilter) {
+    return Math.min(32, this.candidates(filter).length)
+  }
+
+  async claimNextExecutionJob(workerId: string, leaseDurationMs: number, filter: ExecutionJobFilter = {}) {
+    validateLease(workerId, leaseDurationMs)
+    const job = this.candidates(filter).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))[0]
     if (!job) return null
     const now = this.now()
     job.status = 'leased'
@@ -125,9 +177,10 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
     validateFence(input, 'settlement')
     const now = input.now ?? this.now()
     const fields = completionFields(input)
+    const detail = attemptDetail(fields.resultSummary)
     const job = this.leased(input.jobId, input.workerId, input.leaseEpoch, now, input.inputDigest)
     Object.assign(job, fields, { status: 'completed', leaseOwner: null, leaseExpiresAt: null, updatedAt: now.toISOString() })
-    this.record(job, 'completed', input.workerId, now)
+    this.record(job, 'completed', input.workerId, now, detail)
     return structuredClone(job)
   }
 
@@ -135,10 +188,11 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
     validateFence(input, 'settlement')
     const now = input.now ?? this.now()
     const fields = failureFields(input)
+    const detail = attemptDetail(fields.resultSummary)
     const job = this.leased(input.jobId, input.workerId, input.leaseEpoch, now, input.inputDigest)
     const retry = input.retryable && job.attemptCount < job.maxAttempts
     Object.assign(job, fields, { status: retry ? 'queued' : 'failed', leaseOwner: null, leaseExpiresAt: null, updatedAt: now.toISOString() })
-    this.record(job, retry ? 'requeued_failure' : 'failed', input.workerId, now)
+    this.record(job, retry ? 'requeued_failure' : 'failed', input.workerId, now, detail)
     return structuredClone(job)
   }
 

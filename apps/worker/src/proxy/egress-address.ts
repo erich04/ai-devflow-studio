@@ -59,7 +59,14 @@ export function validateProviderOrigin(origin: string, loopbackOverride: boolean
 }
 export async function pinEgressAddress(host: string, resolve: ResolveDns, loopback = false, allowTunFakeIp = false) {
   const family = isIP(host)
-  const records = family ? [{ address: host, family }] : await resolve(host)
+  const answers = family ? [{ address: host, family }] : await resolve(host)
+  // A local dual-stack TUN can answer with a synthetic pair. Even with the
+  // operator opt-in, only pin the already permitted IPv4 address. Never dial
+  // the benchmark IPv6 record or discard a private / unrelated mixed answer.
+  const tunV4 = (r:DnsAddress) => r.family===4 && isIP(r.address)===4 && /^198\.(18|19)\./.test(r.address)
+  const paired = allowTunFakeIp === true && !family && answers.some(tunV4) && answers.every(r =>
+    tunV4(r) || (r.family===6 && isIP(r.address)===6 && !r.address.includes('%') && /^2001:2:(?:0:|:)/i.test(r.address)))
+  const records = paired ? answers.filter(tunV4) : answers
   if (!records.length || records.some(r => !isIP(r.address) || isIP(r.address) !== r.family ||
       (isBlockedEgressIp(r.address, allowTunFakeIp) && !(loopback && r.address === host && ['127.0.0.1','::1'].includes(host))))) {
     throw new EgressDenied(403, 'ssrf_dns_blocked')

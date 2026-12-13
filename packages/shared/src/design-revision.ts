@@ -5,6 +5,9 @@ import {
   SavedProposalSelectionError,
 } from './artifact-identity'
 import type { AgentEvent, Artifact, DesignRevisionIdentity, WorkflowNode, WorkflowRun } from './domain'
+import { CODING_BRIEF_MAX_BYTES, codingBriefFootprint, exceedsCodingBrief } from './coding-brief-capacity'
+import { canApproveGate } from './gates'
+import type { DesktopPairingCredential } from './domain'
 import { redactSensitiveText } from './redaction'
 
 /**
@@ -134,4 +137,47 @@ export function listDesignApprovals(events: readonly AgentEvent[], runId: string
   return events
     .filter((event) => event.runId === runId && event.kind === 'approval' && event.designAudit?.action === 'approved')
     .sort((left, right) => right.timestamp.localeCompare(left.timestamp) || right.sequence - left.sequence)
+}
+
+/** A legacy oversize design or a measured failure of the exact runtime brief.
+ * The store additionally checks for any coding attempts or test evidence. */
+export function oversizedBuildTarget(run: WorkflowRun, artifacts: readonly Artifact[], events: readonly AgentEvent[] = []) {
+  if (run.status !== 'building' || run.pullRequestUrl) return
+  const build = run.nodes.find(node => node.id === run.currentNodeId)
+  if (!build || build.kind !== 'task' || build.stage !== 'build' || build.status !== 'running' ||
+    build.retryCount || build.artifactIds.length) return
+  if (run.nodes.some(node => ['test','pr','accept'].includes(node.stage) &&
+    (node.status !== 'pending' || node.artifactIds.length))) return
+  const inbound = run.edges.filter(edge => edge.target === build.id && (edge.kind === 'gate' || edge.kind === 'normal'))
+  if (inbound.length !== 1) return
+  const gate = run.nodes.find(node => node.id === inbound[0]!.source)
+  if (!gate || gate.kind !== 'gate' || gate.stage !== 'design' || gate.status !== 'success') return
+  const material = resolveDesignGateMaterial({run, gateNode:gate, artifacts})
+  if (material.state !== 'ready' || !material.artifact.content.trim()) return
+  if (!run.nodes.some(node => node.id===material.artifact.nodeId && node.kind==='agent' &&
+    node.stage==='design' && node.status==='success')) return
+  const size = codingBriefFootprint(run, artifacts)
+  if (!size) return
+  const overflow = [...events].reverse().find(event => {
+    const failure = event.briefOverflow
+    return event.kind === 'error' && event.runId === run.id && event.nodeId === build.id &&
+      failure && failure.runVersion === run.version && failure.design.artifactId === material.artifact.id &&
+      failure.design.updatedAt === material.artifact.updatedAt && failure.limitBytes === CODING_BRIEF_MAX_BYTES &&
+      Number.isSafeInteger(failure.requiredBytes) && failure.requiredBytes > failure.limitBytes
+  })?.briefOverflow
+  if (overflow || exceedsCodingBrief(size)) return {gate, build, design:material.artifact, size, overflow}
+}
+
+/** Mirror the local creator fallback in resolveTrustedWorkflowActor. A
+ * matching team binding cannot use that fallback when expired or downgraded. */
+export function canReturnOversizedBuild(
+  run: WorkflowRun,
+  gate: WorkflowNode,
+  pairing: DesktopPairingCredential | null | undefined,
+  now: number,
+) {
+  if (pairing?.localProjectId !== run.projectId) return canApproveGate('owner',gate)
+  if (pairing.expiresAt !== undefined && !(Date.parse(pairing.expiresAt)>now)) return false
+  return canApproveGate(pairing.role,gate) && canApproveGate(pairing.issuedRole ?? 'lead',gate) &&
+    pairing.projectMemberships.some(member => member.projectId === pairing.projectId && member.userId === pairing.userId)
 }

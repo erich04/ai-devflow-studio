@@ -241,3 +241,22 @@ it.each(['openai','deepseek'] as const)('normalizes %s chat paths for custom pro
   for (const path of ['/chat/completions','/v1/chat/completions'])
     expect(await (await post(url + '/v1/llm/' + provider + path, token)).text()).toBe('/v1/chat/completions')
 })
+
+it('pins only the explicitly enabled IPv4 TUN result in a matching dual-stack synthetic answer', async () => {
+  const { pinEgressAddress } = await import('./egress-address')
+  const v4 = {address:'198.18.1.90',family:4}
+  const v6 = {address:'2001:2::5a',family:6}
+  const name = 'api.deepseek.com'
+  for (const records of [[v6,v4],[v4,v6]]) {
+    await expect(pinEgressAddress(name,async()=>records)).rejects.toMatchObject({reason:'ssrf_dns_blocked'})
+    const lookup = await pinEgressAddress(name,async()=>records,false,true)
+    const cb = vi.fn()
+    lookup(name,{},cb)
+    expect(cb).toHaveBeenCalledWith(null,v4.address,4)
+  }
+  for (const records of [[v6],[v4,{address:'::1',family:6}],[v6,{address:'1.1.1.1',family:4}],
+    [v4,v6,{address:'10.0.0.1',family:4}],[v4,{address:'2001:2:1::1',family:6}],
+    [v4,{address:v6.address,family:4}]]) {
+    await expect(pinEgressAddress(name,async()=>records,false,true)).rejects.toMatchObject({reason:'ssrf_dns_blocked'})
+  }
+})

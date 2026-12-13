@@ -522,3 +522,12 @@ describe('Gate Command server preflight', () => {
     }
   })
 })
+
+it('refuses to enqueue an approval for an over-capacity snapshot without blocking a rejection',()=>{
+  const currentNode=currentGate()
+  const run={...canonicalRun(currentNode),gateReviewSubject:{...reviewSubjectFor(currentNode),
+    codingBrief:{clarificationBytes:6529,designBytes:21537,minimumBytes:30000}}}
+  const input={run,currentNode,requester:{userId:'user-review-lead',role:'lead' as const},enforcement:passingEnforcement()}
+  expect(preflightGateCommand({...input,command:approveInput()})).toMatchObject({allowed:false})
+  expect(preflightGateCommand({...input,command:approveInput({action:'reject'})}).allowed).toBe(true)
+})

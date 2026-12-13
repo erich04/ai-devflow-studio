@@ -157,7 +157,11 @@ V2.3 已按 `docs/plans/v2.3-release-signoff.md` 和 `docs/guides/devflow-studio
 - **OpenCode 编码与交付加固（#241、#243、#244、#254、#256、#257）**：落地命令输入绑定授权、交互式问答协议、单层串行有界子任务（`devflow-worker`）、受控公开文档工具（`devflow_document`）及不依赖 OpenCode 的内置只读审查；完成 B 工作包真实 GitHub Draft PR 与重启复验（`docs/validation/devflow-b-delivery-20261024.md`）。
 - **设置、定价与启动体验（#227/#261、#253、#290）**：精简「模型与执行方式」设置页、独立核验 `deepseek-v4-pro` 定价与调用上限、完善专用本地 Postgres 角色与按需下载 Electron 二进制流程。
 
-仍在进行、尚未合入 `main` 的独立分支工作：多轮 Native Coding Harness v3（[PR #238](https://github.com/erich04/ai-devflow-studio/pull/238)，分支 `codex/native-coding-harness-v3`）仍在持续评测与收尾中；#135 正式 Developer ID 签名安装验证按负责人决定保留待验证。此维护工作不新增公共 SaaS 范围，也不自动形成新发布。
+### 2026-12-12 源码与复测
+
+[Native Coding Harness v3](guides/native-coding-harness-v3.md)已在主干源码中可用。其开发记录见 [PR #238](https://github.com/erich04/ai-devflow-studio/pull/238)，集成后的主干包含[统一升级 #334](https://github.com/erich04/ai-devflow-studio/pull/334)、[交付与上下文改进 #335](https://github.com/erich04/ai-devflow-studio/pull/335)和[日常验证范围调整 #336](https://github.com/erich04/ai-devflow-studio/pull/336)。
+
+本次源码增量用[工作请求到回归的演练](guides/devflow-task-lifecycle.zh-CN.md)串联共享入队额度、执行调度、知识与经验、上下文恢复、独立测试和候选导出。[实验记录](validation/2026-12-12-lifecycle/README.md)区分开发题、独立题和定向复测。它没有完成早期 31 题、三执行器的发布对照，也没有形成新的安装包或签名验收。
 
 V2.2 契约集已冻结于：
 

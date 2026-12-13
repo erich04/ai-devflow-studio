@@ -5,6 +5,7 @@ import { buffer } from 'node:stream/consumers'
 import { pathToFileURL } from 'node:url'
 import { executionIdentifier, type ExecutionJob } from '@ai-devflow/shared'
 import { EgressCredentialProxy, validateProviderOrigin, type CredentialStore, type EgressProxyOptions } from './proxy/egress-credential-proxy'
+import type { ServiceBrowser } from './runner/service-probe'
 import { dockerDelivery } from './runner/docker-delivery'
 import { createCloudNativeExecutor, type CloudNativeOptions } from './runner/cloud-native-executor'
 import { HttpExecutionJobQueue } from './runner/http-execution-job-queue'
@@ -13,8 +14,9 @@ import { DockerSandboxProvider } from './sandbox/docker-sandbox-provider'
 import { LocalReadOnlySandboxProvider } from './sandbox/local-readonly-sandbox-provider'
 import type { SandboxProvider, SandboxHandle } from './sandbox/sandbox-provider'
 
-export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClient' | 'delivery'> {
+export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClient' | 'delivery' | 'deliveryHistory'> {
   deliveryRoot?: string
+  browserCheck?: ServiceBrowser
   sandboxImage?: string
   /** Enable only with an API configured with the worker budget routes. */
   budgetEnabled?: boolean
@@ -33,6 +35,9 @@ export interface CloudWorkerConfig extends Omit<CloudNativeOptions, 'budgetClien
   allowTunFakeIp?: boolean
   /** Only available through explicit programmatic configuration. */
   testUpstreamOverrides?: EgressProxyOptions['testUpstreamOverrides']
+  standbySandboxes?: number
+  maxNativeSlots?: number
+  maxCommandSlots?: number
   pollIntervalMs?: number
   leaseDurationMs?: number
   taskTimeoutMs?: number
@@ -53,11 +58,13 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   if (catalog && (sandboxMode !== 'docker' || !config.sandboxImage || catalog === root ||
       catalog.startsWith(root + path.sep) || root.startsWith(catalog + path.sep)))
     throw new Error('Delivery requires a separate private catalog and pinned Docker image')
+  const queue = new HttpExecutionJobQueue(config.apiBaseUrl, typeof token === 'function' ? token : () => token)
   const native = createCloudNativeExecutor({ provider, model,
-    ...(catalog && { delivery: dockerDelivery(catalog, root, config.sandboxImage) }),
+    ...(catalog && { deliveryHistory:(job,traceId)=>queue.deliveryHistory(job,traceId),
+      delivery: dockerDelivery(catalog, root, config.sandboxImage, config.browserCheck) }),
+    ...(config.contextTokens !== undefined && { contextTokens: config.contextTokens }),
     ...(config.maxTurns !== undefined && { maxTurns: config.maxTurns }),
     ...(config.maxToolOutputBytes !== undefined && { maxToolOutputBytes: config.maxToolOutputBytes }) })
-  const queue = new HttpExecutionJobQueue(config.apiBaseUrl, typeof token === 'function' ? token : () => token)
   const providerSandbox = sandboxMode === 'docker' ? new DockerSandboxProvider({
     // Worker leases start empty. Only verifier inputs use read-only bind mounts.
     ephemeralWorkspace: true,
@@ -80,6 +87,7 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   const sandbox: SandboxProvider = {
     kind: providerSandbox.kind,
     supportsFileRead: providerSandbox.kind === 'docker' || providerSandbox.supportsFileRead,
+    ...(providerSandbox.kind === 'docker' && { measure: providerSandbox.measure.bind(providerSandbox) }),
     exec: providerSandbox.exec.bind(providerSandbox),
     readFile: providerSandbox.readFile.bind(providerSandbox),
     writeFile: providerSandbox.writeFile.bind(providerSandbox),
@@ -121,27 +129,35 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
       ...(config.taskTimeoutMs !== undefined && { taskTimeoutMs: config.taskTimeoutMs }),
       ...(config.onEvent && { onEvent: config.onEvent }) } satisfies Omit<JobRunnerOptions, 'egressFor'>
     const runners = [
-      new JobRunner({ ...common, filter: { executorKind: 'command' }, egressFor: () => ({ allowedHosts: [], allowedScopes: [] }) }),
-      new JobRunner({ ...common, filter: { executorKind: 'native' },
+      new JobRunner({ ...common, maxConcurrency: config.maxCommandSlots ?? 1, filter: { executorKind: 'command' }, egressFor: () => ({ allowedHosts: [], allowedScopes: [] }) }),
+      new JobRunner({ ...common, maxConcurrency: config.maxNativeSlots ?? 1, filter: { executorKind: 'native' },
         ...(config.budgetEnabled && { budgetClient: queue.budgetClient }),
         egressFor: () => ({ allowedHosts: [host], allowedScopes: [modelScope] }),
         taskExecutor: async context => (await native(context)).resultSummary }),
     ]
+    if (config.standbySandboxes) {
+      if (providerSandbox.kind !== 'docker') throw new Error('Only Docker supports standby sandboxes')
+      await providerSandbox.prewarm(config.standbySandboxes, url.origin)
+    }
     let stopping: Promise<void> | undefined
     function stop() {
-      stopping ??= Promise.all(runners.map(runner => runner.stop())).then(async () => {
+      stopping ??= Promise.allSettled([...runners.map(runner => runner.stop()),
+        ...(providerSandbox.kind === 'docker' ? [providerSandbox.closePool()] : []),
+      ]).then(async shutdown => {
         const releases = await Promise.allSettled([...handles.keys()].map(handle => sandbox.release(handle)))
         const active = new Set(handles.values())
         const removals = await Promise.allSettled([...workspaces].filter(lease => !active.has(lease)).map(removeAttempt))
-        const errors = [...releases, ...removals].flatMap(r => r.status === 'rejected' ? [r.reason] : [])
+        const errors = [...shutdown, ...releases, ...removals].flatMap(r => r.status === 'rejected' ? [r.reason] : [])
         if (errors.length) throw new AggregateError(errors, 'Worker sandbox cleanup failed')
       }).finally(() => proxy.close())
       return stopping
     }
-    runners.forEach(runner => runner.start())
+    // Both runners use the same credential and tenant scope. One reconciler suffices.
+    runners.forEach((runner, index) => runner.start({ reconcile: index === 0 }))
     return { proxyUrl: url.origin, stop }
   } catch (error) {
-    await proxy.close()
+    try { if (providerSandbox.kind === 'docker') await providerSandbox.closePool() }
+    finally { await proxy.close() }
     throw error
   }
 }
@@ -186,7 +202,11 @@ export function cloudWorkerConfig(env = process.env): CloudWorkerConfig {
     apiBaseUrl: required('DEVFLOW_API_BASE_URL'), workerToken, workerId: required('DEVFLOW_WORKER_ID'),
     signingSecret: required('DEVFLOW_EGRESS_SIGNING_SECRET'), workspaceRoot: required('DEVFLOW_WORKSPACE_ROOT'),
     sandboxMode, provider, model: required('DEVFLOW_MODEL'), maxTurns: integer('DEVFLOW_MAX_TURNS', 12),
+    contextTokens: integer('DEVFLOW_WORKER_CONTEXT_TOKENS', 65536),
     budgetEnabled: budgetSetting === 'true',
+    standbySandboxes: integer('DEVFLOW_WORKER_STANDBY_SANDBOXES', 0, 0),
+    maxNativeSlots: integer('DEVFLOW_WORKER_MAX_NATIVE_SLOTS', 1),
+    maxCommandSlots: integer('DEVFLOW_WORKER_MAX_COMMAND_SLOTS', 1),
     ...(env.DEVFLOW_DELIVERY_ROOT && { deliveryRoot: env.DEVFLOW_DELIVERY_ROOT }),
     ...(env.DEVFLOW_SANDBOX_IMAGE && { sandboxImage: env.DEVFLOW_SANDBOX_IMAGE }),
     credentialStore: { getCredential: (_org, requested) => requested === provider ? key ?? null : null },
@@ -200,8 +220,8 @@ export function cloudWorkerConfig(env = process.env): CloudWorkerConfig {
   }
 }
 
-export async function runCloudWorkerCli(env = process.env) {
-  const daemon = await startCloudWorkerDaemon(cloudWorkerConfig(env))
+export async function runCloudWorkerCli(env = process.env, browserCheck?: ServiceBrowser) {
+  const daemon = await startCloudWorkerDaemon({ ...cloudWorkerConfig(env), ...(browserCheck && { browserCheck }) })
   const stop = () => daemon.stop().finally(() => {
     process.off('SIGTERM', shutdown)
     process.off('SIGINT', shutdown)

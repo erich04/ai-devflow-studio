@@ -51,6 +51,48 @@ function setup(now=()=>new Date()) {
   return {queue,sandbox,options}
 }
 describe('cloud job runner',()=>{
+  it('retains measured CPU and the largest observed container peak across retries, ignoring task claims', async () => {
+    const { queue, options, sandbox } = setup()
+    const { job } = await queue.enqueueExecutionJob(input)
+    const measured = Object.assign(sandbox, { measure: async () => ({ cpuUsec: 30, memoryPeakBytes: 40 }) })
+    const runner = new JobRunner({ ...options, sandbox: measured, taskExecutor: async ctx => {
+      ctx.recordContainer?.({ cpuUsec: 20, memoryPeakBytes: 90 })
+      ctx.recordContainer?.(null)
+      return { compute: { cpuUsec: 1000 } }
+    } })
+    expect(await runner.runOnce()).toMatchObject({ outcome: 'completed' })
+    const compute = { cpuUsec: 50, memoryPeakBytes: 90, measured: 2, containers: 3 }
+    expect((await queue.getExecutionJob(job.id))?.resultSummary?.compute).toMatchObject(compute)
+    expect((await queue.listExecutionJobEvents(job.id)).at(-1)?.detail.compute).toMatchObject(compute)
+  })
+  it('fills available slots on demand, drains without cancelling and cannot exceed the worker ceiling', async () => {
+    const { queue, options } = setup()
+    for (let i = 0; i < 4; i++) await queue.enqueueExecutionJob({ ...input, idempotencyKey: 'task-' + i })
+    const gate = deferred<void>()
+    const active = new Set<string>(), completed = new Set<string>()
+    let peak = 0
+    const runner = new JobRunner({ ...options, maxConcurrency: 3, pollIntervalMs: 10,
+      taskExecutor: async ({ job }) => {
+        active.add(job.id)
+        peak = Math.max(peak, active.size)
+        await gate.promise
+        active.delete(job.id)
+        return { ok: true }
+      },
+      onEvent: event => { if (event.outcome === 'completed') completed.add(event.jobId!) },
+    })
+    expect(() => new JobRunner({ ...options, maxConcurrency: 33 })).toThrow()
+    runner.start()
+    try {
+      await vi.waitFor(() => expect(active.size).toBe(3))
+      expect(await queue.claimableExecutionJobs!({})).toBe(1)
+      gate.resolve()
+      await vi.waitFor(() => expect(completed.size).toBe(4))
+      expect(peak).toBe(3)
+      expect(active.size).toBe(0)
+      expect(await queue.claimableExecutionJobs!({})).toBe(0)
+    } finally { gate.resolve(); await runner.stop() }
+  })
   it('releases a committed reservation after a lost HTTP response and a transient settlement failure', async () => {
     const { queue, options } = setup()
     const held = new Set<string>(), calls: string[] = [], settled: unknown[] = []

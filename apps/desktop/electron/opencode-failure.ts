@@ -1,5 +1,5 @@
 import {
-  AgentProviderRequestError, StageAgentExecutionError, describeStageAgentFailure, stageAgentFailureDetails,
+  AgentProviderRequestError, StageAgentExecutionError, providerFailureDetails, providerHttpCode, describeStageAgentFailure, stageAgentFailureDetails,
   type AgentProviderUsage, type StageAgentCleanupFailure, type StageAgentFailureCode,
   type StageAgentFailureDetails, type StageAgentTerminalReason,
 } from '@ai-devflow/shared'
@@ -14,12 +14,6 @@ function failure(details: StageAgentFailureDetails, reason?: Exclude<StageAgentT
     input_limit: 'input_limit', tool_limit: 'tool_limit',
   }
   return new StageAgentExecutionError(reason ?? terminalByCode[details.code] ?? 'failed', describeStageAgentFailure(details), undefined, undefined, details)
-}
-
-function providerHttpCode(status?: number | null): StageAgentFailureCode {
-  return status === 401 || status === 403 ? 'provider_auth'
-    : status === 429 ? 'provider_rate_limit'
-      : status && status >= 500 ? 'provider_unavailable' : 'provider_request_failed'
 }
 
 /** Only structured error types and status codes are evidence; messages/bodies are never inspected. */
@@ -80,22 +74,7 @@ export function classifyOpencodeFailure(error: unknown, input: {
     result.failureDetails ?? stageAgentFailureDetails('unknown_failure', 'executor'))
 }
 
-export function providerFailureDetails(error: AgentProviderRequestError): StageAgentFailureDetails {
-  if (error.failureDetails) return error.failureDetails
-  const governance = {
-    budget_not_ready: 'budget_denied', accounting_unavailable: 'accounting_unavailable', settlement_sync_failed: 'settlement_sync_failed',
-  } as const
-  const governanceCode = governance[error.sanitizedCause as keyof typeof governance]
-  const code: StageAgentFailureCode = governanceCode ?? (
-    error.code.startsWith('http_') ? providerHttpCode(error.httpStatus)
-      : ['dns_failure', 'tls_failure', 'connection_failed', 'connection_reset', 'proxy_failure'].includes(error.code) ? 'network_error'
-        : error.code === 'provider_timeout' ? 'timeout'
-          : error.code === 'cancelled_by_user' ? 'cancelled'
-            : ['invalid_response_json', 'invalid_model_output', 'invalid_usage'].includes(error.code) ? 'output_format'
-              : error.code === 'response_too_large' ? 'output_limit' : 'unknown_failure')
-  return stageAgentFailureDetails(code, governanceCode ? 'budget_relay' : 'provider',
-    error.httpStatus !== null ? { httpStatus: error.httpStatus } : {})
-}
+export { providerFailureDetails }
 
 export function withCleanupFailure(error: unknown, component: StageAgentCleanupFailure): StageAgentExecutionError {
   const primary = error === undefined ? failure(stageAgentFailureDetails('cleanup_failed', 'lifecycle')) : classifyOpencodeFailure(error)

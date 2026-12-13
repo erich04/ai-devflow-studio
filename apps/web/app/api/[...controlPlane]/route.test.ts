@@ -7,6 +7,17 @@ const cookie = 'other=private; devflow_session=abc'
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 describe('control plane browser session forwarding', () => {
+  it('forwards scoped usage and a bounded retry delay to the browser', async () => {
+    vi.stubEnv('DEVFLOW_INTERNAL_API_BASE_URL', 'https://api.internal')
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ members: [] }))
+      .mockResolvedValueOnce(Response.json({}, { status:429, headers:{'retry-after':'7'} }))
+    vi.stubGlobal('fetch', fetcher)
+    expect((await GET(new NextRequest(base + '/api/worker/jobs/usage?projectId=p',{ headers:{cookie} }))).status).toBe(200)
+    const response = await POST(new NextRequest(base + '/api/worker/jobs', {
+      method:'POST', body:'{}', headers:{cookie, 'content-type':'application/json', origin:base},
+    }))
+    expect(response.headers.get('retry-after')).toBe('7')
+  })
   it('normalizes the JSON media type and forwards the origin check with only the session cookie', async () => {
     vi.stubEnv('DEVFLOW_INTERNAL_API_BASE_URL', 'https://api.internal')
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ created: false }, { status: 200 }))
@@ -96,5 +107,28 @@ describe('control plane browser session forwarding', () => {
     expect(unsafeRes.status).toBe(200)
     expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get('x-devflow-trace-id')).toBeNull()
     expect(unsafeRes.headers.get('x-devflow-trace-id')).toBeNull()
+  })
+
+  it('allows a review but never forwards worker context reads from a browser',async()=>{
+    vi.stubEnv('DEVFLOW_INTERNAL_API_BASE_URL','https://api.internal')
+    const forward = vi.fn<typeof fetch>().mockResolvedValue(Response.json({revision:1}))
+    vi.stubGlobal('fetch',forward)
+    const post = (verb:string)=>POST(new NextRequest(base+'/api/worker/jobs/job-1/'+verb,{
+      method:'POST',headers:{cookie,'content-type':'application/json',origin:base},body:'{}' }))
+    expect((await post('context')).status).toBe(404)
+    expect((await post('lesson')).status).toBe(200)
+    expect(forward).toHaveBeenCalledTimes(1)
+  })
+
+  it('limits queue request discovery to an authenticated project GET', async () => {
+    vi.stubEnv('DEVFLOW_INTERNAL_API_BASE_URL','https://api.internal')
+    const fetcher=vi.fn<typeof fetch>().mockResolvedValue(Response.json({workRequests:[]}))
+    vi.stubGlobal('fetch',fetcher)
+    const url=base+'/api/team/projects/p/work-requests'
+    expect((await GET(new NextRequest(url))).status).toBe(401)
+    expect((await POST(new NextRequest(url,{method:'POST',headers:{cookie}}))).status).toBe(404)
+    expect((await GET(new NextRequest(url,{headers:{cookie}}))).status).toBe(200)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher.mock.calls[0]?.[0]).toBe('https://api.internal/api/team/projects/p/work-requests')
   })
 })

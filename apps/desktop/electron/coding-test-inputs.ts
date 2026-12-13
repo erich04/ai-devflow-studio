@@ -18,6 +18,21 @@ export function isCodingTestInput(file: string): boolean {
     /^(?:fixtures?)\.[^/]+$/iu.test(name) || isTestConfiguration(file)
 }
 
+// Use the filtered manifest supplied by the tool. No names or hidden-file
+// counts leave the existing readable scope. Config files are not examples.
+export function visibleTestScope(pattern: unknown, files: readonly Pick<CodingFileEntry, 'path'>[]) {
+  if (typeof pattern !== 'string' || !/(?:^|[^a-z])(?:tests?|specs?|fixtures?)(?:[^a-z]|$)/iu.test(pattern)) return {}
+  let testOrFixturePaths = 0, configurationPaths = 0
+  for (const file of files) {
+    if (isTestConfiguration(file.path)) configurationPaths++
+    else if (isCodingTestInput(file.path)) testOrFixturePaths++
+  }
+  const hint = testOrFixturePaths
+    ? 'Counts use naming conventions on readable paths only. Target a different path if needed.'
+    : 'No test or fixture paths recognized by naming conventions in this readable snapshot. Avoid repeated test globs. This is not evidence of coverage. Keep the agreed verification.'
+  return { visibleScope: { readableFiles: files.length, testOrFixturePaths, configurationPaths, hint } }
+}
+
 export type CodingTestInputUpdate = {
   version: 1; baselineDigest: string
   changes: Array<{ path: string; before: CodingFileEntry | null; after: CodingFileEntry | null }>

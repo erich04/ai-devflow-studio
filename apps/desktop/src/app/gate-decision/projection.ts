@@ -6,6 +6,7 @@
  */
 import {
   agentReviewCoversCurrentSubjects,
+  briefCapacityMessage, exceedsCodingBrief, type CodingBriefFootprint,
   assessClarificationReviewTarget,
   clarificationRevisionNumber,
   describeStageAgentFailure,
@@ -41,7 +42,7 @@ import {
 } from './revision-list'
 // ---- View types (design §5.2, amendment 33) ----
 export type GateBarRow = `B${1|2|3|4|5|6|7|8|9|10|11|12|13}` | `T${1|2|3|4|5|6|7|8|9|10|11|12}` | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '7a' | '7b' | '8' | '8a' | '9' | '10' | '11' | '12' | '13' | '14' | '15'
-export type GateButtonId = 'startCoding' | 'redevelop' | 'approveChange' | 'approveWithout' | 'reviseChange' | 'rejectChange' | 'approveRepair' | 'rejectRepair' | 'reviseRepair' | 'refix' | 'rerunSelfCheck' | 'confirmEvidence' | 'rerunTests' | 'runTests' | 'review' | 'submit' | 'confirmWithout' | 'confirm' | 'regenerate' | 'syncTeam'
+export type GateButtonId = 'startCoding' | 'returnToDesign' | 'redevelop' | 'approveChange' | 'approveWithout' | 'reviseChange' | 'rejectChange' | 'approveRepair' | 'rejectRepair' | 'reviseRepair' | 'refix' | 'rerunSelfCheck' | 'confirmEvidence' | 'rerunTests' | 'runTests' | 'review' | 'submit' | 'confirmWithout' | 'confirm' | 'regenerate' | 'syncTeam'
   | 'reloadPolicy' /* → gateEnforcement.refresh() */ | 'recheck' /* → retry() of the failed digest hooks */
   | 'returnToCurrent' /* → showCurrentVersion(), view only */
 export type NoteLink = { label: string; action: 'openProjectSettings' | 'openTeamSettings' | 'stopSelfCheck' | 'reload'; busy?: boolean } | { label: string; action: 'openVersion'; artifactId: string }
@@ -173,6 +174,7 @@ export type GateRunFacts = {
 }
 export type GateReviewTarget = { state: 'none' | 'legacy' | 'current' | 'stale'; reviewedLabel?: string | undefined }
 export type GateProjectionInput = {
+  codingBrief?: CodingBriefFootprint | undefined
   kind: GateKind
   mode: GatePageMode
   current: GateVersionFacts & { determinable: boolean; determinableMessage?: string | undefined }
@@ -496,6 +498,12 @@ export function projectGateDecision(input: GateProjectionInput): GateDecisionVie
       const promote = buttons.find((item) => item.id === 'submit') ?? buttons.find((item) => item.id === 'review')
       if (promote) buttons = buttons.map((item) => (item === promote ? { ...item, primary: true } : item))
     }
+  }
+  if (mode === 'current' && !history && input.codingBrief) {
+    const blocked = exceedsCodingBrief(input.codingBrief)
+    notes.push({ tone: blocked ? 'block' : 'neutral', text: briefCapacityMessage(input.codingBrief) })
+    if (blocked) buttons = buttons.map(item => item.id === 'confirm' || item.id === 'confirmWithout'
+      ? { ...item, enabled:false, disabledReason:'请先精简当前版本，再确认。' } : item)
   }
   if (mode === 'current' && !history) {
     for (const other of input.otherLists ?? []) {

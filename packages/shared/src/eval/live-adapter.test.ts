@@ -454,11 +454,24 @@ describe('DeepSeek ablation adapter', () => {
   }, 20000)
 })
 
-it('blocks each single-line contradictory document solely on document precedence', () => {
+it('checks every workspace source decision and blocks conflicting documents solely on precedence', () => {
   const cli = spawnSync(process.execPath, [script('eval-source-conflict'), '--mode', 'live', '--workspace', root,
     '--manifest', join(root, 'docs/evaluation/fixtures/source-conflict-live-manifest.json'), '--format', 'json'], { cwd: root, encoding: 'utf8' })
   expect([cli.status, cli.stderr]).toEqual([0, ''])
-  const rows: Array<{ category: string; decision: string; findings: Array<{ code: string }> }> = JSON.parse(cli.stdout).rows
+  const rows: Array<{
+    caseId: string
+    category: string
+    expectedDecision: string
+    decision: string
+    findings: Array<{ code: string }>
+  }> = JSON.parse(cli.stdout).rows
+  expect(rows).toHaveLength(14)
+  for (const row of rows) {
+    const codes = row.findings.map(f => f.code)
+    expect(row.decision, row.caseId + ' ' + codes.join(', ')).toBe(row.expectedDecision)
+    // A stale anchor can accidentally block a negative control for the wrong reason.
+    expect(codes, row.caseId).not.toContain('sha256_anchor_mismatch')
+  }
   const conflicts = rows.filter(row => row.category === 'contradictory_docs')
   expect(conflicts).toHaveLength(3)
   for (const row of conflicts) {

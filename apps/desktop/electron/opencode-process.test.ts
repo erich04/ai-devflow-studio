@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { createDefaultOpencodePermissionRules } from './opencode-http-adapter'
@@ -43,7 +43,8 @@ describe('opencode process manager', () => {
     try {
       const server = await manager.ensure(input)
       const env = spawnProcess.mock.calls[0]![2]!.env!
-      expect(env).toMatchObject({ OPENCODE_DISABLE_PROJECT_CONFIG: 'true', OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'false' })
+      expect(env).toMatchObject({ OPENCODE_DISABLE_PROJECT_CONFIG: 'true', OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'false',
+        OPENCODE_DISABLE_MODELS_FETCH: 'true' })
       expect(env.HOME).not.toBe('/personal')
       expect(env.OPENCODE_CONFIG).toBeUndefined()
       expect(env.OPENCODE_CONFIG_DIR).toBeUndefined()
@@ -59,7 +60,10 @@ describe('opencode process manager', () => {
         expect(prompt).toContain('reserve tool attempts')
       }
       expect(config.plugin).toHaveLength(1)
-      expect(fileURLToPath(config.plugin[0])).toBe(join(env.XDG_CONFIG_HOME!, 'opencode', 'devflow-task-guard.mjs'))
+      const profile = join(env.XDG_CONFIG_HOME!, 'opencode')
+      expect(fileURLToPath(config.plugin[0])).toBe(join(env.XDG_CONFIG_HOME!, '..', 'devflow-task-guard.mjs'))
+      expect((await stat(profile)).mode & 0o777).toBe(0o500)
+      expect(await readdir(profile)).toEqual([])
       const source = await readFile(fileURLToPath(config.plugin[0]), 'utf8')
       expect(source).toContain('devflow_task_')
       expect(source).toContain('client.session.create')
@@ -106,6 +110,27 @@ describe('opencode process manager', () => {
     expect(readOnly.child.kill).toHaveBeenCalled()
   })
 
+  it('waits for the server to respond before starting permission discovery and still checks anonymous access', async () => {
+    const child = fakeChild({ exitOnKill: true })
+    const probes: string[] = []
+    let listening = false
+    const fetcher: typeof fetch = async (url, options) => {
+      const authorized = new Headers(options?.headers).has('authorization')
+      const path = new URL(String(url)).pathname
+      probes.push(path + (authorized ? ':bound' : ':anonymous'))
+      if (path === '/global/health') {
+        if (!listening) { listening = true; return new Response(null, { status:503 }) }
+        return Response.json({ healthy:true })
+      }
+      return authorized ? Response.json([]) : new Response(null, { status:401 })
+    }
+    const manager = createOpencodeProcessManager({ spawnProcess: () => child, fetcher, findPort: async () => 4101 })
+    try {
+      await manager.ensure({ projectId:'cold', binaryPath:'opencode', env:{} })
+      expect(probes).toEqual(['/global/health:bound','/global/health:bound','/permission:bound','/permission:anonymous'])
+    } finally { await manager.stopAll() }
+  })
+
   it('stops an incompatible local binary when it accepts anonymous control requests', async () => {
     const child = fakeChild({ exitOnKill: true })
     const fetcher = vi.fn<typeof fetch>(async () => Response.json([]))
@@ -113,7 +138,8 @@ describe('opencode process manager', () => {
     await expect(manager.ensure({ projectId: 'public', binaryPath: 'opencode', env: {} }))
       .rejects.toThrow('did not require authentication')
     expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('authorization')).toMatch(/^Basic /)
-    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).has('authorization')).toBe(false)
+    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get('authorization')).toMatch(/^Basic /)
+    expect(new Headers(fetcher.mock.calls[2]?.[1]?.headers).has('authorization')).toBe(false)
     expect(child.kill).toHaveBeenCalled()
     await manager.stopAll()
   })

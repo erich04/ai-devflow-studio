@@ -28,6 +28,7 @@ async function fixture() {
   const document = (await store.recordProjectMemoryDocument(config, input))!
   let operation: HindsightOperation = 'pending'
   const client = {
+    memoryRetrieval: vi.fn(async () => ({ graph: false, reranking: false })),
     configureMemoryBank: vi.fn(async () => undefined),
     retainDocument: vi.fn(async () => undefined),
     operation: vi.fn(async () => operation),

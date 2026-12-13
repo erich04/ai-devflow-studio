@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { PROJECT_KNOWLEDGE_PAGES, type AgentProviderConfig, type ProjectKnowledgePages, type ProjectMemoryPage, type ProjectMemoryStatus } from '@ai-devflow/shared'
 import { ProjectMemoryPanel } from './ProjectMemoryPanel'
@@ -138,4 +138,61 @@ it('explains recall coverage and an auxiliary failure without claiming prompt in
   expect(screen.getByText(/预算内可选 4 条/)).toBeVisible()
   expect(screen.getByText(/1 个子查询失败/)).toBeVisible()
   expect(screen.getByText(/1 个查询.*完整标识符/)).toBeVisible()
+})
+
+it('only writes an explicitly confirmed local agreement and clears by its returned revision without refreshing Hindsight', async () => {
+  const agreement = { text: '', revision: '1'.repeat(64) }
+  const initial = api(status({ standingAgreement: agreement }))
+  const setStandingAgreement = vi.fn(async ({ text }: { text: string }) =>
+    status({ standingAgreement: { text, revision: '2'.repeat(64) } }))
+  render(<ProjectMemoryPanel projectId="project-1" api={{ ...initial, setStandingAgreement }} />)
+  const field = await screen.findByRole('textbox', { name: '讨论常驻约定' })
+  const button = screen.getByRole('button', { name: '确认并保存约定' })
+  expect(button).toBeDisabled()
+  fireEvent.change(field, { target: { value: '先列清单，再解释原因' } })
+  expect(setStandingAgreement).not.toHaveBeenCalled()
+  fireEvent.click(button)
+  await waitFor(() => expect(setStandingAgreement).toHaveBeenCalledWith({
+    projectId: 'project-1', expectedRevision: agreement.revision, text: '先列清单，再解释原因', confirm: 'user-authored',
+  }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '确认并保存约定' })).toBeDisabled())
+  fireEvent.change(screen.getByRole('textbox', { name: '讨论常驻约定' }), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: '确认移除约定' }))
+  await waitFor(() => expect(setStandingAgreement).toHaveBeenLastCalledWith({
+    projectId: 'project-1', expectedRevision: '2'.repeat(64), text: '', confirm: 'user-authored',
+  }))
+  expect(initial.listProjectMemories).toHaveBeenCalledTimes(1)
+})
+
+it('distinguishes a first-pass timeout from retaining usable results after a local timeout', async () => {
+  const memory = api(status({ lastRecall: { queries: 1, failedQueries: 0, primaryFailed: false, primaryStatus:'hits',
+    tokenLimit: 2000, candidates: 28, uniqueItems: 24, conflictingIds:0, fitItems:4, elapsedMs:387,
+    rerankMethod:'similarity',rerankStatus:'rerank_timeout',rerankMs:350,rerankCandidates:16 } }))
+  render(<ProjectMemoryPanel projectId="project-1" api={memory} />)
+  fireEvent.click(await screen.findByText(/最近一次自动召回/))
+  expect(screen.getByText(/句向量.*超时，已回退初排.*16 条候选/)).toBeVisible()
+  expect(screen.queryByText(/主查询超时/)).toBeNull()
+})
+
+it('shows live bank and local settings only on demand and never leaves stale values after an error', async () => {
+  const inspect = vi.fn(async (_input: { projectId: string }) => ({
+    graph: true,
+    reranking: false,
+    local: 'lexical' as const,
+  }))
+  const memory = { ...api(status()), inspectProjectMemoryRetrieval: inspect }
+  const { rerender } = render(<ProjectMemoryPanel projectId="project-1" api={memory} />)
+  const button = await screen.findByRole('button', { name: '查看检索设置' })
+  expect(inspect).not.toHaveBeenCalled()
+  fireEvent.click(button)
+  expect(await screen.findByText(/图检索开启.*服务端重排关闭.*本机重排使用关键词/)).toBeVisible()
+  expect(inspect).toHaveBeenCalledWith({ projectId: 'project-1' })
+  inspect.mockRejectedValueOnce(new Error('private response'))
+  fireEvent.click(button)
+  expect(await screen.findByText(/暂时无法读取检索设置/)).toBeVisible()
+  expect(screen.queryByText(/图检索开启|private response/)).toBeNull()
+  fireEvent.click(button)
+  await screen.findByText(/图检索开启/)
+  await act(async () => rerender(<ProjectMemoryPanel projectId="project-2" api={memory} />))
+  expect(screen.queryByText(/图检索开启/)).toBeNull()
 })

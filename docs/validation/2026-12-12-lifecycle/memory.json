@@ -1,0 +1,1465 @@
+{
+  "count": 1218,
+  "digest": "bec618aa57761545a7389b114aebd81c00ff51206d3269e5ead7cd96c42e434c",
+  "imageId": "sha256:77e776a17b02b571500a193fa34a9f006fa5f15284303f3b616bd23a734ec525",
+  "measured": {
+    "discussion-lexical": {
+      "count": 36,
+      "p50Ms": 28.4,
+      "p95Ms": 35.1,
+      "maxMs": 44.8,
+      "outcomes": {
+        "reranked": 32,
+        "rerank_skipped": 4
+      }
+    },
+    "long-lexical": {
+      "count": 36,
+      "p50Ms": 109.3,
+      "p95Ms": 116.9,
+      "maxMs": 184.2,
+      "outcomes": {
+        "reranked": 32,
+        "rerank_skipped": 4
+      }
+    },
+    "discussion-apple": {
+      "count": 36,
+      "p50Ms": 208.8,
+      "p95Ms": 257,
+      "maxMs": 263.2,
+      "outcomes": {
+        "reranked": 29,
+        "rerank_skipped": 7
+      }
+    },
+    "long-apple": {
+      "count": 36,
+      "p50Ms": 303.3,
+      "p95Ms": 372.1,
+      "maxMs": 403.3,
+      "outcomes": {
+        "reranked": 29,
+        "rerank_skipped": 7
+      }
+    }
+  },
+  "arms": [
+    "original",
+    "focus",
+    "lexical",
+    "apple"
+  ],
+  "ranks": {
+    "discussion": {
+      "decision-0": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-1": [
+        2,
+        2,
+        1,
+        1
+      ],
+      "decision-2": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-3": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-4": [
+        3,
+        3,
+        3,
+        2
+      ],
+      "decision-5": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-6": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-7": [
+        2,
+        2,
+        1,
+        1
+      ],
+      "decision-8": [
+        0,
+        0,
+        0,
+        4
+      ],
+      "decision-9": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-10": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "decision-11": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-12": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-13": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-14": [
+        2,
+        2,
+        2,
+        1
+      ],
+      "decision-15": [
+        0,
+        0,
+        3,
+        3
+      ],
+      "decision-16": [
+        2,
+        2,
+        2,
+        1
+      ],
+      "decision-17": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-18": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-19": [
+        4,
+        4,
+        1,
+        1
+      ],
+      "decision-20": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-21": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-22": [
+        0,
+        0,
+        3,
+        3
+      ],
+      "decision-23": [
+        3,
+        3,
+        2,
+        2
+      ],
+      "decision-24": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-25": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "decision-26": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-27": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-28": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-29": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-30": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-31": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-32": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-33": [
+        0,
+        0,
+        1,
+        0
+      ],
+      "decision-34": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-35": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    "coding": {
+      "decision-0": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-1": [
+        2,
+        2,
+        1,
+        1
+      ],
+      "decision-2": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-3": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-4": [
+        3,
+        3,
+        3,
+        2
+      ],
+      "decision-5": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-6": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-7": [
+        2,
+        2,
+        1,
+        1
+      ],
+      "decision-8": [
+        7,
+        7,
+        5,
+        4
+      ],
+      "decision-9": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-10": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "decision-11": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-12": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-13": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-14": [
+        2,
+        2,
+        2,
+        1
+      ],
+      "decision-15": [
+        0,
+        0,
+        3,
+        3
+      ],
+      "decision-16": [
+        2,
+        2,
+        2,
+        1
+      ],
+      "decision-17": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-18": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-19": [
+        4,
+        4,
+        1,
+        1
+      ],
+      "decision-20": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-21": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-22": [
+        6,
+        6,
+        3,
+        3
+      ],
+      "decision-23": [
+        3,
+        3,
+        2,
+        2
+      ],
+      "decision-24": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-25": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "decision-26": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-27": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-28": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-29": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-30": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-31": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-32": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-33": [
+        7,
+        7,
+        1,
+        7
+      ],
+      "decision-34": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-35": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    "long": {
+      "decision-0": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "decision-1": [
+        0,
+        4,
+        2,
+        2
+      ],
+      "decision-2": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "decision-3": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "decision-4": [
+        0,
+        5,
+        6,
+        3
+      ],
+      "decision-5": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "decision-6": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "decision-7": [
+        0,
+        4,
+        2,
+        2
+      ],
+      "decision-8": [
+        0,
+        0,
+        0,
+        8
+      ],
+      "decision-9": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "decision-10": [
+        0,
+        3,
+        3,
+        3
+      ],
+      "decision-11": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "decision-12": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-13": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "decision-14": [
+        0,
+        3,
+        3,
+        2
+      ],
+      "decision-15": [
+        0,
+        0,
+        6,
+        6
+      ],
+      "decision-16": [
+        0,
+        3,
+        3,
+        2
+      ],
+      "decision-17": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "decision-18": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-19": [
+        0,
+        8,
+        2,
+        2
+      ],
+      "decision-20": [
+        7,
+        2,
+        2,
+        2
+      ],
+      "decision-21": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-22": [
+        0,
+        0,
+        5,
+        5
+      ],
+      "decision-23": [
+        0,
+        6,
+        4,
+        4
+      ],
+      "decision-24": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-25": [
+        0,
+        6,
+        6,
+        6
+      ],
+      "decision-26": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "decision-27": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-28": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-29": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-30": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "decision-31": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "decision-32": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "decision-33": [
+        0,
+        0,
+        2,
+        0
+      ],
+      "decision-34": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "decision-35": [
+        0,
+        2,
+        2,
+        2
+      ]
+    },
+    "held-discussion": {
+      "holdout-0": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "holdout-1": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "holdout-2": [
+        1,
+        1,
+        2,
+        2
+      ],
+      "holdout-3": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-4": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-5": [
+        4,
+        4,
+        4,
+        4
+      ],
+      "holdout-6": [
+        2,
+        2,
+        4,
+        3
+      ],
+      "holdout-7": [
+        2,
+        2,
+        2,
+        3
+      ],
+      "holdout-8": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-9": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-10": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-11": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-12": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-13": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-14": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-15": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-16": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-17": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "holdout-18": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "holdout-19": [
+        0,
+        0,
+        4,
+        4
+      ]
+    },
+    "held-coding": {
+      "holdout-0": [
+        5,
+        5,
+        7,
+        7
+      ],
+      "holdout-1": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "holdout-2": [
+        1,
+        1,
+        2,
+        2
+      ],
+      "holdout-3": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-4": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-5": [
+        4,
+        4,
+        4,
+        4
+      ],
+      "holdout-6": [
+        2,
+        2,
+        4,
+        3
+      ],
+      "holdout-7": [
+        2,
+        2,
+        2,
+        3
+      ],
+      "holdout-8": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-9": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-10": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-11": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-12": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-13": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-14": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-15": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-16": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "holdout-17": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "holdout-18": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "holdout-19": [
+        5,
+        5,
+        4,
+        4
+      ]
+    }
+  },
+  "agreements": [
+    {
+      "model": "deepseek-v4-flash",
+      "attempts": 8,
+      "reported": 8,
+      "inputTokens": 22605,
+      "outputTokens": 1618,
+      "cacheTokens": 13824,
+      "phase": "pilot",
+      "trials": [
+        {
+          "native": true,
+          "code": "new",
+          "ok": false
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "removed",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "attempts": 8,
+      "reported": 8,
+      "inputTokens": 22615,
+      "outputTokens": 1837,
+      "cacheTokens": 18432,
+      "phase": "pilot",
+      "trials": [
+        {
+          "native": true,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": false
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": false
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "removed",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "attempts": 8,
+      "reported": 8,
+      "inputTokens": 22918,
+      "outputTokens": 1788,
+      "cacheTokens": 15616,
+      "phase": "pilot",
+      "trials": [
+        {
+          "native": true,
+          "code": "new",
+          "ok": false
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": false
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "removed",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "attempts": 8,
+      "reported": 8,
+      "inputTokens": 23009,
+      "outputTokens": 1673,
+      "cacheTokens": 15872,
+      "phase": "pilot",
+      "trials": [
+        {
+          "native": true,
+          "code": "new",
+          "ok": false
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": false
+        },
+        {
+          "native": false,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "removed",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "attempts": 8,
+      "reported": 8,
+      "inputTokens": 27835,
+      "outputTokens": 2019,
+      "cacheTokens": 23552,
+      "phase": "prompt",
+      "trials": [
+        {
+          "native": true,
+          "code": "new",
+          "ok": false
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "attempts": 8,
+      "reported": 8,
+      "inputTokens": 27775,
+      "outputTokens": 1836,
+      "cacheTokens": 23552,
+      "phase": "prompt",
+      "trials": [
+        {
+          "native": true,
+          "code": "new",
+          "ok": false
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": false
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "new",
+          "ok": false
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "attempts": 8,
+      "reported": 8,
+      "inputTokens": 27868,
+      "outputTokens": 1972,
+      "cacheTokens": 23552,
+      "phase": "prompt",
+      "trials": [
+        {
+          "native": true,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "new",
+          "ok": false
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "attempts": 8,
+      "reported": 8,
+      "inputTokens": 27946,
+      "outputTokens": 2059,
+      "cacheTokens": 20992,
+      "phase": "prompt",
+      "trials": [
+        {
+          "native": true,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "attempts": 8,
+      "reported": 8,
+      "inputTokens": 22909,
+      "outputTokens": 1684,
+      "cacheTokens": 18432,
+      "phase": "final",
+      "trials": [
+        {
+          "native": true,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "removed",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "model": "deepseek-v4-flash",
+      "attempts": 8,
+      "reported": 8,
+      "inputTokens": 22906,
+      "outputTokens": 1695,
+      "cacheTokens": 18432,
+      "phase": "final",
+      "trials": [
+        {
+          "native": true,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": true,
+          "code": "removed",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "new",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "override",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "edit",
+          "ok": true
+        },
+        {
+          "native": false,
+          "code": "removed",
+          "ok": true
+        }
+      ]
+    }
+  ]
+}

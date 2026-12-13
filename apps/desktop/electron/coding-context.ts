@@ -5,6 +5,7 @@ import {
   type MemoryRecallBudget, type WorkflowNode, type WorkflowRun,
   type RetrievedKnowledgeManifest,
 } from '@ai-devflow/shared'
+import { RECALL_DEADLINE_MS } from './project-memory-rerank'
 import type { LocalStore } from './local-store.js'
 import {
   isProjectMemoryIdentity, PROJECT_MEMORY_ESSENTIALS_ID, PROJECT_MEMORY_IDENTITY_PREFIX, type ProjectMemoryRecallPort,
@@ -93,20 +94,21 @@ export async function assertScopedMemoryCurrent(store: CodingMemoryStore, recall
 export async function recallScopedMemory(input: {
   store: CodingMemoryStore; projectId: string; userId: string; runtimeId: string; requestId: string
   /** `intents`: the separate asks in the user's own words (`splitRecallIntents`), each recalled beside `query`. */
-  query: string; intents?: readonly string[]; now: string; budget: MemoryRecallBudget; includeCompactConventions?: boolean
+  query: string; intents?: readonly string[]; now: string; budget: MemoryRecallBudget; includeCompactConventions?: boolean; signal?: AbortSignal
 }): Promise<RecalledMemory> {
+  const deadline = performance.now() + RECALL_DEADLINE_MS
   const scope = await executionScope({ store: input.store, projectId: input.projectId, userId: input.userId, runtimeId: input.runtimeId })
   const port = projectMemoryRecall.get(input.store)
   const projectMemory = await port?.recall({
-    projectId: input.projectId, userId: input.userId, query: input.query, budget: input.budget,
+    projectId: input.projectId, userId: input.userId, query: input.query, budget: input.budget, ...(input.signal ? { signal: input.signal } : {}),
     ...(input.intents?.length ? { intents: input.intents } : {}),
   })
   if (!projectMemory) return { scope, runtimeId: input.runtimeId, recalledAt: input.now, context: [], memories: [], omittedMemoryCount: 0 }
   // The project recall port has already combined the Hindsight lists.
   // Keep the most relevant hit first. The short page competes within this entry point's
-  // existing byte and item limits, and is never included in the targeted preference search.
+  // existing byte and item limits. Standing agreements use an independent local read.
   const page = input.includeCompactConventions && !projectMemory.degraded
-    ? await port?.conventions?.({ projectId: input.projectId, userId: input.userId, compact: true }) : null
+    ? await port?.conventions?.({ projectId: input.projectId, userId: input.userId, compact: true, deadline, ...(input.signal ? { signal: input.signal } : {}) }) : null
   const candidates = page ? [...projectMemory.items.slice(0, 1), page, ...projectMemory.items.slice(1)] : projectMemory.items
   const selected = selectMemoryWithinBudget(candidates, (item) => item.statement, input.budget)
   const currentScope = await executionScope({ store: input.store, projectId: input.projectId, userId: input.userId, runtimeId: input.runtimeId })
@@ -126,6 +128,7 @@ export async function recallScopedMemory(input: {
 export async function recallCodingMemory(input: {
   store: CodingMemoryStore; run: WorkflowRun; codingRunId: string; userId: string; query: string; intents?: readonly string[]; now: string
 }): Promise<RecalledMemory> {
+  const deadline = performance.now() + RECALL_DEADLINE_MS
   const recalled = await recallScopedMemory({
     store: input.store, projectId: input.run.projectId, userId: input.userId,
     runtimeId: `agent-runtime-coding-${input.codingRunId}`,
@@ -133,7 +136,7 @@ export async function recallCodingMemory(input: {
     query: input.query, ...(input.intents ? { intents: input.intents } : {}), now: input.now, budget: CODING_MEMORY_RECALL_BUDGET,
   })
   if (!recalled.projectMemory) return recalled
-  const conventions = await projectMemoryRecall.get(input.store)?.conventions?.({ projectId: input.run.projectId, userId: input.userId })
+  const conventions = await projectMemoryRecall.get(input.store)?.conventions?.({ projectId: input.run.projectId, userId: input.userId, deadline })
   if (!conventions) return recalled
   return { ...recalled,
     context: [{ id: conventions.id, revision: 1, statement: conventions.statement }, ...recalled.context],

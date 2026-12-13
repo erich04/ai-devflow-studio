@@ -1,12 +1,15 @@
 import {
+  deepSeekToolHistory, type DeliveryHistory, type ExecutionJob,
   DEVFLOW_TRACE_HEADER, classifyToolSideEffect, digestExecutionJson, evaluateToolTimeoutDecision, executionRecord, parseOpenAiCompatibleProviderUsage,
-  redactSensitiveText, requestInputTokenBound, REQUEST_TEMPLATE_TOKEN_MARGIN, type ExecutionObject, type ModelCallSettlement,
+  redactSensitiveText, requestInputTokenBound, REQUEST_TEMPLATE_TOKEN_MARGIN, type ExecutionObject, type ModelCallSettlement, type NativeToolMessage, type NativeToolCall,
 } from '@ai-devflow/shared'
 import { boundedInteger, safeRelativePath, SandboxDeliveryError } from '../sandbox/sandbox-provider'
 import type { TaskExecutionContext } from './job-runner'
 import { CloudBudgetError, settleCloudModelCall, type CloudBudgetClient } from './cloud-budget'
 import { untilAborted } from './abortable-operation'
 import { DeliveryError, type DeliveryAttempt, type FileSet } from './verified-delivery'
+import { DeliveryProgress, planAction, planTool } from './delivery-progress'
+import { CloudContext, ReadProgress, historyAction, historyTool } from './cloud-context'
 import { RunTrace } from './run-trace'
 import { EGRESS_DELIVERY_HEADER } from '../proxy/egress-credential-proxy'
 
@@ -14,8 +17,10 @@ export type CloudModelProvider = 'openai' | 'deepseek'
 export interface CloudNativeOptions {
   provider: CloudModelProvider
   model: string
+  deliveryHistory?: (job:ExecutionJob,traceId:string)=>Promise<DeliveryHistory>
   delivery?: (ctx: TaskExecutionContext, digest: string) => Promise<DeliveryAttempt>
   maxTurns?: number
+  contextTokens?: number
   maxToolOutputBytes?: number
   budgetClient?: CloudBudgetClient
 }
@@ -32,7 +37,7 @@ const readOnlyTools = [
   tool('read_file', 'Read a workspace-relative UTF-8 file.', { path: text }),
 ]
 const dockerTools = [
-  ...readOnlyTools,
+  ...readOnlyTools, historyTool,
   tool('write_file', 'Write UTF-8 text to a workspace-relative file.', { path: text, content: text }),
   tool('run_command', 'Run an executable with an argument vector in the workspace.', {
     argv: { type: 'array', items: text, minItems: 1 },
@@ -75,6 +80,32 @@ function modelUsage(value: unknown, provider: CloudModelProvider) {
   return parseOpenAiCompatibleProviderUsage(stats, { providerId: provider })
 }
 
+type ModelUsage = ReturnType<typeof modelUsage>
+
+class ContextRejected extends Error {
+  constructor(readonly usage: ModelUsage) { super('Model context rejected') }
+}
+
+/** Never present a subtotal as a measurement of the entire run. A known
+ * zero is a valid measurement, including for reads from a cold cache. */
+function summarizeUsage(samples: readonly ModelUsage[]) {
+  const calls = samples.length
+  function counts(key: 'inputTokens' | 'outputTokens' | 'cacheReadTokens') {
+    const observed = samples.map(sample => sample?.[key]).filter((value): value is number => value !== undefined)
+    const sum = observed.reduce((result, value) => result + value, 0)
+    const reported = observed.length && Number.isSafeInteger(sum) ? sum : null
+    const missing = calls - observed.length
+    return { missing, reported, total: missing ? null : reported }
+  }
+  const input = counts('inputTokens'), output = counts('outputTokens'), cache = counts('cacheReadTokens')
+  const missingCalls = samples.filter(row => row?.inputTokens === undefined && row?.outputTokens === undefined).length
+  const partialCalls = samples.filter(row => (row?.inputTokens === undefined) !== (row?.outputTokens === undefined)).length
+  return {
+    calls, missingCalls, partialCalls, missingCacheCalls: cache.missing,
+    promptTokens: input.total, completionTokens: output.total, cacheHitTokens: cache.total,
+    reported: { promptTokens: input.reported, completionTokens: output.reported, cacheHitTokens: cache.reported },
+  }
+}
 const maxOutputTokens = 8192
 const maxWireBytes = 2 * 1024 * 1024
 // Preserve the full byte-based reservation, including the template margin, within parseModelCallQuote's cap.
@@ -117,7 +148,18 @@ async function callModel(ctx: TaskExecutionContext, provider: CloudModelProvider
       settlement.usage = { ...usage, usageCompleteness:
         usage.inputTokens !== undefined && usage.outputTokens !== undefined ? 'final' : 'partial' }
     }
-    if (!response.ok) throw new Error('Model request failed (' + response.status + ')')
+    if (!response.ok) {
+      const detail = result.error
+      if ((response.status === 400 || response.status === 413) && detail && typeof detail === 'object' &&
+          (('code' in detail && detail.code === 'context_length_exceeded') ||
+           ('type' in detail && detail.type === 'context_length_exceeded'))) throw new ContextRejected(usage)
+      const blocked = settlement.state === 'not_sent'
+      const allowed = ['ssrf_dns_blocked','ssrf_host_blocked','credential_unavailable','invalid_run_token','scope_denied',
+        'host_denied','route_denied','body_too_large','request_aborted']
+      const reason = blocked && typeof detail === 'string' && allowed.includes(detail) ? detail : 'request_failed'
+      throw new DeliveryError(blocked ? 'MODEL_NOT_SENT' : 'MODEL_REQUEST_FAILED',
+        'Model request failed (' + response.status + ')', { httpStatus:response.status,reason })
+    }
     settlement.state = 'completed'
     return { result, usage }
   } finally {
@@ -161,7 +203,8 @@ async function inventory(ctx: TaskExecutionContext) {
 type Action = { name: 'read_file'; path: string } | { name: 'write_file'; path: string; content: string } |
   { name: 'list_files' | 'run_command'; argv: string[] }
 
-function parseAction(name: unknown, args: Record<string, unknown>): Action {
+function parseAction(name: unknown, args: Record<string, unknown>): Action | ReturnType<typeof historyAction> {
+  if (name === 'read_history') return historyAction(args)
   const keys = Object.keys(args)
   if (name === 'list_files' && keys.length === 0) return { name, argv: ['ls'] }
   if (name === 'run_command' && keys.length === 1 && Array.isArray(args.argv) && args.argv.length > 0 && args.argv.length <= 128 &&
@@ -240,7 +283,6 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
     const prompt = job.payload.prompt ?? job.payload.task
     if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 65536) throw new Error('Invalid native job prompt')
     let delivery: DeliveryAttempt | undefined
-    let repairRounds = 0
     const deliveryDigest = job.payload.deliveryDigest
     if (deliveryDigest !== undefined) {
       if (!options.delivery || ctx.sandbox.kind !== 'docker' || typeof deliveryDigest !== 'string')
@@ -256,31 +298,63 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         throw new DeliveryError('PLAN_UNAVAILABLE', 'Cannot initialize delivery plan')
       }
     }
-    const tools = ctx.sandbox.kind === 'docker' ? dockerTools :
+    const loadHistory = options.deliveryHistory
+    const recall = await delivery?.recall(prompt, loadHistory && (()=>loadHistory(job,trace.traceId)))
+    signal.throwIfAborted()
+    const progress = delivery && new DeliveryProgress(delivery)
+    const tools = delivery ? [...dockerTools, planTool(delivery)] : ctx.sandbox.kind === 'docker' ? dockerTools :
       ctx.sandbox.supportsFileRead === false ? listingTools : readOnlyTools
-    const messages: Record<string, unknown>[] = [
-      { role: 'system', content: ctx.sandbox.kind === 'local_readonly' ? 'Inspect the assigned read-only workspace using the available tools.' :
-        'Perform the requested task in the assigned sandbox. Use the tools to inspect files, apply edits and verify the result.' },
-      { role: 'user', content: delivery ? prompt + '\nApproved delivery requirements:\n' + delivery.brief : prompt },
+    const system = { role: 'system', content: ctx.sandbox.kind === 'local_readonly' ? 'Inspect the assigned read-only workspace using the available tools.' :
+      'Perform the requested task in the assigned sandbox. Use the tools to inspect files, apply edits and verify the result.' }
+    const history = ctx.sandbox.kind === 'docker' ? new CloudContext(options.contextTokens ?? 65536, maxOutputTokens) : null
+    const callIds = new Set<string>()
+    let messages: NativeToolMessage[] = [
+      { role: 'user', content: delivery ? prompt + '\nApproved delivery requirements:\n' + delivery.brief + (recall?.text ?? '') : prompt },
     ]
-    const usage = { promptTokens: 0, completionTokens: 0, cacheHitTokens: 0 }
+    const samples: ModelUsage[] = []
     const changed = new Set<string>()
     let before: Map<string, string> | null | undefined
     let ranCommand = false
-    let toolCalls = 0
+    const reads = new ReadProgress()
+    const toolCounts: Record<string,number> = {}
+    let toolCalls = 0, rejectedPlans = 0
+    const metrics = (turns:number) => ({usage:summarizeUsage(samples),turns,toolCalls,toolCounts,rejectedPlans,
+      ...(history && { context:history.summary() }),...(recall && {recall:recall.report})})
+    let overflow: 'ready' | 'fold' | 'retried' = 'ready'
     for (let turns = 1; turns <= maxTurns; turns++) {
       signal.throwIfAborted()
+      if (delivery && maxTurns>=6 && maxTurns-turns===2) messages.push({role:'user',
+        content:'Three model replies left including this one. Prioritize missing edits, verify the essentials and finish for independent checks.'})
       const ceiling = provider === 'openai' ? { max_completion_tokens: maxOutputTokens } : { max_tokens: maxOutputTokens }
-      const body = JSON.stringify({ model, messages, tools, ...(budget && ceiling) })
+      const serialize = (view: NativeToolMessage[]) => JSON.stringify({ model,
+        messages:[system, ...(provider==='deepseek' ? deepSeekToolHistory(view) : view)], tools, ...(budget && ceiling),
+        ...(delivery && turns===maxTurns && {tool_choice:'none'}) })
+      const checkpoint = 'Earlier tool results belong to the current task. Continue from them, do not restart. ' +
+        'Executed calls: '+JSON.stringify(toolCounts)+'. Remaining replies including this one: '+(maxTurns-turns+1)+
+        (delivery ? '. Finish with a text reply to run the independent checks.' : '.')
+      const projected = history?.project(messages,serialize,overflow==='fold',checkpoint)
+      if (overflow === 'fold') overflow = 'retried'
+      if (projected) messages = projected.messages
+      const body = projected?.body ?? serialize(messages)
       const byteLimit = budget && provider === 'openai' ? maxBudgetedOpenAiBytes : maxWireBytes
       if (Buffer.byteLength(body) > byteLimit) throw new Error('Model context exceeds size limit')
       const call = callModel(ctx, provider, model, body, trace, budget)
       if (budget) ctx.trackModelCall?.(call)
-      const { result, usage: stats } = await call
+      let response
+      try { response = await call }
+      catch (error) {
+        if (!(error instanceof ContextRejected)) throw error
+        samples.push(error.usage)
+        // Only a classified rejection with settled accounting gets another turn.
+        if (!history || overflow !== 'ready' || turns === maxTurns)
+          throw new DeliveryError('CONTEXT_LIMIT', 'Provider rejected this context', { usage:summarizeUsage(samples), ...(history && { context:history.summary() }) })
+        overflow = 'fold'
+        continue
+      }
+      const { result, usage: stats } = response
       signal.throwIfAborted()
-      usage.promptTokens += stats?.inputTokens ?? 0
-      usage.completionTokens += stats?.outputTokens ?? 0
-      usage.cacheHitTokens += stats?.cacheReadTokens ?? 0
+      history?.observe(stats?.inputTokens, stats?.cacheReadTokens)
+      samples.push(stats)
       const choice = executionRecord(Array.isArray(result.choices) && result.choices[0])
       const message = executionRecord(choice.message)
       if (message.role !== 'assistant') throw new Error('Invalid assistant message')
@@ -289,28 +363,24 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
       if (!calls.length) {
         if ((choice.finish_reason != null && choice.finish_reason !== 'stop') || typeof message.content !== 'string' || !message.content.trim())
           throw new Error('Model did not finish the task')
-        if (delivery) {
+        if (delivery && progress) {
           const files: FileSet = {}
           for (const name of Object.keys(delivery.files)) {
             signal.throwIfAborted()
             const bytes = await ctx.sandbox.readFile(ctx.handle, name, { maxBytes: 128 * 1024, encoding: 'buffer' })
             files[name] = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(bytes))
           }
-          const proof = await delivery.check(files)
+          const review = await progress.verify(files, turns === maxTurns, metrics(turns))
           signal.throwIfAborted()
-          const verification = { ...proof, repairRounds }
-          if (proof.status === 'failed') {
-            if (repairRounds >= 2 || turns === maxTurns)
-              throw new DeliveryError('VERIFICATION_FAILED', 'Candidate rejected', { verification, usage, turns, toolCalls })
-            repairRounds++
-            const failed = proof.cases.filter(row => !row.passed).map(row => row.id)
-            messages.push({ role: 'assistant', content: message.content },
-              { role: 'user', content: 'Independent acceptance failed: ' + (failed.join(', ') || 'unchanged revision') +
-                '. Inspect your implementation and repair it. Only the declared files are delivered.' })
+          if (review.status === 'repair') {
+            messages.push({ role:'assistant', content:message.content,
+              ...(typeof message.reasoning_content==='string' && {reasoning_content:message.reasoning_content}) },
+              { role:'user', content:review.feedback })
             continue
           }
           // Only the independently checked files are delivered. Free-form model text can contain source.
-          const resultSummary = { provider, model, turns, toolCalls, changedFiles: proof.changedFiles, usage,
+          const { verification, executionPlan } = review
+          const resultSummary = { provider, model, ...metrics(turns),changedFiles:verification.changedFiles,executionPlan,
             verification, finalMessage: 'Independent acceptance passed', ...trace.summary(), toolTimeoutDecisions } satisfies ExecutionObject
           return { resultSummary, resultDigest: await digestExecutionJson(resultSummary) }
         }
@@ -320,12 +390,14 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         if (baseline && after) changedFiles = [...new Set([...baseline.keys(), ...after.keys()])]
           .filter(path => baseline.get(path) !== after.get(path)).sort()
         const resultSummary = { provider, model, turns, toolCalls, changedFiles, ...trace.summary(), toolTimeoutDecisions,
+          ...(history && { context:history.summary() }),
           ...(!after && ranCommand && ctx.sandbox.kind !== 'local_readonly' && { changedFilesCoverage: 'write_file_calls' }),
-          finalMessage: preview(scrub(message.content, runToken), 65536), usage } satisfies ExecutionObject
+          finalMessage: preview(scrub(message.content, runToken), 65536), usage:summarizeUsage(samples) } satisfies ExecutionObject
         return { resultSummary, resultDigest: await digestExecutionJson(resultSummary) }
       }
       if (choice.finish_reason !== 'tool_calls') throw new Error('Unexpected tool-call finish reason')
       const ids = new Set<string>()
+      const wireCalls: NativeToolCall[] = []
       const batch = calls.map(item => {
         const call = executionRecord(item)
         const fn = executionRecord(call.function)
@@ -333,21 +405,54 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
             typeof fn.arguments !== 'string') throw new Error('Invalid model tool request')
         if (!tools.some(t => t.function.name === fn.name)) throw new Error('Tool unavailable in this sandbox')
         ids.add(call.id)
-        return { id: call.id, action: parseAction(fn.name, executionRecord(JSON.parse(fn.arguments))) }
+        // Some compatible providers restart call numbering at each turn.
+        let id = call.id
+        if (callIds.has(id) || !/^[A-Za-z0-9_-]{1,160}$/.test(id)) id = 'call_' + crypto.randomUUID()
+        callIds.add(id)
+        wireCalls.push({ id, type:'function', function:{ name:fn.name as string, arguments:fn.arguments } })
+        const args = executionRecord(JSON.parse(fn.arguments))
+        if (fn.name==='set_plan') {
+          try { return {id,action:planAction(args,delivery!)} }
+          catch { return {id,action:null} }
+        }
+        return { id, action:parseAction(fn.name,args) }
       })
-      messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: calls,
+      if (message.content != null && typeof message.content !== 'string') throw new Error('Invalid tool message')
+      messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: wireCalls,
         ...(typeof message.reasoning_content === 'string' && { reasoning_content: message.reasoning_content }) })
+      if (delivery && batch.some(item=>!item.action)) {
+        // A malformed plan invalidates the whole batch, including any edits.
+        if (++rejectedPlans > 2) throw new DeliveryError('VERIFICATION_FAILED','Invalid plan repeated',
+          {stopReason:'invalid_plan',rejectedPlans,turns,usage:summarizeUsage(samples)})
+        const correction = 'No action in this batch ran. Retry set_plan using each criterion once: ' +
+          delivery.steps.map(row=>row.criterionId).join(', ') + '. Allowed paths: ' + Object.keys(delivery.files).join(', ')
+        for (const {id} of batch) messages.push({role:'tool',tool_call_id:id,content:correction})
+        continue
+      }
+      const observations = batch.every(({action})=>action && ['read_file','list_files','read_history'].includes(action.name))
+        ? [] as unknown[] : null
       for (const { id, action } of batch) {
+        if (!action) throw new Error('Unexpected plan')
         signal.throwIfAborted()
         toolCalls++
+        toolCounts[action.name]=(toolCounts[action.name]??0)+1
         if (!delivery && before === undefined && ctx.sandbox.kind === 'docker' && (action.name === 'write_file' || action.name === 'run_command'))
           before = await inventory(ctx)
         ranCommand ||= action.name === 'run_command'
-        const output = await executeWithTimeoutPolicy(ctx, action, changed, limit, toolTimeoutDecisions)
+        const output = action.name === 'set_plan' ? progress!.setPlan(action.steps)
+          : action.name === 'read_history' ? history!.recover(action)
+          : await executeWithTimeoutPolicy(ctx, action, changed, limit, toolTimeoutDecisions)
+        observations?.push([action,output])
+        if (action.name !== 'read_history') history?.remember(id, output)
         signal.throwIfAborted()
         messages.push({ role: 'tool', tool_call_id: id, content: output })
       }
+      const outcome = await reads.observe(observations)
+      if (outcome==='stop') throw new DeliveryError('NO_PROGRESS','No progress after warning',
+        {...metrics(turns),stopReason:'repeated_observation'})
+      if (outcome==='warn') messages.push({role:'user',content:'Repeated reads returned the same results. Change your approach or finish. One more unchanged repeat will stop this task.'})
     }
-    throw new Error('Native executor reached its turn limit')
+    throw new DeliveryError('TURN_LIMIT','Native executor reached its turn limit',
+      {...metrics(maxTurns),stopReason:'turn_limit'})
   }
 }

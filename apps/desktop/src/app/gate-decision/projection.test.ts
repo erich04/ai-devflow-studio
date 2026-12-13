@@ -573,3 +573,15 @@ describe('the one submit rule over the AC35 matrix', () => {
     }
   })
 })
+
+it('makes either approval unavailable for an oversized design but still allows generating a revision', async () => {
+  const f = await buildF4()
+  const codingBrief = {clarificationBytes:6529, designBytes:21537, minimumBytes:30000}
+  const view = project({...await gateProjectionInput(f),codingBrief})
+  expect(view.bar.buttons.find(row=>row.id==='confirm')?.enabled).toBe(false)
+  expect(view.bar.notes.find(n=>n.text.includes('21,537'))?.text).toContain('24,000')
+  const list = await listFor(f.current, [{ type:'addOwn',text:'保留验收条件，缩短重复的设计说明。' }])
+  const revision=project({...await gateProjectionInput(f,{list}),codingBrief})
+  expect(revision.bar.buttons.find(row=>row.id==='confirmWithout')?.enabled).toBe(false)
+  expect(revision.bar.buttons.find(row=>row.id==='submit')?.enabled).toBe(true)
+})

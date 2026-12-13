@@ -67,4 +67,12 @@ describe('native conversation transport', () => {
     await expect(agent.completeNativeConversation!(request)).rejects.toMatchObject({ sanitizedCause: 'input_capacity_exceeded', deliveryState: 'not_sent' })
     expect(fetcher).not.toHaveBeenCalled()
   })
+
+  it('projects a synthetic summary into the DeepSeek tool history without modifying the stored transcript',()=>{
+    const { agent } = provider({content:'ok'})
+    const summary = {role:'assistant' as const,content:'Historical tool evidence'}
+    const wire = JSON.parse(agent.serializeNativeRequest!({...request,messages:[...request.messages,summary]}))
+    expect(wire.messages.at(-1)).toEqual({...summary,reasoning_content:''})
+    expect(summary).not.toHaveProperty('reasoning_content')
+  })
 })

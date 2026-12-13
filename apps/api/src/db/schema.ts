@@ -1,4 +1,4 @@
-export const TEAM_SCHEMA_VERSION = 35
+export const TEAM_SCHEMA_VERSION = 37
 
 export const requiredTeamTableNames = [
   'team_schema_migrations',
@@ -62,6 +62,7 @@ export const requiredTeamTableNames = [
   'execution_jobs',
   'execution_job_events',
   'github_webhook_deliveries',
+  'execution_queue_limits',
 ] as const
 
 export type TeamTableName = (typeof requiredTeamTableNames)[number]
@@ -1137,6 +1138,19 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('payload_sha256', 'text'),
       column('work_request_id', 'text', { nullable: true, references: 'work_requests.id' }),
       column('received_at', 'timestamptz'),
+    ],
+  },
+  {
+    name: 'execution_queue_limits',
+    columns: [
+      column('org_id', 'text', { primaryKey: true, references: 'organizations.id' }),
+      column('rate_per_minute', 'integer'),
+      column('burst', 'integer'),
+      column('tokens', 'numeric'),
+      column('refilled_at', 'timestamptz'),
+      column('max_outstanding', 'integer'),
+      column('max_active', 'integer'),
+      column('last_claimed_at', 'timestamptz', { nullable: true }),
     ],
   },
 ]

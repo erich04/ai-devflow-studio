@@ -1,5 +1,6 @@
 import type { NativeCodingSession } from './native-coding-session'
 import { NATIVE_CODING_EXECUTOR_UNAVAILABLE, resolveCodingApproval } from '@ai-devflow/shared'
+import { recordBriefOverflow } from './brief-recovery.js'
 import { snapshotCodingTree } from './coding-candidate-workspace.js'
 import { resolveCodingRetryContext } from './coding-retry-context.js'
 import type { CodingRetryContext } from './build-test-contract.js'
@@ -21,6 +22,7 @@ import {
   buildKnowledgeGovernanceChecks,
   buildKnowledgeReferences,
   buildCodingBrief,
+  codingBriefWorkspace,
   describeKnowledgeContextManifest,
   canRunCodingAgentOnNode,
   createTestEvidenceArtifact,
@@ -3217,7 +3219,7 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
         now: now(),
       })
       const model = executor.modelId ?? providerId
-      const { brief: canonicalBrief, memory: briefMemory } = buildWithCodingMemory(recalled, (memoryContext) => buildCodingBrief({
+      const assembleBrief = () => buildWithCodingMemory(recalled, (memoryContext) => buildCodingBrief({
         run,
         node,
         project,
@@ -3227,11 +3229,20 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
         maxContextBytes: CODING_BRIEF_MAX_BYTES,
         memoryContext,
         userInstruction: input.userInstruction,
-        worktreePath: '<managed-worktree-created-after-budget-approval>',
-        branchName: '<managed-branch-created-after-budget-approval>',
+        ...codingBriefWorkspace,
         ...(input.remediationPlan ? { remediationPlan: input.remediationPlan } : {}),
         ...(input.retryAttempt ? { retryAttempt: input.retryAttempt } : {}),
       }))
+      let assembled: ReturnType<typeof assembleBrief>
+      try {
+        assembled = assembleBrief()
+      } catch (error) {
+        if (!existingCodingRuns.some(attempt => attempt.runId === run.id) && !briefContext.testEvidence.length) {
+          await recordBriefOverflow(deps.store, run, briefContext.upstreamArtifacts, error, now())
+        }
+        throw error
+      }
+      const { brief: canonicalBrief, memory: briefMemory } = assembled
       const contextReceipt = {
         stateVersion: 1 as const, runId: run.id, nodeId: node.id, runVersion: run.version,
         runtimeId: briefMemory.runtimeId, scope: briefMemory.scope,

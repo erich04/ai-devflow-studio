@@ -2,14 +2,14 @@
 
 # DevFlow Studio 演示与冒烟指南
 
-本指南说明已发布的 V1.5 GitHub 交付路径。当前发布版本为 `v1.5.0`，1.x 的有限范围完成门禁已通过；与候选版本绑定的不可变证据保存在 `docs/releases/v1.5.0/`。
+本页保留 `v1.5.0` 交付演练和 GitHub 故障恢复步骤。对应发布证据保存在 `docs/releases/v1.5.0/`。源码演示从[项目首页](../../README.md)和[完整任务演练](../guides/devflow-task-lifecycle.zh-CN.md)开始。
 
 <a id="baseline-prerequisites"></a>
 
 ## 基础前提
 
-- Team/API/Postgres 须报告 Team schema v21，包含服务商权威过期时间、有边界的服务商重试、已验证发布证据采用，以及仅含元数据的 Agent Runtime、Memory 和 Coordination 投影契约。
-- Electron/SQLite 须报告 Desktop schema v35。
+- Team/API/Postgres 须报告 Team schema v37，包含服务商权威过期时间、有边界的服务商重试、已验证发布证据采用，以及仅含元数据的 Agent Runtime、Memory 和 Coordination 投影契约。
+- Electron/SQLite 须报告 Desktop schema v43。数据库结构以[桌面迁移](../../apps/desktop/electron/local-store-schema.ts)和[团队定义](../../apps/api/src/db/schema.ts)为准。
 - Web/API/Postgres 演练需要已认证的 owner、lead 和已配对桌面身份。
 - GitHub 交付演练需要已核验的 GitHub App 仓库绑定、经过测试的权威受管工作树提交、PR 交付包和精确的交付意图（Delivery Intent）。
 - 日常演示使用模拟 GitHub 客户端和本地裸仓库。真实私有 GitHub 沙箱仅用于发布验收，须另行获得与候选版本绑定的授权。
@@ -84,7 +84,7 @@ corepack pnpm test:postgres-smoke
 corepack pnpm test:local-auth-postgres-smoke
 ```
 
-Postgres 冒烟须证明：新建数据库达到 Team schema v21；含数据的 v11→v12 迁移保留数据；v12→v13 迁移保留旧版已签发凭据，并在原始服务商过期时间为 NULL 时继续拒绝授权；v13→v14 仅新增可空且有边界的服务商重试字段。还须证明 v14→v15 保留 `source_publication_id`，并严格执行“凭据授权或采用既有发布证据”的权限约束。
+Postgres 冒烟须证明：新建数据库达到 Team schema v37；含数据的 v11→v12 迁移保留数据；v12→v13 迁移保留旧版已签发凭据，并在原始服务商过期时间为 NULL 时继续拒绝授权；v13→v14 仅新增可空且有边界的服务商重试字段。还须证明 v14→v15 保留 `source_publication_id`，并严格执行“凭据授权或采用既有发布证据”的权限约束。
 
 v15→v16 须保留全部已有状态，创建空的 `agent_runtime_summaries` 和 `agent_runtime_projection_audits`，拒绝未脱敏或结构不一致的运行时记录。v16→v17 须创建空的 `agent_memory_summaries` 和 `agent_memory_projection_audits`，不包含本地内容，也不编造生命周期记录。v17→v18 须为摘要和审计新增独立 `quality_version`，以 `(memory_id, head_version, quality_version)` 作为审计身份。
 

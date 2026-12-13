@@ -1,0 +1,198 @@
+// @vitest-environment node
+import { digestExecutionJson } from '@ai-devflow/shared'
+import { randomUUID } from 'node:crypto'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createPostgresPoolClient } from './postgres-client'
+import { readTeamMigrationCatalog, runTeamMigrations } from './migrate'
+import { createPostgresTeamRepository } from '../repositories/postgres-team-repository'
+import { PostgresExecutionJobRepository } from '../repositories/postgres-execution-job-repository'
+import { resolveWorkerJobRoute } from '../routes/worker-job-routes'
+
+const url = process.env.TEST_DATABASE_URL
+describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
+  const schema = 'queue_test_' + randomUUID().replaceAll('-', '')
+  const connect = (connectionString: string) => createPostgresPoolClient({
+    connectionString, applicationName: 'queue-tests', statementTimeoutMs: 10000,
+  })
+  let db: ReturnType<typeof connect>, second: typeof db, admin: typeof db
+  beforeAll(async () => {
+    admin = connect(url!)
+    await admin.query('CREATE SCHEMA ' + schema)
+    const scoped = new URL(url!)
+    scoped.searchParams.set('options', '-c search_path=' + schema + ',pg_catalog')
+    db = connect(scoped.href)
+    second = connect(scoped.href)
+    await runTeamMigrations(db, await readTeamMigrationCatalog())
+  }, 30000)
+  afterAll(async () => {
+    await Promise.all([db?.close(), second?.close()])
+    try { await admin?.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE') }
+    finally { await admin?.close() }
+  })
+
+  async function tenant(id: string, pool = db) {
+    const team = createPostgresTeamRepository(pool, { multiOrganizationEnabled: true })
+    const identity = await team.resolveOrBootstrapGitHubIdentity({ providerAccountId: id, name: 'Queue member ' + id })
+    if (identity.status !== 'created') throw new Error('Expected a new team')
+    const session = await team.resolveBrowserSession(identity.identity.authAccount.id)
+    if (!session) throw new Error('Expected a session')
+    const project = await team.createProject({ name: 'Queue', repository: 'test/queue', slug: 'queue', description: '' }, session)
+    const orgId = session.organizationId
+    const submit = (pool: typeof db, idempotencyKey: string, task = 'demo') => resolveWorkerJobRoute(
+      'POST', '/api/worker/jobs', new PostgresExecutionJobRepository(pool), {
+        principal: { session, authentication: { kind: 'session_cookie', tokenRecordId: null } },
+        onAudit: () => {},
+        body: { orgId, projectId: project.id, idempotencyKey, executorKind: 'native', sandboxMode: 'docker', payload: { task } },
+      })
+    return { orgId, submit, session, projectId: project.id }
+  }
+
+  it('upgrades v35 with a live lease and queued job, preserving replays and append-only events', async () => {
+    // Separate from the empty-install schema so both paths run on every integration build.
+    const legacy = schema + '_legacy'
+    await admin.query('CREATE SCHEMA ' + legacy)
+    const scoped = new URL(url!)
+    scoped.searchParams.set('options', '-c search_path=' + legacy + ',pg_catalog')
+    const pool = connect(scoped.href)
+    try {
+      const catalog = await readTeamMigrationCatalog()
+      const before = await runTeamMigrations(pool, catalog.filter(migration => migration.version <= 35))
+      expect(before.schemaVersion).toBe(35)
+      const org = await tenant('5001', pool)
+      const { orgId, projectId } = org
+      const payload = { task: 'demo' }
+      const inputDigest = await digestExecutionJson(payload)
+      // Use the v35 storage format. The new admission code requires the v36 limits table.
+      await pool.query(`INSERT INTO execution_jobs
+        (id,org_id,project_id,idempotency_key,executor_kind,sandbox_mode,input_digest,payload_json,
+          status,lease_epoch,attempt_count,lease_owner,lease_expires_at)
+        VALUES ('running',$1,$2,'active','native','docker',$3,$4,'leased',1,1,'worker-v35',clock_timestamp()+interval '1 minute'),
+          ('waiting',$1,$2,'pending','native','docker',$3,$4,'queued',0,0,NULL,NULL)`,
+        [orgId, projectId, inputDigest, JSON.stringify(payload)])
+      await pool.query(`INSERT INTO execution_job_events(job_id,org_id,event_type,lease_epoch,worker_id)
+        VALUES ('running',$1,'enqueued',0,NULL),('running',$1,'claimed',1,'worker-v35'),('waiting',$1,'enqueued',0,NULL)`, [orgId])
+      const upgraded = await runTeamMigrations(pool, catalog)
+      expect(upgraded.appliedVersions.slice(0, 2)).toEqual([36,37])
+      expect((await runTeamMigrations(pool, catalog)).appliedVersions).toEqual([])
+      const jobs = new PostgresExecutionJobRepository(pool)
+      expect(await jobs.claimableExecutionJobs({orgId})).toBe(1)
+      expect(await jobs.heartbeatExecutionJob('running','worker-v35',1,30000)).toMatchObject({leaseEpoch:1, inputDigest})
+      expect((await org.submit(pool, 'pending'))?.status).toBe(200)
+      expect(await pool.query('SELECT tokens::int AS tokens FROM execution_queue_limits WHERE org_id=$1', [orgId])).toEqual([{ tokens:32 }])
+      expect(await jobs.claimNextExecutionJob('worker-new',30000,{orgId})).toMatchObject({id:'waiting',leaseEpoch:1,inputDigest})
+      expect((await jobs.listExecutionJobEvents('running',orgId)).map(row => row.eventType)).toEqual(['enqueued','claimed','heartbeat'])
+      await expect(pool.query("DELETE FROM execution_job_events WHERE job_id='running'")).rejects.toThrow(/append-only/)
+      expect((await org.submit(pool, 'next'))?.status).toBe(201)
+    } finally {
+      await pool.close()
+      await admin.query('DROP SCHEMA IF EXISTS ' + legacy + ' CASCADE')
+    }
+  }, 30000)
+
+  it('shares admission across replicas without billing replays, conflicts or another tenant', async () => {
+    const a = await tenant('5011'), b = await tenant('5012')
+    const first = await a.submit(db, 'first')
+    expect(first?.status).toBe(201)
+    await db.query('UPDATE execution_queue_limits SET burst=2, tokens=2, rate_per_minute=1 WHERE org_id=$1', [a.orgId])
+    const burst = await Promise.all(Array.from({ length: 12 }, (_, i) => a.submit(i % 2 ? second : db, 'burst-' + i)))
+    expect(burst.filter(r => r?.status === 201)).toHaveLength(2)
+    const blocked = burst.filter(r => r?.status === 429)
+    expect(blocked).toHaveLength(10)
+    for (const response of blocked) {
+      expect(response?.body).toMatchObject({ code: 'QUEUE_RATE_LIMIT', traceId: expect.any(String) })
+      expect(Number(response?.headers?.['retry-after'])).toBeGreaterThan(0)
+    }
+    expect((await a.submit(second, 'first'))?.status).toBe(200)
+    expect((await a.submit(second, 'first', 'different'))?.status).toBe(409)
+    expect((await b.submit(second, 'another'))?.status).toBe(201)
+    await db.query("UPDATE execution_queue_limits SET refilled_at=clock_timestamp()-interval '61 seconds' WHERE org_id=$1", [a.orgId])
+    expect((await a.submit(second, 'retry'))?.status).toBe(201)
+    expect(await db.query('SELECT count(*)::int AS n FROM execution_jobs WHERE org_id=$1', [a.orgId])).toEqual([{ n: 4 }])
+  })
+
+  it('bounds outstanding jobs including leases, skips saturated orgs and hands off an expired attempt', async () => {
+    const a = await tenant('5021'), b = await tenant('5022')
+    const one = new PostgresExecutionJobRepository(db), two = new PostgresExecutionJobRepository(second)
+    for (const key of ['early', 'next', 'later']) await a.submit(db, key)
+    await b.submit(db, 'other')
+    await db.query('UPDATE execution_queue_limits SET max_outstanding=3, max_active=1, tokens=1, rate_per_minute=1 WHERE org_id=$1', [a.orgId])
+    const allowedOrgIds = [a.orgId, b.orgId]
+    const original = (await one.claimNextExecutionJob('worker-one', 30000, { allowedOrgIds }))!
+    expect(original).toMatchObject({ orgId: a.orgId, idempotencyKey: 'early' })
+    expect((await a.submit(second, 'overflow'))?.body).toMatchObject({ code: 'QUEUE_FULL' })
+    expect((await two.claimNextExecutionJob('worker-two', 30000, { allowedOrgIds }))?.orgId).toBe(b.orgId)
+    expect(await two.claimNextExecutionJob('worker-two', 30000, { allowedOrgIds })).toBeNull()
+    expect((await two.reconcileExpiredLeases(new Date(Date.now() + 60000), [a.orgId])).processedCount).toBe(0)
+    await db.query("UPDATE execution_jobs SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [original.id])
+    const reports = await Promise.all([one, two].map(repo => repo.reconcileExpiredLeases(new Date(), [a.orgId])))
+    expect(reports.flatMap(r => r.requeuedJobIds)).toEqual([original.id])
+    const claims = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+      (i % 2 ? one : two).claimNextExecutionJob('takeover-' + i, 30000, { allowedOrgIds })))
+    const winners = claims.filter(j => j !== null)
+    expect(winners).toHaveLength(1)
+    const recovered = winners[0]!
+    expect(recovered).toMatchObject({ id: original.id, leaseEpoch: 2 })
+    await expect(one.heartbeatExecutionJob(original.id, 'worker-one', 1, 30000)).rejects.toMatchObject({ code: 'FENCED' })
+    await two.failExecutionJob({ jobId: recovered.id, workerId: recovered.leaseOwner!, leaseEpoch: 2,
+      inputDigest: recovered.inputDigest, errorCode: 'REJECTED', errorMessage: 'stop' })
+    expect((await a.submit(db, 'overflow'))?.status).toBe(201)
+    const usage = await resolveWorkerJobRoute('GET', '/api/worker/jobs/usage?projectId=' + a.projectId, one, {
+      principal: { session: a.session, authentication: { kind: 'session_cookie', tokenRecordId: null } },
+    })
+    expect(usage?.body).toMatchObject({ members: [{ userId:a.session.userId, attempts:2, incomplete:2, cpuUsec:null }] })
+  })
+
+  it('reports only claimable demand and rotates tenants even when one has older work', async () => {
+    const a = await tenant('5031'), b = await tenant('5032')
+    const jobs = new PostgresExecutionJobRepository(db)
+    for (const key of ['a1', 'a2', 'a3']) await a.submit(db, key)
+    for (const key of ['b1', 'b2']) await b.submit(second, key)
+    await db.query('UPDATE execution_queue_limits SET max_active=2 WHERE org_id=$1', [a.orgId])
+    const allowedOrgIds = [a.orgId, b.orgId]
+    const demand = (filter: unknown, permissions: ('claim' | 'read')[] = ['claim']) =>
+      resolveWorkerJobRoute('POST', '/api/worker/jobs/demand', jobs, {
+        principal: { kind: 'worker', workerId: 'pool', orgIds: allowedOrgIds, permissions }, body: { filter },
+      })
+    expect((await demand({}))?.body).toEqual({ claimable: 4 })
+    expect((await demand({ allowedOrgIds: [a.orgId] }))?.body).toEqual({ claimable: 2 })
+    expect((await demand({ executorKind: 'command' }))?.body).toEqual({ claimable: 0 })
+    expect((await demand({ sandboxMode: 'local_readonly' }))?.body).toEqual({ claimable: 0 })
+    expect((await demand({ orgId: 'foreign' }))?.status).toBe(403)
+    expect((await demand({}, ['read']))?.status).toBe(403)
+    for (const idempotencyKey of ['a1', 'b1', 'a2', 'b2']) {
+      expect((await jobs.claimNextExecutionJob('pool', 30000, { allowedOrgIds }))?.idempotencyKey).toBe(idempotencyKey)
+    }
+    expect((await demand({}))?.body).toEqual({ claimable: 0 })
+  })
+
+  it('serializes owner corrections across replicas and derives recall from current project leases only', async () => {
+    const a = await tenant('5041'), b = await tenant('5042')
+    const one = new PostgresExecutionJobRepository(db), two = new PostgresExecutionJobRepository(second)
+    const deliveryDigest = 'b'.repeat(64)
+    async function claim({orgId,projectId,session}:typeof a, key:string) {
+      await one.enqueueExecutionJob({orgId,projectId,requestedByUserId:session.userId,idempotencyKey:key,
+        executorKind:'native',sandboxMode:'docker',payload:{prompt:'Fix',deliveryDigest}})
+      const job = await two.claimNextExecutionJob('w',30000,{orgId,projectId})
+      return {orgId,projectId,jobId:job!.id,workerId:'w',inputDigest:job!.inputDigest,leaseEpoch:1}
+    }
+    const first = await claim(a,'first')
+    const resultSummary = {verification:{status:'passed', deliveryDigest,leaseEpoch:1,artifactDigest:'c'.repeat(64),
+      cases:[{id:'one',criterionId:'first',kind:'change',passed:true}]}}
+    await one.completeExecutionJob({...first,resultSummary,resultDigest:await digestExecutionJson(resultSummary)})
+    const next = await claim(a,'next')
+    expect((await two.deliveryHistory(next)).evidence[0]?.id).toBe(first.jobId)
+    expect((await two.deliveryHistory(await claim(b,'next'))).evidence).toEqual([])
+    const team = createPostgresTeamRepository(db,{multiOrganizationEnabled:true})
+    const other = await team.createProject({name:'Other',repository:'test/other',slug:'other',description:''},a.session)
+    expect((await one.deliveryHistory(await claim({...a,projectId:other.id},'other'))).evidence).toEqual([])
+    const request = { ...first,reviewer:a.session.userId,action:'quarantine' as const,expectedRevision:0 }
+    const results = await Promise.allSettled([one.reviewLesson(request),two.reviewLesson(request)])
+    expect(results.map(r=>r.status).sort()).toEqual(['fulfilled','rejected'])
+    expect(await one.deliveryHistory(next)).toEqual({ evidence:[],quarantined:1,invalid:0 })
+    await two.reviewLesson({...request,action:'restore',expectedRevision:1})
+    expect((await one.deliveryHistory(next)).evidence).toHaveLength(1)
+    await db.query("UPDATE execution_jobs SET lease_expires_at=clock_timestamp() WHERE id=$1",[next.jobId])
+    await expect(two.deliveryHistory(next)).rejects.toMatchObject({code:'FENCED'})
+    await expect(one.deliveryHistory(first)).rejects.toMatchObject({code:'FENCED'})
+  })
+})

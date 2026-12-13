@@ -183,7 +183,7 @@ describe('standalone worker daemon', () => {
     })
     const completed: ExecutionJob = await f.repo.getExecutionJob(f.job.id)
     expect(completed.resultSummary).toMatchObject({provider:'openai',model:'mock',turns:2,toolCalls:1,finalMessage:'Inspected.',
-      usage:{promptTokens:6,completionTokens:4,cacheHitTokens:0}})
+      usage:{calls:2,missingCalls:0,partialCalls:0,missingCacheCalls:2,promptTokens:6,completionTokens:4,cacheHitTokens:null}})
     expect(completed.resultDigest).toBe(await digestExecutionJson(completed.resultSummary))
     expect(f.upstreamRequests).toHaveLength(2)
     for (const req of f.upstreamRequests) {

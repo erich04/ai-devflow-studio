@@ -37,6 +37,19 @@ function mockStreams() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('cloud execution queue', () => {
+  it('displays scoped measurements on demand and distinguishes missing samples from zero', async () => {
+    mockApi(url => url.pathname === '/api/worker/jobs/usage' && url.searchParams.get('projectId') === 'p'
+      ? Response.json({ orgId:'org', projectId:'p', scope:'self', truncated:true, limit:1000, members:[
+        {userId:'member-1', attempts:2, incomplete:1, cpuUsec:1250000, memoryPeakBytes:2097152, elapsedMs:4400, warmStarts:1},
+      ] }) : undefined)
+    render(<CloudExecutionJobsPanel {...props} />)
+    fireEvent.click(await screen.findByRole('button', { name:'查看资源用量' }))
+    expect(await screen.findByText('我的资源用量')).toBeVisible()
+    expect(screen.getByText(/仅显示最近 1000 次/)).toBeVisible()
+    expect(screen.getByText('1.250 s')).toBeVisible()
+    expect(screen.getByText('2.0 MiB')).toBeVisible()
+    expect(screen.getByText('1 次采样不完整')).toBeVisible()
+  })
   it('renders all lease fields, fetches events only on expansion and scopes the status filter', async () => {
     const fetcher = mockApi(url => url.searchParams.get('status') ? Response.json({ jobs: [] }) : undefined)
     render(<CloudExecutionJobsPanel {...props} />)
@@ -279,4 +292,89 @@ it('sends only a plan digest and distinguishes checked revisions from ordinary c
   fireEvent.click(screen.getByRole('button', { name:'派发任务' }))
   await waitFor(() => expect(bodies).toHaveLength(1))
   expect(bodies[0]).toMatchObject({ payload: { prompt: 'rewrite labels', deliveryDigest:digest } })
+})
+
+it('presents reviewed checks, repairs and recall without rendering model prose and applies versioned owner corrections',async()=>{
+  const digest = 'a'.repeat(64)
+  const history:unknown[] = []
+  const posts:unknown[] = []
+  const checked = {...job,executorKind:'native',status:'completed',payload:{deliveryDigest:digest},resultSummary:{
+    executionPlan:{source:'agent',steps:[{criterionId:'B',files:['app.py']}]},
+    context:{collapsedSpans:3,restoredPages:1,bytesSaved:2902},usage:{promptTokens:2000,cacheHitTokens:500},
+    recall:{status:'ready',lessons:[{jobId:'old',criterionId:'B'}],sources:[{id:'shipping',path:'docs/shipping.md',text:'PRIVATE'}],
+      rejected:{stale:2,quarantined:1}},
+    verification:{status:'passed',deliveryDigest:digest,artifactDigest:'b'.repeat(64),leaseEpoch:job.leaseEpoch,
+      cases:[{id:'B.1',criterionId:'B',layer:'api',kind:'change',passed:true}],
+      repairs:[{failed:[{id:'B.1',reason:'unexpected_result',dimension:'http_status',inspect:['app.py'],private:'PRIVATE'}]}],
+      coverage:{total:1,executed:1,criteria:1,skipped:[],focused:['B.1'],lines:{total:12,executed:10,uncovered:{'app.py':[7,8]}}}}}}
+  mockApi((url,init)=>{
+    if (url.pathname.endsWith('/jobs')) return Response.json({jobs:[checked]})
+    if (url.pathname.endsWith('/events')) return Response.json({events:history})
+    if (url.pathname.endsWith('/lesson') && init.method==='POST') {
+      const action = JSON.parse(String(init.body))
+      posts.push(action)
+      const revision = history.length+1, quarantined = action.action==='quarantine'
+      history.push({...event,id:String(revision),eventType:quarantined?'lesson_quarantined':'lesson_restored',detail:{revision,reviewer:'owner'}})
+      return Response.json({revision,quarantined,job:checked})
+    }
+  })
+  const view=render(<CloudExecutionJobsPanel {...props} />)
+  fireEvent.click(await screen.findByRole('button',{name:job.id}))
+  expect(screen.getByText(/代码行.*10.*12/)).toBeVisible()
+  expect(screen.getByText(/app.py.*7.*8/)).toBeVisible()
+  expect(screen.getByText(/折叠 3.*恢复 1/)).toBeVisible()
+  expect(screen.getByText(/第 1 轮.*B.1.*HTTP 状态码/)).toBeVisible()
+  expect(screen.getByText('已排除 · 停用 1 · 规则或代码变化 2')).toBeVisible()
+  expect(screen.getByText('变更 1 项 · 回归 0 项 · 修复 1 轮')).toBeVisible()
+  expect(screen.getByText(/docs\/shipping.md/)).toBeVisible()
+  expect(screen.queryByText(/PRIVATE/)).toBeNull()
+  expect(screen.queryByRole('button',{name:'停用这条经验'})).toBeNull()
+  view.rerender(<CloudExecutionJobsPanel {...props} canReview />)
+  fireEvent.click(await screen.findByRole('button',{name:'停用这条经验'}))
+  fireEvent.click(await screen.findByRole('button',{name:'恢复这条经验'}))
+  expect(await screen.findByRole('button',{name:'停用这条经验'})).toBeVisible()
+  expect(posts).toEqual([{action:'quarantine',expectedRevision:0},{action:'restore',expectedRevision:1}])
+})
+
+it('binds a project request only on demand and keeps its text out of the prompt until explicitly copied', async () => {
+  const request = { id:'wr-1', organizationId:'org',projectId:'p', title:'Label browser',request:'Keep changes local.',
+    status:'open',version:1,createdByUserId:'owner',claim:null,expiresAt:null,createdAt:new Date(job.updatedAt).toISOString(),updatedAt:new Date(job.updatedAt).toISOString() }
+  const sent: Array<{ idempotencyKey:string }> = []
+  const api = mockApi((url,init)=>{
+    if (url.pathname==='/api/team/projects/p/work-requests') return Response.json({workRequests:[request]})
+    if (init.method==='POST') {
+      const body = JSON.parse(String(init.body))
+      sent.push(body)
+      return Response.json({job:{...job,...body,...(sent.length===3 && {workRequestId:null})},created:true})
+    }
+  })
+  const {rerender}=render(<CloudExecutionJobsPanel {...props} />)
+  await screen.findByRole('button',{name:job.id})
+  fireEvent.change(screen.getByLabelText('执行器'),{target:{value:'native'}})
+  expect(api).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button',{name:'关联团队请求'}))
+  const select = await screen.findByRole('combobox',{name:'团队请求'})
+  fireEvent.change(select,{target:{value:request.id}})
+  const prompt=screen.getByRole('textbox',{name:/任务说明/})
+  expect(prompt).toHaveValue('')
+  fireEvent.click(screen.getByRole('button',{name:'填入请求正文'}))
+  expect(prompt).toHaveValue(request.request)
+  fireEvent.change(prompt,{target:{value:'Reviewed instructions'}})
+  const send=screen.getByRole('button',{name:'派发任务'})
+  fireEvent.click(send)
+  await screen.findByText(/已创建任务/)
+  expect(sent[0]).toMatchObject({workRequestId:request.id,payload:{prompt:'Reviewed instructions'}})
+  expect(JSON.stringify(sent)).not.toContain(request.request)
+  fireEvent.change(select,{target:{value:''}})
+  fireEvent.click(send)
+  await screen.findByText(/已创建任务/)
+  expect(sent[1]).not.toHaveProperty('workRequestId')
+  expect(sent[1]!.idempotencyKey).not.toBe(sent[0]!.idempotencyKey)
+  fireEvent.change(select,{target:{value:request.id}})
+  fireEvent.click(send)
+  await screen.findByRole('alert')
+  expect(screen.queryByText(/已创建任务/)).toBeNull()
+  rerender(<CloudExecutionJobsPanel {...props} projectId="elsewhere" />)
+  await screen.findByRole('alert')
+  expect(screen.queryByRole('option',{name:/Label browser/})).toBeNull()
 })

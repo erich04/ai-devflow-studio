@@ -301,6 +301,33 @@ describe('delivery artifacts', () => {
     expect(artifact.content).toContain('Gate Review: No blocking risks.')
   })
 
+  it('projects redacted failure categories and bound repair receipts into both review surfaces',()=>{
+    const failed:TestEvidence={...testEvidence,id:'failed-test',status:'failed',exitCode:1,
+      stdout:'AssertionError [ERR_ASSERTION]: PRIVATE_ASSERTION api_key=untracked-secret\n    at /tmp/repo/src/db.test.ts:18:3\n    at /opt/private/helper.ts:2:3\n',
+      stderr:"  expected: 3\n  actual: 5\n  operator: 'strictEqual'\n",
+      createdAt:'2026-06-21T16:01:00.000Z',summary:'Failed.'}
+    const repair={runId:created.run.id,projectId:created.run.projectId,nodeId:failed.nodeId,
+      failedId:failed.id,rerunId:testEvidence.id,codingRunId:deliverySource.codingRunId,changeSetId:'changeset-2',
+      digest:'b'.repeat(64),decisionId:'approval-2',paths:['src/db.test.ts'],changedTestInputs:true}
+    const common={run:created.run,artifacts:created.artifacts,codingDiffs:[codingDiff],
+      testEvidence:[failed,testEvidence,{...failed,id:'foreign',projectId:'different'}],
+      repairHistory:[repair],now:'2026-06-21T16:40:00.000Z'}
+    const draft=createPrDraftArtifact({...common,project:{repository:'erich/payments-api',defaultBranch:'main'},deliverySource})
+    for (const artifact of [draft,createAcceptanceEvidenceBundleArtifact(common)]) {
+      for (const expected of ['failed-test','ERR_ASSERTION','src/db.test.ts:18','strictEqual','changeset-2','approval-2','test-1','测试输入']) {
+        expect(artifact.content).toContain(expected)
+      }
+      for (const forbidden of ['PRIVATE_ASSERTION','untracked-secret','/tmp/','helper.ts','foreign']) expect(artifact.content).not.toContain(forbidden)
+    }
+    for(const invalid of [{...repair,projectId:'elsewhere'},{...repair,digest:'bad'},{...repair,rerunId:'not-here'}]) {
+      const fallback=createAcceptanceEvidenceBundleArtifact({...common,repairHistory:[invalid]})
+      expect(fallback.content).toContain('failed-test')
+      expect(fallback.content).not.toContain('approval-2')
+    }
+    expect(createAcceptanceEvidenceBundleArtifact({...common,repairHistory:[repair,repair]}).content).not.toContain('approval-2')
+    expect(createAcceptanceEvidenceBundleArtifact({...common,testEvidence:[failed,{...testEvidence,status:'failed',exitCode:1}]}).content).not.toContain('approval-2')
+  })
+
   it('binds acceptance to the delivered commit and keeps earlier failures as history', () => {
     const sha = 'a'.repeat(40)
     const digest = 'b'.repeat(64)

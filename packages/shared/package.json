@@ -8,6 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./fixtures": "./src/fixtures.ts",
+    "./node/context-collapse": "./src/node/context-collapse.ts",
+    "./node/archived-tool-result": "./src/node/archived-tool-result.ts",
     "./node/diagnostic-log": "./src/node/diagnostic-log.ts"
   },
   "scripts": {

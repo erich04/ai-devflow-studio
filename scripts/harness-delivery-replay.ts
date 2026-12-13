@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 
-type ChatRequest = {
+export type ChatRequest = {
   stream?: boolean
   model: string
   tools?: Array<{ function: { name: string } }>
   messages: Array<{ role: string; content?: string; tool_calls?: Array<{ function: { name: string } }> }>
 }
-type Call = { name: string; input: Record<string, unknown> }
+export type Call = { name: string; input: Record<string, unknown> }
 
 function nextStep(arm: string, stage: string, body: ChatRequest, fixed: string, original?: string): string | Call {
   const file = 'color.cjs'
@@ -45,12 +45,15 @@ function nextStep(arm: string, stage: string, body: ChatRequest, fixed: string, 
  * Synthetic usage drives the real accounting code and must never be compared as cost.
  */
 export function deliveryFixtureResponse(arm: string, stage: string, body: ChatRequest, fixed: string, original?: string): Response {
-  const step = nextStep(arm, stage, body, fixed, original)
+  return replayResponse(body, nextStep(arm, stage, body, fixed, original))
+}
+
+export function replayResponse(body: ChatRequest, step: string | Call): Response {
   if (typeof step !== 'string') assert(body.tools?.some(t => t.function.name === step.name))
   const reply = typeof step === 'string'
     ? { role: 'assistant', content: step }
     : { role: 'assistant', content: null, tool_calls: [{
-        ...(body.stream ? { index: 0 } : {}), id: 'df-' + step.name, type: 'function',
+        ...(body.stream ? { index: 0 } : {}), id: 'df-' + body.messages.length + '-' + step.name, type: 'function',
         function: { name: step.name, arguments: JSON.stringify(step.input) },
       }] }
   const finish = typeof step === 'string' ? 'stop' : 'tool_calls'

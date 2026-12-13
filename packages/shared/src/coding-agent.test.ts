@@ -231,6 +231,19 @@ describe('buildCodingBrief with resident knowledge (knowledge-context K3)', () =
     documents, knowledgeRoot: 'docs/knowledge', projectInstructions: instructions, instructions: mode, canReadFiles,
   })
 
+  it('gives DOM-specific test guidance to every execution model only when relevant',()=>{
+    expect(buildCodingBrief(base).prompt).not.toContain('textContent')
+    for (const userInstruction of ['用模拟 DOM 补一个渲染测试','Add a node:test regression with a fake DOM']) {
+      const legacy=buildCodingBrief({...base,userInstruction})
+      const v3=buildCodingBrief({...base,userInstruction,executionModel:'native-harness-v3'})
+      for (const brief of [legacy,v3]) {
+        expect(brief.prompt).toContain('textContent')
+        expect(brief.prompt).toContain('fresh')
+        expect(brief.prompt).toContain(userInstruction)
+      }
+    }
+  })
+
   it('describes the v3 candidate grant and final verification without changing user or repository instructions', () => {
     const input = { ...base, userInstruction: 'Preserve every existing public API.', knowledge: knowledge('devflow') }
     const legacy = buildCodingBrief(input)

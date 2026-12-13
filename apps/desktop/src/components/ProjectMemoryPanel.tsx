@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  STANDING_AGREEMENT_BYTES, type StandingAgreement,
   PROJECT_KNOWLEDGE_PAGES,
   type AgentProviderConfig, type ProjectKnowledgePageId, type ProjectKnowledgePages, type ProjectMemoryDocumentStatus, type ProjectMemoryKind,
-  type ProjectMemoryPage, type ProjectMemorySourceKind, type ProjectMemoryStatus,
+  type ProjectMemoryPage, type ProjectMemorySourceKind, type ProjectMemoryStatus, type ProjectMemoryRetrievalSettings,
 } from '@ai-devflow/shared'
 import { getDesktopApi, type DevFlowDesktopApi } from '../desktop-api'
 import { ConversationBody } from '../ConversationBody'
 
 type Api = Pick<DevFlowDesktopApi, 'getProjectMemoryStatus' | 'configureProjectMemory' | 'listProjectMemories' | 'updateProjectMemory' |
   'forgetProjectMemory' | 'forgetProjectMemorySource' | 'clearProjectMemory'> &
-  Partial<Pick<DevFlowDesktopApi, 'listAgentProviders' | 'listProjectKnowledgePages' | 'refreshProjectKnowledgePage'>>
+  Partial<Pick<DevFlowDesktopApi, 'inspectProjectMemoryRetrieval' | 'setStandingAgreement' | 'listAgentProviders' | 'listProjectKnowledgePages' | 'refreshProjectKnowledgePage'>>
 
 const KINDS: Array<{ kind: ProjectMemoryKind; label: string; empty: string }> = [
   { kind: 'observation', label: '观察', empty: '还没有归纳出观察。写入几次讨论或编码记录后会出现。' },
@@ -25,6 +26,49 @@ const DEFAULT_ENDPOINT = 'http://127.0.0.1:8890'
 const FIRST_KNOWLEDGE_PAGE = PROJECT_KNOWLEDGE_PAGES[0]!.id
 const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { hour12: false })
 const message = (reason: unknown, fallback: string) => reason instanceof Error && reason.message ? reason.message.replace(/^Error invoking remote method '[^']+': (Error: )?/u, '') : fallback
+
+function RetrievalInspector({ projectId, inspect, busy }: {
+  projectId: string
+  inspect: NonNullable<Api['inspectProjectMemoryRetrieval']>
+  busy: boolean
+}) {
+  const [reading, setReading] = useState(false)
+  const [settings, setSettings] = useState<ProjectMemoryRetrievalSettings | 'unavailable'>()
+  async function read() {
+    setSettings(undefined)
+    setReading(true)
+    try { setSettings(await inspect({ projectId })) }
+    catch { setSettings('unavailable') }
+    finally { setReading(false) }
+  }
+  return <div>
+    <button type="button" className="ghost-button" disabled={busy || reading} onClick={() => void read()}>
+      {reading ? '正在读取…' : '查看检索设置'}
+    </button>
+    {settings && <p role="status" className="project-memory-meta">{settings === 'unavailable'
+      ? '暂时无法读取检索设置，请检查记忆服务和当前项目归属。'
+      : `查询时的设置 · 图检索${settings.graph ? '开启' : '关闭'} · 服务端重排${settings.reranking ? '开启' : '关闭'} · 本机重排${{
+        lexical: '使用关键词', apple: '使用 Apple 语义相似度', off: '关闭',
+      }[settings.local]}`}</p>}
+  </div>
+}
+
+function StandingEditor({ agreement, busy, save }: { agreement: StandingAgreement; busy: boolean; save: (text: string) => void }) {
+  const [draft, setDraft] = useState(agreement.text)
+  const bytes = new TextEncoder().encode(draft).byteLength
+  const text = draft.trim()
+  return <section className="stack" aria-label="常驻约定">
+    <strong>讨论常驻约定</strong>
+    <p className="project-memory-meta" id="standing-help">仅保存你本人确认的表达方式和工作习惯。下次讨论随请求发送给模型，本轮要求优先。不会授权操作或批准 Gate。清空项目记忆时一并移除。</p>
+    <textarea className="input" rows={3} aria-label="讨论常驻约定" aria-describedby="standing-help" disabled={busy}
+      value={draft} placeholder="例如，先写验收结果，再列风险，最后解释原因。" onChange={event => setDraft(event.target.value)} />
+    <div className="project-memory-actions">
+      <button type="button" className="ghost-button" disabled={busy || text === agreement.text || bytes > STANDING_AGREEMENT_BYTES}
+        onClick={() => save(text)}>{!text && agreement.text ? '确认移除约定' : '确认并保存约定'}</button>
+      <span className={bytes > STANDING_AGREEMENT_BYTES ? 'error-note' : 'project-memory-meta'}>{bytes} / {STANDING_AGREEMENT_BYTES} 字节</span>
+    </div>
+  </section>
+}
 
 /** ADR 0030: one place to switch project memory on or off and to see, edit, delete or clear what it learned. */
 export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: string; api?: Api }) {
@@ -140,6 +184,9 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
         </div>
       </div>
     </details>}
+    {status?.projectId === projectId && status.enabled && api.inspectProjectMemoryRetrieval &&
+      <RetrievalInspector key={JSON.stringify([projectId, status.bankId, status.endpoint])} projectId={projectId}
+        inspect={api.inspectProjectMemoryRetrieval} busy={busy} />}
     {status?.enabled && <div className="project-memory-actions">
       <button type="button" className="ghost-button" disabled={busy} onClick={() => void configure(false)}>关闭项目记忆</button>
       <button type="button" className="ghost-button" disabled={busy} onClick={() => setConfirmClear(true)}>清空记忆…</button>
@@ -153,6 +200,11 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       </div>
     </div>}
     {configured && <p className="project-memory-meta">来源：已写入 {counts.retained ?? 0} · 等待 {(counts.queued ?? 0) + (counts.submitted ?? 0)} · 写入失败 {counts.failed ?? 0} · 已忘记 {(counts.deleted ?? 0) + (counts.delete_pending ?? 0)}</p>}
+
+    {status?.projectId === projectId && status.enabled && status.standingAgreement && api.setStandingAgreement &&
+      <StandingEditor key={status.standingAgreement.revision} agreement={status.standingAgreement} busy={busy}
+        save={text => void act(() => api.setStandingAgreement!({ projectId, expectedRevision: status.standingAgreement!.revision,
+          text, confirm: 'user-authored' }), false)} />}
 
     {configured && api.listProjectKnowledgePages && <div className="stack" aria-label="知识页">
       <div className="row"><strong>知识页</strong><span className="project-memory-meta">Hindsight 根据记忆自动整理，有新记忆后最多每 6 小时更新一次</span></div>
@@ -219,7 +271,11 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
     {status?.enabled && status.lastRecall && <details>
       <summary>最近一次自动召回 · {status.lastRecall.elapsedMs} ms</summary>
       <p>共 {status.lastRecall.queries} 个查询，返回上限合计 {status.lastRecall.tokenLimit} tokens。收到 {status.lastRecall.candidates} 条，合并后 {status.lastRecall.uniqueItems} 条，预算内可选 {status.lastRecall.fitItems} 条。</p>
-      {status.lastRecall.primaryFailed ? <p role="status">主查询失败，本次未使用召回结果。</p> :
+      {status.lastRecall.primaryStatus === 'empty' && <p>主查询没有匹配的记忆。</p>}
+      {status.lastRecall.rerankStatus && <p>本机重排{status.lastRecall.rerankMethod === 'lexical' ? '（关键词）' : status.lastRecall.rerankMethod === 'similarity' ? '（句向量）' : ''} · {{
+        reranked: '已完成', rerank_skipped: '已跳过，使用初排', rerank_timeout: '超时，已回退初排', rerank_failed: '失败，已回退初排',
+      }[status.lastRecall.rerankStatus]} · {status.lastRecall.rerankCandidates ?? 0} 条候选 · {status.lastRecall.rerankMs ?? 0} ms</p>}
+      {status.lastRecall.primaryFailed ? <p role="status">{status.lastRecall.primaryStatus === 'timeout' ? '主查询超时' : '主查询失败'}，本次未使用召回结果。</p> :
         status.lastRecall.failedQueries > 0 && <p role="status">{status.lastRecall.failedQueries} 个子查询失败，其余结果仍可用。</p>}
       {!!status.lastRecall.literalPromotions && <p>有 {status.lastRecall.literalPromotions} 个查询将完整标识符匹配的记录排到首位。请结合来源核对当前值。</p>}
       {!!status.lastRecall.revisionPromotions && <p>有 {status.lastRecall.revisionPromotions} 个查询优先展示了提到变更的摘要。旧记录仍在候选中。</p>}

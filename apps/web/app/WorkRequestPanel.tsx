@@ -1,5 +1,6 @@
 'use client'
 
+import { studioHref } from './studio-navigation'
 import { useEffect, useRef, useState } from 'react'
 import {
   parseWorkRequestRecord,
@@ -186,7 +187,7 @@ export function WorkRequestPanel({
       <div>
         <span>需求入口</span>
         <h2>团队请求</h2>
-        <p>这里只创建团队请求；已配对的桌面端明确领取后，才会在本地生成开发任务。</p>
+        <p>桌面端领取请求后会生成本地开发任务。也可进入<a href={studioHref(projectId, 'settings', 'queue')}>云端执行队列</a>，在 native 任务中关联来源。</p>
       </div>
       <div className="work-request-intake">
         <form onSubmit={(event) => {

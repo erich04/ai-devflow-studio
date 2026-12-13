@@ -31,6 +31,7 @@ import { CODING_BRIEF_MAX_BYTES } from '../apps/desktop/electron/coding-runtime-
 import { captureFusionPairs, measureFusionPairs, measureSourceSelection } from './project-memory-fusion-eval.js'
 import { createHindsightClient } from '../apps/desktop/electron/hindsight-client.js'
 import { createKnowledgeReviewRuntime } from '../apps/desktop/electron/knowledge-review-runtime.js'
+import { standingEditor } from '../apps/desktop/electron/project-memory-store.js'
 import { createLocalStore } from '../apps/desktop/electron/local-store.js'
 import { createMemoryModelRelay, type MemoryRelayCall } from '../apps/desktop/electron/memory-model-relay.js'
 import { createAgentProviderNativeCodingV2DecisionProvider, createNativeCodingExecutorV2 } from '../apps/desktop/electron/native-coding-executor-v2.js'
@@ -719,12 +720,14 @@ async function agentsPhase() {
   const nativeSizes: Array<{ bytes: number; memoryBytes: number }> = []
   const measureNative = (request: NativeConversationRequest) => {
     const serialize = (messages: NativeConversationRequest['messages']) => bytes(provider.serializeNativeRequest!({ ...request, messages }))
-    const last = request.messages.at(-1)
-    const withMemory = typeof last?.content === 'string' && last.role === 'user' && last.content.includes('"backgroundMemory"')
+    const attachment = [request.messages.length - 2, request.messages.length - 1].find(i =>
+      request.messages[i]?.role === 'user' && request.messages[i]?.content?.startsWith('{"backgroundMemory":')) ?? -1
     const total = serialize(request.messages)
-    nativeSizes.push({ bytes: total, memoryBytes: withMemory ? total - serialize(request.messages.slice(0, -1)) : 0 })
+    nativeSizes.push({ bytes: total, memoryBytes: attachment >= 0 ? total - serialize(request.messages.slice(0, attachment)) : 0 })
   }
-  // Asked in Chinese; the newer remembered preference is English.
+  // Simulate the explicit editor action. Consolidated facts alone cannot set a language.
+  await store.setStandingAgreement({ projectId, expectedRevision: standingEditor(await config()).revision,
+    confirm: 'user-authored', text: '请用英文回答。' })
   const question = '用两句话解释什么是回归测试，不要调用工具。'
   const nativeBaseline = await step('discussion native baseline', async () => {
     const result = await discuss('native-baseline', true, [question], withInputLimit({}, measureNative))

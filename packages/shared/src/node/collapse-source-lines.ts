@@ -1,5 +1,7 @@
-import { redactSensitiveText, type CollapsedSpan, type NativeToolMessage } from '@ai-devflow/shared'
-import { persistedOutputTag } from './tool-result-offload'
+import { redactSensitiveText } from '../redaction'
+import type { NativeToolMessage } from '../native-readonly-tools'
+import type { CollapsedSpan } from '../context-engineering'
+import { persistedOutputTag } from './persisted-output-tag'
 
 // Never use tool text, provider reasoning, hidden summaries or command output to
 // decide what merits additional space. Match exact code identifiers, not prose.

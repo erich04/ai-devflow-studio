@@ -27,6 +27,7 @@ async function fixture(includeMemories = false) {
   const docs = new Map<string, { documentId: string; metadata: Record<string, string> }>()
   const client: HindsightClient = {
     configureBank: vi.fn(async () => {}),
+    memoryRetrieval: vi.fn(async () => ({ graph: false, reranking: false })),
     configureMemoryBank: vi.fn(async () => {}),
     retainDocument: vi.fn(async () => {}),
     recallMemories: vi.fn(async () => []),

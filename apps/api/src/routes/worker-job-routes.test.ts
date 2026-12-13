@@ -24,6 +24,31 @@ function setup() {
   return {call,repo}
 }
 describe('worker job routes',()=>{
+  it('accounts each attempt to the authenticated submitter and omits fenced writes and unrelated members', async () => {
+    const { call } = setup()
+    const owner: RequestPrincipal = { ...user, session: { ...user.session, role:'owner', userId:'owner' } }
+    await call('', user, { ...input, submittedBy:'bad', payload:{ requestedByUserId:'bad' } })
+    const compute = { startMode:'cold', containers:2, measured:1, cpuUsec:12, elapsedMs:40, memoryPeakBytes:100, acquireMs:10 }
+    for (const epoch of [1, 2]) {
+      const { job } = (await call('/claim',worker,{leaseDurationMs:30000})).body as {job: ExecutionJob}
+      const path = '/' + job.id + '/fail'
+      const fail = { leaseEpoch:epoch, inputDigest:job.inputDigest, errorCode:'EXIT', errorMessage:'failed', retryable:epoch===1 }
+      expect((await call(path,worker,{...fail, resultSummary:{compute:{...compute, measured:3}}})).status).toBe(400)
+      expect((await call(path,worker,{...fail, resultSummary:{compute}})).status).toBe(200)
+      expect((await call(path,worker,{...fail, resultSummary:{compute}})).status).toBe(409)
+    }
+    const url = '/usage?projectId=p'
+    await call('',owner,{ ...input, idempotencyKey:'second' })
+    const { job } = (await call('/claim',worker,{leaseDurationMs:30000})).body as {job: ExecutionJob}
+    await call('/' + job.id + '/fail', worker,{leaseEpoch:1,inputDigest:job.inputDigest,errorCode:'EXIT',errorMessage:'old worker'})
+    const me = { userId:'u',attempts:2,cpuUsec:24,memoryPeakBytes:100,incomplete:2,elapsedMs:80 }
+    expect((await call(url,user,{},'GET')).body).toMatchObject({ members:[me], truncated:false })
+    expect((await call(url,owner,{},'GET')).body).toMatchObject({ members:[
+      { userId:'owner',attempts:1,cpuUsec:null,incomplete:1 }, me] })
+    expect((await call(url,worker,{},'GET')).status).toBe(403)
+    expect((await call('/usage?projectId=wrong',user,{},'GET')).status).toBe(403)
+    expect((await call(url + '&userId=owner',user,{},'GET')).status).toBe(400)
+  })
   it('authenticates before operating and bounds enqueue and inspection by tenant and project',async()=>{
     const {call,repo}=setup()
     expect(await resolveWorkerJobRoute('GET','/other',repo)).toBeNull()
@@ -296,9 +321,57 @@ it('binds verified delivery jobs to a Docker plan, its candidate evidence and th
   }
   const proof = { status: 'passed', deliveryDigest, artifactDigest: 'c'.repeat(64), leaseEpoch: 1,
     cases: [{ id: 'C1', criterionId: 'AC1', kind: 'change', passed: true }] }
-  for (const partial of [{}, { ...proof, cases: [] }, { ...proof, leaseEpoch: 2 },
+  for (const partial of [{}, { ...proof, coverage:{total:2,executed:1,criteria:1,skipped:['C2'],focused:['C1']} },
+    { ...proof, cases:[{ ...proof.cases[0],layer:'other' }] },
+    { ...proof, cases: [] }, { ...proof, leaseEpoch: 2 },
     { ...proof, deliveryDigest: 'b'.repeat(64) }, { ...proof, cases: [{...proof.cases[0], passed:false}] }])
     expect((await complete(partial)).status).toBe(400)
   expect((await complete(proof, 'e'.repeat(64))).status).toBe(400)
   expect((await complete(proof)).status).toBe(200)
+})
+
+it('discloses only settled lesson references to the lease holder and only accepts versioned owner reviews', async () => {
+  const { call } = setup()
+  const owner: RequestPrincipal = { ...user, session: { ...user.session, role:'owner', userId:'owner' } }
+  const deliveryDigest = 'a'.repeat(64)
+  const create = async (idempotencyKey: string) => {
+    const { job } = (await call('', user, { ...input, idempotencyKey,
+      payload: { prompt:'private source prompt', deliveryDigest } })).body as { job: ExecutionJob }
+    await call('/claim', worker, { leaseDurationMs:30_000 })
+    return { path:'/' + job.id, fence:{ inputDigest:job.inputDigest, leaseEpoch:1 } }
+  }
+  const first = await create('first')
+  const review = first.path + '/lesson'
+  const action = { action:'quarantine', expectedRevision:0 }
+  expect((await call(review,owner,action)).status).toBe(409)
+  const verification = { status:'passed', deliveryDigest, artifactDigest:'c'.repeat(64), leaseEpoch:1,
+    cases:[{ id:'A.1', criterionId:'A', kind:'change', passed:true }],
+    repairs:[{ failed:[{id:'A.1'}, {id:'private-failure'}] }] }
+  const resultSummary = { verification, note:'private note' }
+  expect((await call(first.path+'/complete',worker,{...first.fence, resultSummary,
+    resultDigest:await digestExecutionJson(resultSummary)})).status).toBe(200)
+  const next = await create('repeat')
+  const path = next.path+'/context'
+  for (const principal of [user,{ ...worker, orgIds:['else'] }, { ...worker, permissions:['read'] as const }])
+    expect((await call(path,principal,next.fence)).status).toBe(403)
+  for (const [principal,body] of [[{...worker,workerId:'stale'},next.fence],
+    [worker,{...next.fence,leaseEpoch:2}],[worker,{...next.fence,inputDigest:'d'.repeat(64)}]] as const)
+    expect((await call(path,principal,body)).status).toBe(409)
+  const context = () => call(path,worker,next.fence).then(r=>r.body)
+  const before = await context()
+  expect(before).toMatchObject({ evidence:[{ id:first.path.slice(1),repaired:['A.1'] }],quarantined:0 })
+  expect(JSON.stringify(before)).not.toContain('private')
+  for (const principal of [worker,user,{...owner,session:{...owner.session,organizationId:'else'}}])
+    expect((await call(review,principal,action)).status).toBe(403)
+  expect((await call(review,owner,{...action, reviewer:'attacker'})).status).toBe(400)
+  expect((await call(review,owner,action)).body).toMatchObject({ revision:1, quarantined:true })
+  expect(await context()).toMatchObject({ evidence:[],quarantined:1 })
+  expect((await call(review,owner,{...action,action:'restore'})).status).toBe(409)
+  expect((await call(review,owner,{action:'restore',expectedRevision:1})).status).toBe(200)
+  expect(await context()).toEqual(before)
+  const events = (await call(first.path+'/events',owner,{},'GET')).body as {events:unknown[]}
+  expect(events.events.slice(-2)).toMatchObject([
+    {eventType:'lesson_quarantined',detail:{reviewer:'owner',revision:1}},
+    {eventType:'lesson_restored',detail:{reviewer:'owner',revision:2}},
+  ])
 })

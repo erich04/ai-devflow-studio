@@ -1,3 +1,4 @@
+import { Standby } from './standby'
 import { randomUUID } from 'node:crypto'
 import { lstat, opendir, realpath } from 'node:fs/promises'
 import path from 'node:path'
@@ -50,7 +51,8 @@ export function buildDockerRunArgs(options: DockerSandboxOptions, name: string, 
     `--cpus=${cpus}`, `--network=${options.internalProxyNetwork ? verifiedNetworkId : 'none'}`,
     ...workspace, '--workdir', '/workspace',
     ...Object.entries(env).flatMap(([key, value]) => ['--env', key === 'DEVFLOW_RUN_TOKEN' ? key : key + '=' + value]), '--entrypoint', '/usr/local/bin/python3',
-    image, '-I', '-S', '-c', 'import signal; signal.pause()']
+    // --rm also reaps an orphan if its worker dies. Covers 5m standby + 15m task + cleanup.
+    image, '-I', '-S', '-c', 'import signal; signal.alarm(1260); signal.pause()']
 }
 function validNetworkName(name: string) {
   return /^[a-z0-9][a-z0-9_-]{0,62}$/.test(name) && !['host','bridge','default','none'].includes(name)
@@ -101,6 +103,7 @@ with os.fdopen(os.open(parts[-1], flags, 0o600, dir_fd=fd), 'rb' if op == 'read'
 export class DockerSandboxProvider implements SandboxProvider {
   readonly kind = 'docker'
   private readonly run: CommandRunner
+  private standby?: { pool: Standby<SandboxHandle>; proxyUrl: string }
   private readonly sessions = new Map<SandboxHandle, string>()
   private readonly closing = new Map<SandboxHandle, Promise<void>>()
   constructor(private readonly options: DockerSandboxOptions = {}) { this.run = options.commandRunner ?? runCommand }
@@ -111,12 +114,47 @@ export class DockerSandboxProvider implements SandboxProvider {
     return this.run('docker', args, { ...options, env })
   }
 
-  async acquire(options: SandboxAcquireOptions) {
+  async prewarm(capacity: number, proxyUrl: string) {
+    boundedInteger(capacity, 8, 'warm pool capacity')
+    if (this.standby || !this.options.ephemeralWorkspace || this.options.readOnlyWorkspace ||
+        this.options.internalProxyNetwork !== undefined || !this.options.image?.match(/@sha256:[0-9a-f]{64}$/))
+      throw new SandboxSecurityError('Prewarming requires a pinned, disposable, offline sandbox')
+    const env = sandboxEnvironment({ DEVFLOW_PROXY_URL: proxyUrl })
+    const pool = new Standby<SandboxHandle>(capacity, 300_000,
+      () => this.launch('/workspace', env, 'warm'), handle => this.release(handle))
+    this.standby = { pool, proxyUrl }
+    try { await pool.fill() }
+    catch (error) { await pool.close(); throw error }
+  }
+
+  async closePool() { await this.standby?.pool.close() }
+
+  async acquire(options: SandboxAcquireOptions): Promise<SandboxHandle> {
     options.signal?.throwIfAborted()
     const root = await realpath(options.workspacePath)
     checkWorkspace(root)
     if (!(await lstat(root)).isDirectory()) throw new SandboxSecurityError('Workspace directory required')
     await inspectWorkspace(root, this.options.ephemeralWorkspace)
+    options.signal?.throwIfAborted()
+    const env = sandboxEnvironment(options.env)
+    if (this.standby && Object.keys(env).length === 1 && env.DEVFLOW_PROXY_URL === this.standby.proxyUrl) {
+      const handle = this.standby.pool.take()
+      if (handle) {
+        let handedOff = false
+        try {
+          const ready = await this.invoke(['inspect', '--format', '{{.State.Running}}', handle.id], { timeoutMs: 2000 })
+          options.signal?.throwIfAborted()
+          if (ready.exitCode === 0 && !ready.timedOut && !ready.truncated && ready.stdout.trim() === 'true') {
+            handedOff = true
+            return handle
+          }
+        } finally { if (!handedOff) await this.release(handle) }
+      }
+    }
+    return this.launch(root, env, 'cold', options.signal)
+  }
+
+  private async launch(root: string, env: Record<string, string>, startMode: 'cold' | 'warm', signal?: AbortSignal) {
     let network: string | undefined
     const name = this.options.internalProxyNetwork
     if (name !== undefined) {
@@ -127,12 +165,11 @@ export class DockerSandboxProvider implements SandboxProvider {
       if (info?.Name !== name || info.Internal !== true || info.Driver !== 'bridge') throw new SandboxSecurityError('Network must be an internal bridge')
       network = info.Id
     }
-    const handle = { id: `devflow-${randomUUID()}` }
-    const env = sandboxEnvironment(options.env)
+    const handle = { id: `devflow-${randomUUID()}`, startMode }
     const args = buildDockerRunArgs(this.options, handle.id, root, env, network)
     this.sessions.set(handle, handle.id)
     try {
-      const result = await this.invoke(args, { env: env.DEVFLOW_RUN_TOKEN ? { DEVFLOW_RUN_TOKEN: env.DEVFLOW_RUN_TOKEN } : {}, ...(options.signal && {signal: options.signal}) })
+      const result = await this.invoke(args, { env: env.DEVFLOW_RUN_TOKEN ? { DEVFLOW_RUN_TOKEN: env.DEVFLOW_RUN_TOKEN } : {}, ...(signal && { signal }) })
       if (result.exitCode !== 0 || result.timedOut) throw new Error('Sandbox acquisition failed')
       return handle
     } catch (error) {
@@ -179,6 +216,20 @@ export class DockerSandboxProvider implements SandboxProvider {
     const data = Buffer.from(content)
     if (data.length > limit) throw new SandboxSecurityError('File too large')
     await this.file(handle, 'write', input, limit, data)
+  }
+  /** Read kernel counters before removal, never an estimate derived from task output. */
+  async measure(handle: SandboxHandle) {
+    const name = this.sessions.get(handle)
+    if (!name || this.closing.has(handle)) return null
+    try {
+      const result = await this.invoke(['exec', name, '/usr/local/bin/python3', '-I', '-S', '-c',
+        "cpu=dict(row.split() for row in open('/sys/fs/cgroup/cpu.stat')); print(int(cpu['usage_usec']), int(open('/sys/fs/cgroup/memory.peak').read()))"],
+        { timeoutMs: 2000, maxOutputBytes: 512 })
+      if (result.exitCode !== 0 || result.timedOut || result.truncated || !/^\d+ \d+\n$/.test(result.stdout)) return null
+      const [cpuUsec, memoryPeakBytes] = result.stdout.trim().split(' ').map(Number)
+      if (!Number.isSafeInteger(cpuUsec) || !Number.isSafeInteger(memoryPeakBytes)) return null
+      return { cpuUsec: cpuUsec!, memoryPeakBytes: memoryPeakBytes! }
+    } catch { return null }
   }
   async release(handle: SandboxHandle): Promise<void> {
     const name = this.sessions.get(handle)

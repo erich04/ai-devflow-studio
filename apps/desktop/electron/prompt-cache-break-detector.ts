@@ -78,7 +78,7 @@ function item(value: unknown): WireItem {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as WireItem : {}
 }
 /** Split breakpoint metadata from content only on the API's real block/definition fields. */
-export function nativeWirePrefix(model: string, request: NativeConversationRequest, serialized?: string, dynamicTail = true): PrefixInput {
+export function nativeWirePrefix(model: string, request: NativeConversationRequest, serialized?: string, dynamicTailCount = 1): PrefixInput {
   const wire = serialized ? item(JSON.parse(serialized)) : {}
   const layout: unknown[] = []
   function block(value: unknown, location: string) {
@@ -94,7 +94,7 @@ export function nativeWirePrefix(model: string, request: NativeConversationReque
   let system: unknown = wire.system ?? wire.instructions ?? request.systemPrompt
   if (item(messages[0]).role === 'system') { system = item(messages[0]).content; messages = messages.slice(1) }
   if (Array.isArray(system)) system = system.map((value, i) => block(value, `system:${i}`))
-  let prefixEnd = request.messages.length - Number(dynamicTail)
+  let prefixEnd = request.messages.length - dynamicTailCount
   let content: unknown[]
   if (Array.isArray(wire.system) || typeof wire.system === 'string') {
     // Messages merges consecutive user/tool messages into one turn. Reconstruct each native

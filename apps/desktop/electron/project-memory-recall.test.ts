@@ -20,7 +20,7 @@ const memories: HindsightMemory[] = [
   { id: 'f1', type: 'world', text: '撤销窗口为 5 秒，密钥 sk-abcdefghijklmnopqrstuvwxyz0123456789 已轮换。', occurredAt: '2026-10-20T08:00:00.000Z', documentId: 'conversation:c1' },
 ]
 
-async function fixture(options: { transport?: boolean } = {}) {
+async function fixture(options: { transport?: boolean; reranker?: import('./project-memory-rerank').MemoryReranker } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'devflow-project-memory-recall-')); directories.push(directory)
   const store = await createLocalStore({ dbPath: path.join(directory, 'db.sqlite') }); stores.push(store)
   await store.upsertProject({ id: 'project', name: 'Synthetic', path: directory, packageManager: 'pnpm', testCommand: 'pnpm test', createdAt: now, updatedAt: now })
@@ -31,6 +31,7 @@ async function fixture(options: { transport?: boolean } = {}) {
   const client = { recallMemories: vi.fn(async (_bank: string, _input: { query: string; maxTokens: number }) => memories) }
   const degraded: string[] = []
   const recall = createProjectMemoryRecall({ store, transportAvailable: options.transport ?? true,
+    ...(options.reranker ? { reranker: options.reranker } : {}),
     client: async () => client as unknown as HindsightClient, onDegraded: (reason) => degraded.push(reason) })
   return { store, config, owner: owner.userId, client, recall, degraded }
 }
@@ -399,4 +400,240 @@ it('chooses consolidated settings for bare identifiers, preserving explicit evid
   }
   const options = client.recallMemories.mock.calls.map(([, input]) => 'preferObservations' in input ? input.preferObservations : true)
   expect(options).toEqual([true, true, true, true, false, false, false, false])
+})
+
+it('accepts only explicit, scoped standing agreements, and invalidates replaced and cleared versions even after a restart', async () => {
+  const { store, config, owner, recall, client } = await fixture()
+  const { standingEditor } = await import('./project-memory-store')
+  const subject = { projectId: config.projectId, userId: owner }
+  const input = { projectId: config.projectId, expectedRevision: standingEditor(config).revision, confirm: 'user-authored' as const,
+    text: '先列验收条件，接着给风险。每段用日文。' }
+  expect(await recall.standing(subject)).toBeNull()
+  const first = await store.setStandingAgreement(input)
+  const original = (await recall.standing(subject))!
+  expect(original.statement).toBe(input.text)
+  expect(await recall.standing({ ...subject, userId: 'other' })).toBeNull()
+  const check = () => recall.assertCurrent({ ...subject, recalledAt: new Date().toISOString(), ids: [original.id] })
+  await check()
+  await expect(store.setStandingAgreement(input)).rejects.toThrow(/变化/)
+  await store.configureProjectMemory({ ...config, providerId: 'another' })
+  expect(await recall.standing(subject)).toEqual(original)
+  expect(client.recallMemories).not.toHaveBeenCalled()
+  const edited = await store.setStandingAgreement({ ...input, expectedRevision: standingEditor(first).revision, text: '不列风险，只写验收条件。' })
+  await expect(check()).rejects.toThrow()
+  const reopened = await createLocalStore({ dbPath: path.join(directories.at(-1)!, 'db.sqlite') }); stores.push(reopened)
+  expect((await reopened.getProjectMemoryConfiguration('project'))?.standingAgreement).toEqual(edited.standingAgreement)
+  const next = (await recall.standing(subject))!
+  expect(next.statement).toBe('不列风险，只写验收条件。')
+  await store.clearProjectMemory('project')
+  expect(await recall.standing(subject)).toBeNull()
+  await expect(recall.assertCurrent({ ...subject, recalledAt: new Date().toISOString(), ids: [next.id] })).rejects.toThrow()
+  await expect(store.setStandingAgreement({ ...input, expectedRevision: standingEditor(edited).revision })).rejects.toThrow()
+})
+
+it('does not accept an agreement via normal configuration, another owner, oversize text, credentials or implicit confirmation', async () => {
+  const { store, config } = await fixture()
+  const { standingEditor } = await import('./project-memory-store')
+  const { parseSetStandingAgreementInput } = await import('./ipc-contract')
+  const input = { projectId: config.projectId, expectedRevision: standingEditor(config).revision, confirm: 'user-authored' as const, text: '先给代码片段' }
+  expect(parseSetStandingAgreementInput(input)).toEqual(input)
+  for (const extra of [{ text: '长'.repeat(267) }, { text: 'Authorization: Bearer ' + 'x'.repeat(42) },
+    { text: 'x\u0000' }, { confirm: undefined }, { sourceId: 'tool' }, { text: '你好\u202e' }]) {
+    expect(() => parseSetStandingAgreementInput({ ...input, ...extra })).toThrow()
+  }
+  const set = await store.setStandingAgreement(input)
+  const other = await store.configureProjectMemory({ ...set, ownerUserId: 'other' })
+  expect(other.standingAgreement).toBeUndefined()
+  const original = await store.configureProjectMemory(set)
+  expect(original.standingAgreement).toBeUndefined()
+})
+
+it('reranks a small redacted window only and keeps the complete tail in its previous order', async () => {
+  const reranker = vi.fn(async (lanes: readonly { query: string; texts: readonly string[] }[]) =>
+    lanes.map(lane => lane.texts.map((_,i) => i === 5 ? 1 : 0)))
+  const { recall, client, config, owner } = await fixture({ reranker })
+  const noise = Array.from({length:30},(_,i): HindsightMemory => ({ id:'n'+i,type:'world',
+    text: i===5 ? '切换工作区默认快捷键是 Cmd+K。' : 'Key ' + i + ' sk-'+'a'.repeat(43)+' 文档'.repeat(300) }))
+  client.recallMemories.mockResolvedValue(noise)
+  const result = await recall.recall({projectId:'project',userId:owner,
+    query:'前置说明'.repeat(48)+'\n切换工作区的快捷键是什么？',budget:CONVERSATION_MEMORY_RECALL_BUDGET})
+  const ask=reranker.mock.calls[0]![0][0]!
+  expect(ask.texts).toHaveLength(16)
+  expect(ask.query).toContain('切换工作区')
+  expect(Buffer.byteLength(ask.query)).toBeLessThanOrEqual(384)
+  expect(ask.texts.every(text=>Buffer.byteLength(text)<=512)).toBe(true)
+  expect(JSON.stringify(ask)).not.toContain('a'.repeat(32))
+  expect(result?.items[0]?.id).toBe('pm-n5')
+  expect(result?.items).toHaveLength(30)
+  expect(result?.items.slice(16).map(item=>item.id)).toEqual(noise.slice(16).map(item=>'pm-'+item.id))
+  expect(recall.lastRecall(config)).toMatchObject({ primaryStatus:'hits', rerankStatus:'reranked', rerankCandidates:16 })
+})
+
+it.each(['timeout','error','protocol','unavailable'] as const)('retains every first-pass item after reranker %s', async fault => {
+  let childSignal: AbortSignal | undefined
+  const { recall, client, config, owner } = await fixture({ reranker: async (_,signal) => {
+    childSignal=signal
+    if (fault==='timeout') return new Promise(()=>{})
+    if (fault==='error') throw new Error('private error')
+    if (fault==='unavailable') return null
+    return [[Number.NaN]]
+  } })
+  const input={projectId:'project',userId:owner, query:'删除任务',budget:CONVERSATION_MEMORY_RECALL_BUDGET}
+  const result=await recall.recall(input)
+  expect(result?.degraded).toBe(false)
+  expect(result?.items.map(item=>item.id)).toEqual(['pm-o1','pm-f1'])
+  expect(client.recallMemories).toHaveBeenCalledTimes(1)
+  expect(recall.lastRecall(config)).toMatchObject({primaryStatus:'hits',
+    rerankStatus: fault==='timeout'?'rerank_timeout':fault==='unavailable'?'rerank_skipped':'rerank_failed'})
+  expect(JSON.stringify(recall.lastRecall(config))).not.toContain('private')
+  if(fault==='timeout') expect(childSignal?.aborted).toBe(true)
+})
+
+it('distinguishes empty and timed-out first passes from a secondary timeout, and propagates user cancellation', async () => {
+  const controller = new AbortController()
+  const reranker = vi.fn(async () => { controller.abort(); return new Promise<null>(()=>{}) })
+  const { recall, config, client, owner } = await fixture({reranker})
+  const input={projectId:'project',userId:owner, query:'导入',budget:CONVERSATION_MEMORY_RECALL_BUDGET,signal:controller.signal}
+  client.recallMemories.mockResolvedValueOnce([]).mockRejectedValueOnce(new HindsightError('timeout'))
+  expect(await recall.recall(input)).toEqual({items:[],degraded:false})
+  expect(recall.lastRecall(config)).toMatchObject({primaryStatus:'empty',rerankStatus:'rerank_skipped'})
+  expect(await recall.recall(input)).toEqual({items:[],degraded:true})
+  expect(recall.lastRecall(config)).toMatchObject({primaryStatus:'timeout',rerankStatus:'rerank_skipped'})
+  expect(reranker).not.toHaveBeenCalled()
+  await expect(recall.recall(input)).rejects.toMatchObject({name:'AbortError'})
+})
+
+it('preserves a code-key hit and a historical question regardless of later scores',async()=>{
+  const reranker=vi.fn(async()=>[[0,1]])
+  const { recall, client, owner }=await fixture({reranker})
+  client.recallMemories.mockResolvedValue([{id:'old',type:'world',text:'PRICE_FLOOR is 50.'},{id:'alt',type:'world',text:'A different price is 10.'}])
+  for(const query of ['PRICE_FLOOR','What was the original price?']){
+    const result=await recall.recall({projectId:'project',userId:owner,query,budget:CODING_MEMORY_RECALL_BUDGET})
+    expect(result?.items[0]?.id).toBe('pm-old')
+  }
+  expect(reranker).not.toHaveBeenCalled()
+})
+
+it('retains a long brief and pairs it with one standalone question without expanding the intent or token ceiling', async () => {
+  const { planMemoryRecall } = await import('./project-memory-recall')
+  const budget = CONVERSATION_MEMORY_RECALL_BUDGET
+  const question='成员离开组织后缓存怎么处理？'
+  const long='Verify all the files and scenarios. '.repeat(35)+'\n'+question
+  const asks=planMemoryRecall(long,[],budget)
+  expect(asks.map(ask=>ask.query)).toEqual([long,question])
+  expect(planMemoryRecall(long,[question,'first','second','extra'],budget)).toHaveLength(4)
+  expect(planMemoryRecall(long,['first','second','third'],budget).map(ask=>ask.query)).toEqual([long,'first','second','third'])
+  expect(asks.reduce((n,ask)=>n+ask.maxTokens,0)).toBe(2*budget.maxBytes)
+  expect(planMemoryRecall('任务简报\n'+question,[],budget)).toHaveLength(1)
+  expect(planMemoryRecall(long+'\n还有什么问题？',[],budget)).toHaveLength(1)
+})
+
+it('skips reordering if initial search consumed the deadline, without losing already retrieved facts',async()=>{
+  const reranker=vi.fn(async()=>[[0,1]])
+  const { recall,config,client,owner }=await fixture({reranker})
+  const start=performance.now()
+  const clock=vi.spyOn(performance,'now').mockReturnValue(start)
+  try{
+    client.recallMemories.mockImplementation(async()=>{
+      clock.mockReturnValue(start+4990)
+      return memories
+    })
+    const result=await recall.recall({projectId:'project',userId:owner,query:'删除任务',budget:CODING_MEMORY_RECALL_BUDGET})
+    expect(result?.items.map(item=>item.id)).toEqual(['pm-o1','pm-f1'])
+    expect(reranker).not.toHaveBeenCalled()
+    expect(recall.lastRecall(config)).toMatchObject({primaryStatus:'hits',rerankStatus:'rerank_skipped'})
+  }finally{clock.mockRestore()}
+})
+
+it('spends a narrow budget on distinct answers without discarding a repeated record, its source, or a changed value', async () => {
+  const { recall,client,owner } = await fixture({reranker:async lanes=>lanes.map(lane=>lane.texts.map(()=>0.6))})
+  const text='Release status reports are generated at 16:00 for the entire operations team.'
+  const rows=[text,'Build. '+text,'Notes. '+text,'Update. '+text,
+    'Release status reports are generated at 18:00 for the entire operations team.',
+    'Release status reports are emailed to the incident owner.']
+  client.recallMemories.mockResolvedValue(rows.map((text,i)=>({id:'a'+i,text,type:'world'})))
+  const result=await recall.recall({projectId:'project',userId:owner,query:'Release status reports',budget:CONVERSATION_MEMORY_RECALL_BUDGET})
+  const ids=result!.items.map(item=>item.id)
+  expect(ids.slice(0,4)).toEqual(expect.arrayContaining(['pm-a0','pm-a4','pm-a5']))
+  expect(ids.slice().sort()).toEqual(rows.map((_,i)=>'pm-a'+i))
+})
+
+it('shares the remaining five-second budget with conventions and bounds even a stuck adapter', async () => {
+  const {recall,config,owner,client}=await fixture()
+  const listMentalModels=vi.fn(async()=>new Promise<never>(()=>{}))
+  Object.assign(client,{listMentalModels})
+  const target={projectId:'project',userId:owner}
+  expect(await recall.conventions({...target,deadline:performance.now()-1})).toBeNull()
+  expect(listMentalModels).not.toHaveBeenCalled()
+  let transportSignal:AbortSignal|undefined
+  client.recallMemories.mockImplementation(async(_,input)=>{
+    transportSignal=(input as {signal?:AbortSignal}).signal
+    return new Promise<never>(()=>{})
+  })
+  vi.useFakeTimers()
+  try{
+    const asking=recall.recall({...target,query:'快捷键',budget:CONVERSATION_MEMORY_RECALL_BUDGET})
+    await vi.advanceTimersByTimeAsync(5100)
+    expect(transportSignal?.aborted).toBe(true)
+    expect(await asking).toEqual({items:[],degraded:true})
+    expect(recall.lastRecall(config)).toMatchObject({primaryStatus:'timeout',rerankStatus:'rerank_skipped'})
+  }finally{vi.useRealTimers()}
+})
+
+it('shares one 16-candidate reordering cap across intents while guarding the first hit from each intent',async()=>{
+  const reranker=vi.fn(async (batch: readonly { texts:string[] }[])=>batch.map(l=>l.texts.map(()=>0)))
+  const {recall,config,owner,client}=await fixture({reranker})
+  client.recallMemories.mockImplementation(async(_,ask)=>Array.from({length:24},(_,i)=>({
+    id:ask.query+'-'+i, text:ask.query+' evidence '+i, type:'world' as const,
+  })))
+  const result=await recall.recall({projectId:'project',userId:owner,query:'views',intents:['invoices','backups','payments'],budget:CODING_MEMORY_RECALL_BUDGET})
+  expect(reranker.mock.calls[0]![0].map(lane=>lane.texts.length)).toEqual([6,5,5])
+  expect(recall.lastRecall(config)).toMatchObject({queries:4,rerankCandidates:16})
+  expect(result?.items.slice(0,4).map(item=>item.id)).toEqual(['pm-views-0','pm-invoices-0','pm-backups-0','pm-payments-0'])
+  expect(result?.items.length).toBe(96)
+})
+
+it('binds a retrieval settings read to the active bank and drops results if it changed while reading', async () => {
+  const { config, store } = await fixture()
+  const memoryRetrieval = vi.fn(async (_bank: string) => ({ graph: true, reranking: false }))
+  const port = createProjectMemoryRecall({
+    store,
+    transportAvailable: true,
+    reranker: 'lexical',
+    client: async () => ({ memoryRetrieval }) as unknown as HindsightClient,
+  })
+  const inspect = () => port.inspectRetrieval('project')
+  await expect(inspect()).resolves.toEqual({ graph: true, reranking: false, local: 'lexical' })
+  expect(memoryRetrieval).toHaveBeenCalledWith(config.bankId)
+  memoryRetrieval.mockImplementationOnce(async () => {
+    await store.configureProjectMemory({ ...config, enabled: false })
+    return { graph: true, reranking: true }
+  })
+  await expect(inspect()).rejects.toThrow()
+  await expect(inspect()).rejects.toThrow()
+  expect(memoryRetrieval).toHaveBeenCalledTimes(2)
+})
+
+it('rejects a valid agreement revision after the active pairing expires, preserving both text and revision', async () => {
+  const { store, config } = await fixture()
+  const { standingEditor } = await import('./project-memory-store')
+  const { projectMemoryPairingBinding } = await import('./project-memory-capture')
+  const pairing = {
+    localProjectId: config.projectId, projectId: 'team-project', organizationId: 'org', userId: 'member',
+    authAccountId: 'account', role: 'member' as const, tokenId: 'session', createdAt: now, projectMemberships: [],
+  }
+  await store.saveDesktopPairingCredential(pairing, 'fixture')
+  const paired = await store.configureProjectMemory({ ...config, ownerUserId: pairing.userId,
+    pairingBinding: projectMemoryPairingBinding(pairing) })
+  const input = { projectId: config.projectId, confirm: 'user-authored' as const,
+    expectedRevision: standingEditor(paired).revision, text: '保留原始需求。' }
+  const written = await store.setStandingAgreement(input)
+  const expectedRevision = standingEditor(written).revision
+  await store.saveDesktopPairingCredential({ ...pairing, expiresAt: new Date(Date.now() - 1000).toISOString() }, 'fixture')
+  const current = async () => standingEditor((await store.getProjectMemoryConfiguration(config.projectId))!)
+  expect(await current()).toEqual(standingEditor(written))
+  for (const text of ['替换', '']) {
+    await expect(store.setStandingAgreement({ ...input, text, expectedRevision })).rejects.toThrow('当前用户')
+    expect(await current()).toEqual(standingEditor(written))
+  }
 })

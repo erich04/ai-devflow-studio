@@ -1,5 +1,6 @@
 import {
   canApproveGate,
+  exceedsCodingBrief,
   canApproveGateNow,
   type CreateGateCommandInput,
   type GateCommandWorkflowCommand,
@@ -227,7 +228,8 @@ export function preflightGateCommand(
     (!subject ||
       subject.nodeId !== input.currentNode.id ||
       subject.runVersion !== input.run.version ||
-      subject.stage !== input.currentNode.stage)
+      subject.stage !== input.currentNode.stage ||
+      exceedsCodingBrief(subject.codingBrief))
   ) {
     return rejection('preflight_blocked')
   }

@@ -2,7 +2,7 @@ import { DecisionPageProvider } from './DecisionPageContext'
 import { GateCard, markerLabels, markerTone } from './GateMarker'
 import { BATCH1_MARGIN_ORDER } from '../../app/gate-decision/placement'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { numberDesignVersions, type AgentReviewResult, type Artifact, type DesignRevisionIdentity, type WorkflowRun } from '@ai-devflow/shared'
+import { codingBriefFootprint, numberDesignVersions, type AgentReviewResult, type Artifact, type DesignRevisionIdentity, type WorkflowRun } from '@ai-devflow/shared'
 import type { DiscussionMaterial } from '../../app/discussion-reference'
 import type { GateChatFacts } from '../../app/gate-decision/chat-link'
 import { versionLabel, type GateKind } from '../../app/gate-decision/copy'
@@ -180,6 +180,7 @@ export function GateDecisionScope({ page, run, artifacts, reviews, revisionLists
         binding: currentBinding, ...currentStatic, determinable: page.determinable, ...(page.determinableMessage ? { determinableMessage: page.determinableMessage } : {}) },
       ...(readingArtifact && readingStatic && readingBinding ? { reading: { artifact: readingArtifact, ...(page.reading.number === undefined ? {} : { number: page.reading.number }),
         label: page.reading.label, binding: readingBinding, ...readingStatic } } : {}),
+      codingBrief: codingBriefFootprint(run, artifacts),
       artifacts, reviews, designNumbers, ...(rawRequest !== undefined ? { rawRequest } : {}),
       reviewTarget: deriveReviewTarget({ kind, run, gateNode: page.gateNode, reviews, current, artifacts, designNumbers }),
       ...(list ? { list } : {}), chatItems, ...(readingList ? { readingList } : {}),

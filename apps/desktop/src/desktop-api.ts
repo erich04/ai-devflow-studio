@@ -5,6 +5,7 @@ import type {
   AgentEvent,
   ConfigureProjectMemoryInput,
   ProjectMemoryStatus,
+  ProjectMemoryRetrievalSettings,
   ClearProjectMemoryInput,
   ProjectKnowledgePages,
   RefreshProjectKnowledgePageInput,
@@ -13,6 +14,7 @@ import type {
   ListProjectMemoriesInput,
   ProjectMemoryPage,
   UpdateProjectMemoryInput,
+  SetStandingAgreementInput,
   DesignRevisionIdentity,
   DesignRevisionRequest,
   AgentProviderConfig,
@@ -363,9 +365,11 @@ export type DevFlowDesktopApi = Partial<ContextEngineeringApi> & Partial<BuildTe
   deleteAgentMemory: (
     input: DeleteAgentMemoryInput,
   ) => Promise<AgentMemoryLifecycleSnapshot>
+  inspectProjectMemoryRetrieval?: (input: { projectId: string }) => Promise<ProjectMemoryRetrievalSettings>
   getProjectMemoryStatus?: (input: { projectId: string }) => Promise<ProjectMemoryStatus>
   configureProjectMemory?: (input: ConfigureProjectMemoryInput) => Promise<ProjectMemoryStatus>
   listProjectMemories?: (input: ListProjectMemoriesInput) => Promise<ProjectMemoryPage>
+  setStandingAgreement?: (input: SetStandingAgreementInput) => Promise<ProjectMemoryStatus>
   updateProjectMemory?: (input: UpdateProjectMemoryInput) => Promise<ProjectMemoryStatus>
   forgetProjectMemory?: (input: ForgetProjectMemoryInput) => Promise<ProjectMemoryStatus>
   forgetProjectMemorySource?: (input: ForgetProjectMemorySourceInput) => Promise<ProjectMemoryStatus>
@@ -398,6 +402,7 @@ export type DevFlowDesktopApi = Partial<ContextEngineeringApi> & Partial<BuildTe
     input: CreateAcceptanceBundleInput,
   ) => Promise<CreateAcceptanceBundleResult>
   approveGate: (input: ApproveGateInput) => Promise<ApproveGateResult>
+  recoverOversizedBrief?: (input:import('../electron/ipc-contract').BriefRecoveryInput) => Promise<ApproveGateResult>
   saveGateOverride: (input: SaveGateOverrideInput) => Promise<GateOverrideDecision>
   listGateOverrides: (input?: { runId?: string }) => Promise<GateOverrideDecision[]>
   saveSettings: (settings: Partial<LocalSettings>) => Promise<LocalSettings>

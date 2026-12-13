@@ -1,12 +1,12 @@
 import path from 'node:path'
+import {privateCodingPath as privateAcceptancePath} from './coding-repository-focus'
 import ts from 'typescript'
 import { rankMemoryByRelevance, redactSensitiveText } from '@ai-devflow/shared'
 import type { CodingFileEntry } from './coding-candidate-workspace'
 
 type Entry = Pick<CodingFileEntry, 'path' | 'hash' | 'size'>
 type Evidence = { path: string; content: string; truncated: boolean }
-export const privateAcceptancePath =
-  /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.ssh|\.aws|credentials|\.npmrc)(?:\/|$)|\.(?:pem|key|p12|pfx)$/iu
+export {privateAcceptancePath}
 const documentPath = /^(?:CONTEXT(?:\.[\w-]+)?\.md|README(?:\.[\w-]+)?\.md|docs\/(?:adr|plans)\/.+\.md)$/iu
 const maxDocumentBytes = 2 * 1024 * 1024
 

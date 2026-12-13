@@ -108,6 +108,21 @@ it('distinguishes an empty file scope from no text matches and exposes the actua
     expect(await call('search_text', { query: 'needle', offset: 30, limit: 200 }, 'last-page')).toMatchObject({ totalMatches: 45, returned: 15, nextOffset: null })
     expect(await call('glob_files', { pattern: '*.ts' }, 'glob-root')).toMatchObject({ files: [], totalFiles: 0, emptyReason: 'no_matching_files' })
     expect(await call('glob_files', { pattern: '**/*.ts' }, 'glob-recursive')).toMatchObject({ totalFiles: 1, returned: 1, nextOffset: null })
+    await mkdir(path.join(workspace.candidatePath, 'credentials'))
+    await writeFile(path.join(workspace.candidatePath, 'credentials', 'hidden.test.ts'), 'private')
+    await writeFile(path.join(workspace.candidatePath, 'vite.config.ts'), 'config')
+    const missing = await call('glob_files', { pattern: '**/*.test.ts' }, 'test-scope')
+    expect(missing).toMatchObject({totalFiles:0, visibleScope:{
+      readableFiles:3, testOrFixturePaths:0, configurationPaths:1, hint:expect.stringContaining('naming'),
+    }})
+    expect(JSON.stringify(missing)).not.toContain('hidden')
+    expect(await call('glob_files', {pattern:'**/*.js'},'no-js')).not.toHaveProperty('visibleScope')
+    expect(await call('glob_files', {pattern:'**/*.ts',offset:99},'exhausted')).not.toHaveProperty('visibleScope')
+    await writeFile(path.join(workspace.candidatePath, 'src', 'example.spec.ts'), 'new test')
+    expect(await call('search_text', {query:'needle',glob:'**/*.test.js'},'test-scope-after-edit')).toMatchObject({
+      matchedFiles:0, visibleScope:{readableFiles:4, testOrFixturePaths:1, configurationPaths:1},
+    })
+    expect(await call('glob_files', {pattern:'**/*.spec.ts'},'visible-spec')).not.toHaveProperty('visibleScope')
   } finally { await store.close() }
 })
 

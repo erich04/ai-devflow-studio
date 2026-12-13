@@ -91,16 +91,28 @@ describe('DevFlow Native Executor v2 runtime', () => {
     expect(prompt.length).toBeLessThanOrEqual(8_000)
   })
 
-  it.each(['success', 'unrepairable', 'invalid_repair', 'memory_deleted', 'memory_cleared', 'memory_changes_during_provider',
+  it.each(['success', 'outside_excerpt', 'unrepairable', 'invalid_repair', 'memory_deleted', 'memory_cleared', 'memory_changes_during_provider',
     'knowledge_changes_during_provider', 'knowledge_revoked_before_repair'] as const)(
     'preserves exact changes and executed evidence for %s', async (scenario) => {
     const repositoryPath = await temporaryDirectory('devflow-native-v2-repository')
     const worktreeRoot = await temporaryDirectory('devflow-native-v2-worktrees')
     const storeDirectory = await temporaryDirectory('devflow-native-v2-store')
     await mkdir(path.join(repositoryPath, 'src'))
+    if (scenario==='success') {
+      // A single large early subtree must not crowd out later packages.
+      const early = path.join(repositoryPath,'apps')
+      await mkdir(early)
+      await Promise.all(Array.from({length:270},(_,i)=>writeFile(path.join(early,'unrelated-'+i+'.ts'),'// other')))
+      await writeFile(path.join(repositoryPath,'src/message-template.ts'),'// renderMessage is imported here.\n'+'// filler\n'.repeat(5000)+'export const renderMessage = true // userSelection\n'+'// tail\n'.repeat(4000))
+      await writeFile(path.join(repositoryPath,'.env.local'),'LOCAL_ONLY=unused\n')
+    }
     await writeFile(path.join(repositoryPath, '.gitignore'), 'node_modules\n', 'utf8')
     await writeFile(path.join(repositoryPath, '.npmrc'), 'audit=false\nfund=false\n', 'utf8')
-    await writeFile(path.join(repositoryPath, 'src/message.ts'), 'export const message = "old"\n', 'utf8')
+    await writeFile(path.join(repositoryPath, 'src/message.ts'),
+      scenario === 'outside_excerpt'
+        ? '// other text\n'.repeat(5500) + 'function label(kind: string) {\n  const message = "old"\n  return {kind, message}\n}\n' +
+          'function status() {\n  return label("pending_review")\n}\n'
+        : 'export const message = "old"\n', 'utf8')
     await writeFile(
       path.join(repositoryPath, 'test.mjs'),
       !['unrepairable', 'invalid_repair', 'knowledge_revoked_before_repair'].includes(scenario)
@@ -189,8 +201,8 @@ describe('DevFlow Native Executor v2 runtime', () => {
           ? {
               value: {
                 stateVersion: 2,
-                files: ['src/message.ts'],
-                searches: [],
+                files: scenario==='success'?['src/message.ts','src/message-template.ts']:['src/message.ts'],
+                searches: scenario==='success'?[{path:'src/message-template.ts',query:'renderMessage'}]:[],
                 summary: 'Inspect the message module.',
               },
               usage: {
@@ -293,8 +305,24 @@ describe('DevFlow Native Executor v2 runtime', () => {
       nodeId: run.currentNodeId,
       projectId: project.id,
       requestedBy: run.creatorId,
-      userInstruction: 'Change the message from old to new.',
+      userInstruction: scenario === 'outside_excerpt' ? 'Change the message for pending_review from old to new.' : scenario==='success'?'Change the message from old to new. Verify renderMessage and userSelection.':'Change the message from old to new.',
     })
+    if (scenario === 'outside_excerpt') {
+      await expect(starting).rejects.toMatchObject({ code: 'invalid_model_output', sanitizedCause: 'native_v2_old_text_invalid' })
+      const excerpt = JSON.parse(providerPrompts[1]!).excerpts[0]
+      expect(excerpt.content).not.toContain('message = "old"')
+      expect(JSON.parse(providerPrompts[1]!).readOnlyCalls[0]).toMatchObject({
+        path: 'src/message.ts',
+        call: 'return label("pending_review")',
+        definition: expect.stringContaining('message = "old"'),
+      })
+      expect(providerPrompts[0]).not.toContain('function label')
+      expect(providerPrompts[1]!.length).toBeLessThanOrEqual(30_000)
+      expect(await store.listCodingChangeSets()).toEqual([])
+      expect((await store.listCodingAgentRuns(run.id))[0]?.status).toBe('failed')
+      store.close()
+      return
+    }
     if (scenario === 'memory_changes_during_provider' || scenario === 'knowledge_changes_during_provider') {
       await expect(starting).rejects.toThrow(scenario === 'knowledge_changes_during_provider'
         ? 'Retrieved knowledge source changed' : 'Coding Memory changed, expired or was deleted')
@@ -313,6 +341,19 @@ describe('DevFlow Native Executor v2 runtime', () => {
       return
     }
     const waiting = await starting
+    if (scenario==='success') {
+      const paths=JSON.parse(providerPrompts[0]!).repositoryManifest
+      expect(paths).toEqual(expect.arrayContaining(['src/message.ts','src/message-template.ts']))
+      expect(paths).not.toContain('.env.local')
+      expect(paths.length).toBeLessThanOrEqual(256)
+      expect(Buffer.byteLength(JSON.stringify(paths))).toBeLessThanOrEqual(12288)
+      expect(JSON.parse(providerPrompts[0]!).identifierLocations).toContainEqual(expect.objectContaining({
+        path:'src/message-template.ts',identifiers:['renderMessage','userSelection'],
+      }))
+      expect(providerPrompts[0]).not.toContain('renderMessage is imported here')
+      expect(providerPrompts[1]).toContain('export const renderMessage = true')
+      expect(JSON.parse(providerPrompts[1]!).requiredResponse).toMatchObject({stateVersion:2,summary:expect.any(String),changes:expect.any(Array)})
+    }
     expect(providerPrompts).toHaveLength(2)
     expect(providerPrompts.every((prompt) => prompt.includes(rememberedRule))).toBe(true)
     expect(providerPrompts.every((prompt) => prompt.includes('The new message must retain'))).toBe(true)

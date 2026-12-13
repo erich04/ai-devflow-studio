@@ -13,6 +13,7 @@ import {
   PROJECT_KNOWLEDGE_PAGES,
   PROJECT_MEMORY_KINDS,
   PROJECT_MEMORY_MAX_EDIT_BYTES,
+  validateStandingText,
   WORK_REQUEST_ID_MAX_LENGTH,
 } from '@ai-devflow/shared'
 import type { GitHubDeliveryProcessorResult } from './github-delivery-processor.js'
@@ -28,6 +29,7 @@ import type {
   AgentMemoryRendererSnapshot,
   ConfigureProjectMemoryInput,
   ProjectMemoryStatus,
+  ProjectMemoryRetrievalSettings,
   ClearProjectMemoryInput,
   ProjectKnowledgePages,
   RefreshProjectKnowledgePageInput,
@@ -36,6 +38,7 @@ import type {
   ListProjectMemoriesInput,
   ProjectMemoryPage,
   UpdateProjectMemoryInput,
+  SetStandingAgreementInput,
   Artifact,
   CommandSafetyResult,
   CodingAgentEvent,
@@ -267,8 +270,10 @@ export const ipcChannels = {
   reviseAgentMemory: 'devflow:agent-memory:revise',
   deleteAgentMemory: 'devflow:agent-memory:delete',
   getProjectMemoryStatus: 'devflow:project-memory:status',
+  inspectProjectMemoryRetrieval: 'devflow:project-memory:inspect-retrieval',
   configureProjectMemory: 'devflow:project-memory:configure',
   listProjectMemories: 'devflow:project-memory:list',
+  setStandingAgreement: 'devflow:project-memory:standing',
   updateProjectMemory: 'devflow:project-memory:update',
   forgetProjectMemory: 'devflow:project-memory:forget',
   forgetProjectMemorySource: 'devflow:project-memory:forget-source',
@@ -288,6 +293,7 @@ export const ipcChannels = {
     'devflow:github-delivery:revocation:verify',
   createAcceptanceBundle: 'devflow:acceptance-bundle:create',
   approveGate: 'devflow:gate:approve',
+  recoverOversizedBrief: 'devflow:gate:recover-oversized-brief',
   saveGateOverride: 'devflow:gate:override:save',
   listGateOverrides: 'devflow:gate:overrides:list',
   saveSettings: 'devflow:settings:save',
@@ -384,6 +390,8 @@ export type ApproveGateInput = {
   /** Required on the design-review Gate: the design version the approver saw (plan S4, Z2). */
   expectedDesignRevision?: DesignRevisionIdentity
 }
+
+export type BriefRecoveryInput = { runId:string; nodeId:string; expectedRunVersion:number; expectedDesignRevision:DesignRevisionIdentity }
 
 export type ApproveGateResult = {
   run: WorkflowRun
@@ -802,9 +810,11 @@ export type DevFlowDesktopApi = BuildTestDesktopApi & ContextEngineeringApi & {
   deleteAgentMemory: (
     input: DeleteAgentMemoryInput,
   ) => Promise<AgentMemoryLifecycleSnapshot>
+  inspectProjectMemoryRetrieval?: (input: { projectId: string }) => Promise<ProjectMemoryRetrievalSettings>
   getProjectMemoryStatus?: (input: { projectId: string }) => Promise<ProjectMemoryStatus>
   configureProjectMemory?: (input: ConfigureProjectMemoryInput) => Promise<ProjectMemoryStatus>
   listProjectMemories?: (input: ListProjectMemoriesInput) => Promise<ProjectMemoryPage>
+  setStandingAgreement?: (input: SetStandingAgreementInput) => Promise<ProjectMemoryStatus>
   updateProjectMemory?: (input: UpdateProjectMemoryInput) => Promise<ProjectMemoryStatus>
   forgetProjectMemory?: (input: ForgetProjectMemoryInput) => Promise<ProjectMemoryStatus>
   forgetProjectMemorySource?: (input: ForgetProjectMemorySourceInput) => Promise<ProjectMemoryStatus>
@@ -837,6 +847,7 @@ export type DevFlowDesktopApi = BuildTestDesktopApi & ContextEngineeringApi & {
     input: CreateAcceptanceBundleInput,
   ) => Promise<CreateAcceptanceBundleResult>
   approveGate: (input: ApproveGateInput) => Promise<ApproveGateResult>
+  recoverOversizedBrief?: (input: BriefRecoveryInput) => Promise<ApproveGateResult>
   saveGateOverride: (input: SaveGateOverrideInput) => Promise<GateOverrideDecision>
   listGateOverrides: (input?: ListGateOverridesInput) => Promise<GateOverrideDecision[]>
   saveSettings: (settings: Partial<LocalSettings>) => Promise<LocalSettings>
@@ -1424,6 +1435,14 @@ export function parseListProjectMemoriesInput(value: unknown): ListProjectMemori
     ...(typeof value.query === 'string' && value.query.trim() ? { query: value.query.trim() } : {}),
     ...(value.offset === undefined ? {} : { offset: Number(value.offset) }) }
 }
+export function parseSetStandingAgreementInput(value: unknown): SetStandingAgreementInput {
+  if (!isRecord(value) || value.confirm !== 'user-authored' || typeof value.expectedRevision !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(value.expectedRevision)) throw new Error('请本人确认当前项目的常驻约定。')
+  rejectUnexpectedFields(value, ['projectId', 'confirm', 'expectedRevision', 'text'], 'standing agreement')
+  validateStandingText(value.text)
+  return { projectId: readExactRequiredIdentifier(value, 'projectId'), expectedRevision: value.expectedRevision,
+    text: value.text.trim(), confirm: 'user-authored' }
+}
 export function parseUpdateProjectMemoryInput(value: unknown): UpdateProjectMemoryInput {
   if (!isRecord(value)) throw new Error('Invalid project Memory update payload')
   rejectUnexpectedFields(value, ['projectId', 'memoryId', 'text'], 'project Memory update payload')
@@ -1784,6 +1803,13 @@ export function parseCreateAcceptanceBundleInput(
     value,
     'create acceptance bundle payload',
   )
+}
+
+export function parseBriefRecoveryInput(value:unknown):BriefRecoveryInput {
+  if (!isRecord(value)) throw new Error('Invalid recovery request')
+  rejectUnexpectedFields(value,['runId','nodeId','expectedRunVersion','expectedDesignRevision'],'recovery request')
+  return { runId:readExactRequiredIdentifier(value,'runId'), nodeId:readExactRequiredIdentifier(value,'nodeId'),
+    expectedRunVersion:readExactPositiveVersion(value,'expectedRunVersion'), expectedDesignRevision:readDesignInputIdentity(value.expectedDesignRevision) }
 }
 
 export function parseApproveGateInput(value: unknown): ApproveGateInput {

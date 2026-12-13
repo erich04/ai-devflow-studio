@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "id": "LABEL.1",
+      "input": "  express  delivery  ",
+      "after": "EXPRESS DELIVERY"
+    },
+    {
+      "id": "LABEL.2",
+      "input": "  priority  mail  ",
+      "after": {
+        "body": {
+          "label": "PRIORITY MAIL"
+        },
+        "status": 200
+      }
+    },
+    {
+      "id": "LABEL.3",
+      "input": "  fragile  goods  ",
+      "after": "FRAGILE GOODS"
+    },
+    {
+      "id": "EMPTY.1",
+      "input": "   ",
+      "after": {
+        "body": {
+          "error": "empty_label"
+        },
+        "status": 422
+      }
+    }
+  ]
+}

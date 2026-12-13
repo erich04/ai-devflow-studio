@@ -92,9 +92,11 @@ const desktopApi: DevFlowDesktopApi = {
     ipcRenderer.invoke(ipcChannels.reviseAgentMemory, input),
   deleteAgentMemory: (input) =>
     ipcRenderer.invoke(ipcChannels.deleteAgentMemory, input),
+  inspectProjectMemoryRetrieval: (input) => ipcRenderer.invoke(ipcChannels.inspectProjectMemoryRetrieval, input),
   getProjectMemoryStatus: (input) => ipcRenderer.invoke(ipcChannels.getProjectMemoryStatus, input),
   configureProjectMemory: (input) => ipcRenderer.invoke(ipcChannels.configureProjectMemory, input),
   listProjectMemories: (input) => ipcRenderer.invoke(ipcChannels.listProjectMemories, input),
+  setStandingAgreement: (input) => ipcRenderer.invoke(ipcChannels.setStandingAgreement, input),
   updateProjectMemory: (input) => ipcRenderer.invoke(ipcChannels.updateProjectMemory, input),
   forgetProjectMemory: (input) => ipcRenderer.invoke(ipcChannels.forgetProjectMemory, input),
   forgetProjectMemorySource: (input) => ipcRenderer.invoke(ipcChannels.forgetProjectMemorySource, input),
@@ -122,6 +124,7 @@ const desktopApi: DevFlowDesktopApi = {
   createAcceptanceBundle: (input) =>
     ipcRenderer.invoke(ipcChannels.createAcceptanceBundle, input),
   approveGate: (input) => ipcRenderer.invoke(ipcChannels.approveGate, input),
+  recoverOversizedBrief: (input) => ipcRenderer.invoke(ipcChannels.recoverOversizedBrief,input),
   saveGateOverride: (input) => ipcRenderer.invoke(ipcChannels.saveGateOverride, input),
   listGateOverrides: (input) => ipcRenderer.invoke(ipcChannels.listGateOverrides, input),
   saveSettings: (settings) => ipcRenderer.invoke(ipcChannels.saveSettings, settings),

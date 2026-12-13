@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { PROJECT_MEMORY_ESSENTIALS_MAX_BYTES, RECALL_INTENTS_MAX, redactSensitiveText, selectMemoryWithinBudget, type ProjectMemoryRecallStats, type MemoryRecallBudget, type ProjectMemoryConfiguration } from '@ai-devflow/shared'
+import { validateStandingText, PROJECT_MEMORY_ESSENTIALS_MAX_BYTES, RECALL_INTENTS_MAX, redactSensitiveText, selectMemoryWithinBudget, type ProjectMemoryRetrievalSettings, type ProjectMemoryRecallStats, type MemoryRecallBudget, type ProjectMemoryConfiguration } from '@ai-devflow/shared'
 import { HindsightError, type HindsightClient, type HindsightMemory } from './hindsight-client'
+import { RECALL_DEADLINE_MS, rerankMemoryLanes, type RerankStrategy } from './project-memory-rerank'
 import type { LocalStore } from './local-store'
 import { activeProjectMemoryConfiguration } from './project-memory-capture'
 import { currentKnowledgePageText, knowledgePageModelId } from './project-memory-service'
@@ -9,6 +10,7 @@ import { currentKnowledgePageText, knowledgePageModelId } from './project-memory
  * Recalled project memory is identified in receipts as `pm-<Hindsight id>`, revision 1, with a
  * digest of the exact text sent (ADR 0030). Hindsight owns the memory; local Memory heads do not.
  */
+const STANDING_ID_PREFIX = 'devflow-standing-'
 export const PROJECT_MEMORY_IDENTITY_PREFIX = 'pm-'
 export const isProjectMemoryIdentity = (id: string) => id.startsWith(PROJECT_MEMORY_IDENTITY_PREFIX)
 /**
@@ -42,6 +44,8 @@ export type ProjectMemoryRecallItem = { id: string; statement: string; contentDi
 export type ProjectMemoryRecall = { items: ProjectMemoryRecallItem[]; degraded: boolean }
 /** Registered by Main for the coding brief, stage Agents, Gate review and the discussion bar. */
 export type ProjectMemoryRecallPort = {
+  /** Explicit editor only. Remote memories never populate this slot. */
+  standing?(input: { projectId: string; userId: string }): Promise<ProjectMemoryRecallItem | null>
   /** Stable for an active bank and pairing. Changes to individual memories are checked separately. */
   scopeDigest?(projectId: string, userId: string): Promise<string | null>
   /**
@@ -56,7 +60,7 @@ export type ProjectMemoryRecallPort = {
    */
   assertCurrent(input: { projectId: string; userId: string; ids: readonly string[]; recalledAt: string }): Promise<void>
   /** A whole-line excerpt of the essentials page, or null when unavailable. */
-  conventions?(input: { projectId: string; userId: string; compact?: boolean }): Promise<ProjectMemoryRecallItem | null>
+  conventions?(input: { projectId: string; userId: string; compact?: boolean; deadline?: number; signal?: AbortSignal }): Promise<ProjectMemoryRecallItem | null>
 }
 
 function clipQuery(query: string): string {
@@ -93,6 +97,13 @@ export function planMemoryRecall(query: string, intents: readonly string[], budg
     const text = clipQuery(intent)
     if (text && text !== original) asks.add(text)
     if (asks.size >= RECALL_INTENTS_MAX) break
+  }
+  // A long brief can bury its one explicit question. Reuse spare intent capacity only.
+  // Preserve the whole brief as the primary authority and never displace a caller's intent.
+  if (Buffer.byteLength(original) >= 768 && asks.size < RECALL_INTENTS_MAX) {
+    const questions = original.split(/\r?\n/u).map(line => line.trim()).filter(line =>
+      line.length >= 6 && Buffer.byteLength(line) <= 384 && /^[^?？]+[?？]$/u.test(line))
+    if (questions.length === 1 && questions[0] !== original) asks.add(questions[0]!)
   }
   const tokens = recallTokens(budget)
   return [recallRequest(original, tokens), ...[...asks].map((text, index) =>
@@ -256,10 +267,32 @@ export function projectMemoryIdentity(memory: Pick<HindsightMemory, 'id'>, state
     contentDigest: `sha256:${createHash('sha256').update(statement, 'utf8').digest('hex')}` }
 }
 
+/** A broken adapter cannot consume the next model turn's budget. Parent cancellation still propagates. */
+async function readBefore<T>(deadline: number, signal: AbortSignal | undefined, read: (bounded: AbortSignal) => Promise<T>): Promise<T> {
+  signal?.throwIfAborted()
+  const remaining = Math.floor(deadline - performance.now())
+  if (remaining <= 0) throw new HindsightError('timeout')
+  const timer = new AbortController()
+  const combined = signal ? AbortSignal.any([timer.signal, signal]) : timer.signal
+  const timeout = setTimeout(() => timer.abort(new HindsightError('timeout')), remaining)
+  let aborted: (() => void) | undefined
+  try {
+    const cancelled = new Promise<never>((_, reject) => {
+      aborted = () => reject(combined.reason)
+      combined.addEventListener('abort', aborted, { once: true })
+    })
+    return await Promise.race([cancelled, read(combined)])
+  } finally {
+    clearTimeout(timeout)
+    if (aborted) combined.removeEventListener('abort', aborted)
+  }
+}
+
 type RecallStore = Pick<LocalStore, 'getDesktopPairingCredential' | 'resolveLocalProjectMemoryPrincipal' | 'getProjectMemoryConfiguration'>
 export function createProjectMemoryRecall(deps: {
   store: RecallStore
   transportAvailable: boolean
+  reranker?: RerankStrategy
   client(configuration: ProjectMemoryConfiguration): Promise<HindsightClient>
   onDegraded?(reason: string): void
 }) {
@@ -285,19 +318,36 @@ export function createProjectMemoryRecall(deps: {
       JSON.stringify(current.pairingBinding) === JSON.stringify(previous.pairingBinding) &&
       ids.every(id => current.changedMemories?.[id] === previous.changedMemories?.[id])
   }
-  async function query(configuration: ProjectMemoryConfiguration, ask: ReturnType<typeof recallRequest>, signal?: AbortSignal) {
+  async function query(configuration: ProjectMemoryConfiguration, ask: ReturnType<typeof recallRequest>, signal?: AbortSignal, deadline = performance.now() + RECALL_DEADLINE_MS) {
     try {
-      const client = await deps.client(configuration)
-      const memories = await client.recallMemories(configuration.bankId, { ...ask, ...(signal ? { signal } : {}) })
-      return { memories, degraded: false }
+      const memories = await readBefore(deadline, signal, async bounded => {
+        const client = await deps.client(configuration)
+        bounded.throwIfAborted()
+        return client.recallMemories(configuration.bankId, { ...ask, signal: bounded })
+      })
+      return { memories: memories.filter(item => !item.id.startsWith(STANDING_ID_PREFIX)), degraded: false }
     } catch (error) {
       signal?.throwIfAborted()
       // Memory is background: an unavailable Hindsight never blocks the work that asked for it.
       deps.onDegraded?.(error instanceof HindsightError ? error.message : 'recall_failed')
-      return { memories: [] as HindsightMemory[], degraded: true }
+      return { memories: [] as HindsightMemory[], degraded: true, timedOut: error instanceof HindsightError && error.code === 'timeout' }
     }
   }
   return {
+    async inspectRetrieval(projectId: string): Promise<ProjectMemoryRetrievalSettings> {
+      const configuration = await active(projectId)
+      if (!configuration) throw new Error('当前项目记忆未启用或归属已更改。')
+      const client = await deps.client(configuration)
+      const { graph, reranking } = await client.memoryRetrieval(configuration.bankId)
+      if (!await stillCurrent(configuration, [])) throw new Error('查询期间项目记忆已变更。')
+      return { graph, reranking, local: deps.reranker === 'lexical' ? 'lexical' : deps.reranker ? 'apple' : 'off' }
+    },
+    async standing(input: { projectId: string; userId: string }) {
+      const agreement = (await active(input.projectId, input.userId))?.standingAgreement
+      if (!agreement?.text) return null
+      validateStandingText(agreement.text)
+      return projectMemoryIdentity({ id: STANDING_ID_PREFIX + agreement.revision }, agreement.text)
+    },
     async scopeDigest(projectId: string, userId: string) {
       const c = await active(projectId, userId)
       return c ? bindingDigest(c) : null
@@ -314,18 +364,24 @@ export function createProjectMemoryRecall(deps: {
       if (!plan.length) return { degraded: false, items: [] }
       input.signal?.throwIfAborted()
       const start = performance.now()
-      const results = await Promise.all(plan.map(item => query(configuration, item, input.signal)))
+      const results = await Promise.all(plan.map(item => query(configuration, item, input.signal, start + RECALL_DEADLINE_MS - 25)))
       const all = results.flatMap(item => item.memories)
       const primaryFailed = results[0]!.degraded
       const lanes = results.map((item, index) => rankMemoryCandidates(plan[index]!.query, item.memories))
-      const { memories, conflictingIds } = fuseRecalledMemories(lanes.map(lane => lane.items))
+      const primaryStatus = primaryFailed ? (results[0]!.timedOut ? 'timeout' : 'failed') : results[0]!.memories.length ? 'hits' : 'empty'
+      const reranked = await rerankMemoryLanes(lanes.map((lane, i) => {
+        const query = plan[i]!.query
+        return { query, items: lane.items, protected: (i === 0 && plan.length > 1) || lane.revisionPromoted || lane.literalPromoted ||
+          historicalQuestion.test(query) || codeLiterals(query).size > 0 }
+      }), primaryFailed ? undefined : deps.reranker, start, input.signal)
+      const { memories, conflictingIds } = fuseRecalledMemories(reranked.lists)
       const items = primaryFailed ? [] : memories.map(memory => projectMemoryIdentity(memory, projectMemoryStatement(memory)))
       if (!await stillCurrent(configuration, all.map(memory => memory.id))) return { degraded: true, items: [] }
       input.signal?.throwIfAborted()
       const key = scopeKey(configuration)
       recent.delete(key)
       if (recent.size >= 64) recent.delete(recent.keys().next().value!)
-      recent.set(key, { queries: plan.length, failedQueries: results.filter(item => item.degraded).length, primaryFailed,
+      recent.set(key, { primaryStatus, ...reranked.stats, queries: plan.length, failedQueries: results.filter(item => item.degraded).length, primaryFailed,
         tokenLimit: plan.reduce((sum, item) => sum + item.maxTokens, 0), candidates: all.length,
         uniqueItems: memories.length, conflictingIds,
         revisionPromotions: lanes.filter(lane => lane.revisionPromoted).length,
@@ -337,6 +393,11 @@ export function createProjectMemoryRecall(deps: {
     async assertCurrent(input: Parameters<ProjectMemoryRecallPort['assertCurrent']>[0]): Promise<void> {
       const configuration = await active(input.projectId, input.userId)
       if (!configuration) throw new Error('Project memory was turned off or changed owner')
+      const agreement = configuration.standingAgreement
+      if (input.ids.some(id => id.startsWith(PROJECT_MEMORY_IDENTITY_PREFIX + STANDING_ID_PREFIX) &&
+          (!agreement?.text || id !== PROJECT_MEMORY_IDENTITY_PREFIX + STANDING_ID_PREFIX + agreement.revision))) {
+        throw new Error('Standing agreement was edited or deleted')
+      }
       const recalledAt = Date.parse(input.recalledAt)
       if (!Number.isFinite(recalledAt)) throw new Error('Project memory recall time is unknown')
       const changedSince = (time: string | undefined) => time !== undefined && Date.parse(time) >= recalledAt
@@ -345,18 +406,23 @@ export function createProjectMemoryRecall(deps: {
         throw new Error('A recalled memory was edited or deleted')
       }
     },
-    async conventions(input: { projectId: string; userId: string; compact?: boolean }): Promise<ProjectMemoryRecallItem | null> {
+    async conventions(input: { projectId: string; userId: string; compact?: boolean; deadline?: number; signal?: AbortSignal }): Promise<ProjectMemoryRecallItem | null> {
       const configuration = await active(input.projectId, input.userId)
       if (!configuration) return null
       try {
-        const client = await deps.client(configuration)
-        const page = (await client.listMentalModels(configuration.bankId)).find((model) => model.id === PROJECT_MEMORY_ESSENTIALS_ID)
+        const pages = await readBefore(input.deadline ?? performance.now() + RECALL_DEADLINE_MS, input.signal, async bounded => {
+          const client = await deps.client(configuration)
+          bounded.throwIfAborted()
+          return client.listMentalModels(configuration.bankId, bounded)
+        })
+        const page = pages.find((model) => model.id === PROJECT_MEMORY_ESSENTIALS_ID)
         if (!await stillCurrent(configuration, [PROJECT_MEMORY_ESSENTIALS_ID])) return null
         const header = input.compact ? COMPACT_ESSENTIALS_HEADER : ESSENTIALS_HEADER
         const limit = input.compact ? COMPACT_ESSENTIALS_BYTES - Buffer.byteLength(header) - 1 : PROJECT_MEMORY_ESSENTIALS_MAX_BYTES
         const text = clipLines(redactSensitiveText(currentKnowledgePageText(configuration, page)).value.trim(), limit)
         return text ? projectMemoryIdentity({ id: PROJECT_MEMORY_ESSENTIALS_ID }, `${header}\n${text}`) : null
       } catch (error) {
+        input.signal?.throwIfAborted()
         // Background like any recall: an unavailable page never blocks the brief.
         deps.onDegraded?.(error instanceof HindsightError ? error.message : 'essentials_failed')
         return null

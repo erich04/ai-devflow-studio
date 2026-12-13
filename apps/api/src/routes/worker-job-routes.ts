@@ -80,6 +80,7 @@ function readHeaderValue(
 
 const statuses: Record<ExecutionRejectionCode, number> = {
   FENCED: 409, FORBIDDEN: 403, IDEMPOTENCY_CONFLICT: 409, NOT_FOUND: 404, INVALID_INPUT: 400, INVALID_STATE: 409,
+  QUEUE_RATE_LIMIT: 429, QUEUE_FULL: 429,
 }
 function forbidden(): never { throw new ExecutionJobError('FORBIDDEN') }
 function filterFromBody(body: Record<string, unknown>, worker: WorkerPrincipal): ExecutionJobFilter {
@@ -109,18 +110,18 @@ function filterFromBody(body: Record<string, unknown>, worker: WorkerPrincipal):
 export async function resolveWorkerJobRoute(method: string, pathname: string, repo: ExecutionJobRepository,
   options: WorkerJobRouteOptions = {}): Promise<{ status: number; body: unknown; headers?: Record<string, string> } | null> {
   const [path, query] = pathname.split(/\?(.*)/s, 2)
-  const match = /^\/api\/worker\/jobs(?:\/([^/]+)(?:\/(heartbeat|complete|fail|events|budget\/reserve|budget\/settle))?)?$/.exec(path!)
+  const match = /^\/api\/worker\/jobs(?:\/([^/]+)(?:\/(heartbeat|complete|fail|events|lesson|context|budget\/reserve|budget\/settle))?)?$/.exec(path!)
   if (!match) return null
   const header = options.traceId ?? readHeaderValue(options.headers, DEVFLOW_TRACE_HEADER)
   const traceId = header !== undefined || options.onAudit ? resolveOrCreateTraceId(header) : undefined
   const result = await handleWorkerJobRoute(method, match, query, repo, options, traceId)
   if (!result || !traceId) return result
   const principal = options.principal
-  const operation = match[2] ?? (match[1] === 'claim' || match[1] === 'reconcile' ? match[1] :
+  const operation = match[2] ?? (match[1] === 'claim' || match[1] === 'reconcile' || match[1] === 'demand' || match[1] === 'usage' ? match[1] :
     match[1] ? 'read' : method === 'POST' ? 'enqueue' : 'list')
   options.onAudit?.({ traceId, method, operation, status: result.status,
     ...(principal && 'kind' in principal && { workerId: principal.workerId }) })
-  return { status: result.status, body: { ...result.body, traceId }, headers: { [DEVFLOW_TRACE_HEADER]: traceId } }
+  return { status: result.status, body: { ...result.body, traceId }, headers: { ...('headers' in result && result.headers), [DEVFLOW_TRACE_HEADER]: traceId } }
 }
 
 async function handleWorkerJobRoute(method: string, match: RegExpExecArray, query: string | undefined, repo: ExecutionJobRepository,
@@ -129,7 +130,7 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
   const budgetAction = verb === 'budget/reserve' || verb === 'budget/settle'
   if (budgetAction && !options.budget) return null
   const collection = !segment
-  const globalAction = !verb && (segment === 'claim' || segment === 'reconcile') ? segment : null
+  const globalAction = !verb && (segment === 'claim' || segment === 'reconcile' || segment === 'demand') ? segment : null
   const reading = !collection && !globalAction && (!verb || verb === 'events')
   const listing = collection && method === 'GET'
   if (method !== (reading || listing ? 'GET' : 'POST')) return null
@@ -140,6 +141,16 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
     const user = 'session' in principal ? principal : null
     if (user && user.session.source !== 'authenticated') forbidden()
     const body = executionRecord(options.body ?? {})
+    if (segment === 'usage' && !verb) {
+      if (!user || user.authentication.kind === 'desktop_bearer') forbidden()
+      const params = options.searchParams ?? new URLSearchParams(query)
+      if (params.size !== 1) throw new ExecutionJobError('INVALID_INPUT')
+      const projectId = executionIdentifier(params.get('projectId'), 'projectId')
+      if (!canAccessProject(user.session, projectId)) forbidden()
+      if (!repo.executionUsage) return { status: 503, body: { error: 'service_unavailable' } }
+      const { role, organizationId: orgId, userId } = user.session
+      return { status: 200, body: await repo.executionUsage({ orgId, projectId, ...(role !== 'owner' && { userId }) }) }
+    }
     if (listing) {
       const params = options.searchParams ?? new URLSearchParams(query)
       for (const key of params.keys()) {
@@ -178,20 +189,25 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
         // also binds the server's authenticated actor, including on replay.
         const { inputDigest, ...submission } = input
         if (inputDigest !== undefined && inputDigest !== await digestExecutionJson(input.payload)) throw new ExecutionJobError('INVALID_INPUT')
-        const result = await repo.enqueueExecutionJob({ ...submission, requestedByUserId: user.session.userId })
+        const result = await repo.enqueueExecutionJob({ ...submission, requestedByUserId: user.session.userId }, user.session.userId)
         return { status: result.created ? 201 : 200, body: result }
       }
-      const result = await repo.enqueueExecutionJob(input)
+      const result = await repo.enqueueExecutionJob(input, user.session.userId)
       return { status: result.created ? 201 : 200, body: result }
     }
-    const action = reading ? 'read' : globalAction ?? verb
+    const action = reading ? 'read' : globalAction === 'demand' || verb === 'context' ? 'claim' : globalAction ?? verb
     const permitted = budgetAction ? worker?.permissions.some(p => p === 'heartbeat' || p === 'complete')
       : worker?.permissions.includes(action as WorkerAction)
     if (worker && (!worker.orgIds.length || !permitted ||
         (body.workerId !== undefined && body.workerId !== worker.workerId))) forbidden()
-    if (!worker && !reading) forbidden()
+    if (verb === 'lesson' && (!user || user.session.role !== 'owner' || user.authentication.kind !== 'session_cookie')) forbidden()
+    if (!worker && !reading && verb !== 'lesson') forbidden()
     if (worker && globalAction) {
       const filter = filterFromBody(body, worker)
+      if (globalAction === 'demand') {
+        if (!repo.claimableExecutionJobs) return { status: 503, body: { error: 'queue_unavailable' } }
+        return { status: 200, body: { claimable: await repo.claimableExecutionJobs(filter) } }
+      }
       if (globalAction === 'reconcile') {
         return { status: 200, body: await repo.reconcileExpiredLeases(new Date(), filter.orgId ? [filter.orgId] : filter.allowedOrgIds!) }
       }
@@ -204,6 +220,14 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
     if (worker && !worker.orgIds.includes(job.orgId)) forbidden()
     if (user && (job.orgId !== user.session.organizationId || !canAccessProject(user.session, job.projectId))) forbidden()
     if (reading) return { status: 200, body: verb === 'events' ? { events: await repo.listExecutionJobEvents(jobId, job.orgId) } : { job } }
+    if (verb === 'lesson' && user) {
+      if (!repo.reviewLesson) return { status:503, body:{error:'service_unavailable'} }
+      if (Object.keys(body).length !== 2) throw new ExecutionJobError('INVALID_INPUT')
+      const review = await repo.reviewLesson({ orgId:job.orgId,projectId:job.projectId,jobId,reviewer:user.session.userId,
+        action:executionChoice(body.action,['quarantine','restore'] as const,'action'),
+        expectedRevision:body.expectedRevision === 0 ? 0 : executionInteger(body.expectedRevision,'expectedRevision') })
+      return { status:200, body:{ ...review, job } }
+    }
     if (!worker) forbidden()
     const workerId = worker.workerId
     if (budgetAction && options.budget)
@@ -214,6 +238,10 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
         executionInteger(body.leaseDurationMs, 'leaseDurationMs', 86_400_000)) } }
     }
     const fence = { jobId, workerId, leaseEpoch, inputDigest: executionDigest(body.inputDigest) }
+    if (verb === 'context') {
+      if (!repo.deliveryHistory) return { status:503, body:{error:'service_unavailable'} }
+      return { status:200, body:await repo.deliveryHistory({ ...fence, orgId:job.orgId, projectId:job.projectId }) }
+    }
     if (verb === 'complete') {
       const resultSummary = executionObject(body.resultSummary)
       const resultDigest = executionDigest(body.resultDigest)
@@ -231,7 +259,8 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
       ...(body.resultSummary === undefined ? {} : { resultSummary: executionObject(body.resultSummary) }) }) } }
   } catch (error) {
     if (!(error instanceof ExecutionJobError)) throw error
-    return { status: statuses[error.code], body: { error: error.code.toLowerCase(), code: error.code } }
+    return { status: statuses[error.code], body: { error: error.code.toLowerCase(), code: error.code },
+      ...(error.retryAfterSeconds && { headers: { 'retry-after': String(error.retryAfterSeconds) } }) }
   }
 }
 

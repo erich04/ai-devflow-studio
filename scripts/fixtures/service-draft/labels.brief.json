@@ -1,0 +1,105 @@
+{
+  "version": 2,
+  "orgId": "demo",
+  "projectId": "labels",
+  "entry": "app.py",
+  "files": {
+    "domain.py": "def normalize(value):\n    return value.strip()\n",
+    "app.py": "from domain import normalize\nfrom urllib.parse import parse_qs\nimport html, json\n\ndef application(env, start_response):\n    label = parse_qs(env['QUERY_STRING'], keep_blank_values=True).get('label', [''])[0]\n    path = env['PATH_INFO']\n    status = '200 OK'\n    if path == '/api/labels':\n        content_type = 'application/json'\n        data = {'label': normalize(label)}\n        body = json.dumps(data)\n    elif path == '/':\n        content_type = 'text/html'\n        body = '<form method=\"get\" action=\"/preview\"><input data-testid=\"label\" name=\"label\"><button data-testid=\"preview\">Preview</button></form>'\n    elif path == '/preview':\n        content_type = 'text/html'\n        body = '<output data-testid=\"result\">' + html.escape(normalize(label)) + '</output>'\n    else:\n        content_type, status, body = 'text/plain', '404 Not Found', 'Unknown route'\n    start_response(status, [('Content-Type', content_type + '; charset=utf-8')])\n    return [body.encode('utf-8')]\n"
+  },
+  "criteria": [
+    {
+      "id": "LABEL",
+      "requirement": "Normalize shipping labels by collapsing whitespace, trimming and uppercasing. Apply in domain.normalize, JSON API and preview.",
+      "kind": "change",
+      "targets": [
+        {
+          "layer": "unit",
+          "file": "domain.py",
+          "symbol": "normalize",
+          "paths": [
+            "domain.py"
+          ]
+        },
+        {
+          "layer": "api",
+          "method": "GET",
+          "path": "/api/labels",
+          "field": "label",
+          "paths": [
+            "domain.py",
+            "app.py"
+          ]
+        },
+        {
+          "layer": "browser",
+          "path": "/",
+          "field": "label",
+          "submit": "preview",
+          "action": "/preview",
+          "result": "result",
+          "paths": [
+            "domain.py",
+            "app.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "EMPTY",
+      "requirement": "For a blank label the JSON API returns HTTP 422 and {\"error\":\"empty_label\"}.",
+      "kind": "change",
+      "targets": [
+        {
+          "layer": "api",
+          "method": "GET",
+          "path": "/api/labels",
+          "field": "label",
+          "paths": [
+            "domain.py",
+            "app.py"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "KEEP",
+      "requirement": "Keep existing uppercase labels and punctuation intact.",
+      "kind": "regression",
+      "targets": [
+        {
+          "layer": "unit",
+          "file": "domain.py",
+          "symbol": "normalize",
+          "paths": [
+            "domain.py"
+          ],
+          "example": {
+            "input": "OK-2/8",
+            "after": "OK-2/8"
+          }
+        }
+      ]
+    },
+    {
+      "id": "TABS",
+      "requirement": "Collapse an internal tab to one space, including between two uppercase words.",
+      "kind": "change",
+      "targets": [
+        {
+          "layer": "unit",
+          "file": "domain.py",
+          "symbol": "normalize",
+          "paths": [
+            "domain.py"
+          ],
+          "example": {
+            "input": "RECEIVING\tDESK",
+            "after": "RECEIVING DESK"
+          }
+        }
+      ]
+    }
+  ],
+  "contract": "The input is one plain text shipping label. For nonempty labels the unit returns a normalized string, the API returns HTTP 200 with {\"label\":\"normalized value\"} and the browser displays the normalized string. The old version only trims outer whitespace. Demonstrate the new behavior with two lowercase ASCII words and extra spaces between them, varying the words across layers. Blank input means only spaces. Use only synthetic labels."
+}

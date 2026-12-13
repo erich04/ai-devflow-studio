@@ -89,8 +89,10 @@ it('keeps changing Memory out of the native system prefix and durable protocol w
   const memory = { backgroundMemory: [{ id: 'm1', statement: 'A private useful memory' }] }
   const h = isolatedNative(async input => {
     expect(input.systemPrompt).not.toContain('A private useful memory')
-    expect(input.systemPrompt).toContain('用户本轮明确要求优先')
-    expect(JSON.parse(input.messages.at(-1)!.content!)).toEqual(memory)
+    expect(input.systemPrompt).toContain('本轮用户明确要求优先于 standingAgreements')
+    expect(input.messages.slice(-2)).toEqual([
+      { role: 'user', content: JSON.stringify(memory) }, { role: 'user', content: '只读调查' },
+    ])
     return answer('Completed')
   }, { memory })
   await runNativeConversation(h.host)
@@ -163,10 +165,12 @@ it('keeps Memory omitted in the receipt when history compaction is also needed a
 })
 
 it('sends Memory again after compacting native history when it fits next to the summary (ADR 0028)', async () => {
-  const memory = { backgroundMemory: [{ id: 'm1', statement: 'COMPACT_MEMORY: answer in English' }], communicationPreferences: [{ id: 'm2', statement: 'Answer in English.' }] }
+  const memory = { backgroundMemory: [{ id: 'm1', statement: 'COMPACT_MEMORY: answer in English' }], standingAgreements: [{ id: 'm2', statement: 'Answer in English.' }] }
   const h = isolatedNative(async input => {
     expect(JSON.stringify(input.messages)).not.toContain('OLD_RAW_TEXT')
-    expect(JSON.parse(input.messages.at(-1)!.content!)).toEqual(memory)
+    expect(input.messages.slice(-2)).toEqual([
+      { role: 'user', content: JSON.stringify(memory) }, { role: 'user', content: '只读调查' },
+    ])
     expect(JSON.parse(input.messages[0]!.content!)).toMatchObject({ userRequest: '只读调查', rollingSummary: expect.any(Object) })
     return answer('Done')
   }, { memory, maxInputBytes: 14000 })

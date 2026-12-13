@@ -2,9 +2,9 @@
 
 **可自行部署的 AI 开发工作台，连接本地编码、团队评审与交付。**
 
-将一个需求依次推进到澄清、设计、实现、测试、草稿拉取请求（Draft pull request）和业务验收。开发者在 Electron 中工作；评审者通过 Web 控制台核对证据、策略与费用，再批准下一步。
+将一个需求依次推进到澄清、设计、实现、测试、草稿拉取请求（Draft pull request）和业务验收。开发者在 Electron 中工作，评审者通过 Web 控制台核对证据、策略与费用，再批准下一步。
 
-[快速开始](#quick-start) · [完整流程](#from-request-to-acceptance) · [架构](#architecture) · [文档](#documentation) · [项目简介](docs/product/project-introduction.zh-CN.md)
+[快速开始](#quick-start) · [完整流程](#from-request-to-acceptance) · [交付演练](docs/guides/devflow-task-lifecycle.zh-CN.md) · [实测与失败](docs/validation/2026-12-12-lifecycle/README.md) · [架构](#architecture) · [文档](#documentation) · [项目简介](docs/product/project-introduction.zh-CN.md)
 
 <a id="architecture-overview-diagram"></a>
 
@@ -12,7 +12,9 @@
 
 _系统与进程边界动态拓扑图：动态箭头与脉冲光点表示运行时进程通信方向与本地/跨边界访问；本机 Hindsight 为可选模块，不持有模型密钥，其抽取与知识页整理调用经桌面中继（`:8891`）计入团队预算。各层次职责与代码入口详见[系统与进程边界](#system-and-process-boundaries)。_
 
-> **发布与路线图状态**：最新已发布版本是 [`v2.3.0`](https://github.com/erich04/ai-devflow-studio/releases/tag/v2.3.0)，发布时间为 2026 年 9 月 14 日。当前 `main` 源码包括此后完成的工作台决定页改版（UX 第 1 批与第 2a 批）、Hindsight 项目记忆（ADR 0030）、常驻阶段知识上下文（ADR 0025）、OpenCode 问答与有界子任务、模型设置与定价治理，以及多组织改动。使用这些改动需要从源码构建，已发布安装包不会自动包含后续源码变化。当前源码可以选择[多轮 Native Coding v3](docs/guides/native-coding-harness-v3.md)。详见 [V2.3 发布说明](docs/releases/v2.3.0/notes.md)与[路线图](docs/roadmap.md)。候选版本验证、正式验收和已发布安装包分别记录。
+> **发布与路线图状态**
+>
+> 最新已发布版本是 [`v2.3.0`](https://github.com/erich04/ai-devflow-studio/releases/tag/v2.3.0)。当前 `main` 源码已包含[多轮 Native Coding v3](docs/guides/native-coding-harness-v3.md)、项目记忆和云端执行。本文按当前检出的源码描述，已发布安装包不会自动包含后续源码变化。候选版本验证、正式验收和已发布安装包分别记录，见 [V2.3 发布说明](docs/releases/v2.3.0/notes.md)与[路线图](docs/roadmap.md)。
 
 <a id="from-request-to-acceptance"></a>
 
@@ -92,10 +94,10 @@ _在历史步骤上的操作不会改变实际进度。「材料与版本」按�
 
 - **仓库知识与常驻上下文（ADR 0025）**：仓库根目录的 `AGENTS.md`（无则 `CLAUDE.md`，上限 32 KiB）作为 L0 项目说明随各阶段调用一致提供；项目知识目录（默认 `docs/knowledge/`）按 front matter 的 `stages` 与 `gate` 组装为 L1 阶段知识上下文，Gate 治理检查仅针对声明覆盖当前阶段的规范文档。旧词法检索仅保留给显式调用方与评估基线。详见 [ADR 0025](docs/adr/0025-resident-knowledge-context.md)。
 - **Hindsight 仓库知识投影（试验）**：选定知识可用于讨论、需求、设计、评审、编码和测试来源核验，支持配对项目显式启用本机私有知识投影。采用版本化语义模型、可恢复投影与当前原文回读；本地 Compose 使用自带 `intfloat/multilingual-e5-small` 的多语言镜像，网络闸门默认关闭。见[接入说明](docs/engineering/hindsight-integration.md)与[全链路验证记录](docs/validation/hindsight-fullchain-validation-20261020.md)。
-- **项目记忆（Project Memory / Hindsight，ADR 0030）**：项目记忆是 DevFlow 当前唯一的活跃记忆系统；未开启项目记忆时没有记忆，旧版候选队列、业务规则待确认队列、「记住这条」与本地 BM25 召回已在 ADR 0030 第四期移除（历史旧方案见[自动经验记忆](docs/engineering/automatic-memory.md)）。
-  - **自动整段采集与预算中继**：每个已配对团队项目与记忆归属用户在 Hindsight 中拥有独立 bank，自动脱敏写入公开讨论（长讨论按 46 KiB 分段写入与补发）、结束的 Coding Run（非 `fake`）、已批准的澄清/设计/验收产物、Gate 评审结果，以及当前分支最近 30 天的 Git 提交信息（开启时一次性迁移旧版本地有效记忆 `legacy:agent-memory`）。Hindsight 不持有 Provider 密钥，抽取、观察归纳与知识页整理调用经 Electron 本机中继（`127.0.0.1:8891`）转发并按调用计入团队项目预算。
-  - **多语言召回、多意图拆分与知识页**：编码简报、阶段 Agent、Gate 评审与答疑共用 Hindsight 多语言召回（关闭重排和图扩展，按向量/关键词/时间倒数排名融合）；多子句请求自动拆分子意图召回并轮流合并；事实标注记录日期与距今天数并提醒先对照当前代码与已批准材料核对；沟通偏好单独召回置尾。每个 bank 维护五张 Hindsight 知识页，其中「每个任务都适用的约定」（`devflow-essentials`）自动注入编码简报（简版注入答疑、阶段与评审）。知识页的「项目记忆」面板支持开关、分页搜索查看、编辑/删除原始事实与经历、按来源忘记、清空与整理知识页；答疑另提供只读 `memory_search` 工具。每次发送或继续前核验记忆开关、归属及编辑/删除/清空回执状态。见 [ADR 0030](docs/adr/0030-hindsight-project-memory.md)、[项目记忆说明](docs/engineering/project-memory.md)与[收尾验证记录](docs/validation/project-memory-closeout-20261104.md)。
-- **有界上下文**：Native Coding 和 OpenCode 共用编码任务简报（Coding Brief）。已有摘要与明确约束用于压缩较早上下文，同时保留当前请求、选定记忆与常驻约定页（超出容量时先省略约定页或背景记忆，不截断必要输入）。讨论长历史生成可追溯的确定性摘要，保留完整原文与配对工具记录，压缩后在容量允许时重新附带沟通偏好与背景记忆；上下文使用提供方相关的 Token 估算和字符/字节硬限制，不自动调用收费摘要模型。
+- **项目记忆**（[ADR 0030](docs/adr/0030-hindsight-project-memory.md)）按已配对项目和归属用户隔离 Hindsight bank。关闭后停止为该项目召回。旧版候选队列和本地记忆库已移除。
+  - 开启后脱敏采集公开讨论、结束的非 `fake` 编码任务、已批准材料、Gate 结果与当前分支近期提交。Hindsight 的抽取、归纳和知识页整理经 Electron 本机中继计入项目预算。中继持有调用凭据。
+  - 新 bank 默认关闭服务端重排和图扩展。已有 bank 的显式选择在重启后保留，可在「项目记忆」查看生效值。应用侧另做多意图补查、修订核验和有界重排。用户可编辑事实、忘记来源或清空，单独维护有版本的讨论约定。自动整理的知识页不能代替用户确认。详见[项目记忆说明](docs/engineering/project-memory.md)。
+- **有界上下文**。Native Coding 和 OpenCode 共用编码任务简报。批准前按 UTF-8 字节检查必需内容下限，组装时再检查完整简报。超过 24,000 字节时可在尚未启动的桌面任务中退回修改方案并重新签收。可选记忆可以省略，必要输入不会被静默截断。
 - **真实证据**：编码完成时，系统对照当前产物、精确代码差异和实际执行的测试记录检查结果；测试阶段通过的报告需绑定已批准改动指纹并经人工显式确认才进入 PR 交付。成功的评估样例不能替代缺失或过期的证据，记忆和模型建议均不能满足 Gate 条件或授权操作。
 
 早期记忆生命周期基线与实验记录见[记忆与上下文验证](docs/engineering/memory-context-execution-validation.md)、[记忆生命周期 ADR](docs/adr/0018-scoped-agent-memory-lifecycle.md)、[编码上下文 ADR](docs/adr/0021-coding-memory-context-and-evidence-evaluation.md)与 [P0/P1/P2 收尾记录](docs/validation/memory-p0-p2-20261004.md)（[PR #223](https://github.com/erich04/ai-devflow-studio/pull/223)）。安装包是否包含这些变化，以[路线图的发布记录](docs/roadmap.md#当前发布)和对应版本证据为准。
@@ -190,18 +192,20 @@ DevFlow 是采用 TypeScript/pnpm 的单一仓库，围绕**本地执行、团�
 | **工具与 MCP** | 主进程管理的注册表校验工具定义与执行权限。可信本地 stdio MCP 安装与 OpenCode 对话临时只读 MCP 桥接各有边界。 | [`native-tool-registry.ts`](apps/desktop/electron/native-tool-registry.ts)、[`local-mcp-client.ts`](apps/desktop/electron/local-mcp-client.ts)、[`workbench-mcp-bridge.ts`](apps/desktop/electron/workbench-mcp-bridge.ts) |
 | **模型调用治理** | 每次请求预留预算并保存用量；结算上传失败保留有效结果，重放账本。未知费用保留为未知，有可靠上界时占用预算，否则使用明确的有限继续授权；运行时与权限限制仍独立生效。 | [`governed-provider.ts`](packages/shared/src/governed-provider.ts)、[`model-call-budget.ts`](apps/api/src/repositories/model-call-budget.ts) |
 
-### 统一升级分支的控制面与执行面
+### 团队控制面与云端执行
 
-`feat/devflow-unified-upgrade` 的源码提供以下能力。默认本机团队部署与云端执行部署使用各自的 Compose 入口。
+本机团队部署与[云端执行部署](docker-compose.cloud.yml)分别启动。云端独立验收使用[专用配置](docker-compose.delivery.yml)。先试用[发货标签服务](docs/guides/devflow-task-lifecycle.zh-CN.md)，观察一次失败如何触发修复、完整回归和后续经验复用。
 
 | 入口 | 部署者与团队成员可见的行为 |
 | --- | --- |
 | 多租户控制面 | PostgreSQL 迁移 [0033_multi_tenant_rls_quotas_audit.sql](apps/api/src/db/migrations/0033_multi_tenant_rls_quotas_audit.sql) 对 54 张表强制行级安全策略（FORCE RLS），0035 的 Webhook 收件表使总数达到 55 张。模型调用预留前，API 检查组织月度 USD 与并发配额。安全事件追加到不可变的 `security_audit_events`。 |
-| Web 控制台 | 在 `/organizations`，组织所有者可管理配额、筛选安全审计。选择可访问的项目可查看服务端根据身份分配的 Hindsight Bank 标识（项目范围为 `t:{orgId}:p:{projectId}`）。「设置 › 云端执行队列」可提交项目任务、查看租约和事件时间线。[组织治理面板](apps/web/app/OrgQuotaAuditPanel.tsx) · [执行队列](apps/web/app/CloudExecutionJobsPanel.tsx) |
-| 云端执行 | [0034_execution_jobs_and_leases.sql](apps/api/src/db/migrations/0034_execution_jobs_and_leases.sql) 定义任务与租约事件。Worker 通过 API 领取任务，Postgres 使用 `FOR UPDATE SKIP LOCKED`，每次领取递增 `lease_epoch`，续租和结算会核验租约。`DockerSandboxProvider` 隔离任务工作区，容器仅持有短期运行令牌，`EgressCredentialProxy` 在出站时注入真实提供方凭据。设置 `DEVFLOW_WORKER_BUDGET_ENABLED=true` 可开启按调用经 API 预留/结算预算与实时成员权限核验，并通过 `x-devflow-trace-id`（[`distributed-trace.ts`](packages/shared/src/distributed-trace.ts)）与工具副作用超时策略（[`tool-side-effect.ts`](packages/shared/src/tool-side-effect.ts)）贯穿追踪与安全重试。[云端 Compose](docker-compose.cloud.yml) 启动 Postgres、迁移、API、Web（`web` 服务）和独立 Worker。 |
+| Web 控制台 | `/organizations` 管理组织配额、安全审计和项目 Bank 标识。在「设置 › 云端执行队列」关联工作请求、派发任务、检查租约、验收和资源用量。组织所有者可以按版本隔离或恢复历史经验。[组织治理面板](apps/web/app/OrgQuotaAuditPanel.tsx) · [执行队列](apps/web/app/CloudExecutionJobsPanel.tsx) |
+| 准入与调度 | HTTP 入口按进程隔离普通请求、事件流和续租等控制请求。Postgres 为多个 API 进程共享[组织级入队额度](apps/api/src/repositories/execution-queue-policy.ts)，在活跃租约上限内轮流领取。每次领取递增 `lease_epoch`，旧租约无法覆盖新结果。[任务与租约](apps/api/src/db/migrations/0034_execution_jobs_and_leases.sql) · [容量](apps/api/src/db/migrations/0036_execution_queue_limits.sql) |
+| 云端执行 | Worker 按命令和 Native 各自的空闲槽位领取任务。`DockerSandboxProvider` 提供隔离工作区和可选的一次性预热。`EgressCredentialProxy` 在出站时注入提供方凭据。`DEVFLOW_WORKER_BUDGET_ENABLED=true` 开启按调用预算和成员权限核验，独立验收配置已开启。参见[分布式追踪](packages/shared/src/distributed-trace.ts)与[工具重试策略](packages/shared/src/tool-side-effect.ts)。 |
+| 交付与复用 | 操作员发布按摘要绑定的 CLI 或服务计划。Worker 在独立容器复现基线，按影响范围先验再全验。通过后可导出候选供审查。符合条件的经验供新任务参考，签收和验收仍独立进行。[执行与验收](apps/worker/src/runner/verified-delivery.ts) · [纠正事件](apps/api/src/db/migrations/0037_delivery_lesson_reviews.sql) |
 | 事件入口 | [0035_ingress_webhooks.sql](apps/api/src/db/migrations/0035_ingress_webhooks.sql) 保存 GitHub 投递去重记录。`POST /api/webhooks/github` 验证原始请求签名与仓库分配后创建工作请求。`GET /api/events/stream` 通过 SSE 向已认证用户推送其组织和项目权限范围内的事件。 |
 
-Native Harness 的 `PromptCacheBreakDetector` 对照请求前缀与提供方报告的缓存命中量，定位缓存中断。工具结果写入历史前可先落盘并保留读取指针（pre-append offload）；工具超时/投递失败按 [`tool-side-effect.ts`](packages/shared/src/tool-side-effect.ts) 区分只读自动重试一次与非幂等写入停止并转入核对。缓存 TTL 过期时，microcompact 可将较早的工具结果缩为指针。提供方明确拒绝超长请求时，reactive overflow breaker 允许有界压缩与重试，连续失败会熔断。设置 `DEVFLOW_CONTEXT_COLLAPSE_ENABLED=1` 可启用 ContextCollapse，在后台分批准备完整调用和结果，在压缩边界核对原文摘要，再折叠到请求中。重启后可以从原记录重建，按工具调用 ID 和字面量定向回读。桌面端「答疑」面板内置 [`ContextEngineeringPanel`](apps/desktop/src/ContextEngineeringPanel.tsx)，展示无正文泄露的缓存中断与压缩来源回执并支持授权校验后的手动 `/compact`。[压缩边界与恢复](apps/desktop/electron/ttl-microcompact.ts) · [ContextCollapse 实现](apps/desktop/electron/context-collapse.ts)
+Native Harness 用 `PromptCacheBreakDetector` 对照请求前缀和提供方缓存回执。超大工具结果可以先落盘，缓存过期后用指针替换旧结果。桌面端设置 `DEVFLOW_CONTEXT_COLLAPSE_ENABLED=1` 可分批准备完整的工具调用和结果，在边界核对原文摘要后折叠，重启后可按调用 ID 和字面量回读。云端 Native Worker 共用折叠实现，原文只在当前租约内保留。提供方明确拒绝过长请求时才尝试有界恢复。桌面[上下文面板](apps/desktop/src/ContextEngineeringPanel.tsx)提供诊断和手动 `/compact`。[压缩与恢复](apps/desktop/electron/ttl-microcompact.ts) · [Context Collapse](packages/shared/src/node/context-collapse.ts)
 
 <a id="state-ownership-and-collaboration"></a>
 
@@ -364,7 +368,10 @@ corepack pnpm verify
 
 | 命令 | 范围 |
 | --- | --- |
-| `corepack pnpm report:delivery` | 离线核算[长任务、摘要、记忆和执行器对照](docs/validation/2026-12-12-devflow/README.md)，不调用模型。 |
+| `corepack pnpm report:lifecycle` | [离线复算](docs/validation/2026-12-12-lifecycle/README.md)两批交付、失败案例、三执行器对照、记忆排名、队列和容器开销。 |
+| `corepack pnpm test:task-lifecycle --browser` | 使用临时 Postgres、Docker、Chromium 和固定模型回放完成三个任务。[准备镜像与复现步骤](docs/guides/devflow-task-lifecycle.zh-CN.md) |
+| `corepack pnpm test:memory-ranking` / `corepack pnpm test:memory-settings-electron` | 在独立 Hindsight 容器对照召回、延迟与 Electron 重启后的配置。 |
+| `corepack pnpm report:delivery` | 离线核算[早期长任务、摘要、记忆和执行器对照](docs/validation/2026-12-12-devflow/README.md)。 |
 | `corepack pnpm test:context-collapse --locate` / `corepack pnpm test:context-scheduling` | 断开并重开 SQLite 后查找长记录，再测分批准备时的事件循环间隔。两条命令都不访问模型服务。 |
 | `corepack pnpm test:harness-delivery` / `corepack pnpm test:recall-coding` | [配置离线 Node 镜像](docs/guides/devflow-tested-delivery.md)后运行三类执行器验收和冻结候选的召回对照。前者需要本地 OpenCode。 |
 | `corepack pnpm test:delivery-docker --compose --browser` | Chromium、Web、TLS、API、独立 Postgres 和真实 Docker Worker，通过模拟模型验证派发、有限修复与产物。 |
@@ -414,7 +421,7 @@ CLI 默认创建随机命名的临时 bank。自定义 `--bank-id` 必须以 `de
 
 - 产品面向自行部署的团队工作台；运营托管公共 SaaS 尚不属于当前发布范围。
 - 本地执行由 Electron 负责。Web 批准不提供远程 Shell 能力，答疑对话也不能绕过流程权限。
-- 项目记忆由已配对项目在 Hindsight 中的独立 bank 自动采集并经本机中继计入团队预算（ADR 0030），未配对项目暂不启用项目记忆；记忆仅作低信任背景，不能满足 Gate 条件或授权操作。会话历史与项目记忆分别保存。
+- 桌面项目记忆需要配对、启用和独立的 Hindsight bank。Worker 交付经验仅适用于显式开启复用的审核计划。二者都不能满足 Gate 条件或授权操作。
 - 已实现常驻阶段知识、经过评估的混合检索路径、本机 Hindsight 接入与可信本地 stdio MCP 执行；外部托管向量服务集成和远程 MCP 传输仍延期处理。
 - 任务页 01–04 阶段已统一为决定页，05 PR 交付与 06 业务验收的决定页改造留待后续 UX 第 2b 批。多轮 Native Coding v3 的验证范围见[使用指南](docs/guides/native-coding-harness-v3.md)。
 - 有界协作具备明确限制。草稿 PR 交付和业务验收不包含自动合并、生产部署或生产运维。
@@ -423,6 +430,8 @@ CLI 默认创建随机命名的临时 bank。自定义 `--bank-id` 必须以 `de
 <a id="documentation"></a>
 
 ## 文档
+
+从[交付与回归演练](docs/guides/devflow-task-lifecycle.zh-CN.md)进入系统，再用[实验数据与限制](docs/validation/2026-12-12-lifecycle/README.md)核对结论。
 
 | 需要了解的内容 | 阅读入口 |
 | --- | --- |

@@ -12,6 +12,8 @@ export type BuildTestFacts = Pick<LocalExecutionState, 'codingRuns' | 'codingEve
   testBlockedReason?: string | undefined
   costs?: CodingActionCosts | undefined; costsError?: string | undefined
   readiness?: CodingRuntimeReadiness | null | undefined; readinessError?: string | undefined
+  briefRecovery?: ReturnType<typeof import('@ai-devflow/shared').oversizedBuildTarget>
+  canReturnToDesign?: boolean
   canDecide: boolean; designLabel: string; now: string; observedAt: string
   writes: readonly BuildTestWrite[]; stopping?: boolean | undefined
   budgetContinuations: readonly { operation: { id: string } }[]

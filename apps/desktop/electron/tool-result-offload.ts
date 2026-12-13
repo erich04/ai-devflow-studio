@@ -14,16 +14,7 @@ export function persistedOutputFile(storageDir: string, sessionId: string, refer
   return path.join(storageDir, namespace, parts[1], parts[2] + '.txt')
 }
 export function isPersistedOutputPath(reference: string) { return reference.startsWith(namespace + '/') }
-export function persistedOutputTag(content: string) {
-  const match = /<persisted-output path="\.devflow-output\/[a-f0-9]{64}\/[a-f0-9]{64}\.txt" bytes="\d+" sha256="[a-f0-9]{64}" \/>$/u
-  if (content.startsWith('{"historyTool":')) {
-    try {
-      const ref: unknown = JSON.parse(content).persistedOutput
-      if (typeof ref === 'string') return ref.match(match)?.[0]
-    } catch { /* A tool can return arbitrary text. */ }
-  }
-  return content.match(match)?.[0]
-}
+export { persistedOutputTag } from '@ai-devflow/shared/node/context-collapse'
 
 type Output = Omit<ToolResultOffloadOutcome, 'ref'>
 function preview(output: Output, sessionId: string, limit: number): ToolResultOffloadOutcome {

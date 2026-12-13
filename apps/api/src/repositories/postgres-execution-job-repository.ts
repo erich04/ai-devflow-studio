@@ -1,14 +1,17 @@
+import { lessonHistory, requireDelivery, reviewChange, type HistoryQuery, type LessonReview } from './delivery-lessons'
+import { summarizeUsage, usageEvents, usageLimit, type UsageScope, type Attempt } from './execution-usage'
 import { randomUUID } from 'node:crypto'
 import {
-  ExecutionJobError, isTenantIdentifier, type CompleteExecutionJobInput, type EnqueueExecutionJobInput,
+  ExecutionJobError, deliveryHistoryLimit, verifiedReference, isTenantIdentifier, type CompleteExecutionJobInput, type EnqueueExecutionJobInput,
   type ExecutionEventType, type ExecutionJob, type ExecutionJobEvent, type ExecutionJobFilter, type ExecutionObject,
   type FailExecutionJobInput, type LeaseReconciliation,
 } from '@ai-devflow/shared'
 import type { TeamDbRepositoryClient } from '../db/client'
+import { admitExecution, claimableExecutionJobs, takeExecutionTurn } from './execution-queue-policy'
 import { withTenantTransaction } from '../db/tenant-context'
 import { withTeamDbTransaction, type TeamDbTransactionClient } from '../db/transaction'
 import {
-  completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
+  attemptDetail, completionFields, failureFields, prepareEnqueue, replayJob, validateFence, validateLease,
   validateLeaseDuration, parseJobListFilter, type ExecutionJobListFilter, type ExecutionJobRepository,
 } from './execution-job-repository'
 
@@ -33,6 +36,57 @@ async function record(db: TeamDbTransactionClient, job: JobRow, event: Execution
 export class PostgresExecutionJobRepository implements ExecutionJobRepository {
   constructor(private readonly db: TeamDbRepositoryClient) {}
 
+  async reviewLesson(input:LessonReview) {
+    return withTenantTransaction(this.db,input.orgId,async tx => {
+      // Serialize corrections even when the job has no review events yet.
+      const [job] = await tx.query<JobRow>(`SELECT ${columns} FROM execution_jobs
+        WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE`,[input.jobId,input.orgId,input.projectId])
+      if (!job) throw new ExecutionJobError('NOT_FOUND')
+      if (!await verifiedReference(fromRow(job))) throw new ExecutionJobError('INVALID_STATE')
+      const [last] = await tx.query<Pick<ExecutionJobEvent,'eventType'|'detail'>>(`
+        SELECT event_type AS "eventType",detail_json AS detail FROM execution_job_events
+        WHERE job_id=$1 AND org_id=$2 AND event_type IN ('lesson_quarantined','lesson_restored')
+        ORDER BY id DESC LIMIT 1`,[job.id,job.orgId])
+      const detail = reviewChange(input,last)
+      await record(tx,job,detail.quarantined ? 'lesson_quarantined' : 'lesson_restored',null,detail)
+      return detail
+    })
+  }
+
+  async deliveryHistory(input:HistoryQuery) {
+    validateFence(input,'settlement')
+    const rows = await withTenantTransaction(this.db,input.orgId,async tx => {
+      const [job] = await tx.query<JobRow>(`SELECT ${columns} FROM execution_jobs
+        WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR SHARE`,[input.jobId,input.orgId,input.projectId])
+      const [clock] = await tx.query<{now:Date}>('SELECT clock_timestamp() AS now')
+      if (!job || job.status !== 'leased' || job.leaseOwner !== input.workerId || job.leaseEpoch !== input.leaseEpoch ||
+          job.inputDigest !== input.inputDigest || !job.leaseExpiresAt || job.leaseExpiresAt <= clock!.now)
+        throw new ExecutionJobError('FENCED')
+      requireDelivery(fromRow(job))
+      return tx.query<JobRow & {quarantined:boolean}>(`SELECT ${columns},
+        COALESCE((SELECT e.event_type='lesson_quarantined' FROM execution_job_events e
+          WHERE e.job_id=j.id AND e.org_id=j.org_id AND e.event_type IN ('lesson_quarantined','lesson_restored')
+          ORDER BY e.id DESC LIMIT 1),false) AS quarantined
+        FROM execution_jobs j WHERE org_id=$1 AND project_id=$2 AND status='completed'
+        AND executor_kind='native' AND sandbox_mode='docker' AND payload_json ? 'deliveryDigest'
+        ORDER BY updated_at DESC,id DESC LIMIT $3`,[job.orgId,job.projectId,deliveryHistoryLimit])
+    })
+    return lessonHistory(rows.map(row=>({ job:fromRow(row),quarantined:row.quarantined })))
+  }
+
+  async executionUsage(scope: UsageScope) {
+    return withTenantTransaction(this.db, scope.orgId, async tx => {
+      const rows = await tx.query<Attempt>(`
+        SELECT origin.detail_json->>'submittedBy' AS actor, e.detail_json->'compute' AS compute
+        FROM execution_job_events e JOIN execution_jobs j ON j.id=e.job_id AND j.org_id=e.org_id
+        JOIN execution_job_events origin ON origin.job_id=j.id AND origin.org_id=j.org_id AND origin.event_type='enqueued'
+        WHERE e.org_id=$1 AND j.project_id=$2 AND e.event_type=ANY($3::text[])
+          AND ($4::text IS NULL OR origin.detail_json->>'submittedBy'=$4)
+        ORDER BY e.id DESC LIMIT $5`, [scope.orgId, scope.projectId, usageEvents, scope.userId ?? null, usageLimit + 1])
+      return summarizeUsage(scope, rows)
+    })
+  }
+
   async listExecutionJobs(input: ExecutionJobListFilter) {
     const f = parseJobListFilter(input)
     return withTenantTransaction(this.db, f.orgId, async tx => {
@@ -49,7 +103,7 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
     })
   }
 
-  async enqueueExecutionJob(input: EnqueueExecutionJobInput) {
+  async enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?: string) {
     const { parsed: p, digestMismatch } = await prepareEnqueue(input)
     if (!isTenantIdentifier(p.orgId)) throw new ExecutionJobError('FORBIDDEN')
     try {
@@ -68,7 +122,8 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
           return replayJob(fromRow(existing!), p, digestMismatch)
         }
         if (digestMismatch) throw new ExecutionJobError('INVALID_INPUT')
-        await record(db, row, 'enqueued', null)
+        await admitExecution(db, p.orgId)
+        await record(db, row, 'enqueued', null, submittedBy ? { submittedBy } : {})
         return { job: fromRow(row), created: true }
       })
     } catch (error) {
@@ -77,15 +132,14 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
     }
   }
 
+  claimableExecutionJobs(filter: ExecutionJobFilter) {
+    return claimableExecutionJobs(this.db, filter)
+  }
+
   async claimNextExecutionJob(worker: string, duration: number, filter: ExecutionJobFilter = {}) {
     validateLease(worker, duration)
     return withTeamDbTransaction(this.db, async db => {
-      const [candidate] = await db.query<{ id: string }>(`SELECT id FROM execution_jobs WHERE status = 'queued'
-        AND ($1::text IS NULL OR org_id=$1) AND ($2::text IS NULL OR project_id=$2)
-        AND ($3::text IS NULL OR executor_kind=$3) AND ($4::text IS NULL OR sandbox_mode=$4)
-        AND ($5::text[] IS NULL OR org_id=ANY($5))
-        ORDER BY created_at ASC, id ASC FOR UPDATE SKIP LOCKED LIMIT 1`,
-        [filter.orgId ?? null, filter.projectId ?? null, filter.executorKind ?? null, filter.sandboxMode ?? null, filter.allowedOrgIds ?? null])
+      const candidate = await takeExecutionTurn(db, filter)
       if (!candidate) return null
       const [row] = await db.query<JobRow>(`UPDATE execution_jobs SET status = 'leased', lease_epoch = lease_epoch + 1,
         attempt_count = attempt_count + 1, lease_owner=$2, lease_expires_at=clock_timestamp() + $3 * interval '1 millisecond',
@@ -112,7 +166,8 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
         await record(db, locked, 'fenced_rejection', worker, { submittedEpoch: epoch })
         return null
       }
-      await record(db, row, event === 'failed' && row.status === 'queued' ? 'requeued_failure' : event, worker)
+      await record(db, row, event === 'failed' && row.status === 'queued' ? 'requeued_failure' : event, worker,
+        checkDigest ? attemptDetail(row.resultSummary) : {})
       return fromRow(row)
     })
     if (!result) throw new ExecutionJobError('FENCED')
@@ -148,13 +203,13 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
   reconcileExpiredLeases(now: Date, allowedOrgIds?: readonly string[]) {
     return withTeamDbTransaction(this.db, async db => {
       const expired = await db.query<JobRow>(`SELECT ${columns} FROM execution_jobs WHERE status='leased'
-        AND lease_expires_at <= $1 AND ($2::text[] IS NULL OR org_id=ANY($2))
-        ORDER BY lease_expires_at, id FOR UPDATE SKIP LOCKED`, [now, allowedOrgIds ?? null])
+        AND lease_expires_at <= LEAST($1::timestamptz, statement_timestamp()) AND ($2::text[] IS NULL OR org_id=ANY($2))
+        ORDER BY lease_expires_at, id FOR UPDATE SKIP LOCKED LIMIT 128`, [now, allowedOrgIds ?? null])
       const report: LeaseReconciliation = { processedCount: expired.length, requeuedJobIds: [], timedOutJobIds: [] }
       for (const job of expired) {
         const timeout = job.attemptCount >= job.maxAttempts
         await db.query(`UPDATE execution_jobs SET status=$2, lease_owner=NULL, lease_expires_at=NULL,
-          updated_at=$3, failure_code=$4, failure_message=$5 WHERE id=$1`,
+          updated_at=LEAST($3::timestamptz, statement_timestamp()), failure_code=$4, failure_message=$5 WHERE id=$1`,
           [job.id, timeout ? 'failed_timeout' : 'queued', now, timeout ? 'LEASE_EXPIRED' : null, timeout ? 'Lease expired on final attempt' : null])
         await record(db, job, timeout ? 'failed_timeout' : 'requeued_expired', job.leaseOwner)
         if (timeout) report.timedOutJobIds.push(job.id)

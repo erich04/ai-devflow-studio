@@ -1,3 +1,4 @@
+import { verifiedRepairHistory } from './verified-repair-history.js'
 import { contextEngineeringState, triggerManualCompact } from './context-engineering-state.js'
 import { NATIVE_CODING_EXECUTOR_UNAVAILABLE } from '@ai-devflow/shared'
 import { createNativeCodingExecutorV3, shutdownNativeCodingHarnesses } from './native-coding-harness.js'
@@ -21,6 +22,7 @@ import { governAgentProvider, type ModelCallGovernance } from './governed-provid
 import { createDesktopModelCostRecovery } from './model-cost-recovery.js'
 import { canonicalFinancialValue, type ModelCallAccountingScope } from '@ai-devflow/shared'
 import { resolveDesignClarificationInput, resolveDesignRevisionInput, StageAgentExecutionError } from '@ai-devflow/shared'
+import { recoverOversizedBrief } from './brief-recovery.js'
 import { commitDesignRevision } from './design-revision-completion.js'
 import { StageAgentOperations } from './stage-agent-operations.js'
 import { requireCurrentClarificationRevision } from './gate-approval-revision.js'
@@ -187,6 +189,7 @@ import {
   parseForgetProjectMemoryInput,
   parseForgetProjectMemorySourceInput,
   parseListProjectMemoriesInput,
+  parseSetStandingAgreementInput,
   parseUpdateProjectMemoryInput,
   parseReplyCodingPermissionInput,
   parseReplyCodingQuestionInput,
@@ -197,6 +200,7 @@ import {
   parseRunKnowledgeReviewInput,
   parseRunProjectTestsInput,
   parseApproveGateInput,
+  parseBriefRecoveryInput,
   parseEvaluateGateEnforcementInput,
   parseListGateOverridesInput,
   parseLoadEnforcementPolicyInput,
@@ -327,9 +331,11 @@ import { createHindsightContextService } from './hindsight-context'
 import { createCodingModelContext } from './coding-model-context'
 import { createHindsightClient, HINDSIGHT_PROTOCOL, normalizeHindsightEndpoint, type HindsightClient } from './hindsight-client'
 import { registerProjectMemoryRecall } from './coding-context'
+import { standingEditor } from './project-memory-store'
 import { resolveProjectMemoryScope } from './project-memory-capture'
 import { emptyKnowledgePages, currentKnowledgePageText, knowledgePageModelId, ProjectMemoryService } from './project-memory-service'
 import { captureCommitProjectMemory } from './project-memory-commits'
+import { desktopMemoryReranker } from './native-memory-rerank'
 import { createProjectMemoryRecall, type ProjectMemoryRecallService } from './project-memory-recall'
 import { hindsightPairingMatches } from './hindsight-store'
 import {
@@ -474,7 +480,9 @@ function getStore() {
       profile: selectedDataProfile,
     })
     console.info('[desktop-data-profile]', safeDesktopDataProfileSummary(selectedDataProfile))
+    const reranker = desktopMemoryReranker(__dirname, process.env.DEVFLOW_MEMORY_RERANKER)
     projectMemoryRecall = createProjectMemoryRecall({ store, transportAvailable: hindsightTransportAvailable,
+      ...(reranker ? { reranker } : {}),
       client: projectMemoryHindsightClient,
       onDegraded: (reason) => console.warn('[project-memory] Recall unavailable; continuing without project memory.', { reason }) })
     registerProjectMemoryRecall(store, projectMemoryRecall)
@@ -796,6 +804,7 @@ async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStat
     relay: { port: memoryRelayPort, running: Boolean(memoryRelay),
       tokenFile: process.env.DEVFLOW_MEMORY_RELAY_TOKEN?.trim() ? null : memoryRelayTokenFile(),
       hindsightBaseUrl: `http://host.docker.internal:${memoryRelayPort}/v1` },
+    ...(active ? { standingAgreement: standingEditor(active) } : {}),
     counts, ...(lastRecall ? { lastRecall } : {}),
     recent: recentProjectMemorySources(documents),
     ...(conversationBackfillRemaining.get(projectId) ? { conversationBackfill: { remainingSegments: conversationBackfillRemaining.get(projectId)! } } : {}),
@@ -2916,6 +2925,12 @@ function registerIpcHandlers() {
     return status
   })
 
+  ipcMain.handle(ipcChannels.inspectProjectMemoryRetrieval, async (_, payload: unknown) => {
+    const { projectId } = parseProjectMemoryProjectInput(payload)
+    await getStore()
+    if (!projectMemoryRecall) throw new Error('项目记忆服务未启动。')
+    return projectMemoryRecall.inspectRetrieval(projectId)
+  })
   ipcMain.handle(ipcChannels.getProjectMemoryStatus, async (_, payload: unknown) =>
     projectMemoryStatus(parseProjectMemoryProjectInput(payload).projectId))
   ipcMain.handle(ipcChannels.configureProjectMemory, async (_, payload: unknown) => writeCredential('provider', async () => {
@@ -2957,6 +2972,12 @@ function registerIpcHandlers() {
     return projectMemoryStatus(input.projectId)
   }))
   ipcMain.handle(ipcChannels.listProjectMemories, async (_, payload: unknown) => listProjectMemories(parseListProjectMemoriesInput(payload)))
+  ipcMain.handle(ipcChannels.setStandingAgreement, async (_, payload: unknown) => {
+    const input = parseSetStandingAgreementInput(payload)
+    const store = await getStore()
+    await store.setStandingAgreement(input)
+    return projectMemoryStatus(input.projectId)
+  })
   ipcMain.handle(ipcChannels.updateProjectMemory, async (_, payload: unknown) => {
     const input = parseUpdateProjectMemoryInput(payload)
     const { store, configuration, client } = await ownedProjectMemory(input.projectId)
@@ -3903,6 +3924,7 @@ function registerIpcHandlers() {
     }
     const timestamp = new Date().toISOString()
     const artifact = createPrDraftArtifact({
+      repairHistory: await verifiedRepairHistory(store,run,[deliveryCodingRun]),
       run,
       project,
       artifacts,
@@ -4046,6 +4068,7 @@ function registerIpcHandlers() {
     const timestamp = new Date().toISOString()
     const approvedCriteria = await resolveApprovedCriteria(run, artifacts)
     const artifact = createAcceptanceEvidenceBundleArtifact({
+      repairHistory: await verifiedRepairHistory(store,run,codingRuns),
       ...(approvedCriteria && { approvedCriteria }),
       ...(latestCodingRun && { latestBuild: latestCodingRun }),
       run,
@@ -4097,6 +4120,14 @@ function registerIpcHandlers() {
       event,
       state: await store.loadState(),
     }
+  })
+
+  ipcMain.handle(ipcChannels.recoverOversizedBrief, async (_, payload:unknown) => {
+    const input = parseBriefRecoveryInput(payload)
+    const store = await getStore()
+    const result = await recoverOversizedBrief(store,input,new Date().toISOString())
+    wakeRemoteSyncOutbox()
+    return { ...result,state:await store.loadState() }
   })
 
   ipcMain.handle(ipcChannels.approveGate, async (_, payload: unknown) => {

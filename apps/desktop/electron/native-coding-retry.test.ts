@@ -600,3 +600,14 @@ it.each([
     expect(JSON.stringify(updated.transcript)).not.toContain('NEVER_EXECUTE')
   } finally { await store.close() }
 })
+
+it('closes a locally refused dispatch as not sent without scheduling retries or reconciling payment', async () => {
+  const result = await runWith([new AgentProviderRequestError({
+    code: 'unknown_provider_failure', deliveryState: 'not_sent', billingState: 'not_incurred',
+    sanitizedCause: 'trial_dispatch_denied', retryable: false,
+  })])
+  expect(result.session).toMatchObject({ status: 'paused', pauseReason: 'provider_not_sent', steps: 1 })
+  expect(result.session.attempts.map(attempt => attempt.status)).toEqual(['not_sent'])
+  expect(result.settlements.map(item => item.state)).toEqual(['not_sent'])
+  expect(result.waits).toHaveLength(0)
+})

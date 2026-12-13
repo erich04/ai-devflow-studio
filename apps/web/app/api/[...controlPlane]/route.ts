@@ -4,9 +4,9 @@ import { DEVFLOW_TRACE_HEADER, isValidTraceId } from '@ai-devflow/shared'
 import { resolveDevFlowApiBaseUrl } from '../../lib/devflow-api'
 
 const paths: Record<string, RegExp> = {
-  GET: /^\/api\/(?:organizations\/[^/]+\/(?:quotas|security-audit)|projects\/[^/]+\/memory-bank|worker\/jobs(?:\/[^/]+\/events)?|events\/stream)$/,
+  GET: /^\/api\/(?:team\/projects\/[a-zA-Z0-9][a-zA-Z0-9._:-]{0,199}\/work-requests|organizations\/[^/]+\/(?:quotas|security-audit)|projects\/[^/]+\/memory-bank|worker\/jobs(?:\/usage|\/[^/]+\/events)?|events\/stream)$/,
   PUT: /^\/api\/organizations\/[^/]+\/quotas$/,
-  POST: /^\/api\/worker\/jobs$/,
+  POST: /^\/api\/worker\/jobs(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]{0,199}\/lesson)?$/,
 }
 
 function mediaType(headers: Headers) {
@@ -46,11 +46,13 @@ async function forward(request: NextRequest) {
       return new Response(null, { status: 502 })
     }
     const upstreamTrace = upstream.headers.get(DEVFLOW_TRACE_HEADER)
+    const retry = upstream.headers.get('retry-after')
     return new Response(upstream.body, {
       status: upstream.status,
       headers: {
         'content-type': stream && upstream.ok ? 'text/event-stream' : 'application/json',
         'cache-control': 'private, no-store',
+        ...(upstream.status === 429 && retry && /^[1-9]\d{0,3}$/.test(retry) ? { 'retry-after': retry } : {}),
         ...(stream ? { 'x-accel-buffering': 'no' } : {}),
         ...(isValidTraceId(upstreamTrace) ? { [DEVFLOW_TRACE_HEADER]: upstreamTrace } : {}),
       },

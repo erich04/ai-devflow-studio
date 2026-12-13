@@ -27,6 +27,9 @@ const messages: Record<string, string> = {
 }
 export function describeBuildTestError(error: unknown, action: string) {
   const technical = error instanceof Error ? error.message : String(error), code = technical.match(/\[([a-z_]+)\]/u)?.[1]
+  if (technical.includes('Context budget cannot preserve the current request')) {
+    return { tone: 'error' as const, text: '编码简报超出容量。请精简方案，或调整开发设置后重试。', technical }
+  }
   const fields: Record<string, string> = { changeRequest: '修订文字', itemCount: '修改项数', comment: '理由', reason: '理由', expected: '改动身份', focus: '当前材料', expiresAt: '批准期限' }
   const text = code === 'invalid_input' ? `内容不符合要求（${fields[technical.split(']').at(-1)!.trim()] ?? '提交内容'}），这次没有提交。`
     : code && messages[code] ? messages[code]!

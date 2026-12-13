@@ -3,15 +3,15 @@ import { sha256Text } from './digest'
 export const executionJobStatuses = ['queued', 'leased', 'completed', 'failed', 'failed_timeout', 'cancelled'] as const
 export const executionExecutorKinds = ['native', 'opencode', 'command'] as const
 export const sandboxProviderKinds = ['docker', 'local_readonly', 'e2b', 'daytona', 'microvm'] as const
-export const executionEventTypes = ['enqueued', 'claimed', 'heartbeat', 'fenced_rejection', 'requeued_expired', 'requeued_failure', 'failed_timeout', 'completed', 'failed', 'cancelled'] as const
-export const executionRejectionCodes = ['FENCED', 'NOT_FOUND', 'INVALID_STATE', 'IDEMPOTENCY_CONFLICT', 'FORBIDDEN', 'INVALID_INPUT'] as const
+export const executionEventTypes = ['enqueued', 'claimed', 'heartbeat', 'fenced_rejection', 'requeued_expired', 'requeued_failure', 'failed_timeout', 'completed', 'failed', 'cancelled', 'lesson_quarantined', 'lesson_restored'] as const
+export const executionRejectionCodes = ['FENCED', 'NOT_FOUND', 'INVALID_STATE', 'IDEMPOTENCY_CONFLICT', 'FORBIDDEN', 'INVALID_INPUT', 'QUEUE_RATE_LIMIT', 'QUEUE_FULL'] as const
 export type ExecutionJobStatus = typeof executionJobStatuses[number]
 export type ExecutionExecutorKind = typeof executionExecutorKinds[number]
 export type SandboxProviderKind = typeof sandboxProviderKinds[number]
 export type ExecutionRejectionCode = typeof executionRejectionCodes[number]
 export type ExecutionEventType = typeof executionEventTypes[number]
 export class ExecutionJobError extends Error {
-  constructor(readonly code: ExecutionRejectionCode, message: string = code) { super(message) }
+  constructor(readonly code: ExecutionRejectionCode, message: string = code, readonly retryAfterSeconds?: number) { super(message) }
 }
 
 const transitions: Record<ExecutionJobStatus, readonly ExecutionJobStatus[]> = {
@@ -188,6 +188,8 @@ export interface LeaseReconciliation {
   processedCount: number
 }
 export interface ExecutionJobQueue {
+  /** Advisory demand for one worker poll, saturated at 32. Claims still enforce capacity. */
+  claimableExecutionJobs?(filter: ExecutionJobFilter): Promise<number>
   claimNextExecutionJob(workerId: string, leaseDurationMs: number, filter?: ExecutionJobFilter, traceId?: string): Promise<ExecutionJob | null>
   heartbeatExecutionJob(jobId: string, workerId: string, leaseEpoch: number, leaseDurationMs: number, now?: Date, traceId?: string): Promise<ExecutionJob>
   reconcileExpiredLeases(now: Date, allowedOrgIds?: readonly string[]): Promise<LeaseReconciliation>
@@ -233,8 +235,16 @@ export function deliveryReceipt(value: unknown, deliveryDigest: string, leaseEpo
     if (ids.has(id) || row.passed !== true) invalid('delivery case')
     ids.add(id)
     return { id, criterionId: executionIdentifier(row.criterionId, 'criterion'),
+      ...(row.layer !== undefined && { layer: executionChoice(row.layer, ['unit','api','browser'] as const, 'layer') }),
       kind: executionChoice(row.kind, ['change', 'regression'] as const, 'kind'), passed: true }
   })
   if (!cases.some(row => row.kind === 'change')) invalid('delivery witness')
+  // Legacy CLI workers did not report coverage. Service checks must prove a full final pass.
+  if (receipt.coverage !== undefined || cases.some(row => row.layer)) {
+    const c = executionRecord(receipt.coverage)
+    if (c.total !== cases.length || c.executed !== cases.length || c.criteria !== new Set(cases.map(row => row.criterionId)).size ||
+        !Array.isArray(c.skipped) || c.skipped.length || !Array.isArray(c.focused) ||
+        new Set(c.focused).size !== c.focused.length || !c.focused.every(id => ids.has(id))) invalid('delivery coverage')
+  }
   return { cases, deliveryDigest, leaseEpoch, artifactDigest: executionDigest(receipt.artifactDigest) }
 }

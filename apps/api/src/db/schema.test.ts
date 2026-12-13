@@ -18,7 +18,7 @@ const migrationPath = path.join(currentDir, 'migrations', '0001_initial.sql')
 
 describe('team database schema', () => {
   it('reserves Team schema v25 for immutable runtime cost settlements', async () => {
-    expect(TEAM_SCHEMA_VERSION).toBe(35)
+    expect(TEAM_SCHEMA_VERSION).toBe(37)
     expect(teamMigrationCatalog.find((migration) => migration.version === 25)).toEqual({
       version: 25,
       name: '0025_runtime_cost_settlement',
@@ -106,7 +106,7 @@ describe('team database schema', () => {
   })
 
   it('reserves Team schema v18 for an independently versioned Memory quality projection', async () => {
-    expect(TEAM_SCHEMA_VERSION).toBe(35)
+    expect(TEAM_SCHEMA_VERSION).toBe(37)
     expect(teamMigrationCatalog.find((migration) => migration.version === 18)).toEqual({
       version: 18,
       name: '0018_agent_memory_projection_quality_version',
@@ -169,7 +169,7 @@ describe('team database schema', () => {
   })
 
   it('retains Team schema v16 as a safe Agent Runtime projection authority', async () => {
-    expect(TEAM_SCHEMA_VERSION).toBe(35)
+    expect(TEAM_SCHEMA_VERSION).toBe(37)
     expect(teamMigrationCatalog.find((migration) => migration.version === 16)).toEqual({
       version: 16,
       name: '0016_agent_runtime_team_projection',
@@ -207,7 +207,7 @@ describe('team database schema', () => {
   })
 
   it('defines the team source-of-truth tables', () => {
-    expect(TEAM_SCHEMA_VERSION).toBe(35)
+    expect(TEAM_SCHEMA_VERSION).toBe(37)
     expect(requiredTeamTableNames).toEqual([
       'team_schema_migrations',
       'schema_meta',
@@ -270,6 +270,7 @@ describe('team database schema', () => {
       'execution_jobs',
       'execution_job_events',
       'github_webhook_deliveries',
+      'execution_queue_limits',
     ])
 
     expect(teamTableDefinitions.map((table) => table.name)).toEqual(requiredTeamTableNames)
@@ -414,6 +415,7 @@ describe('team database schema', () => {
       'execution_jobs',
       'execution_job_events',
       'github_webhook_deliveries',
+      'execution_queue_limits',
     ])
 
     for (const tableName of requiredTeamTableNames.filter((name) => !v14TableNames.has(name))) {
@@ -533,6 +535,8 @@ describe('team database schema', () => {
       { version: 33, name: '0033_multi_tenant_rls_quotas_audit', fileName: '0033_multi_tenant_rls_quotas_audit.sql' },
       { version: 34, name: '0034_execution_jobs_and_leases', fileName: '0034_execution_jobs_and_leases.sql' },
       { version: 35, name: '0035_ingress_webhooks', fileName: '0035_ingress_webhooks.sql' },
+      { version: 36, name: '0036_execution_queue_limits', fileName: '0036_execution_queue_limits.sql' },
+      { version: 37, name: '0037_delivery_lesson_reviews', fileName: '0037_delivery_lesson_reviews.sql' },
     ])
 
     const migrations = await readTeamMigrationCatalog()

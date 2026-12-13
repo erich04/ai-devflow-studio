@@ -1,6 +1,6 @@
 # 项目记忆（Hindsight）
 
-设计依据：[ADR 0030](../adr/0030-hindsight-project-memory.md)。本文说明当前行为、配置方法和验证入口。项目记忆是 DevFlow 唯一的记忆：未开启时没有记忆，不再使用本地 Agent 记忆。
+本页说明已配对桌面项目的记忆。设计沿革见 [ADR 0030](../adr/0030-hindsight-project-memory.md)，现行实验见[交付与记忆复测](../validation/2026-12-12-lifecycle/README.md)。旧版本地候选库已退出召回流程。
 
 ## 当前行为
 
@@ -21,23 +21,39 @@
 
 编码简报、阶段 Agent、Gate 评审和讨论栏会从这个 bank 召回记忆，讨论栏和 Native v3 根任务还可以用 `memory_search` 主动检索，规则见 [ADR 0031](../adr/0031-reversible-context-and-tested-delivery.md)。编码简报另外带上知识页「每个任务都适用的约定」，补上请求里没提到的约定。
 
-Hindsight 提供各次查询的排序。DevFlow 优先保留各意图的前排命中，处理相近修订、冲突和重复，再按入口预算选取完整条目。DevFlow 的 Hindsight 镜像带多语言 embedding 模型 `intfloat/multilingual-e5-small`（见 [Hindsight 接入](hindsight-integration.md)）。后台 worker 每次启动时给每个开启的 bank 写入 `enable_reranking: false` 和 `enable_graph_retrieval: false`，这一步不调用模型，也不等中继。召回顺序因此是向量检索、关键词检索和时间检索三路的倒数排名融合。
+### 先区分三种来源
+
+| 来源 | 谁决定内容 | 使用与纠正 |
+| --- | --- | --- |
+| Hindsight 记忆和知识页 | 归属用户启用后自动采集，服务按来源归纳 | 用于讨论、阶段、评审与编码背景。编辑原始事实或经历、忘记来源、重新整理知识页。 |
+| 讨论常驻约定 | 在桌面「项目记忆」面板由本人确认 | 只进入该归属下的讨论，当前请求优先。修改或清空文本后重新确认。 |
+| [Worker 交付经验](../guides/devflow-task-lifecycle.zh-CN.md#两种记忆的边界) | 受控计划开启复用，宿主从已验收产物提取 | 同组织同项目内复用，组织所有者可隔离或恢复。不会写入个人 bank。 |
+
+### 检索设置
+
+[启动配置](../../apps/desktop/electron/hindsight-client.ts)会先读取 `/config`。`config` 给出生效值，可能继承服务默认值。`overrides` 才表示该 bank 的显式设置。只为缺失的 `enable_graph_retrieval` 和 `enable_reranking` 写入 `false`。已有的真值和假值都保留，两个开关分别处理。归属不符、缺少覆盖记录或开关类型异常时停止更新。观察和自动归纳仍按项目记忆的配置启用。
+
+在「项目记忆」里点**查看检索设置**，核对图检索、服务端重排和本机重排。面板按需读取，不会改动配置。若要试验服务端选项，先在有权限的测试 bank 中显式配置。重启后再读取确认。由始至终使用同一个项目、配对和 bank。
+
+### 召回如何选取
+
+[查询计划](../../apps/desktop/electron/project-memory-recall.ts)在 Hindsight 的多语言首轮结果上处理修订、精确匹配和多意图合并。长输入截取后至少 768 字节且有剩余子意图名额时，如果恰有一行独立问题，长度至少 6 个 UTF-16 单元且不超过 384 字节，会额外查这一行。原查询仍保留，额外查询共享子意图预算。
 
 例如查 `relay.writeTimeoutMs` 时，直接输入这个名字会优先查归纳。问「relay.writeTimeoutMs 的出处」或只提交反引号包裹的名字，会让原始事实也参与。短查询只有一个可识别代码标识符且不追问历史、原因时，允许把前 16 条中首条完整匹配的记录提前。匹配区分大小写。对旧值与新值并存的记录，先核对仓库的配置名、当前值和变更依据，[实测记录](../validation/2026-12-12-devflow/README.md)区分了召回命中和实际交付。
 
-2026-10-29 在一个约 300 条记忆（200 条事实、118 条观察）的验证 bank 上，只看 Hindsight 的顺序，用 25 个调参问题和 20 个留出问题（含英文问题）比较。命中指预期记忆进入该入口的预算：讨论栏 4 条、2,000 字节，编码简报 8 条、4,000 字节。
+[本机重排](../../apps/desktop/electron/project-memory-rerank.ts)在多个查询间合计最多处理 16 个候选，仅比较脱敏后的有限文本。每条候选取最多 512 字节，比较查询不超过 384 字节。重复内容会后移。受保护的修订、精确标识符和历史查询保留既有策略。重排最多使用 350 ms，且受 5 秒召回总预算限制。重排失败优先保留首轮结果，主查询失败会标注降级。
 
-| 配置 | 讨论栏命中（调参 / 留出） | 编码简报命中 | MRR | 召回 p50 / 1.4 KB 长查询 |
-|---|---|---|---|---|
-| 上游英文 embedding，无重排 | 36% / 45% | 60% / 65% | 0.32 / 0.42 | 30 ms / 0.2 s |
-| 上游英文 embedding，开重排（最多 300 个候选） | 24% / 40% | 48% / 80% | 0.24 / 0.32 | 8.5 s / 30 s |
-| 多语言 embedding，无重排 | 72% / 80% | 96% / 95% | 0.55 / 0.55 | 28 ms / 0.2 s |
-| **多语言 embedding，无重排，关图扩展（采用）** | **100% / 95%** | **100% / 95%** | **0.87 / 0.92** | **23 ms / 0.17 s** |
-| 同上，加多语言重排（前 40 个候选） | 96% / 100% | 96% / 100% | 0.96 / 0.98 | 1.8 s / 7.9 s |
+在启动 Electron 前选择 `DEVFLOW_MEMORY_RERANKER`。默认 `lexical` 使用本地词法分数与原排序。`off` 关闭本机重排。`apple` 需要 macOS 和随主进程构建的[语义相似度程序](../../scripts/build-memory-similarity.mjs)，不可用时跳过。环境变量不会修改服务端开关。词法评分只作用于已取回的候选，旧版独立 BM25 记忆库已经停用。早期镜像对照见[多语言检索验证](../validation/project-memory-multilingual-20261029.md)。
 
-多语言重排略好，但在 2 个 CPU 上每次召回多 2–8 秒，长查询超过桌面端 5 秒的召回超时，记忆会被静默降级为空，所以不用。图扩展有害的原因见 ADR 0030「召回」。此前的做法（#270：英文 embedding，关重排后用 DevFlow 自己的中文 BM25 与 Hindsight 的顺序融合，讨论栏命中 88% / 90%）已移除。一个请求里有几件事时（例如「改撤销窗口，注释按约定的语言写」），向量检索按整句的意思排序，次要那件的记忆排不进预算。现在把用户原话拆成子句分别召回，再与整句的结果轮流合并（ADR 0030「召回」）：双意图题的命中在讨论栏从 84% 升到 96%，编码简报从 92% 升到 100%，单意图题不变（[记忆优化验证](../validation/project-memory-optimization-20261031.md)）。请求里根本没提到的约定，拆分也召回不到，编码简报靠「每个任务都适用的约定」页补上（见下文）。Hindsight 默认的关键词检索不分中文词；换成上游推荐的 pgroonga 后关键词检索能匹配中文，但整体排序变差。数据与新配置的完整验证见[多语言召回验证](../validation/project-memory-multilingual-20261029.md)。
+### 修改或移除常驻约定
 
-知识页的项目记忆面板可以开关、查看、编辑、删除、忘记来源和清空，还能阅读五个知识页（每个任务都适用的约定、约定与命令、决策与原因、问题与解决办法、用户偏好），规则见 ADR 0030「记忆页」；对应 IPC 为 `getProjectMemoryStatus`、`configureProjectMemory`、`listProjectMemories`、`updateProjectMemory`、`forgetProjectMemory`、`forgetProjectMemorySource`、`clearProjectMemory`、`listProjectKnowledgePages`、`refreshProjectKnowledgePage`。
+在「讨论常驻约定」输入本人确认的表达方式、语言或工作习惯，最多 800 个 UTF-8 字节，点击「确认并保存约定」。清空后点击「确认移除约定」。[本机存储](../../apps/desktop/electron/project-memory-store.ts)核对旧版本，每次保存和删除都会产生新版本。并发修改时应重新打开面板查看当前值。清空项目记忆或变更归属、配对时不能沿用旧约定。
+
+讨论的 Native、结构化和 OpenCode 入口会在发送时区分本轮要求、当前显式约定和低信任背景。模型不能通过 `memory_search` 写入约定。历史消息中的旧约定不应继续生效。该设置不能批准 Gate、授权工具或改变项目测试。真实模型遵从率的覆盖范围见[实验记录](../validation/2026-12-12-lifecycle/README.md#记忆交接和评审)。
+
+### 维护事实和知识页
+
+「项目记忆」面板提供开关、分页浏览、编辑、删除、忘记来源与清空，还能阅读五个知识页。详见[面板](../../apps/desktop/src/components/ProjectMemoryPanel.tsx)和[主进程接口](../../apps/desktop/electron/ipc-contract.ts)。
 
 Hindsight 1.0.0 只接受对原始事实（world）和经历（experience）的编辑与删除；观察（observation）随来源重新归纳。记忆面板在事实和经历上提供修改操作。编辑或忘记后，早于本次变更且尚未重写的知识页会被隐藏，直至 Hindsight 返回更新的页面。
 
@@ -45,15 +61,11 @@ Hindsight 1.0.0 只接受对原始事实（world）和经历（experience）的�
 
 「每个任务都适用的约定」（`devflow-essentials`，最多 700 tokens）是唯一进入提示词的知识页：每次编码时读取（不调用模型），脱敏后按整行截到 2,500 字节放进简报，不占召回预算；页面为空、读取失败或简报放不下时不带。讨论、阶段 Agent 和 Gate 在原有记忆预算内尝试附上同一页的短版（含标题最多 600 字节，按整行截取），首条相关记忆优先。2026-10-31 在评估 bank 上写出 15 条规则、1,271 字节，编码实测见[记忆优化验证](../validation/project-memory-optimization-20261031.md)第 5 节。
 
-代码位置：
+### 实现入口
 
-- `packages/shared/src/project-memory.ts`：类型、限制、bank 任务说明。
-- `apps/desktop/electron/project-memory-capture.ts`：文档构造和采集入口，在 LocalStore 的持久化变更里调用；`buildConversationMemoryDocuments` 分段，`backfillConversationProjectMemory` 补发分段之前的长讨论，`migrateLegacyProjectMemory` 复制旧版记忆。
-- `apps/desktop/electron/project-memory-commits.ts`：读取 Git 提交历史并按天组成文档。
-- `apps/desktop/electron/project-memory-store.ts`：开关和发件队列（schema 41）。
-- `apps/desktop/electron/project-memory-service.ts`：后台发送、查询、删除。
-- `apps/desktop/electron/memory-model-relay.ts`：Hindsight 抽取调用的预算中继。
-- `apps/desktop/electron/project-memory-recall.ts`：召回、`memory_search`、回执检查和读取约定页（`conventions`）；`coding-context.ts` 的 `recallScopedMemory` 为各入口选择记忆和可选的短约定页，`recallCodingMemory` 给编码简报加上约定页，`buildWithCodingMemory` 在简报放不下时去掉它。
+- [采集](../../apps/desktop/electron/project-memory-capture.ts)和[提交历史](../../apps/desktop/electron/project-memory-commits.ts)生成可替换的来源文档。
+- [本机存储与发件队列](../../apps/desktop/electron/project-memory-store.ts)、[后台服务](../../apps/desktop/electron/project-memory-service.ts)及[调用中继](../../apps/desktop/electron/memory-model-relay.ts)负责持久化、重试与计量。
+- [召回](../../apps/desktop/electron/project-memory-recall.ts)和[编码上下文](../../apps/desktop/electron/coding-context.ts)处理选取、简报和失效核对。
 
 ## 配置
 
@@ -78,6 +90,8 @@ Linux Docker 的 `host.docker.internal` 指向网桥地址，访问不到只监�
 在 V3 中，`memory_search` 的单独配置名查询会去除仅前缀相同的候选。若已在初始简报中注入相似名称或明确的毫秒修订，`read_file` 还能返回行号提醒。审批前请核实后续修订是否解决了差异。该提示不会自动选值或代替项目测试。适用范围见 [ADR 0031](../adr/0031-reversible-context-and-tested-delivery.md)。
 
 ## 验证
+
+先按[隔离容器演练](../guides/devflow-task-lifecycle.zh-CN.md#记忆与启动)准备镜像，再运行 `corepack pnpm test:memory-settings-electron` 与 `corepack pnpm test:memory-ranking`。这两项不复用现有 bank，不调用上游模型。离线查看排名与延迟可用 `corepack pnpm report:lifecycle`。
 
 ```sh
 corepack pnpm exec vitest run \
@@ -116,16 +130,6 @@ corepack pnpm exec tsx scripts/project-memory-segments-smoke.mts
 
 更大规模的验证用 `scripts/project-memory-full-validation.mts`：53 份合成文档（含真实 Git 历史），覆盖采集裁剪、Hindsight 归纳、会话和编码简报压缩、知识页，以及编码简报和真实 Native v2 编码、阶段 Agent、Gate 评审、两种讨论协议和 `memory_search` 的召回，之后是自动采集、编辑、遗忘、遗忘来源和清空。它有单独的 2 美元账本（`ledger-full.json`），各阶段可以对同一个工作目录续跑；一次完整运行约 0.5 美元，其中编辑和遗忘之后重写知识页约 0.19 美元。`DEVFLOW_MEMORY_FULL_DRY=1` 只构造文档并做不花钱的检查。结果见[2026-10-29 完整验证](../validation/project-memory-full-20261029.md)。
 
-### 2026-10-28 无费用链路检查
+### 历史验证
 
-用本仓库 Compose 启动固定版本 Hindsight 1.0.0（Docker Desktop，macOS），中继监听 `127.0.0.1:8899`，上游换成本机假模型（固定返回 `{"facts": []}`），预算为假实现。对一个合成 bank 调用 `configureMemoryBank` 和 `retainDocument` 后：
-
-- Hindsight 容器经 `host.docker.internal` 带令牌访问到中继，`user` 字段是该 bank id，中继按它路由并预留预算。
-- 发往上游的请求没有 `user` 字段，`max_tokens` 为 8192，`response_format` 为 `json_object`，非流式。
-- retain operation 完成；之后删除测试 bank，停止服务。
-
-这只证明链路和请求形状，不证明抽取质量。
-
-召回（第二期）同样用固定版本 Hindsight 检查：测试 bank 用不调用模型的 `chunks` 模式写入一段中文约定，`recallMemories` 用中文问题取回该条（类型 `world`，带来源文档和日期，约 0.2 秒），之后删除测试 bank 并停止服务。这证明请求与响应解析，不证明抽取或观察归纳的质量。
-
-另用真实 Electron（隔离数据目录、打开 Hindsight 传输闸门、不启动 Hindsight、无模型流量）检查：中继在指定端口启动，令牌文件权限 0600；错误令牌返回 401，未知 bank 返回 403；未配对项目开启记忆被拒绝并提示先配对；退出后端口关闭。
+[2026-10-28 模型验证](../validation/project-memory-live-20261028.md)、[2026-10-31 记忆优化](../validation/project-memory-optimization-20261031.md)与[2026-11-04 收尾验证](../validation/project-memory-closeout-20261104.md)保留当时版本的试验条件。当前检索设置与本机重排请以本页及新建库复测为准。
