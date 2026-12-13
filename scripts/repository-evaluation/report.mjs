@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readJson } from './study.mjs'
-import { classify } from './judge.mjs'
+import { classify, demonstratedRegression } from './judge.mjs'
 
 const round = (value) => Number(value.toFixed(9))
 const count = (rows, match) => rows.filter(match).length
@@ -88,6 +88,14 @@ function passing(suite, expected) {
   )
 }
 
+function validTestClaim(row) {
+  return (
+    demonstratedRegression(row.before, row.after) &&
+    digest(row.before.reportDigest) &&
+    passing(row.after, row.before.total)
+  )
+}
+
 const counter = (n) => Number.isSafeInteger(n) && n >= 0
 function validDiagnostics({ policy: p, author: a, initialReply, engine }) {
   if (initialReply != null && (engine !== 'native-v2' || !['changes', 'analysis', 'other'].includes(initialReply)))
@@ -147,6 +155,9 @@ function validateTrial(plan, planned, row) {
     row.scriptedActions < 0 ||
     !Number.isSafeInteger(row.metrics?.humanInterventions) ||
     row.metrics.humanInterventions < 0 ||
+    row.seal?.when !== (plan.closure === 1 ? 'trial_closed' : 'post_grade') ||
+    !digest(row.seal?.stateDigest) ||
+    !digest(row.seal?.gradeDigest) ||
     !digest(row.ledgerDigest) ||
     !validDiagnostics(row) ||
     !digest(row.trialDigest) ||
@@ -178,12 +189,9 @@ function validateTrial(plan, planned, row) {
     Object.entries(expected).some(([key, value]) => row[key] !== value) ||
     (row.independentPassed && (row.delivery !== 'managed' || !passing(row.independent, row.expected))) ||
     (row.publicPassed && !passing(row.publicCheck, row.publicExpected)) ||
-    (row.effectiveTests &&
-      !(
-        passing(row.after, row.before.total) &&
-        row.before.red > 0 &&
-        row.before.red === row.before.failedAssertions
-      )) ||
+    (row.effectiveTests && !validTestClaim(row)) ||
+    (row.privateReplay?.effectiveTests &&
+      (!row.diagnostic?.newTests?.length || !validTestClaim(row.privateReplay))) ||
     (row.privateReplay?.passesReference && !passing(row.privateReplay.independent, row.expected)) ||
     (row.privateReplay &&
       (row.privateReplay.artifact !== 'C' ||

@@ -118,3 +118,10 @@ export async function suite(context, name, options) {
     if ((await lstat(root)).isDirectory()) await rm(root, { recursive: true, force: true })
   }
 }
+
+export async function runRegressionPair(context, files) {
+  const run = (sources) => suite(context, sources ? 'after' : 'before', { sources, tests: true, files })
+  const before = await run(false)
+  const after = await run(true)
+  return { before, after }
+}

@@ -1,7 +1,8 @@
+import { assertClosed, verifyRunner } from './closure.mjs'
 import { readdir, writeFile, mkdir, lstat, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { archive, suite } from './suite.mjs'
+import { archive, suite, runRegressionPair } from './suite.mjs'
 import { safeJson, compareTrees, contained, deliveryPath } from './workspace.mjs'
 import { readJson, sha, fileSha } from './study.mjs'
 import { externalRecovery, nativeReceipts } from './recovery.mjs'
@@ -91,14 +92,7 @@ async function assessTrial({ task, run, trial, context, qualification, publicRow
     : baseEvidence(qualification)
   if (codeChanged) {
     output.publicCheck = await suite(actual, 'saved', { sources: true, tests: false, files: task.publicTestFiles })
-    if (files.newTests.length) {
-      for (const [label, sources] of [
-        ['before', false],
-        ['after', true],
-      ]) {
-        output[label] = await suite(actual, label, { sources, tests: true, files: files.newTests })
-      }
-    }
+    if (files.newTests.length) Object.assign(output, await runRegressionPair(actual, files.newTests))
     if (
       trial.claimedCompleted &&
       output.independent.passed &&
@@ -126,6 +120,7 @@ export async function grade({
     item = plan.schedule.find((r) => r.scopeId === scopeId)
   if (!item || !/^[a-z0-9-]+\/[a-z0-9-]+$/u.test(scopeId)) throw Error('Scope is not frozen')
   const step = join(study, 'observations', item.taskId + '-' + item.variant)
+  verifyRunner(plan)
   const receipt = readJson(join(step, 'receipt.json'))
   if (
     receipt.digest !== identity ||
@@ -134,6 +129,7 @@ export async function grade({
       fileSha(join(step, plan.provider === 'loopback' ? 'worker/run/ledger.json' : 'meter/budget.sqlite'))
   )
     throw Error('Unsettled or mismatched trial')
+  await assertClosed(step, receipt)
   const run = await contained(step, join(step, 'worker/run'))
   const trialFile = await safeJson(run, join(run, 'trial.json'))
   if (fileSha(trialFile) !== receipt.result) throw Error('Trial changed')
@@ -217,6 +213,7 @@ export async function grade({
     ...verdict,
     trialDigest: receipt.result,
   }
+  await assertClosed(step, receipt)
   await save(join(directory, 'grade.json'), row)
   if ((await lstat(base)).isDirectory()) await rm(base, { recursive: true })
   return row

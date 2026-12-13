@@ -3,7 +3,15 @@ import { describe, expect, it } from 'vitest'
 import { buildReport, summarizeGroup } from './report.mjs'
 import { sha } from './study.mjs'
 
-const success = { passed: true, code: 0, green: 4, total: 4, red: 0, reportDigest: 'b'.repeat(64) }
+const success = {
+  caseDigest: 'd'.repeat(64),
+  passed: true,
+  code: 0,
+  green: 4,
+  total: 4,
+  red: 0,
+  reportDigest: 'b'.repeat(64),
+}
 const task = (variant: string) => ({
   taskId: 'repo-01',
   variant,
@@ -16,6 +24,7 @@ const fixture = (variant: string) => ({
   provider: 'deepseek',
   trial: 1,
   trialDigest: 'a'.repeat(64),
+  seal: { when: 'post_grade', stateDigest: 'e'.repeat(64), gradeDigest: 'f'.repeat(64) },
   ledgerDigest: 'c'.repeat(64),
   patchDigest: sha('changes'),
   files: {
@@ -40,7 +49,20 @@ const fixture = (variant: string) => ({
   publicCheck: success,
   publicExpected: 4,
   typecheck: { code: 0, timedOut: false },
-  before: { reproduced: true, total: 2, red: 2, failedAssertions: 2 },
+  before: {
+    caseDigest: 'd'.repeat(64),
+    reproduced: true,
+    passed: false,
+    code: 1,
+    total: 2,
+    green: 0,
+    red: 2,
+    failedAssertions: 2,
+    skipped: 0,
+    timedOut: false,
+    errors: 0,
+    reportDigest: 'c'.repeat(64),
+  },
   after: { ...success, total: 2, green: 2 },
   independentPassed: true,
   prReady: true,
@@ -88,6 +110,54 @@ describe('blind study accounting', () => {
     expect(() => buildReport(third, [external])).not.toThrow()
     for (const edit of [{ shell: 1 }, { approved: -1 }, { other: 0.5 }])
       expect(() => buildReport(third, [{ ...external, policy: { ...policy, ...edit } }])).toThrow()
+  })
+  it('requires a consistent baseline assertion failure for every successful test claim', () => {
+    const plan = {
+      model: 'deepseek-flash',
+      schedule: [task('old')],
+      maxCny: 27,
+      calibration: { chargedUpperBoundCny: 1.94 },
+    }
+    const row = fixture('old')
+    expect(() => buildReport(plan, [row])).not.toThrow()
+    expect(() => buildReport({ ...plan, closure: 1 }, [row])).toThrow()
+    expect(() =>
+      buildReport({ ...plan, closure: 1 }, [{ ...row, seal: { ...row.seal, when: 'trial_closed' } }]),
+    ).not.toThrow()
+    expect(() => buildReport(plan, [{ ...row, seal: { ...row.seal, gradeDigest: '' } }])).toThrow()
+    for (const invalid of [
+      { caseDigest: 'a'.repeat(64) },
+      { code: 0 },
+      { passed: true },
+      { total: 3 },
+      { green: 1 },
+      { timedOut: true },
+      { errors: 1 },
+      { error: 'incomplete_suite' },
+      { skipped: 1 },
+      { reportDigest: 'no' },
+      { red: 0 },
+      { failedAssertions: 1 },
+    ]) {
+      const before = { ...row.before, ...invalid }
+      expect(() => buildReport(plan, [{ ...row, before }])).toThrow()
+      const patchDigest = 'f'.repeat(64)
+      const privateReplay = {
+        scopeId: row.scopeId,
+        artifact: 'C',
+        patchDigest,
+        passesReference: true,
+        independent: success,
+        before,
+        after: row.after,
+        effectiveTests: true,
+      }
+      expect(() =>
+        buildReport(plan, [
+          { ...row, privateReplay, diagnostic: { patchDigest, newTests: ['apps/test.test.ts'] } },
+        ]),
+      ).toThrow()
+    }
   })
   it('measures engineering cost over the whole group, including failures', () => {
     const lost = {

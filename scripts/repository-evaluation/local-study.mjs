@@ -1,3 +1,4 @@
+import { assertClosed, scoring, stateDigest } from './closure.mjs'
 import { statfs, mkdir, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -11,7 +12,7 @@ import { launch } from './local-launch.mjs'
 import { contained, safeJson } from './workspace.mjs'
 
 const save = (path, row) => writeFile(path, JSON.stringify(row, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
-const adapters = () =>
+export const localAdapters = () =>
   Object.fromEntries(
     [
       'local-study',
@@ -30,6 +31,7 @@ const adapters = () =>
       'candidate',
       'witness',
       'recovery',
+      ...scoring,
     ].map((n) => [n, fileSha(fileURLToPath(new URL(n + '.mjs', import.meta.url)))]),
   )
 const version = (binary) =>
@@ -66,7 +68,8 @@ function valid(input) {
     p.model !== model ||
     !same(p.gguf, weights) ||
     !same(settings, p.settings) ||
-    !same(p.runner, adapters()) ||
+    p.closure !== 1 ||
+    !same(p.runner, localAdapters()) ||
     !same(p.inputs, verifyArchives(p, input)) ||
     p.node !== process.version ||
     p.platform !== process.platform ||
@@ -132,7 +135,8 @@ export async function freezeLocal(config) {
     settings,
     clients,
     frozenAt: new Date().toISOString(),
-    runner: adapters(),
+    closure: 1,
+    runner: localAdapters(),
     temperature: 0.2,
     randomSeed: 719,
     serverHash: fileSha(executable),
@@ -165,6 +169,7 @@ export async function runOffline(config) {
         prior.ledger !== fileSha(join(directory, 'run/ledger.json'))
       )
         throw Error('Changed closed trial')
+      await assertClosed(root, prior)
       continue
     }
     const disk = await statfs(study)
@@ -238,6 +243,7 @@ export async function runOffline(config) {
         ledger: fileSha(ledgerFile),
         process: { code: outcome.code, signal: outcome.signal },
         result: fileSha(trialFile),
+        stateDigest: await stateDigest(run, trial),
         status: trial.status,
         durationMs: trial.durationMs,
         claimedCompleted: trial.claimedCompleted,

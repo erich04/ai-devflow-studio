@@ -1,3 +1,4 @@
+import { assertClosed, stateDigest } from './closure.mjs'
 import { mkdir, writeFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -77,6 +78,7 @@ export async function dispatch({ study, digest, repository, sources, key, until 
         saved.round !== fileSha(join(roundRoot, 'round.json'))
       )
         throw Error('Receipt or previous ledger changed')
+      if (saved.result) await assertClosed(run, saved)
       const meter = await openInteractiveRound(roundRoot, scopeId)
       try {
         const prior = meter.summary()
@@ -157,6 +159,7 @@ export async function dispatch({ study, digest, repository, sources, key, until 
       round: fileSha(join(roundRoot, 'round.json')),
       process: { code: outcome.code, signal: outcome.signal },
       result: trial ? fileSha(resultFile) : null,
+      stateDigest: trial ? await stateDigest(input.output, trial) : null,
       status: trial?.status ?? 'missing',
       durationMs: trial?.durationMs ?? null,
       claimedCompleted: trial?.claimedCompleted ?? null,

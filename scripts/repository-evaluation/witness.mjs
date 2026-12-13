@@ -1,3 +1,4 @@
+import { assertClosed, verifyRunner } from './closure.mjs'
 // Post-run diagnostic only. No private check, test output or reference source is returned to any agent.
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
@@ -20,6 +21,8 @@ export async function witnessReference({ study, digest, scopeId, repository, sou
     task = list.tasks.find((t) => t.id === scopeId.split('/')[0])
   if (!task || !list.schedule.some((item) => item.scopeId === scopeId)) throw Error('Not in this study')
   const step = await contained(study, join(study, 'observations', scopeId.replace('/', '-')))
+  verifyRunner(list)
+  await assertClosed(step, readJson(join(step, 'receipt.json')))
   const grade = await contained(step, join(step, 'grade-' + attempt))
   const rating = readJson(await safeJson(grade, join(grade, 'grade.json')))
   const run = await contained(step, join(step, 'worker/run'))

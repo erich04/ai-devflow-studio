@@ -12,7 +12,12 @@ const suite = (n, failures = []) => ({
   testResults: [
     {
       status: failures.length ? 'failed' : 'passed',
-      assertionResults: failures.map((message) => ({ status: 'failed', failureMessages: [message] })),
+      name: 'apps/new.test.ts',
+      assertionResults: Array.from({ length: n }, (_, i) => ({
+        fullName: 'case ' + i,
+        status: i < failures.length ? 'failed' : 'passed',
+        failureMessages: i < failures.length ? [failures[i]] : [],
+      })),
     },
   ],
 })
@@ -32,6 +37,12 @@ test('a suite must actually assert the defect on the base and get fixed on the d
     after,
   }
   assert.equal(classify(clean).prReady, true)
+  const replacement = suite(2)
+  replacement.testResults[0].assertionResults[0].fullName = 'unrelated case'
+  assert.equal(classify({ ...clean, after: summarizeSuite({ code: 0 }, replacement) }).effectiveTests, false)
+  const moved = suite(2)
+  moved.testResults[0].name = 'apps/other.test.ts'
+  assert.equal(classify({ ...clean, after: summarizeSuite({ code: 0 }, moved) }).effectiveTests, false)
   for (const invalid of [
     probe('Error: Failed to resolve import'),
     probe('TypeError: foo is not a function'),
@@ -93,4 +104,13 @@ test('repaired failing code is distinct from reproducing a bug by writing a test
   assert.equal(recovery([write('a.ts'), failed, write('a.ts'), test('passed', 'another')]).repair, 0)
   assert.equal(recovery([write('a.ts'), failed, write('a.test.ts'), passed]).repair, 0)
   assert.equal(recovery(null), null)
+})
+
+test('missing comparable commands cannot be counted as observed repair attempts', () => {
+  assert.equal(recovery([]), null)
+  assert.equal(recovery([{ name: 'read_file', status: 'completed' }]), null)
+  assert.equal(
+    recovery([{ name: 'run_command', result: { phase: 'command', status: 'passed', planDigest: 'ls' } }]),
+    null,
+  )
 })

@@ -1,9 +1,11 @@
+import { verifyRunner } from './closure.mjs'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { writeFile, mkdir } from 'node:fs/promises'
 import { fileSha, readJson } from './study.mjs'
 import { safeJson, contained } from './workspace.mjs'
 import { diagnostics } from './diagnostics.mjs'
+import { auditTrial, auditSuites } from './audit.mjs'
 import { observe } from './grade.mjs'
 import { compareCohorts } from './comparison.mjs'
 import { buildReport } from './report.mjs'
@@ -21,6 +23,7 @@ const summaryFields = [
   'errors',
   'total',
   'failedAssertions',
+  'caseDigest',
   'reproduced',
   'reportDigest',
   'logDigest',
@@ -111,6 +114,7 @@ export async function collectEvidence(study, digest, attempt = 'first') {
   if (fileSha(manifest) !== digest || !/^[a-z0-9-]+$/u.test(attempt)) throw Error('Untrusted collection')
   const plan = readJson(manifest),
     rows = []
+  if (plan.closure !== undefined) verifyRunner(plan)
   for (const { scopeId } of plan.schedule) {
     if (!/^[a-z0-9-]+\/[a-z0-9-]+$/u.test(scopeId)) throw Error('Bad scope')
     const root = join(study, 'observations', scopeId.replace('/', '-'))
@@ -135,6 +139,7 @@ export async function collectEvidence(study, digest, attempt = 'first') {
     )
       throw Error('Unsealed trial')
     const trial = await read('worker/run/trial.json')
+    const seal = await auditTrial(root, dir, trial, grade, receipt, plan.closure === 1)
     const observation = await observe(join(root, 'worker/run'), trial)
     const row = {
       ...pick(grade, ratingFields),
@@ -142,6 +147,7 @@ export async function collectEvidence(study, digest, attempt = 'first') {
       ...observation,
       ...(await diagnostics(join(root, 'worker/run'), trial)),
       charge: receipt.charge,
+      seal,
       ledgerDigest: receipt.ledger,
       closedAt: receipt.closedAt,
       stop: outcome(trial),
@@ -155,6 +161,7 @@ export async function collectEvidence(study, digest, attempt = 'first') {
     }
     if (existsSync(join(root, dir, 'private/draft.json'))) {
       const draft = await read(dir + '/private/draft.json')
+      await auditSuites(root, join(root, dir, 'private'), draft)
       row.privateReplay = {
         ...pick(draft, ['scopeId', 'artifact', 'patchDigest', 'passesReference', 'effectiveTests']),
         ...condense(draft),

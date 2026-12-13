@@ -90,6 +90,11 @@
         "reservedCny": 0.648252,
         "accountedCny": 0.93217372
       },
+      "seal": {
+        "when": "post_grade",
+        "stateDigest": "969c8f8cfa0a81452c5657704199ab051dde40cea603c5747d1d8b67de3165cd",
+        "gradeDigest": "96cd70f80dc7c1a94ef43cb30529281db4dbf2d2c788f1a5a394c8fccead2f6f"
+      },
       "ledgerDigest": "5530b0a00d0bb9cc4d5335b4b8e460af309f6d17dc442d1aef886871137a287d",
       "closedAt": "2026-12-13T17:31:58.718Z",
       "stop": "needs_input",
@@ -109,6 +114,7 @@
           "skipped": 0,
           "total": 7,
           "failedAssertions": 0,
+          "caseDigest": "b8f193830c98543197003189e528d39c1d07caae51c92af931d769bfb4dc3830",
           "reproduced": false,
           "reportDigest": "7c61be6bec4ca3dd08e887dcfe90534f02715c41a5dbdcf1aacef4cb180cf98f",
           "logDigest": "04c2675e467192a4538992ba3caaecf215e3c1e0a534ced4aed980498c6b7811"
@@ -122,6 +128,7 @@
           "skipped": 0,
           "total": 11,
           "failedAssertions": 0,
+          "caseDigest": "342016340873f50dd747c0a30a2a348e5d383746cf7b2d3ee0eda06709942fc7",
           "reproduced": false,
           "reportDigest": "0ae093f4c93f2d1dd37eb15af9b9525f68bb68e9eabdf102ce8d9513f50b0745",
           "logDigest": "a81ba8244ce7c867860bfc958d2fe00b8e8535f9df4f87ef88cad6ef2891ac67"
@@ -135,6 +142,7 @@
           "skipped": 0,
           "total": 11,
           "failedAssertions": 0,
+          "caseDigest": "342016340873f50dd747c0a30a2a348e5d383746cf7b2d3ee0eda06709942fc7",
           "reproduced": false,
           "reportDigest": "64eca8707a89e6f9eaeb01fc1b8689457f931c87d574e4c107c6b84733fb21a4",
           "logDigest": "4fbacd3ef8a1108a7bc0dde410e86a0c1abebc1d6712f299c0d710f3d03a17ec"
@@ -231,6 +239,11 @@
         "reservedCny": 0,
         "accountedCny": 0.63777052
       },
+      "seal": {
+        "when": "post_grade",
+        "stateDigest": "a8c9361fc04062628f12242db078181035111a383b9d50fbb50c53e1a4682c84",
+        "gradeDigest": "227b8f9b56e8be6ea2a20fea8d8183a937be89b2ce108e65c01d4594793791a1"
+      },
       "ledgerDigest": "8ffe646807a5878b2d6fe291914c66f8eb808e184bd99f7838c289f53cd473a3",
       "closedAt": "2026-12-13T17:41:13.250Z",
       "stop": "independent_verification_repair_limit",
@@ -250,6 +263,7 @@
           "skipped": 0,
           "total": 7,
           "failedAssertions": 0,
+          "caseDigest": "b8f193830c98543197003189e528d39c1d07caae51c92af931d769bfb4dc3830",
           "reproduced": false,
           "reportDigest": "2813f1ce3ef3bd5b3e34bb2fc34af0be84f8ac8a6b52152ff82b8e29f5cf562e",
           "logDigest": "bffa9ebc74eeb2980339502e3d7615ebe734c71371a4147eebd529a9ddf1db2c"
@@ -263,6 +277,7 @@
           "skipped": 0,
           "total": 8,
           "failedAssertions": 0,
+          "caseDigest": "67f685ba4849eed826b9beddaba887b080ab7f2a7a6f996d6509008d123767b7",
           "reproduced": false,
           "reportDigest": "314da5880653779ef80368d5017ae175c8b9e9c7cae0f2e9e763f15c2fa7e1c8",
           "logDigest": "d7ba1289d85d5cc1720cd64ef6a9af883d8baba33f11cf6da2e5e8755c29c36c"
@@ -276,6 +291,7 @@
           "skipped": 0,
           "total": 8,
           "failedAssertions": 0,
+          "caseDigest": "67f685ba4849eed826b9beddaba887b080ab7f2a7a6f996d6509008d123767b7",
           "reproduced": false,
           "reportDigest": "af83556bf79c6993f48cb4ae8742aff66e073578bbd865a8c30919e8a08d99f3",
           "logDigest": "309eaca92980e79bf595a980af668818ed8c651e7def3d3bbf07393e237c35c9"
@@ -325,8 +341,8 @@
         "humanInterventions": 0,
         "effectiveInvestigationSteps": null,
         "repairAttempts": null,
-        "recoveryAttempts": 0,
-        "recoverySuccesses": 0
+        "recoveryAttempts": null,
+        "recoverySuccesses": null
       },
       "files": {
         "production": 0,
@@ -355,11 +371,7 @@
         "total": 7,
         "reportDigest": "4a6b94c2a9bd5e643b73ab1f2f1cc60d7d4228331521b020e13382ba2ca105bf"
       },
-      "recovery": {
-        "red": 0,
-        "testFirst": 0,
-        "repair": 0
-      },
+      "recovery": null,
       "policy": {
         "approved": 1,
         "rejected": 1,
@@ -374,6 +386,11 @@
         "knownCostCny": 0.06013344,
         "reservedCny": 2.353152,
         "accountedCny": 2.41328544
+      },
+      "seal": {
+        "when": "post_grade",
+        "stateDigest": "6d13c6ea9f8817c6026709a2abdbd8aa7e04f10d30c638c509a799d5f8449696",
+        "gradeDigest": "37b51db7910fe5b520bac9a68399dafa2cbeb9fce7609aa7dad0891df75f760c"
       },
       "ledgerDigest": "22b364bb660e9e6f8e3691c53583c81e16251c14ea27d5c407b9e8417e9850eb",
       "closedAt": "2026-12-13T17:41:52.614Z",

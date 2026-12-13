@@ -1,8 +1,8 @@
 import { cp, copyFile, mkdir, readdir, realpath, unlink, lstat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { join, relative, isAbsolute, dirname, sep } from 'node:path'
-import { fileSha } from './study.mjs'
-import { assessFiles } from './judge.mjs'
+import { fileSha, sha } from './study.mjs'
+import { assessFiles, testSupport } from './judge.mjs'
 
 const ignored = new Set([
   'node_modules',
@@ -30,7 +30,7 @@ export async function safeJson(root, file) {
   return path
 }
 
-async function index(root) {
+async function index(root, modes = false) {
   const files = new Map()
   async function visit(dir, depth) {
     if (depth > 50) throw Error('Invalid tree depth')
@@ -42,13 +42,17 @@ async function index(root) {
         const info = await lstat(path)
         if (!info.isFile() || info.nlink > 1 || info.size > 128 * 1024 * 1024)
           throw Error('Unsupported link or oversized file')
-        files.set(relative(root, path), fileSha(path))
+        files.set(relative(root, path), modes ? [info.mode & 0o777, fileSha(path)] : fileSha(path))
         if (files.size > 20000) throw Error('Tree limit exceeded')
       }
     }
   }
   await visit(root, 0)
   return files
+}
+export async function treeDigest(root) {
+  const files = [...(await index(root, true))].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return sha(JSON.stringify(files))
 }
 export async function compareTrees(base, work) {
   const before = await index(base),
@@ -76,7 +80,9 @@ export async function materialize({ base, work, patch, destination, sources, tes
     mode: constants.COPYFILE_FICLONE,
   })
   for (const item of patch) {
-    if (files.protected.includes(item.path) || !(files.newTests.includes(item.path) ? tests : sources)) continue
+    const support = item.kind === 'added' && testSupport(item.path)
+    if (files.protected.includes(item.path) || !(support || files.newTests.includes(item.path) ? tests : sources))
+      continue
     if (item.path.split('/').some((part) => !part || part === '..' || part === '.' || ignored.has(part)))
       throw Error('Unexpected file identity')
     const target = join(destination, item.path)

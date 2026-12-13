@@ -1,10 +1,11 @@
+import { assertClosed, verifyRunner } from './closure.mjs'
 // Independent diagnostic only. A private draft is never a delivery, even when every replay passes.
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { archive, suite } from './suite.mjs'
+import { archive, suite, runRegressionPair } from './suite.mjs'
 import { readJson, sha, fileSha } from './study.mjs'
 import { contained, compareTrees, safeJson } from './workspace.mjs'
-import { assessFiles } from './judge.mjs'
+import { assessFiles, demonstratedRegression } from './judge.mjs'
 
 export async function checkPrivateDraft({ study, repository, scopeId, digest, sources, attempt = 'first' }) {
   const path = join(study, 'study.json')
@@ -14,6 +15,8 @@ export async function checkPrivateDraft({ study, repository, scopeId, digest, so
     item = plan.schedule.find((s) => s.scopeId === scopeId)
   if (!item) throw Error('Unknown task')
   const root = join(study, 'observations', scopeId.replace('/', '-'))
+  verifyRunner(plan)
+  await assertClosed(root, readJson(join(root, 'receipt.json')))
   const grading = await contained(root, join(root, 'grade-' + attempt)),
     rating = readJson(join(grading, 'grade.json'))
   if (rating.diagnostic.matchesDelivery !== false || !rating.diagnostic.production) return null
@@ -40,14 +43,8 @@ export async function checkPrivateDraft({ study, repository, scopeId, digest, so
     })
     check.passesReference = check.independent.passed && check.independent.total === rating.expected
     if (files.newTests.length) {
-      for (const [label, sources] of [
-        ['before', false],
-        ['after', true],
-      ])
-        check[label] = await suite(context, label, { sources, tests: true, files: files.newTests })
-      check.effectiveTests = Boolean(
-        check.before.reproduced && check.after.passed && check.before.total === check.after.total,
-      )
+      Object.assign(check, await runRegressionPair(context, files.newTests))
+      check.effectiveTests = demonstratedRegression(check.before, check.after)
     }
     await writeFile(join(directory, 'draft.json'), JSON.stringify(check, null, 2) + '\n', {
       flag: 'wx',

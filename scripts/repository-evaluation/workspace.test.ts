@@ -41,3 +41,25 @@ test('a failed run may clean its worktree but a completed delivery must remain v
   await mkdir(workspace)
   assert.equal(await deliveryPath(root, { workspace, claimedCompleted: true }), workspace)
 })
+
+test('gives the same new test helpers to both comparison sides, without replacing existing sources', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'baseline-helpers-')))
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const base = join(root, 'base'),
+    work = join(root, 'work')
+  for (const root of [base, work]) {
+    await mkdir(join(root, 'tests'), { recursive: true })
+    await writeFile(join(root, 'tests', 'existing.ts'), root === base ? 'original' : 'changed')
+  }
+  await writeFile(join(work, 'tests/helper.ts'), 'test support')
+  await writeFile(join(work, 'tests/check.test.ts'), 'checks')
+  await writeFile(join(work, 'source.ts'), 'production')
+  const patch = await compareTrees(base, work)
+  for (const sources of [false, true]) {
+    const destination = join(root, sources ? 'after' : 'before')
+    await materialize({ base, work, patch, destination, sources, tests: true })
+    assert.equal(await readFile(join(destination, 'tests/helper.ts'), 'utf8'), 'test support')
+    assert.equal(await readFile(join(destination, 'tests/existing.ts'), 'utf8'), 'original')
+    if (!sources) await assert.rejects(readFile(join(destination, 'source.ts')))
+  }
+})

@@ -1,3 +1,4 @@
+import { verifyRunner } from './closure.mjs'
 // Opt-in macOS reproduction of the published protocol. "run" is the only action
 // that starts inference. Neither credentials nor network package installs are used.
 import { existsSync } from 'node:fs'
@@ -148,8 +149,9 @@ async function reproduce([action, root, digest, limit, ...extra]) {
     return
   }
   if (fileSha(join(study, 'study.json')) !== digest) throw Error('Use this reproduction’s digest')
+  verifyRunner(readJson(join(study, 'study.json')))
   if (action === 'run') return runOffline({ ...config, until: runLimit(limit) })
-  if (action === 'grade') return scoreClosed(config, plan)
+  if (action === 'grade') return scoreClosed(config, readJson(join(study, 'study.json')))
   console.log(await exportEvidence({ ...config, folder: join(root, 'publication') }))
 }
 

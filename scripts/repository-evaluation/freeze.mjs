@@ -1,3 +1,4 @@
+import { scoring } from './closure.mjs'
 import { writeFileSync } from 'node:fs'
 import { verifiedTrees } from './source-trees.mjs'
 import { join } from 'node:path'
@@ -14,6 +15,7 @@ export const runnerFiles = [
   'launch.mjs',
   'judge.mjs',
   'billing.mjs',
+  ...scoring.map((name) => name + '.mjs'),
 ]
 export function adapters() {
   return Object.fromEntries(
@@ -78,6 +80,7 @@ export function freeze({ study, repository, sources, qualification, poolFile, ol
     seedMapDigest: fileSha(join(study, 'seed-map.json')),
     opencodeBinary: historical.opencodeBinary,
     rgDigest: fileSha(join(study, 'seed/bin/rg')),
+    closure: 1,
     runner: adapters(),
     poolDigest: qualified.manifestDigest,
     modelTrials: 1,

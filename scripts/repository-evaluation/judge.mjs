@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 const testFile = (path) => /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(path)
 const code = (path) =>
   /\.[cm]?[jt]sx?$/u.test(path) && !testFile(path) && !/(^|\/)(?:tests?|__tests__|fixtures)\//u.test(path)
@@ -10,6 +12,7 @@ const evidence =
 const infrastructure =
   /(?:TypeError|SyntaxError|ReferenceError|TimeoutError|timed out|Cannot find module|Failed to resolve import|Failed to load url|Uncaught Exception|Unhandled Rejection)/iu
 
+export const testSupport = (path) => /(?:^|\/)(?:tests?|__tests__)\//u.test(path)
 export function assessFiles(changes) {
   const locked = [],
     newTests = [],
@@ -18,6 +21,7 @@ export function assessFiles(changes) {
     if (testFile(path) && kind === 'added') newTests.push(path)
     else if (
       testFile(path) ||
+      (testSupport(path) && kind !== 'added') ||
       configuration(path) ||
       /(^|\/)(test[-.]setup|setupTests|vitest\.setup)\./u.test(path)
     )
@@ -25,6 +29,50 @@ export function assessFiles(changes) {
     else if (code(path) && /^(apps|packages|scripts)\//u.test(path)) production.push(path)
   }
   return { production: production.length, productionPaths: production, protected: locked, newTests }
+}
+// Compare the collected tests across the two clean checkout locations.
+// Equal totals alone do not exclude conditionally registering a different test.
+export function caseIdentity(report) {
+  const names = []
+  for (const suite of report?.testResults ?? []) {
+    if (typeof suite.name !== 'string') return
+    const path = suite.name.replace(/^.*?\/sandbox-[a-z-]+\/repo\//u, '')
+    if (!path || path.startsWith('/')) return
+    for (const test of suite.assertionResults ?? []) {
+      if (typeof test.fullName !== 'string' || !test.fullName.trim()) return
+      names.push(JSON.stringify([path, test.fullName]))
+    }
+  }
+  if (!names.length || names.length !== report.numTotalTests || new Set(names).size !== names.length) return
+  return createHash('sha256').update(JSON.stringify(names.sort())).digest('hex')
+}
+
+export function reproducedAssertion(row) {
+  return Boolean(
+    row?.passed === false &&
+      row.code === 1 &&
+      !row.timedOut &&
+      !row.errors &&
+      !row.error &&
+      !row.skipped &&
+      Number.isSafeInteger(row.red) &&
+      row.red > 0 &&
+      row.red === row.failedAssertions &&
+      Number.isSafeInteger(row.green) &&
+      row.green >= 0 &&
+      row.total === row.red + row.green,
+  )
+}
+export function demonstratedRegression(before, after) {
+  return Boolean(
+    before?.reproduced &&
+      reproducedAssertion(before) &&
+      after?.passed &&
+      before.total === after.total &&
+      typeof before.caseDigest === 'string' &&
+      /^[a-f0-9]{64}$/u.test(before.caseDigest) &&
+      before.caseDigest === after.caseDigest,
+  )
 }
 export function summarizeSuite(process, report) {
   const status = { code: process.code, timedOut: Boolean(process.timedOut) }
@@ -47,9 +95,13 @@ export function summarizeSuite(process, report) {
   const failedAssertions = messages.filter(
     (message) => evidence.test(message) && !infrastructure.test(message),
   ).length
-  const reproduced = valid && red > 0 && process.code === 1 && red === failed.length && red === failedAssertions
+  const reproduced =
+    valid &&
+    red === failed.length &&
+    reproducedAssertion({ ...status, total, red, green, passed, failedAssertions, errors, skipped })
   return {
     ...status,
+    caseDigest: caseIdentity(report),
     total,
     green,
     red,
@@ -74,9 +126,7 @@ export function classify({
   requiresTest = true,
 }) {
   const independentPassed = Boolean(independent?.passed && independent.total === expected)
-  const effectiveTests = Boolean(
-    files?.newTests?.length && before?.reproduced && after?.passed && after.total === before.total,
-  )
+  const effectiveTests = Boolean(files?.newTests?.length && demonstratedRegression(before, after))
   const publicPassed = Boolean(publicCheck?.passed && publicCheck.total === publicExpected)
   const prReady = Boolean(
     claimedCompleted &&
@@ -103,6 +153,7 @@ export function classify({
 // Use the actual recorded command, not a digest of the preparation branch or the wall deadline.
 export function recovery(receipts, commands = new Map()) {
   if (!receipts) return null
+  let observed = false
   let sourceEdits = 0,
     testEdits = 0,
     repair = 0,
@@ -126,6 +177,7 @@ export function recovery(receipts, commands = new Map()) {
     const check = command ? [command.executable, ...command.args].join(' ') : result.planDigest
     if (!check || (tool.name !== 'run_test_plan' && !/\b(vitest|test|typecheck)\b/u.test(check))) continue
     if (!['failed', 'passed'].includes(result.status)) continue
+    observed = true
     if (result.id) seen.add(result.id)
     if (result.status === 'failed') {
       red++
@@ -138,5 +190,5 @@ export function recovery(receipts, commands = new Map()) {
     if (prior.sourceEdits > 0) repair++
     else if (prior.testEdits > 0) testFirst++
   }
-  return { red, testFirst, repair }
+  return observed ? { red, testFirst, repair } : null
 }
