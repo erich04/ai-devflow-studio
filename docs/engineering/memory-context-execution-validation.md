@@ -1,6 +1,8 @@
 <a id="memory--context--compact-execution-validation"></a>
 
-# 记忆、上下文与压缩的执行验证
+# 记忆、上下文与压缩的执行验证（2026 年 9 月）
+
+> 这是早期本地记忆的历史结果。当时的工作流和命令已经变更。现行复验见[查询与更正](../validation/2026-12-13-memory-lifecycle/README.md)和[上下文与成本](../validation/2026-12-12-runtime-evidence/README.md#上下文与成本)。
 
 实现分支：`codex/memory-context-execution-20260915`，基于 main `ff51b991`。本工作不改变已发布的 v2.3.0 安装包。
 
@@ -70,21 +72,9 @@
 
 <a id="run-it-again"></a>
 
-## 再次运行
+## 旧环境与命令
 
-使用尚未占用的输出目录。验证程序拒绝覆盖已有报告/仓库。通过本地环境提供凭据，不将 API 密钥放进命令参数或提交到仓库。明确执行付费运行时需要以下变量：
-
-- `DEVFLOW_MEMORY_LIVE=1`
-- `DEVFLOW_AGENT_OPENAI_API_KEY`
-- `DEVFLOW_AGENT_OPENAI_BASE_URL`
-- `DEVFLOW_AGENT_OPENAI_MODEL`
-- 可选 `DEVFLOW_MEMORY_LIVE_OUTPUT`；不提供时在 `out/` 下创建新的时间戳目录。
-
-当时运行 `corepack pnpm test:memory-context-live`（该命令已移除）。没有启用标志时报告跳过，不加载凭据，也不联系服务商。脱敏报告包含各场景编码 Run ID、提示内容存在性检查、上下文回执、自动与按需证据检查、Token 结算及断言，不包含 API 密钥或完整服务商请求。报告的 `promptCache` 按阶段汇总服务商返回的缓存命中与未命中 token，并记录 system prompt 摘要的种类数；2026-09-30 的前缀缓存对比见 [ADR 0024](../adr/0024-governed-memory-learning-and-recall.md#consequences)。
-
-repair 阶段另有 `corepack pnpm test:native-repair-live`，使用相同的三个凭据变量和单独的启用标志 `DEVFLOW_NATIVE_REPAIR_LIVE=1`，可选 `DEVFLOW_NATIVE_REPAIR_LIVE_OUTPUT`。测试只放在 Native v2 清单跳过的 `build/` 下，所以 initial 提案通常会让已保存测试失败并进入 repair；报告记录 repair 提示的结构（失败位置、只读片段路径、initial 替换数），不保存提示正文。initial 猜中时脚本失败并说明没有触发 repair。
-
-<a id="cursor-consultation"></a>
+当时的复跑步骤和版本前提保留在[历史提交](https://github.com/erich04/ai-devflow-studio/blob/2a5fabea2e9f249c328ac4051f88fd8b3146257d/docs/engineering/memory-context-execution-validation.md#再次运行)。当前主干已移除这组联合验证的入口。
 
 ## Cursor 咨询记录
 

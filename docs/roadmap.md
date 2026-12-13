@@ -6,6 +6,8 @@
 
 需求文档定义里程碑结果，计划定义实施与验证，ADR 记录架构决定，发布证据证明实际交付。其他文件不建立并行路线图；研究和提案只有被本文正式纳入后，才改变产品顺序。
 
+当前源码能力、历史实验和发布证据分开阅读。参见[实测与复现](validation/README.md)、[当前发布](#当前发布)与[源码变更](#source-december-2026)。
+
 ## Memory P0 / P1 / P2：实现与集成
 
 代码集成记录为 OpenCode 诊断与费用恢复依赖 [PR #222](https://github.com/erich04/ai-devflow-studio/pull/222)，以及 Memory [PR #223](https://github.com/erich04/ai-devflow-studio/pull/223)。Memory 整合删除后候选投影与 OpenCode 学习 harness，补充大小提示、轮内记忆新鲜度、L0、repair 公开摘要和 [ADR 0026](adr/0026-persistent-conversation-context.md) 的最小持久会话压缩契约。Native 固定循环、协调器无模型消费者和完整 V3.x 目标不因此改变。
@@ -149,7 +151,7 @@ V2.0、V2.1 和 V2.2 均已完成，有限的已接受 2.x 线已结束。候选
 
 这些是里程碑完成证据；另行发布的 `v2.2.0` 使用 `docs/releases/v2.2.0/release-*` 及 `docs/plans/v2.2-release-signoff.md`，不重写任何记录。
 
-V2.3 已按 `docs/plans/v2.3-release-signoff.md` 和 `docs/guides/devflow-studio-v2.3-walkthrough.md` 完成独立发布，证据不重写。当前优先级是逐项修复并验证已报告的工作台布局、节点内容层级、会话用量、长时运行及中文文档问题，以真实仓库完整流程补齐证据，再关闭实质解决的 Issue。上述修复已经 #178 合入；随后按[任务中心化工作区改造方案](plans/task-centered-workspace-redesign-2026-09-28.zh-CN.md)完成 S0–S6（#183–#190），各批次记录见 `docs/validation/workspace-redesign-s*-20260928.md`。
+V2.3 已按 `docs/plans/v2.3-release-signoff.md` 和 `docs/guides/devflow-studio-v2.3-walkthrough.md` 完成独立发布，证据不重写。当时的工作台布局、节点内容、会话用量和长任务修复已由 #178 合入。随后按[任务中心化工作区改造方案](plans/task-centered-workspace-redesign-2026-09-28.zh-CN.md)完成 S0–S6（#183–#190），各批次记录见 `docs/validation/workspace-redesign-s*-20260928.md`。
 
 截至 2026-11-05（`main` 至 #308），主干已完成并合入以下增量能力（均需从源码构建，未形成新发布安装包）：
 - **工作台决定页（UX 第 1 批 #279、第 2a 批 #296）**：01–04 阶段（需求澄清、方案设计、开发实现、测试证据）统一为顶部「你的决定」栏 + 原文/精确行级差异 + 卡片 + 版本化本机修订清单，右侧面板更名为「答疑」并与决定页联动；本地库升级至桌面 schema 42，支持不可覆盖改动修订、手动自检与显式测试证据确认。05/06 阶段的 UX 第 2b 批尚未合入。
@@ -162,6 +164,17 @@ V2.3 已按 `docs/plans/v2.3-release-signoff.md` 和 `docs/guides/devflow-studio
 [Native Coding Harness v3](guides/native-coding-harness-v3.md)已在主干源码中可用。其开发记录见 [PR #238](https://github.com/erich04/ai-devflow-studio/pull/238)，集成后的主干包含[统一升级 #334](https://github.com/erich04/ai-devflow-studio/pull/334)、[交付与上下文改进 #335](https://github.com/erich04/ai-devflow-studio/pull/335)和[日常验证范围调整 #336](https://github.com/erich04/ai-devflow-studio/pull/336)。
 
 本次源码增量用[工作请求到回归的演练](guides/devflow-task-lifecycle.zh-CN.md)串联共享入队额度、执行调度、知识与经验、上下文恢复、独立测试和候选导出。[实验记录](validation/2026-12-12-lifecycle/README.md)区分开发题、独立题和定向复测。它没有完成早期 31 题、三执行器的发布对照，也没有形成新的安装包或签名验收。
+
+<a id="source-december-2026"></a>
+
+### 2026-12-13 运行时、交付与可靠性
+
+- [Native](adr/0032-native-coding-strategies.md) 统一 Fast、Agent 和默认 Auto，保留历史 V2 续跑。OpenCode 单独接入。[30 题对照](validation/2026-12-12-runtime-evidence/README.md)与[12 个问题的模块练习](validation/2026-12-12-studio-cases/README.md)分别记录初稿、返修和未提交的任务。
+- [网关、租约与恢复](adr/0033-worker-leases-and-model-routes.md)覆盖两份 API、多个 Worker、资源上限及可能已计费的中断。[实测](validation/2026-12-13-reliability/README.md)区分入队、领取和执行，也记录了长任务追踪遗漏及复验。
+- [项目记忆](adr/0034-project-memory-evidence.md)增加来源、冲突、撤销、隔离和使用回执。当前桌面数据库版本为 44，团队数据库版本为 40。[记忆对照](validation/2026-12-13-memory-lifecycle/README.md)同时报告错误修改与检索退化。
+- [Native 分工与审查](adr/0035-scoped-native-delegation.md)把委派权限、合并和独立意见留在可核对的修订上。操作员还可[对照运行新增测试](validation/2026-12-13-test-comparison/README.md)。两版都通过时仍需检查测试能否复现问题。
+
+以下继续记录 V2.2 里程碑当时的范围和数据库版本。
 
 V2.2 契约集已冻结于：
 

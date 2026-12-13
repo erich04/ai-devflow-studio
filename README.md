@@ -4,7 +4,7 @@
 
 将一个需求依次推进到澄清、设计、实现、测试、草稿拉取请求（Draft pull request）和业务验收。开发者在 Electron 中工作，评审者通过 Web 控制台核对证据、策略与费用，再批准下一步。
 
-[快速开始](#quick-start) · [完整流程](#from-request-to-acceptance) · [交付演练](docs/guides/devflow-task-lifecycle.zh-CN.md) · [实测与失败](docs/validation/2026-12-12-lifecycle/README.md) · [架构](#architecture) · [文档](#documentation) · [项目简介](docs/product/project-introduction.zh-CN.md)
+[快速开始](#quick-start) · [完整流程](#from-request-to-acceptance) · [交付演练](docs/guides/devflow-task-lifecycle.zh-CN.md) · [实测与失败](docs/validation/README.md) · [架构](#architecture) · [文档](#documentation) · [项目简介](docs/product/project-introduction.zh-CN.md)
 
 <a id="architecture-overview-diagram"></a>
 
@@ -18,7 +18,7 @@ _系统与进程边界动态拓扑图：动态箭头与脉冲光点表示运行�
 
 <a id="from-request-to-acceptance"></a>
 
-这份源码中的[可复现演练](docs/guides/devflow-tested-delivery.md)演示如何从需求写出会失败的用例，用 Native v2、v3 或 OpenCode 实现变更，并核验最终文件。[30 题交付对照](docs/validation/2026-12-12-runtime-evidence/README.md)给出四种运行方式的初稿、修复与成本记录。也可以从[上下文折叠与记忆检索实测](docs/validation/2026-12-12-devflow/README.md)开始，查看每组的输入量、失败和限制。
+第一次体验可跟着[交付演练](docs/guides/devflow-task-lifecycle.zh-CN.md)从工作请求走到回归。要在自己的项目里使用 Native 或 OpenCode，先看[如何从需求写出会失败的用例](docs/guides/devflow-tested-delivery.md)。[实测索引](docs/validation/README.md)把 30 题执行器对照、12 个 Studio 问题、记忆污染、入队压测和故障接管分别连到实现、结果与已知失败。
 
 ## 从需求到验收
 
@@ -28,8 +28,8 @@ _系统与进程边界动态拓扑图：动态箭头与脉冲光点表示运行�
 | --- | --- | --- |
 | **需求澄清** | 将请求整理为需求、验收标准和非目标；在门禁决定页审阅原文、处理审查意见与待确认问题，并通过修订清单生成新版本或确认需求 Gate。 | 版本化澄清产物、修订记录与人工决策。 |
 | **方案设计** | 结合常驻项目知识与上下文提出实现方案；在同一套门禁决定页按版本审阅、汇总修订清单生成新版或批准方案 Gate。 | 版本化设计产物、参考依据与开发批准。 |
-| **开发实现** | 在受管理的 Git 工作树中运行 Native Coding（v2）或 OpenCode；在决定页审阅精确行级差异、权限/问答/自检卡片，支持 Native 按清单修订与手动自检。 | 可审查的不可变变更修订、执行轨迹与用量记录。 |
-| **测试证据** | 执行项目保存的测试命令，将通过结果绑定精确已批准改动指纹，并由用户显式确认测试证据后再进入交付。 | 绑定 Run、节点与精确改动指纹的测试证据（Test Evidence）。 |
+| **开发实现** | 在受管理的 Git 工作树中使用 Native（默认 Auto，可指定 Fast 或 Agent）或 OpenCode。核对授权范围和具体修改。Native 支持对冻结修订请求独立审查。 | 变更修订、执行轨迹与用量记录。 |
+| **测试证据** | 执行项目保存的测试命令，将通过结果绑定已批准的改动指纹。条件满足时可在 Native 审查页先[对照运行新增测试](docs/guides/native-coding-harness-v3.md#对照运行新增测试)。 | 绑定 Run、节点与改动指纹的测试证据（Test Evidence），由用户确认后进入交付。 |
 | **PR 交付** | 准备交付包，取得独立的 Web 批准后发布获准的提交。 | 经核验的分支头与 Draft pull request。 |
 | **业务验收** | 对照需求目标，核对交付结果与证据。 | 明确的业务验收结论。 |
 
@@ -80,6 +80,7 @@ _在历史步骤上的操作不会改变实际进度。「材料与版本」按�
 | **独立对话（答疑）** | Direct Provider 或 OpenCode 可查询 Run、节点、产物、仓库文件、知识、项目记忆（`memory_search`）以及待批准改动与受管工作区。每个会话分别保存历史、草稿、问题和执行方式。 |
 | **编码** | 共享编码执行器（Coding Executor）契约同时支持 **OpenCode** 与 **Native Coding**。OpenCode（核对版本 1.18.15）支持命令输入绑定授权、交互式[问答](docs/engineering/opencode-question-protocol.md)、单层串行[有界子任务](docs/engineering/opencode-bounded-tasks.md)（`devflow-worker`）和白名单只读[公开文档读取](docs/engineering/opencode-public-documents.md)（`devflow_document`）。新建 Native 任务默认用 Auto，可指定局部编辑 Fast 或多轮 Agent。Auto 按证据在同一会话从 Fast 转入 Agent，保留权限、预算和上下文。[多轮执行](docs/guides/native-coding-harness-v3.md)支持中断与恢复、独立验收及按需查询项目记忆。历史 Native v2 任务沿原执行器继续。 |
 | **门禁审查（Gate Review）** | 支持内置仓库只读审查（无需 OpenCode）或 Direct Provider；依据常驻阶段知识与已有证据提出带级别标记的意见、证据缺口、建议测试和策略建议，并可与待确认问题合并呈现。模型不会批准 Gate。 |
+| **Native 委派** | Agent 模式可让子任务分别调查、规划、实施、编写测试、核对标准和提议经验。父任务显式合入，操作员可以另请只读会话检查差异。各角色共用根预算。见[权限与交接](docs/adr/0035-scoped-native-delegation.md)。 |
 | **有界协作** | 高级 Supervisor/Specialist 运行时采用预先定义的任务依赖图、共享预算、限定能力和工作区单写入者租约。详见 [V2.2 契约与评估范围](docs/product/prd/v2.2-multi-agent-execution-tenancy-prd.md)。 |
 
 右侧独立的项目会话面板现称「**答疑**」（默认收起，点标题行或卡片上的「讨论」展开并直接显示待发送输入框，无需弹窗；收起再打开时草稿仍在），自动展示当前查看的任务、步骤与材料版本，并在消息中以简洁引用标签替代展开的完整引用头。答疑中的建议可直接**加入当前版本的修订清单**，或保存为**待确认的节点提案**；保存或加入清单本身不会修改代码、批准 Gate 或发布 PR。
@@ -369,6 +370,8 @@ corepack pnpm verify
 
 | 命令 | 范围 |
 | --- | --- |
+| `corepack pnpm report:peer-review` / `corepack pnpm report:generated-suites` | 离线重算[审查成本与收益](docs/validation/2026-12-13-collaboration/README.md)、[测试误判与回归](docs/validation/2026-12-13-test-comparison/README.md)。 |
+| `corepack pnpm test:trace-handoff --fixture-weak` / `--fixture-repair` | 固定回复、隔离容器。验证弱测试未经说明无法批准，以及返修后能否通过独立验收。需要[固定 Node 镜像](docs/validation/2026-12-13-test-comparison/README.md#证据边界与重算)。 |
 | `corepack pnpm report:lifecycle` | [离线复算](docs/validation/2026-12-12-lifecycle/README.md)两批交付、失败案例、三执行器对照、记忆排名、队列和容器开销。 |
 | `corepack pnpm test:worker-faults` | 强杀 Worker、重启 API、短暂断开数据库并中断模拟模型响应。需 Docker 和[固定镜像](docs/guides/devflow-worker-operations.zh-CN.md#验证)。 |
 | `corepack pnpm test:task-lifecycle --browser` | 使用临时 Postgres、Docker、Chromium 和固定模型回放完成三个任务。[准备镜像与复现步骤](docs/guides/devflow-task-lifecycle.zh-CN.md) |
@@ -381,7 +384,7 @@ corepack pnpm verify
 | `corepack pnpm test:e2e` | 使用隔离演示服务验证浏览器工作台与 Web 交互。 |
 | `corepack pnpm test:electron-smoke` | 真实 Electron 主进程/preload、本地 SQLite 与流程操作。 |
 | `corepack pnpm test:native-coding-electron-smoke` | 通过受控本地模型服务验证 Native Coding 批准、工作树修改、测试与证据。 |
-| `node scripts/native-coding-electron-smoke.mjs --harness-v3` | 多轮 Native v3 的真实 Electron 问答、修订审批、独立验证与工作流；本地模拟模型。另加 `--manual-acceptance` 检查无自动测试的人工验收。实现与发布验收分开，见 [Native v3 指南](docs/guides/native-coding-harness-v3.md)。 |
+| `node scripts/native-coding-electron-smoke.mjs --harness-v3` | 通过兼容参数选择 Native Agent，在真实 Electron 窗口用本地模拟模型验证问答、修订审批、独立验证与工作流。另加 `--manual-acceptance` 检查无自动测试的人工验收。实现与发布验收分开，见 [Native 使用指南](docs/guides/native-coding-harness-v3.md)。 |
 | `corepack pnpm test:build-test-electron-smoke` | 通过本机模型替身与真实 Electron 验证开发/测试决定页、修订清单、自动修复、证据失效与显式确认。 |
 | `corepack pnpm test:workbench-conversation-electron-smoke` | 真实 Electron 中验证答疑对话、逐步骤恢复、预算继续、原生工具、候选人工确认保存与重启历史；模型端点为本地模拟。 |
 | `corepack pnpm test:native-conversation-live` | 显式选择既有授权凭证，在隔离 Electron 中验证官方 flash 的原生协议和提案；会真实计费，配置与证据见 [#231 验证记录](docs/validation/issue-231-native-conversation-20261010.md)。 |
@@ -426,7 +429,7 @@ CLI 默认创建随机命名的临时 bank。自定义 `--bank-id` 必须以 `de
 - 本地执行由 Electron 负责。Web 批准不提供远程 Shell 能力，答疑对话也不能绕过流程权限。
 - 桌面项目记忆需要配对、启用和独立的 Hindsight bank。Worker 交付经验仅适用于显式开启复用的审核计划。二者都不能满足 Gate 条件或授权操作。
 - 已实现常驻阶段知识、经过评估的混合检索路径、本机 Hindsight 接入与可信本地 stdio MCP 执行；外部托管向量服务集成和远程 MCP 传输仍延期处理。
-- 任务页 01–04 阶段已统一为决定页，05 PR 交付与 06 业务验收的决定页改造留待后续 UX 第 2b 批。多轮 Native Coding v3 的验证范围见[使用指南](docs/guides/native-coding-harness-v3.md)。
+- 任务页 01–04 阶段已统一为决定页，05 PR 交付与 06 业务验收的决定页改造留待后续 UX 第 2b 批。Native 编码、审查和测试对照的验证范围见[使用指南](docs/guides/native-coding-harness-v3.md)。
 - 有界协作具备明确限制。草稿 PR 交付和业务验收不包含自动合并、生产部署或生产运维。
 - macOS 已有真实窗口验证和未签名试用包。常规 CI 不验证 Windows 兼容性。签名安装包与完整平台发布验收仍需单独完成。
 
@@ -434,14 +437,14 @@ CLI 默认创建随机命名的临时 bank。自定义 `--bank-id` 必须以 `de
 
 ## 文档
 
-从[交付与回归演练](docs/guides/devflow-task-lifecycle.zh-CN.md)进入系统，再用[实验数据与限制](docs/validation/2026-12-12-lifecycle/README.md)核对结论。
+新任务从[桌面操作](docs/guides/native-coding-harness-v3.md)或[后台任务与故障处理](docs/guides/devflow-worker-operations.zh-CN.md)开始。要核对实验结论和未解决的问题，见[实测与复现](docs/validation/README.md)。
 
 | 需要了解的内容 | 阅读入口 |
 | --- | --- |
 | 项目简介 | [项目简介](docs/product/project-introduction.zh-CN.md) |
 | 产品术语与历史设计 | [产品定义](docs/product/product-definition.md)、[上下文术语表](CONTEXT.md)、[架构决策](docs/adr/) |
 | 任务页、决定页与 Web 控制台结构 | [工作区改造方案](docs/plans/task-centered-workspace-redesign-2026-09-28.zh-CN.md)、[UX 第 1 批（澄清/设计）](docs/plans/ux-batch1-clarify-design-2026-10-30.zh-CN.md)、[UX 第 2a 批（开发/测试）](docs/plans/ux-batch2a-build-test-2026-10-31.zh-CN.md)、[界面设计理由](docs/product/details/ui-design-rationale.md)、[对话架构](docs/engineering/workbench-conversations.md) |
-| 知识、项目记忆与上下文 | [常驻知识上下文（ADR 0025）](docs/adr/0025-resident-knowledge-context.md)、[项目记忆（Hindsight）](docs/engineering/project-memory.md)、[ADR 0030](docs/adr/0030-hindsight-project-memory.md)、[Hindsight 接入](docs/engineering/hindsight-integration.md)、[项目记忆收尾验证](docs/validation/project-memory-closeout-20261104.md)、[早期记忆与上下文验证](docs/engineering/memory-context-execution-validation.md) |
+| 知识、项目记忆与上下文 | [常驻知识](docs/adr/0025-resident-knowledge-context.md)、[项目记忆操作](docs/engineering/project-memory.md)、[接入设计 ADR 0030](docs/adr/0030-hindsight-project-memory.md)、[来源冲突与撤销](docs/adr/0034-project-memory-evidence.md)、[可逆折叠](docs/adr/0031-reversible-context-and-tested-delivery.md)、[Hindsight 接入](docs/engineering/hindsight-integration.md) |
 | OpenCode 编码扩展 | [问答协议](docs/engineering/opencode-question-protocol.md)、[有界子任务](docs/engineering/opencode-bounded-tasks.md)、[公开文档读取](docs/engineering/opencode-public-documents.md)、[B 工作包交付验收](docs/validation/devflow-b-delivery-20261024.md) |
 | 模型设置、费用与定价目录 | [运行费用目录](docs/engineering/runtime-pricing-catalog.md)、[预算继续与恢复（ADR 0027）](docs/adr/0027-request-recovery-and-budget-continuation.md) |
 | 组织与租户隔离 | [部署](docs/guides/multi-organization-deployment.md)、[ADR 0023](docs/adr/0023-independent-organizations.md)、[验证](docs/validation/multi-organization-20260921.md) |
