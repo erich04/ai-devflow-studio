@@ -10,6 +10,33 @@ import { CodingCandidateWorkspace } from './coding-candidate-workspace'
 import { CodingCommandRunner } from './coding-command-runner'
 import { AgentProviderRequestError, type NativeConversationRequest, type NativeConversationResponse } from '@ai-devflow/shared'
 
+it('shows a fresh snapshot and requires a second decision before launching a pre-upgrade pending grant', async () => {
+  const model = vi.fn(async () => codingToolReply('frozen', 'propose_changeset', { summary: 'No edits needed' }))
+  const fixture = await codingHarnessFixture(model)
+  try {
+    const current = (await fixture.get()).snapshot.execution!.inputDigest
+    await mutateNativeCodingSession(fixture.store, 'native-coding', draft => {
+      draft.binding!.input!.excludedPaths = ['node_modules', '.cache', 'coverage']
+      draft.binding!.input!.digest = 'b'.repeat(64)
+    })
+    await expect(fixture.authorize()).rejects.toThrow(/重新核对/)
+    const next = (await fixture.get()).snapshot
+    expect(next.status).toBe('waiting_permission')
+    expect(next.execution?.inputDigest).toBe(current)
+    expect(model).not.toHaveBeenCalled()
+    await fixture.executor.harness!.command({
+      protocolVersion: 2, type: 'authorize', codingRunId: 'coding', commandId: 'confirmed',
+      expectedVersion: next.version, profile: 'trusted_local',
+    }, async () => {})
+    await fixture.executor.settled('coding')
+    expect((await fixture.get()).snapshot.status).toBe('review')
+  } finally {
+    await fixture.executor.shutdown()
+    await fixture.store.close()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+})
+
 it('enforces active time while a model request is in flight, without waiting for another step', async () => {
   let started = false, aborted = false, releaseStalled = () => {}
   const stalled = async (request: NativeConversationRequest) => new Promise<NativeConversationResponse>((_resolve, reject) => {

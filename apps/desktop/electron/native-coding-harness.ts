@@ -8,13 +8,13 @@ import { initialCodingCriteria, independentReceipt } from './native-coding-crite
 import { assertCodingMemoryReadsCurrent, bindCodingMemorySearch } from './native-coding-memory'
 import { initialMemoryKeyCheck } from './native-coding-memory-check'
 import { registeredProjectMemory } from './coding-context'
-import { codingPolicy } from './native-coding-policy'
-import { completeCodingPlan } from './native-coding-plan'
+import { codingPolicy } from './harness/policy'
+import { completeCodingPlan } from './harness/plan'
 import { codingHarnessSnapshot, markCodingDeliveryConflict, currentCodingDeliveryDigest } from './native-coding-projection'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { nativePolicyLabel, parseCodingHarnessCommand, parseCodingCommandRules, decideCodingCommand, sanitizeCodingDiffArtifact, redactSensitiveText, type AgentProvider, type CodingAgentRun, type CodingHarnessCommand, type CodingHarnessSnapshot, type CodingHarnessPage, type TestEvidence, type ModelCostRecord } from '@ai-devflow/shared'
+import { assessVerification, nativePolicyLabel, parseCodingHarnessCommand, parseCodingCommandRules, decideCodingCommand, sanitizeCodingDiffArtifact, redactSensitiveText, type AgentProvider, type CodingAgentRun, type CodingHarnessCommand, type CodingHarnessSnapshot, type CodingHarnessPage, type TestEvidence, type ModelCostRecord } from '@ai-devflow/shared'
 import type { CodingExecutor, CodingExecutorHarnessResult, CodingExecutorStartInput } from './coding-executor'
 import type { LocalStore } from './local-store'
 import { loadBaseAcceptance, prepareAcceptance, verifyAcceptance } from './acceptance-verification'
@@ -26,7 +26,7 @@ import { CodingCommandRunner, type CodingCommandPlan, type CodingExecutionProfil
 import { codingCommandFeedback } from './coding-command-feedback'
 import { applyAndVerifyCodingRevision, recoverCodingDelivery, type CodingVerificationResult } from './coding-evidence-v3'
 import { codingCommandWithDependencyCache, codingDependencyCacheOptions, codingDependencyPlan, codingShellPlan, prepareCodingDependencies } from './coding-dependency-preparation'
-import { pendingCodingPermission } from './native-coding-permissions'
+import { pendingCodingPermission } from './harness/permissions'
 import { computeSourceTreeDigest } from './source-tree-digest'
 import { captureWorktreeDiff } from './coding-runner'
 import { mergeCodingChild } from './coding-child-merge'
@@ -35,7 +35,7 @@ import type { CodingLoopTools } from './native-coding-loop'
 import { createCodingExtensions } from './native-coding-extensions'
 import type { NativeCodingProfile } from './native-coding-profile'
 import type { CodingTaskAuthority } from './native-coding-tools'
-import { inspectCodingInput } from './coding-input'
+import { codingExcludedPaths, inspectCodingInput } from './coding-input'
 import { codingSandboxAvailability } from './coding-os-sandbox'
 import { currentApprovedVerification, currentIndependentChecks, independentCheckSourceDigest, runIndependentChecks } from './native-coding-independent-verification'
 import { approvedCodingTestCommand, runApprovedCodingVerification, validateApprovedCodingTests, type ApprovedCodingTests } from './native-coding-approved-verification'
@@ -743,11 +743,27 @@ function createHarnessService(host: HarnessHost): Harness {
       if (!command.manualValidationPlan && !session.binding!.context.project.testCommand.trim()) throw new Error('请在开工前选择明确的人工验收计划，或保存适用的自动测试命令。')
       const profile: CodingExecutionProfile | undefined = command.profile === 'container' ? host.containerProfile : command.profile === 'os_sandbox' ? { kind: 'os_sandbox', network: command.network ?? 'none' } : { kind: 'trusted_local' }
       if (!profile) throw new Error('Container profile is not configured; no local fallback')
+      if (profile.kind === 'os_sandbox' && profile.network === 'npm_registry' && process.platform !== 'darwin') {
+        throw new Error('只读 npm 代理仅适用于 macOS 系统沙箱。')
+      }
       await baseAcceptanceFor(session, profile, !!command.manualValidationPlan)
       if (profile.kind === 'os_sandbox' && !(await codingSandboxAvailability()).available) throw new Error('系统沙箱不可用，任务未启动；不会自动回退为本机可信执行。')
       const input = await inspectCodingInput(session.binding!.context.workspace.worktreePath, session.binding!.context.workspace.baseCommitSha!)
-      if (input.digest !== session.binding!.input?.digest) throw new Error('Input files changed after the authorization was presented; start a fresh run with the new baseline')
-      const dependencyPlan = await codingDependencyPlan(session.binding!.context.workspace.worktreePath, profile, ['node_modules', '.cache', 'coverage'], codingDependencyCacheOptions(session.binding!.dependencyCacheVersion))
+      const previousInput = session.binding!.input
+      if (previousInput && JSON.stringify(previousInput.excludedPaths) === JSON.stringify(['node_modules', '.cache', 'coverage'])) {
+        if (session.binding!.approvedVerification) {
+          throw new Error('输入排除规则已更新。旧版验收绑定不可替换，请取消此任务并重新核对验收与输入快照。')
+        }
+        await mutate(id, draft => {
+          if (draft.version !== command.expectedVersion || draft.binding!.executionGranted) throw new Error('Execution authorization is stale')
+          draft.binding!.input = input
+          draft.commands.push({ id: command.commandId, digest: fingerprint })
+        })
+        await publish(await read(id))
+        throw new Error('输入排除规则已更新，未启动任务。请重新核对快照和现有改动，再授权执行。')
+      }
+      if (input.digest !== previousInput?.digest) throw new Error('Input files changed after the authorization was presented; start a fresh run with the new baseline')
+      const dependencyPlan = await codingDependencyPlan(session.binding!.context.workspace.worktreePath, profile, input.excludedPaths, codingDependencyCacheOptions(session.binding!.dependencyCacheVersion))
       if (dependencyPlan.inputDigest !== session.binding!.dependencyPlan?.inputDigest || dependencyPlan.command !== session.binding!.dependencyPlan?.command) throw new Error('Dependency plan changed since execution was presented')
       const fixedTests = session.binding!.approvedVerification?.tests
       const approvedPlan = fixedTests ? approvedCodingTestCommand(fixedTests, profile, '.devflow-approved-result.json') : undefined
@@ -755,7 +771,7 @@ function createHarnessService(host: HarnessHost): Harness {
         if (decideCodingCommand({ rules: session.binding!.permissionPolicy?.rules ?? [], mode: 'ask', sandboxed: profile.kind !== 'trusted_local', executable: plan!.executable, args: plan!.args }) === 'deny') throw new Error('Initial test or dependency plan conflicts with a deny rule')
       }
       await mkdir(host.root, { recursive: true, mode: 0o700 })
-      const created = await CodingCandidateWorkspace.create({ root: session.binding!.workspaceRoot, delivery: session.binding!.context.workspace.worktreePath, baseCommitSha: session.binding!.context.workspace.baseCommitSha!, excludedPaths: ['node_modules', '.cache', 'coverage'] })
+      const created = await CodingCandidateWorkspace.create({ root: session.binding!.workspaceRoot, delivery: session.binding!.context.workspace.worktreePath, baseCommitSha: session.binding!.context.workspace.baseCommitSha!, excludedPaths: input.excludedPaths })
       if (created.identity.base.digest !== input.digest) throw new Error('Input changed while creating the immutable candidate')
       const paths = new Map(created.identity.base.files.filter(file=>file.size<=512*1024).map(file=>[file.path,file.hash]))
       const locations = paths.size>24 ? await locateCodingIdentifiers(rankCodingPaths([...paths.keys()],session.objective),
@@ -1061,7 +1077,10 @@ function createHarnessService(host: HarnessHost): Harness {
           if (draft.status === 'ready' && draft.binding!.independentVerificationRequired && !draft.binding!.approvedVerification) {
             const revisions = new Set(draft.revisions.filter(item => item.objectiveVersion === draft.objectiveVersion).map(item => item.digest))
             const failures = draft.deliveryEvidence.filter(item => revisions.has(item.revisionDigest) && item.status === 'test_failed' && item.result?.status !== 'cancelled' && item.result?.independentVerification?.status !== 'invalid').length
-            if (failures >= 3) { draft.status = 'paused'; draft.pauseReason = 'independent_verification_repair_limit' }
+            if (assessVerification({ outcome: 'failed', failedRevisions: failures }) === 'exhausted') {
+              draft.status = 'paused'
+              draft.pauseReason = 'independent_verification_repair_limit'
+            }
           }
         })
         if ((await read(id)).status === 'ready') schedule(id, assertAuthority)
@@ -1087,7 +1106,7 @@ function createHarnessService(host: HarnessHost): Harness {
         localProjectId: context.project.id, providerId: host.provider.id, model: host.provider.model, objective: context.userInstruction, now: new Date().toISOString() })
       session.mode = host.mode ?? 'agent'
       const profile: CodingExecutionProfile = { kind: 'os_sandbox', network: 'none' }
-      const dependencyPlan = await codingDependencyPlan(context.workspace.worktreePath, profile, ['node_modules', '.cache', 'coverage'], codingDependencyCacheOptions(2))
+      const dependencyPlan = await codingDependencyPlan(context.workspace.worktreePath, profile, codingExcludedPaths, codingDependencyCacheOptions(2))
       const testPlan = codingCommandWithDependencyCache(shellPlan(context.project.testCommand, profile), dependencyPlan)
       session.binding = { permissionPolicy: { version: 1, mode: 'ask', rules: parseCodingCommandRules(host.commandRules ?? []) }, request: input.request, context, workspaceRoot: path.join(host.root, codingDigest(session.id)), profile, testPlan, testPlanDigest: codingDigest(JSON.stringify(testPlan)), executionGranted: false, dependencyCacheVersion: 2, dependencyPlan }
       session.binding.input = await inspectCodingInput(context.workspace.worktreePath, context.workspace.baseCommitSha)

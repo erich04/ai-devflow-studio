@@ -21,10 +21,16 @@ it('backs up quiescent SQLite and content together, detects corruption, and neve
     await mkdir(path.join(profile, 'native-coding-harness', 'fixture', 'blobs'), { recursive: true })
     const file = 'native-coding-harness/fixture/blobs/retained'
     await writeFile(path.join(profile, file), 'retained source')
+    await mkdir(path.join(profile, 'coding-worktrees', 'sandbox'), { recursive: true })
+    const settings = 'coding-worktrees/sandbox/.env.local'
+    await writeFile(path.join(profile, settings), 'private fixture')
     store.close()
     const manifest = await backupNativeCodingData(profile, backup)
     expect(manifest.files.map(file => file.path)).toContain('devflow.sqlite')
     expect(manifest.files.map(file => file.path)).toContain(file)
+    expect(manifest.files.map(file => file.path)).not.toContain(settings)
+    expect(manifest.excluded).toContain('.env.*')
+    expect(await readFile(path.join(profile, settings), 'utf8')).toBe('private fixture')
     expect(manifest.files.some(file => file.path.startsWith('devflow.sqlite.contents/'))).toBe(true)
     await expect(restoreNativeCodingData(backup, profile)).rejects.toThrow(/存在/)
     await rename(profile, path.join(root, 'saved-original'))

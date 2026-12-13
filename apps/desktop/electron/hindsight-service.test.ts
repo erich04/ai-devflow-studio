@@ -112,6 +112,9 @@ it('bounds unknown retain replays to three attempts using the same immutable pay
   vi.mocked(client.retain).mockRejectedValue(new Error('response lost'))
   vi.mocked(client.operation).mockResolvedValue('not_found')
   for (let i = 0; i < 80; i++) await service.tick()
+  // With this clock the remaining ticks reconcile slowly rather than
+  // reacquiring a write lease on every poll after submission three.
+  expect(vi.mocked(client.operation).mock.calls.length).toBeLessThan(20)
   expect(client.retain).toHaveBeenCalledTimes(3)
   const items = vi.mocked(client.retain).mock.calls.map(([, item]) => JSON.stringify(item))
   expect(new Set(items).size).toBe(1)

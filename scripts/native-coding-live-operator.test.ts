@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest'
 import { handleEvaluationChildControls, evaluationPermissionDecision } from './native-coding-live-operator'
-import type { CodingOperationPermission } from '../apps/desktop/electron/native-coding-permissions'
+import type { CodingOperationPermission } from '../apps/desktop/electron/harness/permissions'
 
 it('authorizes only an explicitly enabled, current, exact-content test-input request', () => {
   const permission: CodingOperationPermission = { id: 'tests', operationId: 'propose', objectiveVersion: 1, kind: 'test_inputs', digest: 'a'.repeat(64), details: 'Exact update', decision: 'pending', expiresAt: new Date(Date.now() + 60000).toISOString() }

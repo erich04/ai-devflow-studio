@@ -8,9 +8,11 @@ import path from 'node:path'
 import { atomicCodingFile, codingDigest, codingFilePath } from './coding-candidate-workspace'
 import { terminateProcessGroup, terminateProcessTree } from './opencode-process'
 import { publicCommandPage, testOutputTail } from './command-log'
+import { isCodingSandboxNetwork, type CodingSandboxNetwork } from '@ai-devflow/shared'
 import { prepareCodingSandbox } from './coding-os-sandbox'
+import { createNpmMirror } from './harness/npm-mirror'
 
-export type CodingExecutionProfile = { kind: 'trusted_local' } | { kind: 'container'; image: string; network: 'none' | 'bridge' } | { kind: 'os_sandbox'; network: 'none' | 'enabled' }
+export type CodingExecutionProfile = { kind: 'trusted_local' } | { kind: 'container'; image: string; network: 'none' | 'bridge' } | { kind: 'os_sandbox'; network: CodingSandboxNetwork }
 export const codingCorepackHome = '.cache/devflow-corepack'
 export type CodingCommandPlan = { readOnlyCheck?: true; executable: string; args: string[]; timeoutMs: number; profile: CodingExecutionProfile; corepackHome?: typeof codingCorepackHome; preparation?: { executable: string; args: string[]; timeoutMs: number } }
 export type CodingCommandReceipt = {
@@ -229,7 +231,7 @@ export class CodingCommandRunner {
     }
     signal?.throwIfAborted()
     if (!['trusted_local', 'container', 'os_sandbox'].includes(plan.profile?.kind) ||
-      (plan.profile.kind === 'os_sandbox' && !['none', 'enabled'].includes(plan.profile.network)) ||
+      (plan.profile.kind === 'os_sandbox' && !isCodingSandboxNetwork(plan.profile.network)) ||
       (plan.profile.kind === 'container' && !['none', 'bridge'].includes(plan.profile.network))) throw new Error('Invalid command execution profile')
     if (plan.readOnlyCheck && (plan.profile.kind !== 'container' || plan.profile.network !== 'none' || plan.preparation || plan.corepackHome))
       throw new Error('Read-only checks require an offline container and no preparation')
@@ -256,32 +258,47 @@ export class CodingCommandRunner {
     }
     const receipt: CodingCommandReceipt = { schemaVersion: 1, id, plan, planDigest, cwd, status: 'starting', exitCode: null, outputBytes: 0, startedAt: new Date().toISOString(), workerToken: randomUUID() }
     if (!transport || plan.profile.kind === 'os_sandbox') receipt.temporaryDirectory = await createCommandTemporaryDirectory(receipt)
-    if (plan.profile.kind === 'os_sandbox') {
-      const profile = plan.profile
-      try {
+    let mirror: Awaited<ReturnType<typeof createNpmMirror>> | undefined
+    const spawnWorker = async () => {
+      if (plan.profile.kind === 'os_sandbox') {
+        const profile = plan.profile
+        if (profile.network === 'npm_registry') mirror = await createNpmMirror()
         const wrapped = []
         for (const command of commands) {
-          const sandbox = await prepareCodingSandbox({ ...command, cwd, temporaryDirectory: receipt.temporaryDirectory!, network: profile.network })
+          const sandbox = await prepareCodingSandbox({ ...command, cwd, temporaryDirectory: receipt.temporaryDirectory!, network: profile.network, ...(mirror ? { mirrorPort: mirror.port } : {}) })
           receipt.sandbox = { backend: sandbox.backend, policyDigest: sandbox.policyDigest }
           wrapped.push({ executable: sandbox.executable, args: sandbox.args })
         }
         commands = wrapped
-      } catch (error) { await this.cleanupTemporary(receipt); throw error }
+      }
+      await this.save(receipt)
+      const environment = transport ? { ...transport.environment } : {
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+        TEMP: receipt.temporaryDirectory, TMP: receipt.temporaryDirectory, TMPDIR: receipt.temporaryDirectory,
+        HOME: privateHome, USERPROFILE: privateHome, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: emptyConfig, GIT_TERMINAL_PROMPT: '0', CI: '1',
+      }
+      if (plan.profile.kind === 'os_sandbox') {
+        const confinedHome = path.join(receipt.temporaryDirectory!, 'home'); await mkdir(confinedHome)
+        const confinedConfig = path.join(receipt.temporaryDirectory!, 'gitconfig'); await writeFile(confinedConfig, '')
+        Object.assign(environment, { HOME: confinedHome, USERPROFILE: confinedHome, TEMP: receipt.temporaryDirectory, TMP: receipt.temporaryDirectory, TMPDIR: receipt.temporaryDirectory, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: confinedConfig })
+      }
+      if (corepackDirectory) Object.assign(environment, { COREPACK_HOME: corepackDirectory, COREPACK_DEFAULT_TO_LATEST: '0' })
+      const workerFile = path.join(this.root, 'command-worker.cjs'); await atomicCodingFile(workerFile, Buffer.from(workerSource))
+      if (mirror) Object.assign(environment, {
+        COREPACK_NPM_REGISTRY: mirror.url.slice(0, -1),
+        npm_config_registry: mirror.url,
+        npm_config_replace_registry_host: 'npmjs',
+        npm_config_audit: 'false',
+      })
+      const child = fork(workerFile, [receipt.workerToken!], { execPath: process.execPath, execArgv: [], cwd, detached: process.platform !== 'win32', stdio: [transport ? 'pipe' : 'ignore', 'pipe', 'pipe', 'ipc'], env: { ...environment, ELECTRON_RUN_AS_NODE: '1' } })
+      child.once('close', () => mirror?.close())
+      return { child, environment }
     }
-    try { await this.save(receipt) } catch (error) { await this.cleanupTemporary(receipt); throw error }
-    const environment = transport ? { ...transport.environment } : {
-      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
-      TEMP: receipt.temporaryDirectory, TMP: receipt.temporaryDirectory, TMPDIR: receipt.temporaryDirectory,
-      HOME: privateHome, USERPROFILE: privateHome, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: emptyConfig, GIT_TERMINAL_PROMPT: '0', CI: '1',
-    }
-    if (plan.profile.kind === 'os_sandbox') {
-      const confinedHome = path.join(receipt.temporaryDirectory!, 'home'); await mkdir(confinedHome)
-      const confinedConfig = path.join(receipt.temporaryDirectory!, 'gitconfig'); await writeFile(confinedConfig, '')
-      Object.assign(environment, { HOME: confinedHome, USERPROFILE: confinedHome, TEMP: receipt.temporaryDirectory, TMP: receipt.temporaryDirectory, TMPDIR: receipt.temporaryDirectory, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: confinedConfig })
-    }
-    if (corepackDirectory) Object.assign(environment, { COREPACK_HOME: corepackDirectory, COREPACK_DEFAULT_TO_LATEST: '0' })
-    const workerFile = path.join(this.root, 'command-worker.cjs'); await atomicCodingFile(workerFile, Buffer.from(workerSource))
-    const child = fork(workerFile, [receipt.workerToken!], { execPath: process.execPath, execArgv: [], cwd, detached: process.platform !== 'win32', stdio: [transport ? 'pipe' : 'ignore', 'pipe', 'pipe', 'ipc'], env: { ...environment, ELECTRON_RUN_AS_NODE: '1' } })
+    const { child, environment } = await spawnWorker().catch(async error => {
+      mirror?.close()
+      await this.cleanupTemporary(receipt)
+      throw error
+    })
     let reason: 'cancelled' | 'timed_out' | undefined, stopping: Promise<void> | undefined, output = Promise.resolve(), logError: unknown
     const stop = (why: 'cancelled' | 'timed_out') => {
       reason ??= why

@@ -486,7 +486,7 @@ it('requires a caller to observe a lost acknowledgement after a visible effect h
 })
 
 it('delivers both replies only after the identical write settles, and invalidates an unreached fault', async () => {
-  const { replyDeliveryBody } = await import('./native-coding-lost-reply')
+  const { replyDeliveryBody } = await import('./harness/lost-reply')
   const { runInNewContext } = await import('node:vm')
   const check = (body: string, lost: boolean, log: string[]) =>
     runInNewContext(`(async()=>{

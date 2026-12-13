@@ -347,6 +347,31 @@ describe('fake coding harness helpers', () => {
 })
 
 describe('worktree diff capture', () => {
+  it('omits private settings from the artifact and refuses a delivery with unrelated staged settings', async () => {
+    const repo = await gitRepo()
+    const git = async (cwd: string, ...args: string[]) => (await execFileAsync('git', args, { cwd })).stdout
+    await writeFile(path.join(repo, '.env'), 'original settings')
+    await git(repo, 'add', '-f', '.env')
+    await git(repo, 'commit', '-m', 'fixture settings')
+    const workspace = await createManagedCodingWorkspace({
+      project: project(repo), codingRunId: 'private', runId: 'run-1', nodeId: 'node-build',
+      worktreeRoot: await tempDir('devflow-worktrees-'),
+    })
+    const cwd = workspace.worktreePath
+    await writeFile(path.join(cwd, '.env'), 'private settings')
+    await git(cwd, 'add', '-f', '.env')
+    await writeFile(path.join(cwd, '.env.local'), 'private local data')
+    await writeFile(path.join(cwd, 'fix [1].txt'), 'public fix')
+    const expectedDiffArtifact = await reviewedDiff(workspace, 'run-1', 'node-build')
+    expect(expectedDiffArtifact.changedPaths).toEqual(['fix [1].txt'])
+    expect(expectedDiffArtifact.patch).toContain('public fix')
+    expect(expectedDiffArtifact.patch).not.toContain('private')
+    expect(await git(cwd, 'ls-files', '.env.local')).toBe('')
+    await expect(commitManagedCodingWorkspace({ workspace, runId: 'run-1', expectedDiffArtifact })).rejects.toThrow(/private/i)
+    expect((await git(cwd, 'rev-parse', 'HEAD')).trim()).toBe(workspace.baseCommitSha)
+    expect(await readFile(path.join(cwd, '.env'), 'utf8')).toBe('private settings')
+  })
+
   it('captures untracked files from the managed worktree as reviewable diffs', async () => {
     const repo = await gitRepo()
     const workspace = await createManagedCodingWorkspace({

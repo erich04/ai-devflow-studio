@@ -362,6 +362,7 @@ import {
   resolveTrustedWorkflowActor,
 } from './workflow-runtime.js'
 import { resolveDesktopRendererEntry } from './renderer-entry.js'
+import { protectRenderer } from './renderer-navigation.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const dataProfileResolution = resolveDesktopDataProfile({
@@ -4907,6 +4908,19 @@ function createWindow() {
       spellcheck: false,
     },
   })
+
+  protectRenderer(window, async link => {
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question',
+      buttons: ['取消', '用浏览器打开'],
+      defaultId: 0,
+      cancelId: 0,
+      message: '在系统浏览器中打开此链接？',
+      detail: link,
+      noLink: true,
+    })
+    return response === 1
+  }, link => shell.openExternal(link))
 
   window.on('focus', () => {
     wakeRemoteSyncOutbox()

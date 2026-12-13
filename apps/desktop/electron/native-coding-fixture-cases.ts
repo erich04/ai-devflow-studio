@@ -1,6 +1,6 @@
 import { staticFixtureRows, type FixtureRow } from './native-coding-fixture-rows'
 import { vitestAssertion } from './native-coding-vitest-assertions'
-import { hasPublicReplySeam, hasCommitThenLostReply, requestsLostAcknowledgement } from './native-coding-lost-reply'
+import { hasPublicReplySeam, hasCommitThenLostReply, requestsLostAcknowledgement } from './harness/lost-reply'
 import {
   hasFileStoreFixture,
   publicStoreRoundTrip,

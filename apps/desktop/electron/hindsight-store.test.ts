@@ -29,6 +29,25 @@ async function fixture() {
   return { root, dbPath, store }
 }
 
+it('reconciles an exhausted unknown operation at the slow interval without another send', async () => {
+  const { store } = await fixture()
+  const config = await store.configureHindsight(configuration)
+  await store.reconcileHindsightSource(config.generation, source)
+  const at = (seconds: number) => new Date(Date.parse(now) + seconds * 1000).toISOString()
+  for (const n of [0, 1, 2]) {
+    const claim = await store.claimHindsightProjection(at(n))
+    expect(claim?.canSubmit).toBe(true)
+    await store.settleHindsightProjection(claim!.record.id, claim!.leaseToken, 'retry', at(n))
+  }
+  const [row] = await store.listHindsightProjections(configuration.projectId)
+  expect(row).toMatchObject({ status: 'unknown', attempts: 3, nextAttemptAt: at(32) })
+  expect(await store.claimHindsightProjection(at(31))).toBeNull()
+  const replay = await store.claimHindsightProjection(at(32))
+  expect(replay).toMatchObject({ canSubmit: false, record: { operationId: row!.operationId } })
+  await store.settleHindsightProjection(row!.id, replay!.leaseToken, 'ready', at(32))
+  expect((await store.listHindsightProjections(configuration.projectId))[0]?.status).toBe('ready')
+})
+
 it('persists a single operation across restart and makes revocation win over a late retain receipt', async () => {
   const { dbPath, store } = await fixture()
   const config = await store.configureHindsight(configuration)

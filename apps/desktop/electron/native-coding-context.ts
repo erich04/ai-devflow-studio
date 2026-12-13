@@ -1,11 +1,11 @@
 import { compactAtBoundary, packProjection, projectHistory, type CompactedContext, type ContextProjection } from './ttl-microcompact'
 import { redactSensitiveText, type AgentProvider, type NativeConversationRequest, type NativeToolMessage } from '@ai-devflow/shared'
 import { sourceDigest } from './context-collapse'
-import { codingRequestBudget, assertCodingCapacity, type CodingCapacityEvidence } from './native-coding-capacity'
+import { codingRequestBudget, assertCodingCapacity, type CodingCapacityEvidence } from './harness/capacity'
 import { codingOmissions, prepareCodingSummary, type SummaryPrefix } from './native-coding-summary'
 import { codingDigest } from './coding-candidate-workspace'
-import { deferCodingSummary, preserveCodingResults } from './native-coding-context-priority'
-import { discoveryGuidance } from './native-coding-progress'
+import { deferCodingSummary, preserveCodingResults } from './harness/context-priority'
+import { discoveryGuidance } from './harness/progress'
 import { delegatedTestGuidance } from './native-coding-delegation'
 import type { NativeCodingSession } from './native-coding-session'
 
@@ -163,7 +163,7 @@ function transportView(session: NativeCodingSession, provider: AgentProvider, re
 }
 
 export function codingContext(session: NativeCodingSession, provider: AgentProvider, input: NativeConversationRequest, runtimeState?: string,
-  scheduling: { delivery?: ReturnType<typeof import('./native-coding-delivery-budget').planDelivery>['advice']; warm?: boolean } = {}): CodingContext {
+  scheduling: { delivery?: ReturnType<typeof import('./harness/delivery-budget').planDelivery>['advice']; warm?: boolean } = {}): CodingContext {
   const { delivery, warm = false } = scheduling
   const { prior, pinned, active, omitted } = codingHistoryParts(session), from = prior?.through ?? 1
   const request = { ...input, messages: withRuntimeState(active, runtimeState) }

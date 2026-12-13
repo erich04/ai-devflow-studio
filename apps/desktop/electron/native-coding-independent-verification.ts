@@ -2,7 +2,7 @@ import { boundedCodingPaths, codingIdentifiers, privateCodingPath, rankCodingPat
 import { focusFixtureEvidence } from './native-coding-acceptance-context'
 import { validPrivateAuthorTurn, type PrivateAuthorTurn } from './native-coding-author-continuation'
 import { requestsTimeBoundary, hasClockStimulus } from './native-coding-clock-fixtures'
-import { hasCommitThenLostReply, lostReplyHelper, requestsLostAcknowledgement } from './native-coding-lost-reply'
+import { hasCommitThenLostReply, lostReplyHelper, requestsLostAcknowledgement } from './harness/lost-reply'
 import { checkObservedResultFields } from './native-coding-output-assertions'
 import { scopedPublicFixture } from './native-coding-fixture-cases'
 import { requestsDurableRoundTrip, requestsStoredRecovery, variantHasStoreRoundTrip } from './native-coding-storage-fixtures'

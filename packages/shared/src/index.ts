@@ -84,6 +84,7 @@ export * from './model-execution-rollout'
 
 export * from './native-conversation-protocol'
 export * from './coding-harness'
+export * from './harness/turn'
 export * from './coding-command-policy'
 export * from './coding-question'
 export * from './line-diff'

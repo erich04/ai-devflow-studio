@@ -12,19 +12,19 @@ Node.js 24.18.0、Corepack pnpm 9.15.0、OpenCode 1.18.15 已核对。依赖沿�
 
 用户授权总额 ¥20；既有费用及未知预留 ¥2.639110，A / B 新增各最多 ¥8，另余 ¥1.360890。B 只初始化自己的 ¥8 新账本，旧账本不修改、不重开，未知预留不回收。
 
-`scripts/devflow-b-budget-gateway.py` 使用整数微元、`flock`、原子替换和 `fsync`。完整 UTF-8 请求字节加 8192 字节安全余量按输入价，加显式输出上限和额外 1000 微元，先落盘预留再转发。最大请求 512 KiB，最大输出 65,536 tokens（匹配产品低强度思考的默认输出限额）；未指定输出时显式设为 8192。超过限制拒绝，不偷减请求中的显式上限。只接受固定官方 HTTPS DeepSeek Flash 地址、文本内容和客户端 function 工具；重定向禁止。其输出长度限制属于验证设置，不修改产品默认配置。
+`scripts/archive/devflow-b-budget-gateway.py` 使用整数微元、`flock`、原子替换和 `fsync`。完整 UTF-8 请求字节加 8192 字节安全余量按输入价，加显式输出上限和额外 1000 微元，先落盘预留再转发。最大请求 512 KiB，最大输出 65,536 tokens（匹配产品低强度思考的默认输出限额）；未指定输出时显式设为 8192。超过限制拒绝，不偷减请求中的显式上限。只接受固定官方 HTTPS DeepSeek Flash 地址、文本内容和客户端 function 工具；重定向禁止。其输出长度限制属于验证设置，不修改产品默认配置。
 
 网关保留思考设置、tool calls 和 SSE 协议，仅为流式请求启用 usage。正常完整响应按真实 usage 的保守价结算；缺 usage、取消、断流、HTTP 失败保留全部预留。账本缺失、损坏、授权关闭或真实计量超过预留时停止准入。多个进程同时预留也不能越过 ¥8。不会记录原始提示、正文、思考或凭据。
 
 六项离线回归已通过：8 进程竞争、重启未知保留、关闭授权、不可重复初始化、坏账本与身份失败关闭、正常/不完整真实 HTTP SSE 传输与费用。使用的上游为本地合成服务，没有付费调用。
 
 ```sh
-python3 scripts/devflow-b-budget-gateway.test.py
+python3 scripts/archive/devflow-b-budget-gateway.test.py
 # 每个 B 授权只运行一次 initialize；已有文件会失败，不能更换目录绕过累计额度。
-DEVFLOW_B_LIVE_AUTHORIZED=1 python3 scripts/devflow-b-budget-gateway.py --state /absolute/new-b-budget --initialize
-DEVFLOW_B_LIVE_AUTHORIZED=1 python3 scripts/devflow-b-budget-gateway.py --state /absolute/new-b-budget --key-file /absolute/existing-authorized-key --port 0
-python3 scripts/devflow-b-budget-gateway.py --state /absolute/new-b-budget --summary
-python3 scripts/devflow-b-budget-gateway.py --state /absolute/new-b-budget --close
+DEVFLOW_B_LIVE_AUTHORIZED=1 python3 scripts/archive/devflow-b-budget-gateway.py --state /absolute/new-b-budget --initialize
+DEVFLOW_B_LIVE_AUTHORIZED=1 python3 scripts/archive/devflow-b-budget-gateway.py --state /absolute/new-b-budget --key-file /absolute/existing-authorized-key --port 0
+python3 scripts/archive/devflow-b-budget-gateway.py --state /absolute/new-b-budget --summary
+python3 scripts/archive/devflow-b-budget-gateway.py --state /absolute/new-b-budget --close
 ```
 
 真实密钥只由网关从既有授权文件读取。Electron 中保存的是合成占位凭据。显式的 `devflow-b-electron-bootstrap.cjs` 将该验证子进程里官方 DeepSeek 的实际请求转发到 B 网关，Provider 仍使用官方 metadata、生产解析和治理代码。没有配置网关时调用在本地拒绝。该 bootstrap 使用验证专用凭据适配，不能宣称已验收系统钥匙串。
@@ -34,13 +34,13 @@ Web 项目金额策略仍显式启用，月限 USD 2、警戒 USD 1，为生产�
 ## 运行入口
 
 ```sh
-node scripts/devflow-b-postgres.mjs
+node scripts/archive/devflow-b-postgres.mjs
 # 需先构建桌面。默认只做真实 Web 创建/配对/领取，不调用模型。
-node scripts/devflow-b-live-harness.mjs
+node scripts/archive/devflow-b-live-harness.mjs
 # 无 OpenCode 场景共享同一 B API/Web，使用另一个团队项目、请求和 Electron profile。
-node scripts/devflow-b-no-opencode.mjs /absolute/opencode-output/ready.json
-node scripts/devflow-b-set-budget.mjs /absolute/output/ready.json
-node scripts/devflow-b-live-actions.mjs /absolute/output/ready.json status
+node scripts/archive/devflow-b-no-opencode.mjs /absolute/opencode-output/ready.json
+node scripts/archive/devflow-b-set-budget.mjs /absolute/output/ready.json
+node scripts/archive/devflow-b-live-actions.mjs /absolute/output/ready.json status
 ```
 
 每轮 `ready.json` 提供精确 API/Web/CDP/profile/Run/项目路径。CDP 先通过 Node fetch 读取 `/json/version`，再连接返回的 WebSocket，避免主机 HTTP 代理误处理回环地址。环境存活期间可通过 Playwright 直接操作真实 UI；controller 使用真实 renderer preload / IPC，不写业务 SQLite 或伪造状态。
@@ -52,10 +52,10 @@ node scripts/devflow-b-live-actions.mjs /absolute/output/ready.json status
 ### 编码运行只读证据
 
 ```sh
-node scripts/devflow-b-coding-evidence.mjs /absolute/opencode-output/ready.json before-cancel
-node scripts/devflow-b-coding-evidence.mjs /absolute/opencode-output/ready.json after-restart /absolute/previous/evidence.json
-node --test scripts/devflow-b-evidence-redaction.test.mjs
-node --test scripts/devflow-b-test-evidence.test.mjs
+node scripts/archive/devflow-b-coding-evidence.mjs /absolute/opencode-output/ready.json before-cancel
+node scripts/archive/devflow-b-coding-evidence.mjs /absolute/opencode-output/ready.json after-restart /absolute/previous/evidence.json
+node --test scripts/archive/devflow-b-evidence-redaction.test.mjs
+node --test scripts/archive/devflow-b-test-evidence.test.mjs
 ```
 
 脚本只读取该 profile 的真实 Electron 状态及当前可见用量、独立 Todo 的文件与 Git diff、当前 Provider 私有 OpenCode 数据库中严格匹配工作树和 Coding Run / workspace metadata 的记录。不会发送模型调用、回答问题、授权工具、调用 plugin endpoint 或改业务状态。SQLite 使用只读连接和 `query_only`；Git 禁止可选锁、外部 diff 和 textconv。只在本轮输出目录新增权限受限的证据文件。
@@ -97,8 +97,8 @@ node --test scripts/devflow-b-test-evidence.test.mjs
 
 ```sh
 DEVFLOW_B_GITHUB_APP_ENV=/absolute/existing-app.env \
-  node scripts/devflow-b-resume.mjs /absolute/opencode-output/ready.json
-node --test scripts/devflow-b-service-env.test.mjs
+  node scripts/archive/devflow-b-resume.mjs /absolute/opencode-output/ready.json
+node --test scripts/archive/devflow-b-service-env.test.mjs
 ```
 
 只允许 `DEVFLOW_GITHUB_APP_ID` 和 `DEVFLOW_GITHUB_APP_PRIVATE_KEY_BASE64` 进入 API 子进程；Web/Electron 不继承任何 `DEVFLOW_GITHUB_APP_*` 或该文件路径。三个隔离端口已占用时在启动前拒绝，必须先正常停止本包旧进程。三个配置隔离回归通过，实际子进程环境另有只读核对。不得输出源文件或凭据。

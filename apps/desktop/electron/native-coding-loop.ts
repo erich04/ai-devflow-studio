@@ -1,20 +1,20 @@
 import { focusReviewTurn } from './native-coding-peer-review'
 import { childPrompt, childRole, focusDelegatedEdit } from './native-coding-delegation'
-import { requestInputTokenBound } from '@ai-devflow/shared'
-import { deferCodingSummary, preserveCodingResults, warmCodingPrefix } from './native-coding-context-priority'
-import { focusSearchTurn } from './native-coding-search-turn'
-import { planDelivery, fitCodingOutput } from './native-coding-delivery-budget'
-import { pendingCodingPermission } from './native-coding-permissions'
-import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './native-coding-policy'
-import { isObservation, recordCodingProgress } from './native-coding-progress'
+import { nextHarnessTurn, requestInputTokenBound } from '@ai-devflow/shared'
+import { deferCodingSummary, preserveCodingResults, warmCodingPrefix } from './harness/context-priority'
+import { focusSearchTurn } from './harness/search-turn'
+import { planDelivery, fitCodingOutput } from './harness/delivery-budget'
+import { pendingCodingPermission } from './harness/permissions'
+import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './harness/policy'
+import { isObservation, recordCodingProgress } from './harness/progress'
 import { contextEngineeringState, liveCollapseConfig, NothingToCompact, summaryReceipt } from './context-engineering-state'
 import { DEFAULT_CACHE_TTL_MS, type ContextCollapseConfig, type TtlMicrocompactConfig, type ToolResultOffloadConfig } from '@ai-devflow/shared'
 import { applyTtlMicrocompact, compactAtBoundary, providerOverflowFailure, ReactiveOverflowController, runManualCompact } from './ttl-microcompact'
 import { ContextCollapseEngine } from './context-collapse'
 import { nativeCacheDetector, nativeWirePrefix, type PromptCacheBreakDetector } from './prompt-cache-break-detector'
 import { offloadToolResults } from './tool-result-offload'
-import { assertCodingCapacity, codingRequestBudget, CodingCapacityError } from './native-coding-capacity'
-import { codingPlanContext, unfinishedPlanWork, updateCodingPlan, updatePlanTool } from './native-coding-plan'
+import { assertCodingCapacity, codingRequestBudget, CodingCapacityError } from './harness/capacity'
+import { codingPlanContext, unfinishedPlanWork, updateCodingPlan, updatePlanTool } from './harness/plan'
 import { capturePrivateAuthorTurn, continuePrivateAuthor, type PrivateAuthorTurn } from './native-coding-author-continuation'
 import { randomUUID } from 'node:crypto'
 import { AgentProviderRequestError, redactSensitiveText, evaluateToolTimeoutDecision, nativeCallEnvelope, validateNativeHistory, nativeToolValueProblem, type NativeToolJsonSchema, type AgentProvider, type AgentProviderUsage, type CodingModelRetryReason, type NativeConversationRequest, type NativeToolCall, type ReadOnlyFunctionDefinition, type ToolTimeoutDeliveryState } from '@ai-devflow/shared'
@@ -25,7 +25,7 @@ import { codingContext, codingHistory, codingProjection, codingSummaryFallback }
 import { IndependentCoverageMismatch, fixtureSelectionFromResponse, fixtureChecksFromResponse, independentCheckRequest, independentCheckSourceDigest, independentChecksFromResponse, currentIndependentChecks, currentApprovedVerification, needsIndependentChecks, type FrozenIndependentChecks } from './native-coding-independent-verification'
 import { NoFixtureChangeWitness, FixtureCaseCorrection, InvalidFixtureDraft } from './native-coding-fixture-cases'
 import type { IndependentPreflight } from './native-coding-check-preflight'
-import { codingRepairBudget } from './native-coding-repair-budget'
+import { codingRepairBudget } from './harness/repair-budget'
 
 export type CodingLoopTools = {
   offload?: ToolResultOffloadConfig
@@ -369,7 +369,12 @@ export class NativeCodingLoop {
           deadlineAt: session.operatorDeadlineAt,
           remainingMilliseconds: Math.max(0, Date.parse(session.operatorDeadlineAt) - Date.now()),
         } : undefined
-        if (usedSteps >= session.limits.maxSteps || elapsed >= session.limits.maxActiveMilliseconds || wallClock?.remainingMilliseconds === 0) return await this.change(id, draft => { draft.status = 'paused'; draft.pauseReason = 'task_limit' })
+        const turnBudget = nextHarnessTurn({
+          used: usedSteps,
+          maximum: session.limits.maxSteps,
+          activeRemainingMs: Math.min(session.limits.maxActiveMilliseconds - elapsed, wallClock?.remainingMilliseconds ?? Infinity),
+        })
+        if (turnBudget.phase === 'stop') return await this.change(id, draft => { draft.status = 'paused'; draft.pauseReason = 'task_limit' })
         if (retryOf && waitedFor !== retryOf.id) {
           // notBefore is durable, so a restarted writer waits only for the remainder.
           const wait = Math.min(retryOf.retry.delayMs, Date.parse(retryOf.retry.notBefore) - Date.now())
@@ -408,11 +413,11 @@ export class NativeCodingLoop {
         const approved = currentApprovedVerification(session)
         const defaultPolicy = provider.resolveRequestPolicy?.({})
         const delivery = planDelivery(session, session.taskBudget && this.host.budgetScope ? await this.host.budgetScope(session) : [session], {
-          steps: session.limits.maxSteps - usedSteps,
+          steps: turnBudget.remaining,
           milliseconds: Math.min(session.limits.maxActiveMilliseconds - elapsed, wallClock?.remainingMilliseconds ?? Infinity),
           now: this.now(), verified: defaultPolicy?.capability === 'deepseek-2026-10-10',
         })
-        const runtimeState = { steps: { usedBeforeThisCall: usedSteps, remainingIncludingThisCall: Math.max(0, session.limits.maxSteps - usedSteps), maximum: session.limits.maxSteps },
+        const runtimeState = { steps: { usedBeforeThisCall: usedSteps, remainingIncludingThisCall: turnBudget.remaining, maximum: session.limits.maxSteps },
           activeMilliseconds: { usedBeforeThisCall: elapsed, remaining: Math.max(0, session.limits.maxActiveMilliseconds - elapsed) },
           ...(wallClock ? { wallClock } : {}), ...(acceptanceSchedule ? { acceptanceSchedule: { ...acceptanceSchedule, ...(approved ? { repairRoundsRemaining: null } : {}) } } : {}),
           ...(approved ? { approvedAcceptance: { sourceRef: approved.tests.sourceRef, testFiles: approved.tests.files.map(file => file.path), expectedTests: approved.tests.expectedTests,

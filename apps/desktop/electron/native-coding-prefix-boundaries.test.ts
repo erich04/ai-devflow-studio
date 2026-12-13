@@ -9,7 +9,7 @@ import { createLocalStore } from './local-store'
 import { codingContext, runtimeStateKey, runtimeStateMarker } from './native-coding-context'
 import { codingDigest } from './coding-candidate-workspace'
 import { createNativeCodingSession, mutateNativeCodingSession } from './native-coding-session'
-import { codingRequestBudget } from './native-coding-capacity'
+import { codingRequestBudget } from './harness/capacity'
 
 const wire = createOpenAiCompatibleAgentProvider({ id: 'deepseek', model: 'deepseek-flash', apiKey: 'unused', baseUrl: 'https://api.deepseek.com', thinking: { mode: 'enabled', effort: 'high' } })
 const serialize = wire.serializeNativeRequest!

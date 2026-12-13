@@ -9,7 +9,7 @@ import { atomicCodingFile, codingDigest, type CodingCandidateWorkspace } from '.
 import { mutateNativeCodingSession, type CodingToolReceipt } from './native-coding-session'
 import type { CodingTaskAuthority } from './native-coding-tools'
 import type { CodingLoopTools } from './native-coding-loop'
-import { requireCodingPermission } from './native-coding-permissions'
+import { requireCodingPermission } from './harness/permissions'
 import { codingDocumentUrl, fetchCodingDocument } from './coding-public-documents'
 import type { CodingNetworkProfile } from './native-coding-profile'
 import type { CodingCommandRunner } from './coding-command-runner'

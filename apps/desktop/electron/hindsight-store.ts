@@ -128,18 +128,20 @@ export function settleHindsightProjection(db: Database, id: string, leaseToken: 
   const row = listHindsightProjections(db).find((r) => r.id === id)
   if (!row || row.leaseToken !== leaseToken) return
   const { leaseToken: _token, leaseUntil: _until, ...next } = row
-  next.nextAttemptAt = new Date(Date.parse(now) + (result === 'unknown' ? 30_000 : 1_000)).toISOString()
   if (error) next.lastError = error
   else delete next.lastError
   if (result === 'not_sent' && row.attempts === 1) {
     next.attempts = 0
     next.status = row.revoked ? 'cancelled' : 'queued'
-    next.nextAttemptAt = new Date(Date.parse(now) + 30_000).toISOString()
   }
   else if (row.revoked) next.status = result === 'removed' ? 'cancelled' : 'cleanup_pending'
   else if (result === 'ready') next.status = 'ready'
   else if (result === 'retry' && row.attempts < 3) next.status = 'queued'
   else next.status = result === 'pending' ? 'submitted' : 'unknown'
+  // A missing operation after the last allowed submission has no retry to
+  // schedule. Keep reconciling the same UUID at the unknown-outcome interval.
+  const slow = next.status === 'unknown' || result === 'unknown' || result === 'not_sent'
+  next.nextAttemptAt = new Date(Date.parse(now) + (slow ? 30_000 : 1_000)).toISOString()
   writeProjection(db, next)
 }
 export function recoverHindsightProjections(db: Database) {

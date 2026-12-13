@@ -27,7 +27,7 @@ Coding Run `coding-run-2e6f7d5d-1056-4c3d-88ab-c49c49f711e0`。
 6. 已知 215,608 输入 + 6,615 输出 = 222,223 编码 tokens；加阶段 30,097，UI 为 252,320，归属与逐调用核验相符。共 22 个真实请求，父 12 / 子 10，同一 Coding Run/工作树/身份/预算 operation。最后一笔被中止、费用未知，保留预算预留，不计免费。
 7. 发现工具上限拒绝后，在宿主轮询停止前仍有一个后续模型调用；已修复为“耗尽即先停止准入”。真实 OpenCode 合成契约确认第 25 个超限尝试之后没有第 26 个模型请求，默认 24 次上限不变。失败原因为工具预算，不是父任务绕过子任务等待。
 
-现场由 `scripts/devflow-b-coding-evidence.mjs` 只读采集：`.tmp/devflow-b-20261023/opencode-1792772386842/evidence-1792775678846-first-failed-confirmed/`。两次独立采样确认失败后没有新增写入。正文、工具参数与凭据不写入脱敏报告。
+现场由 `scripts/archive/devflow-b-coding-evidence.mjs` 只读采集：`.tmp/devflow-b-20261023/opencode-1792772386842/evidence-1792775678846-first-failed-confirmed/`。两次独立采样确认失败后没有新增写入。正文、工具参数与凭据不写入脱敏报告。
 
 ## 真实取消与重启恢复
 

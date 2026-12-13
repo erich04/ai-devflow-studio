@@ -49,7 +49,7 @@ model-call-770a2f3d-7645-47e4-9e4f-e7ae3314e823
 
 验证专用 `devflow-b-response-diagnostics.cjs` 可在明确启用的 no-OpenCode profile 中记录有界结构诊断：顶层键、repo 工具名、参数键名、JSON 有效性/位置、完整对象数及 finish reason。它不存正文、思考、路径参数值、任意自定义键、提示或凭据。SSE 读取用克隆响应，不改变产品输入或 Provider 解析。
 
-`node --test scripts/devflow-b-response-diagnostics.test.mjs` 两项离线测试通过：敏感字面量/异常键不落盘，以及 SSE 分片诊断不消费产品响应。经负责人安排，在同 profile 重启 Electron 并做一次诊断复现；没有重启 API/Web、重建项目或重置账本。
+`node --test scripts/archive/devflow-b-response-diagnostics.test.mjs` 两项离线测试通过：敏感字面量/异常键不落盘，以及 SSE 分片诊断不消费产品响应。经负责人安排，在同 profile 重启 Electron 并做一次诊断复现；没有重启 API/Web、重建项目或重置账本。
 
 本次账本 IDs **14–18**，29,423 输入、999 输出 tokens，保守费用 **0.066838 元**、unknown 0。`response-shapes.jsonl` 显示五轮响应中四轮分别包含 **5 / 2 / 2 / 4 个完整顶层对象**，JSON 解码失败位置为 51 / 52 / 72 / 58；唯一合法轮是单个 `repo_list` 请求。所有响应 `finishReason=stop`，SSE envelope 解析正常。故本次确定的问题为模型在同一响应拼接多个对象，不是输出被截断或宿主漏取流式片段。通用严格解析拒绝这些响应符合预期。
 
