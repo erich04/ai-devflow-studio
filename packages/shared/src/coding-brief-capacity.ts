@@ -1,4 +1,5 @@
 import type { Artifact, WorkflowNode, WorkflowRun } from './domain'
+import { briefReduction, MINIMUM_VARIABLE_BYTES } from './brief-reduction'
 import { contextBytes } from './execution-context'
 
 export const CODING_BRIEF_MAX_BYTES = 24_000
@@ -7,8 +8,6 @@ export const codingBriefWorkspace = {
   worktreePath: '<managed-worktree-created-after-budget-approval>',
   branchName: '<managed-branch-created-after-budget-approval>',
 } as const
-// Both values are non-empty after defaults have been applied.
-const minimumVariableBytes = 2
 export const approvedStageTitle = 'Approved stage artifact (complete)'
 export const stageArtifactText = (artifact: Artifact) =>
   `- ${artifact.title} (${artifact.kind}): ${artifact.summary}\n  ${artifact.content}`
@@ -95,19 +94,29 @@ export function codingBriefFootprint(
   return { clarificationBytes, designBytes, minimumBytes: contextBytes(sections.join('\n\n')) }
 }
 
-export function briefCapacityMessage(size: CodingBriefFootprint) {
+export function designReduction(size: CodingBriefFootprint, requiredBytes?: number) {
+  return briefReduction({
+    bodyBytes:size.designBytes, minimumBytes:size.minimumBytes, limitBytes:CODING_BRIEF_MAX_BYTES,
+    ...(requiredBytes === undefined ? {} : {requiredBytes}),
+  })
+}
+
+export function briefCapacityMessage(size: CodingBriefFootprint, requiredBytes?: number) {
   const remaining = CODING_BRIEF_MAX_BYTES - size.minimumBytes
   const format = (n: number) => n.toLocaleString('en-US')
   const used = `需求正文 ${format(size.clarificationBytes)} 字节，方案正文 ${format(size.designBytes)} 字节。含任务说明等固定内容，编码简报至少需要 ${format(size.minimumBytes)} 字节，上限为 ${format(CODING_BRIEF_MAX_BYTES)} 字节。`
-  return (
-    used +
-    (remaining >= minimumVariableBytes
-      ? `最多还可用 ${format(remaining)} 字节，开发指令、决策和记忆还会占用空间。`
-      : `请在修订清单中要求精简正文和摘要，至少腾出 ${format(minimumVariableBytes - remaining)} 字节，并为开发指令、决策和记忆留出空间。`)
-  )
+  const reduction = designReduction(size, requiredBytes)
+  if (!reduction) return used + '请重新核对当前材料和执行设置。'
+  if (!reduction.cutBytes) return used + `最多还可用 ${format(remaining)} 字节，开发指令、决策和记忆还会占用空间。`
+  const measured = requiredBytes === undefined ? '' : `上次组装简报需要 ${format(requiredBytes)} 字节。`
+  const advice = reduction.maxBodyBytes === null
+    ? `仅精简方案正文仍不够，还需从其他内容中腾出至少 ${format(reduction.otherCuts)} 字节。请核对摘要和开发设置。`
+    : `若其他内容不变，方案正文最多 ${format(reduction.maxBodyBytes)} 字节。请先精简重复描述，保留所有约束和验收条件。`
+  return used + measured + `至少腾出 ${format(reduction.cutBytes)} 字节。` + advice +
+    '请留出额外空间，启动前会按最新指令、决策和记忆重新计算。'
 }
 
 export function exceedsCodingBrief(size: CodingBriefFootprint | undefined) {
   // Even an empty test command and instruction have non-empty runtime defaults.
-  return !!size && size.minimumBytes + minimumVariableBytes > CODING_BRIEF_MAX_BYTES
+  return !!size && size.minimumBytes + MINIMUM_VARIABLE_BYTES > CODING_BRIEF_MAX_BYTES
 }

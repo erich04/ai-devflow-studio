@@ -44,7 +44,7 @@ import {
   SavedProposalSelectionError,
 } from './artifact-identity'
 import { resolveDesignClarificationInput } from './design-input'
-import { CODING_BRIEF_MAX_BYTES, codingBriefFootprint, exceedsCodingBrief } from './coding-brief-capacity'
+import { CODING_BRIEF_MAX_BYTES, codingBriefFootprint, designReduction, exceedsCodingBrief } from './coding-brief-capacity'
 import { resolveDesignRevisionInput, type DesignRevisionRequest } from './design-revision'
 import { assembleKnowledgeStageContext, describeKnowledgeContextManifest } from './knowledge-context'
 import { boundRetrievedKnowledgeContext } from './knowledge-retrieval-context'
@@ -696,9 +696,13 @@ export async function runWorkflowStageAgent(input: RunWorkflowStageAgentInput): 
       })
     : undefined
   const footprint = revision ? codingBriefFootprint(input.run, input.artifacts) : undefined
-  const capacity = footprint && exceedsCodingBrief(footprint)
+  const reduction = footprint && designReduction(footprint)
+  const capacity = footprint && reduction && exceedsCodingBrief(footprint)
     ? ['CODING_BRIEF_CAPACITY', `The complete coding brief has a ${CODING_BRIEF_MAX_BYTES} UTF-8 byte limit. The current materials and fixed text alone need ${footprint.minimumBytes} bytes. The design body uses ${footprint.designBytes} of those bytes.`,
-      `Aim well below ${Math.max(0,CODING_BRIEF_MAX_BYTES - footprint.minimumBytes + footprint.designBytes)} bytes for the new body, allowing room for decisions, memory and instructions. Remove repetition first. Preserve every approved constraint and acceptance criterion. Flag any unresolved size conflict.`]
+      reduction.maxBodyBytes === null
+        ? `Shrinking the design body alone cannot fit. At least ${reduction.otherCuts} bytes must be saved elsewhere. Flag this for the reviewer.`
+        : `Aim well below ${reduction.maxBodyBytes} UTF-8 bytes for the new body, allowing room for decisions, memory and instructions.`,
+      'Remove repetition first. Preserve every approved constraint and acceptance criterion. Flag any unresolved size conflict.']
     : []
   const basePrompt = [createWorkflowArtifactPrompt({
     request, context, executorKind: executor.kind,
