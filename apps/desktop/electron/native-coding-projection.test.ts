@@ -42,7 +42,7 @@ it('records why an unsettled v3 task cannot recover with a different executor, w
     executor.descriptor = { ...executor.descriptor, id: 'coding-executor-native' }
     await createCodingRuntime({ store: fixture.store, executor }).recoverCodingAgentRuns()
     const codingRun = (await fixture.store.listCodingAgentRuns())[0]!
-    expect(codingRun.summary).toContain('切回 Native v3')
+    expect(codingRun.summary).toContain('切回 DevFlow Native')
     expect(codingRun.harness?.status).toBe('paused')
     expect(codingRun.status).not.toBe('completed')
     expect((await fixture.store.getNativeCodingSession('native-coding'))!.status).toBe('waiting_permission')

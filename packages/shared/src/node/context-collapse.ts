@@ -117,12 +117,12 @@ export class ContextCollapseEngine {
       accept: () => { if (generation === this.generation) this.reset() },
     }
   }
-  commitAtBoundary(messages: NativeToolMessage[], boundary: CollapseCommitBoundary, before = messages.length): CollapseCommitResult {
-    const result = this.projectBoundary(messages, boundary, before)
+  commitAtBoundary(messages: NativeToolMessage[], boundary: CollapseCommitBoundary, before = messages.length, protectedCalls?: ReadonlySet<string>): CollapseCommitResult {
+    const result = this.projectBoundary(messages, boundary, before, protectedCalls)
     if (this.enabled && boundaries.has(boundary)) this.reset()
     return result
   }
-  private projectBoundary(messages: NativeToolMessage[], boundary: CollapseCommitBoundary, before = messages.length): CollapseCommitResult {
+  private projectBoundary(messages: NativeToolMessage[], boundary: CollapseCommitBoundary, before = messages.length, protectedCalls?: ReadonlySet<string>): CollapseCommitResult {
     const started = performance.now()
     let committedSpans = 0, rebuiltSpans = 0, pinnedSourceLines = 0, skippedStaleSpans = 0, tokensSaved = 0, offset = 0
     const result: NativeToolMessage[] = []
@@ -151,6 +151,7 @@ export class ContextCollapseEngine {
         if (span.end > before) continue
         const range = messages.slice(span.start, span.end)
         if (span.start < offset || sourceDigest(range) !== span.sourceDigest) { skippedStaleSpans++; continue }
+        if (protectedCalls && range.some(m => m.role === 'tool' && protectedCalls.has(m.tool_call_id))) continue
         verified.push(span)
         offset = span.end
       }

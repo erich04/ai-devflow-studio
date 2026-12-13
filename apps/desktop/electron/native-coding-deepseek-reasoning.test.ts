@@ -119,14 +119,15 @@ it('keeps reasoning_content on the assistant turns that survive compaction', asy
   })
   const wire = deepseek(fake.fetcher)
   // A small input capacity makes the real loop compact after a few steps; the wire request itself is unchanged.
-  const fixture = await harness({ ...wire, resolveRequestPolicy: input => ({ ...wire.resolveRequestPolicy!(input), maxInputBytes: 48_000 }) })
+  const fixture = await harness({ ...wire, resolveRequestPolicy: input => ({ ...wire.resolveRequestPolicy!(input), maxInputBytes: 48_000, contextTokens: 8000 + wire.resolveRequestPolicy!({}).maxOutputTokens + 9200 }) })
   try {
     await fixture.authorize(); await fixture.executor.settled('coding')
     const review = (await fixture.get()).snapshot
     expect(review.status, JSON.stringify(review)).toBe('review')
     expect(fake.rejected).toEqual([])
     const session = (await fixture.store.getNativeCodingSession('native-coding'))!
-    expect(session.compactions.length).toBeGreaterThan(0)
+    expect(session.compactions.length).toBe(1)
+    expect(session.steps).toBeLessThan(9)
     const after = fake.requests.filter(body => !compaction(body)).at(-1)!
     const kept = session.transcript.slice(session.compactions.at(-1)!.through).filter(message => message.role === 'assistant')
     // The last kept assistant turn is the proposal itself, which is not in the request that produced it.

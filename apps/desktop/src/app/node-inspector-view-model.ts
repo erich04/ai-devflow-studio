@@ -1242,6 +1242,11 @@ function permissionNeedsExactReview(permission: NonNullable<CodingRuntimeActionP
   return permission.kind === 'change-set' || permission.kind === 'change-acceptance'
 }
 
+const nativeWaitingTitles: Partial<Record<NonNullable<CodingRuntimeActionProjection['liveHarnessStatus']>, string>> = {
+  review: '等待你审查改动', waiting_permission: '等待你确认执行权限', waiting_input: '等待你回答编码问题',
+  paused: '编码任务已暂停', reconciling: '需要核对中断的操作', delivery_conflict: '需要处理交付冲突',
+}
+
 function buildCodingStatus(projection: CodingRuntimeActionProjection): InspectorNextAction {
   const projected = projection.action
   const phaseLabel = codingPhaseLabels[projection.phase]
@@ -1281,6 +1286,24 @@ function buildCodingStatus(projection: CodingRuntimeActionProjection): Inspector
     })
   }
   if (projected.id === 'view-progress') {
+    const native = projection.activeRun?.harness
+    if (native) {
+      // The outer run stays running while the Native session waits for a person.
+      // Approval stays in the panel, next to the exact revision and its checks.
+      const phase = projection.liveHarnessStatus ?? native.status
+      const actions: Pick<InspectorNextAction, 'secondaryActionIds' | 'persistentActionIds'> = {
+        secondaryActionIds: ['viewCodingRecords'], persistentActionIds: ['stopCodingRun'],
+      }
+      const title = nativeWaitingTitles[phase]
+      if (title) return statusOf('waiting_input', 'warning', title, phase === 'review'
+        ? '在「当前工作」查看变更和验收条目，再决定批准或退回。'
+        : '请在「当前工作」查看具体原因并处理。', actions)
+      return statusOf('running', 'progress', '正在开发实现', '在「当前工作」查看任务进度和执行记录。', {
+        qualifier: phase === 'verifying' ? '正在独立验证' : phase === 'applying' ? '正在应用改动' :
+          phase === 'waiting_task' ? '正在等待子任务' : phase === 'running' ? '正在编码' : '正在同步状态',
+        ...actions,
+      })
+    }
     // Task page copy (plan T1): no raw runtime status values on the first layer.
     return statusOf('running', 'progress', '正在开发实现', '执行进度显示在「当前工作」，完整过程在「执行记录」；需要中止时可以直接停止。', {
       ...(phaseLabel ? { qualifier: phaseLabel } : {}),

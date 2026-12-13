@@ -1,7 +1,7 @@
 import { verifiedRepairHistory } from './verified-repair-history.js'
 import { contextEngineeringState, triggerManualCompact } from './context-engineering-state.js'
 import { NATIVE_CODING_EXECUTOR_UNAVAILABLE } from '@ai-devflow/shared'
-import { createNativeCodingExecutorV3, shutdownNativeCodingHarnesses } from './native-coding-harness.js'
+import { createNativeCodingHarness, shutdownNativeCodingHarnesses } from './native-coding-harness.js'
 import { codingHarnessSnapshot } from './native-coding-projection.js'
 import { cleanupNativeCodingSession } from './native-coding-retention.js'
 import { inspectTestEnvironment } from './test-environment.js'
@@ -95,6 +95,8 @@ import {
   type WorkflowRun,
   createDemoTeamSessionHeaders,
   createAgentRuntimeRendererSnapshot,
+  nativeModeForConfiguration,
+  type CodingAgentRun,
   resolveDevFlowCodingExecutorSelection,
   resolveDevFlowRuntimeFlags,
   STAGE_AGENT_MEMORY_RECALL_BUDGET,
@@ -245,7 +247,7 @@ import {
 } from './native-coding-executor.js'
 import {
   createAgentProviderNativeCodingV2DecisionProvider,
-  createNativeCodingExecutorV2,
+  createLegacyNativeContinuation,
 } from './native-coding-executor-v2.js'
 import { verifyCodingChangeSetDigest } from './coding-change-set.js'
 import { createCodingRuntime } from './coding-runtime.js'
@@ -317,6 +319,7 @@ import {
   createRuntimeBudgetGuard,
 } from './runtime-budget-guard.js'
 import {
+  needsLegacyNativeContinuation,
   evaluateCodingRuntimeReadiness,
   resolveCodingRuntimeSelection,
   type ResolvedCodingRuntimeSelection,
@@ -823,7 +826,7 @@ function opencodeToolCacheDirectory(): string {
   return path.join(app.getPath('userData'), 'opencode-profiles', 'tool-bin')
 }
 
-async function resolveCodingExecutorForProject(projectId: string): Promise<{
+async function resolveCodingExecutorForProject(projectId: string, continuation?: CodingAgentRun): Promise<{
   selection: ResolvedCodingRuntimeSelection
   executor: CodingExecutor | null
 }> {
@@ -841,7 +844,8 @@ async function resolveCodingExecutorForProject(projectId: string): Promise<{
         decryptCredential,
       })
     : undefined
-  const key = `${projectId}:${selection.configVersion}:${selection.executor}:${selection.providerId ?? ''}:${providerBinding?.fingerprint ?? ''}`
+  const legacy = selection.executor === 'native-model' && continuation?.projectId === projectId && needsLegacyNativeContinuation(continuation)
+  const key = `${projectId}:${selection.configVersion}:${selection.executor}:${selection.providerId ?? ''}:${providerBinding?.fingerprint ?? ''}:${legacy ? 'continuation' : 'current'}`
   let executorPromise = codingExecutorPromises.get(key)
   if (!executorPromise) {
     executorPromise = (async () => {
@@ -918,15 +922,18 @@ async function resolveCodingExecutorForProject(projectId: string): Promise<{
           runSavedTest: runHostTestCommand,
         })
       }
-      if (selection.source === 'project' && selection.configuration.executor === 'native-model' && selection.configuration.nativeVersion === 3) {
+      if (!legacy) {
+        const mode = selection.source === 'project' && selection.configuration.executor === 'native-model'
+          ? nativeModeForConfiguration(selection.configuration) : 'fast'
         const profile = await loadNativeCodingProfile(path.join(app.getPath('userData'), 'native-coding-profile.json'))
-        return createNativeCodingExecutorV3({ store, provider: await resolveAgentProvider(store, selection.providerId, projectId),
-          root: path.join(app.getPath('userData'), 'native-coding-harness'), configVersion: selection.configVersion,
+        return createNativeCodingHarness({ store, mode, provider: await resolveAgentProvider(store, selection.providerId!, projectId),
+          root: path.join(app.getPath('userData'), 'native-coding-harness'), configVersion: Math.max(1, selection.configVersion),
           ...(profile.container ? { containerProfile: profile.container } : {}), ...(profile.network ? { network: profile.network } : {}), ...(profile.commandRules ? { commandRules: profile.commandRules } : {}),
           changed: codingRunId => broadcastToRenderers(ipcChannels.codingHarnessUpdated, codingRunId),
           costRecords: localProjectId => nativeCodingCostRecords(store, localProjectId) })
       }
-      return createNativeCodingExecutorV2({
+      // A historical Change Set still owns its approval and repair protocol.
+      return createLegacyNativeContinuation({
         store,
         decisionProvider: createAgentProviderNativeCodingV2DecisionProvider(
           await resolveAgentProvider(store, selection.providerId!, projectId),
@@ -946,9 +953,9 @@ async function resolveCodingExecutorForProject(projectId: string): Promise<{
   }
 }
 
-async function getCodingExecutor(projectId?: string): Promise<{ executor: CodingExecutor; configVersion?: number }> {
+async function getCodingExecutor(projectId?: string, continuation?: CodingAgentRun): Promise<{ executor: CodingExecutor; configVersion?: number }> {
   if (!projectId) return { executor: compatibilityCodingExecutor }
-  const resolved = await resolveCodingExecutorForProject(projectId)
+  const resolved = await resolveCodingExecutorForProject(projectId, continuation)
   if (!resolved.executor) {
     throw new Error('Project Coding Executor is not configured; no fallback executor was started')
   }
@@ -1919,11 +1926,12 @@ async function sessionAuthority(localProjectId: string) {
 async function createCodingRuntimeForRequest(
   knowledgeSnapshot?: RepositoryKnowledgeSnapshot,
   projectId?: string,
+  continuation?: CodingAgentRun,
 ) {
   const [remoteSync, store, selected] = await Promise.all([
     getProjectBoundRemoteSync(),
     getStore(),
-    getCodingExecutor(projectId),
+    getCodingExecutor(projectId, continuation),
   ])
   return createCodingRuntime({
     autoChangeReview: true,
@@ -4382,7 +4390,7 @@ function registerIpcHandlers() {
       }
       const configuration = await store.saveCodingRuntimeConfiguration(
         input.executor === 'native-model'
-          ? { ...commonConfiguration, executor: 'native-model', ...(input.nativeVersion ? { nativeVersion: input.nativeVersion } : {}) }
+          ? { ...commonConfiguration, executor: 'native-model', nativeMode: nativeModeForConfiguration(input) }
           : {
               ...commonConfiguration,
               executor: 'opencode-http',
@@ -4525,7 +4533,7 @@ function registerIpcHandlers() {
     const run = (await store.listCodingAgentRuns()).find(r => r.id === codingRunId)
     if (!run) throw new Error('[coding_run_unavailable] 找不到这次开发。')
     const actor = resolveTrustedCodingPermissionReply({ input: { requestId: 'change', codingRunId, decidedBy: '', decision: 'approved', comment: '' }, projectId: run.projectId, pairing: await store.getDesktopPairingCredential() })
-    return { runtime: await createCodingRuntimeForRequest(undefined, run.projectId), actor: actor.decidedBy }
+    return { runtime: await createCodingRuntimeForRequest(undefined, run.projectId, run), actor: actor.decidedBy }
   }
   ipcMain.handle(ipcChannels.reviseCodingChangeSet, async (_, payload: unknown) => {
     const input = parseReviseCodingChangeSet(payload), { runtime, actor } = await trustedChangeRuntime(input.codingRunId)
@@ -4616,7 +4624,7 @@ function registerIpcHandlers() {
     const codingRun = (await store.listCodingAgentRuns()).find(
       (candidate) => candidate.id === input.codingRunId,
     )
-    const runtime = await createCodingRuntimeForRequest(undefined, codingRun?.projectId)
+    const runtime = await createCodingRuntimeForRequest(undefined, codingRun?.projectId, codingRun)
     return runtime.cancelCodingAgentRun(input)
   })
 
@@ -4625,7 +4633,7 @@ function registerIpcHandlers() {
     const store = await getStore()
     const session = await store.getNativeCodingSession(`native-${command.codingRunId}`)
     const codingRun = (await store.listCodingAgentRuns()).find(run => run.id === (session?.parent?.codingRunId ?? command.codingRunId))
-    if (!codingRun?.harness) throw new Error('Native v3 run not found')
+    if (!codingRun?.harness) throw new Error('找不到 Native 编码任务。')
     if (command.type === 'cleanup_scratch' && session) {
       const updated = await cleanupNativeCodingSession(store, command, async projectId => (await (await desktopModelCostRecovery(store)).recovery.load(projectId)).overview.records)
       return codingHarnessSnapshot(updated, { store, costRecords: projectId => nativeCodingCostRecords(store, projectId) })
@@ -4633,10 +4641,10 @@ function registerIpcHandlers() {
     if (command.type === 'get' && session) {
       const profile = await loadNativeCodingProfile(path.join(app.getPath('userData'), 'native-coding-profile.json'))
       const selection = await resolveCodingRuntimeSelection({ store, projectId: codingRun.projectId })
-      const available = selection.source === 'project' && selection.configuration.executor === 'native-model' && selection.configuration.nativeVersion === 3
+      const available = selection.executor === 'native-model'
       return codingHarnessSnapshot(session, { store, ...(profile.container ? { containerProfile: profile.container } : {}), ...(!available ? { runtimeUnavailableReason: NATIVE_CODING_EXECUTOR_UNAVAILABLE } : {}), costRecords: projectId => nativeCodingCostRecords(store, projectId) }, command)
     }
-    const runtime = await createCodingRuntimeForRequest(undefined, codingRun.projectId)
+    const runtime = await createCodingRuntimeForRequest(undefined, codingRun.projectId, codingRun)
     return runtime.codingHarnessCommand(command)
   })
 
@@ -4649,7 +4657,7 @@ function registerIpcHandlers() {
       input: { requestId: input.requestId, codingRunId: run.id, decidedBy: '', decision: 'approved', comment: '' },
       projectId: run.projectId, pairing: await store.getDesktopPairingCredential(),
     })
-    const runtime = await createCodingRuntimeForRequest(undefined, run.projectId)
+    const runtime = await createCodingRuntimeForRequest(undefined, run.projectId, run)
     return runtime.replyCodingQuestion({ ...input, answeredBy: trusted.decidedBy })
   })
 
@@ -4667,7 +4675,7 @@ function registerIpcHandlers() {
       projectId: codingRun.projectId,
       pairing: await store.getDesktopPairingCredential(),
     })
-    const runtime = await createCodingRuntimeForRequest(undefined, codingRun.projectId)
+    const runtime = await createCodingRuntimeForRequest(undefined, codingRun.projectId, codingRun)
     return runtime.replyCodingPermission(trustedInput)
   })
 
@@ -4678,7 +4686,7 @@ function registerIpcHandlers() {
     const store = await getStore()
     const codingRun = (await store.listCodingAgentRuns()).find((entry) => entry.id === input.codingRunId)
     if (!codingRun) throw new Error('Coding Agent run is unavailable')
-    const runtime = await createCodingRuntimeForRequest(undefined, codingRun.projectId)
+    const runtime = await createCodingRuntimeForRequest(undefined, codingRun.projectId, codingRun)
     return runtime.sessionPermissions({ ...input, ...(typeof value['revokeId'] === 'string' ? { revokeId: value['revokeId'] } : {}) })
   })
 
@@ -4698,7 +4706,7 @@ function registerIpcHandlers() {
       projectId: codingRun.projectId,
       pairing: await store.getDesktopPairingCredential(),
     })
-    const runtime = await createCodingRuntimeForRequest(undefined, codingRun.projectId)
+    const runtime = await createCodingRuntimeForRequest(undefined, codingRun.projectId, codingRun)
     return runtime.renewCodingPermission({ ...input, decidedBy: trusted.decidedBy })
   })
 
@@ -4878,16 +4886,14 @@ if (hasSingleInstanceLock) {
       })
     void getStore()
       .then(async (store) => {
-        const activeProjectIds = [
-          ...new Set(
-            (await store.listCodingAgentRuns())
-              .filter((run) => isActiveCodingAgentRunStatus(run.status))
-              .map((run) => run.projectId),
-          ),
-        ]
+        const active = (await store.listCodingAgentRuns()).filter(run => isActiveCodingAgentRunStatus(run.status))
+        const activeProjectIds = new Set(active.map(run => run.projectId))
         for (const projectId of activeProjectIds) {
+          const legacy = active.find(run => run.projectId === projectId && needsLegacyNativeContinuation(run))
           await (await createCodingRuntimeForRequest(undefined, projectId))
-            .recoverCodingAgentRuns()
+            .recoverCodingAgentRuns(run => !needsLegacyNativeContinuation(run))
+          if (legacy) await (await createCodingRuntimeForRequest(undefined, projectId, legacy))
+            .recoverCodingAgentRuns(needsLegacyNativeContinuation)
         }
       })
       .catch(() => {

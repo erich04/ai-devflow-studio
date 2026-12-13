@@ -8,8 +8,9 @@ export type Scenario = (typeof scenarios)[number]
 export type IssueFiles = Record<string, string>
 export type Edit = { path: string; before: string; after: string }
 export type IssueWorkload = {
-  id: Scenario
-  issue: number
+  id: string
+  issue?: number
+  benchmark?: import('./benchmark/definition').Case
   source: string
   objective: string
   files: IssueFiles

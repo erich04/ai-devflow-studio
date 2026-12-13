@@ -51,6 +51,7 @@ import {
   type KnowledgeRelation,
   type ProjectGitStatus,
   type CodingChangeSetPreview,
+  type CodingHarnessSnapshot,
   type WorkflowNode,
   type WorkflowRun,
   type StageAgentExecutorKind,
@@ -799,9 +800,10 @@ export function App() {
       if (next) setSelectedNodeId(next.id)
     }
   }, [selectedRun?.id, displayedStage, selectedNode?.stage, setSelectedNodeId])
+  const [liveHarness, setLiveHarness] = useState<Pick<CodingHarnessSnapshot, 'codingRunId' | 'status'>>()
   const codingActionProjection = useMemo(() => {
     if (!selectedRun || !selectedNode || !selectedLocalProject) return undefined
-    return buildCodingRuntimeActionProjection({
+    const projection = buildCodingRuntimeActionProjection({
       runId: selectedRun.id,
       nodeId: selectedNode.id,
       projectId: selectedLocalProject.id,
@@ -818,7 +820,11 @@ export function App() {
       changeSetPreview: codingChangeSetPreview,
       now: codingRuntimeNow,
     })
+    return liveHarness && projection.activeRun?.harness && liveHarness.codingRunId === projection.activeRun.id
+      ? { ...projection, liveHarnessStatus: liveHarness.status }
+      : projection
   }, [
+    liveHarness,
     codingRuns,
     codingPermissionRequests,
     managedCodingWorkspaces,
@@ -1795,7 +1801,7 @@ export function App() {
                       {...(codingActionProjection ? { codingActionProjection } : {})}
                     />
                   ) : undefined}
-                  codingHarness={showsCodingRecords && latestCodingRun?.harness && desktopApi?.codingHarness ? <NativeCodingHarnessPanel codingRunId={latestCodingRun.id} api={desktopApi} /> : undefined}
+                  codingHarness={showsCodingRecords && latestCodingRun?.harness && desktopApi?.codingHarness ? <NativeCodingHarnessPanel codingRunId={latestCodingRun.id} api={desktopApi} onStatus={setLiveHarness} /> : undefined}
                   executionEvidence={<>
                     <StageAgentFailureRecords traces={agentTraces} runId={selectedRun.id} {...(selectedNode ? { nodeId: selectedNode.id } : {})} onViewCosts={() => openSettingsFromTask('models')} />
                     <AgentEvidenceGroups groups={executionEvidenceGroups} />

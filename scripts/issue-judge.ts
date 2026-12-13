@@ -1,3 +1,4 @@
+import { evaluateCase } from './benchmark/judge'
 import assert from 'node:assert/strict'
 import { testFailureSignal } from '../packages/shared/src/test-repair'
 import { randomUUID } from 'node:crypto'
@@ -186,7 +187,9 @@ export async function judgeIssue(task: IssueWorkload, files: IssueFiles) {
     return []
   }
   const run = (argv: string[], source = files) => observe(source, argv, image)
-  if (task.id === 'bank') {
+  if (task.benchmark) {
+    await evaluateCase(task.benchmark, files, run, check)
+  } else if (task.id === 'bank') {
     const client = task.allowed[0]!
     const result = await run(['--experimental-transform-types', '--input-type=module', '-e', bankProbe], {
       'package.json': files['package.json']!,

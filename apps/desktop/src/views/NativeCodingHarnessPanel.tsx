@@ -1,12 +1,29 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { CodingHarnessCommand, CodingHarnessSnapshot, CodingHarnessStatus, CodingHarnessDetail, CodingModelRetryReason, CodingPermissionMode } from '@ai-devflow/shared'
+import { nativePolicyLabel } from '@ai-devflow/shared'
+import type { NativeCodingEscalation, CodingHarnessCommand, CodingHarnessSnapshot, CodingHarnessStatus, CodingHarnessDetail, CodingModelRetryReason, CodingPermissionMode } from '@ai-devflow/shared'
 import { ipcErrorMessage } from '../app/ipc-error'
 import type { DevFlowDesktopApi } from '../desktop-api'
 import './NativeCodingHarnessPanel.css'
 
 type Action<T> = T extends CodingHarnessCommand ? Omit<T, 'protocolVersion' | 'codingRunId' | 'commandId' | 'expectedVersion'> : never
 const labels: Record<CodingHarnessStatus, string> = { ready: '准备继续', running: '正在调查与实现', waiting_input: '等待你的回答', waiting_task: '等待子任务（可在下方回答其问题）', waiting_permission: '等待执行授权', review: '等待最终改动审查', paused: '已暂停', reconciling: '需要核对中断的操作', applying: '正在应用已批准修订', verifying: '正在独立验证', completed: '技术验证完成', cancelled: '已取消', failed: '执行失败', delivery_conflict: '交付内容有冲突' }
+const escalationReasons: Record<NativeCodingEscalation['reason'], string> = {
+  multi_file: '需要同时修改多个文件',
+  multiple_sources: '已读取多个文件，需要核对它们之间的关系',
+  more_context: '需要进一步调查',
+  needs_tools: '需要执行命令或使用更多工具',
+  investigation_limit: '快速调查未能确定改法',
+  repair_limit: '一次返修后仍需继续处理',
+  edit_failed: '候选修改无法通过快速检查',
+}
 const pauseReasons: Record<string, string> = {
+  payload_bytes: '请求体超过单次上限，本次没有发送。请缩小工具读取范围或精简必需材料。',
+  token_window: '保留必要信息后仍超出模型窗口，本次没有发送。请精简任务或选择更大的模型窗口。',
+  task_bytes: '任务剩余的请求字节不足，本次没有发送。请缩小范围或核对任务预算。',
+  task_calls: '任务允许的请求次数已用完，本次没有发送。请核对任务预算。',
+  fast_investigation_limit: 'Fast 已用完快速调查次数。请补充目标文件和修改范围后继续，或用 Agent 开始新任务。',
+  fast_repair_limit: 'Fast 已用完一次返修机会。请检查失败记录，补充说明后继续，或用 Agent 开始新任务。',
+  fast_edit_failed: 'Fast 未能完成局部修改。请核对改动和文件内容后补充说明。',
   project_memory_stale: '本次查询引用的项目记忆已修改、删除或不再可用。请取消旧任务，核对记忆和配对后重新开始。',
   provider_insufficient_balance: '模型服务账户余额不足（HTTP 402），任务已暂停。请到模型服务商充值后点“继续”。',
   provider_authentication_failed: '模型服务拒绝了当前 API Key（HTTP 401），任务已暂停。请在「设置／模型与执行方式」中检查这个 Provider 的 API Key，更新后重启应用，再点“继续”。',
@@ -25,17 +42,42 @@ function explainFailure(failure: unknown, fallback: string) {
   return Object.hasOwn(pauseReasons, message) ? pauseReasons[message]! : message
 }
 
-type PanelProps = { codingRunId: string; api: Pick<DevFlowDesktopApi, 'codingHarness' | 'onCodingHarnessUpdated'> }
+type PanelProps = {
+  codingRunId: string
+  api: Pick<DevFlowDesktopApi, 'codingHarness' | 'onCodingHarnessUpdated'>
+  onStatus?: (current: Pick<CodingHarnessSnapshot, 'codingRunId' | 'status'>) => void
+}
+
+function RequestBudget({ data }: { data: NonNullable<CodingHarnessSnapshot['requestBudget']> }) {
+  const method = data.measurement === 'deepseek-v4.1-bpe-estimate' ? 'DeepSeek V4.1 离线分词'
+    : data.measurement === 'deepseek-v4-bpe-estimate' ? 'DeepSeek V4 离线分词'
+    : data.fallbackReason === 'meter-unavailable' ? '分词不可用，采用通用估算' : '通用估算'
+  const observed = data.blockedBy ? '未发送' : data.reportedTokens === null ? '回执未知' : '回执输入 ' + data.reportedTokens
+  return <details open={Boolean(data.blockedBy)}>
+    <summary>主任务最近一次请求 · 估算输入 {data.tokens} tokens · {observed}</summary>
+    <p>{method} · {data.windowSource === 'deepseek-2026-10-10' ? '模型能力配置' : '窗口未经核实，使用回退配置'}</p>
+    <p>模型窗口 {data.windowTokens}，输出预留 {data.outputTokens}，安全余量 {data.safetyTokens}。可用输入 {data.inputBudget}，达到 {data.softThreshold} tokens 时考虑压缩。</p>
+    {data.breakdown ? <p>消息正文 {data.breakdown.content} · 工具定义 {data.breakdown.schema} · 协议及工具调用 {data.breakdown.protocol} tokens</p> : null}
+    <p>请求体 {data.bytes} / {data.payloadLimit ?? '未指定'} 字节 · {data.payloadSource === 'client-guard' ? '客户端保护上限' : data.payloadSource === 'configured' ? '请求配置上限' : '无已知上限'}</p>
+    {data.remainingCalls !== null ? <p>检查时任务还可发送 {data.remainingCalls} 次，共剩 {data.remainingBytes} 字节。</p> : null}
+    {data.summaries !== undefined ? <p>累计摘要 {data.summaries} 次，已缩短 {data.projectedTools} 条工具结果。完整记录保留在本地。</p> : null}
+  </details>
+}
 
 export function NativeCodingHarnessPanel(props: PanelProps) {
   // A late response for a different run must not populate this review.
   return <TaskPanel key={props.codingRunId} {...props} />
 }
 
-function TaskPanel({ codingRunId, api }: PanelProps) {
+function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
   const [snapshot, setSnapshot] = useState<CodingHarnessSnapshot | null>(null), [text, setText] = useState(''), [error, setError] = useState(''), [pending, setPending] = useState(0)
   const [manualMode, setManualMode] = useState(false), [manualPlan, setManualPlan] = useState('')
   const busy = pending > 0
+  // Send only the visible root task's phase. Child panels have no callback.
+  const status = snapshot?.status
+  useEffect(() => {
+    if (status) onStatus?.({ codingRunId, status })
+  }, [codingRunId, status, onStatus])
   const [permissionMode, setPermissionMode] = useState<CodingPermissionMode>('ask')
   const [profile, setProfile] = useState<'os_sandbox' | 'trusted_local' | 'container'>('os_sandbox'), [allowNetwork, setAllowNetwork] = useState(false)
   const accept = useCallback((next: CodingHarnessSnapshot) => setSnapshot(previous => previous?.codingRunId === next.codingRunId && previous.version > next.version ? previous : next), [])
@@ -68,17 +110,22 @@ function TaskPanel({ codingRunId, api }: PanelProps) {
   }
   if (!snapshot) return <div aria-live="polite">{error || '正在读取 Native 任务…'}</div>
   const finished = ['completed', 'cancelled', 'failed'].includes(snapshot.status)
+  const policy = snapshot.policy
+  const title = policy ? nativePolicyLabel(policy) : 'v3'
   const pendingRetry = snapshot.modelRetries?.recent.find(item => item.pending)
   const viewingMemoryCheck = snapshot.detail?.kind === 'message' &&
     snapshot.memoryChecks?.items.some(item => item.messageId === snapshot.detail?.id)
   const detailPanel = snapshot.detail ? <section aria-label="完整内容分页"><h4>{snapshot.detail.kind === 'diff' ? '改动全文' : '记录全文'} · {snapshot.detail.id}</h4><pre>{snapshot.detail.text}</pre><p>字符 {snapshot.detail.offset}–{snapshot.detail.offset + snapshot.detail.text.length} / {snapshot.detail.total}</p><button disabled={snapshot.detail.previous === null} onClick={() => void detail({ ...snapshot.detail!, offset: snapshot.detail!.previous! })}>上页内容</button><button disabled={snapshot.detail.next === null} onClick={() => void detail({ ...snapshot.detail!, offset: snapshot.detail!.next! })}>下页内容</button></section> : null
-  return <section className="agent-evidence-card native-coding-harness" aria-label="Native 多轮任务">
-    <div className="section-heading"><strong>Native v3 · {snapshot.status === 'completed' && snapshot.manualValidationPlan ? '人工验收完成（无自动测试）' : labels[snapshot.status]}</strong><span>{snapshot.steps} 轮 · 活跃 {Math.ceil(snapshot.activeMilliseconds / 1000)} 秒</span></div>
+  return <section className="agent-evidence-card native-coding-harness" aria-label="Native 编码任务">
+    <div className="section-heading"><strong>Native {title} · {snapshot.status === 'completed' && snapshot.manualValidationPlan ? '人工验收完成（无自动测试）' : labels[snapshot.status]}</strong><span>{snapshot.steps} 轮 · 活跃 {Math.ceil(snapshot.activeMilliseconds / 1000)} 秒</span></div>
     {error ? <p role="alert">{error}</p> : null}
+    {policy?.mode === 'auto' && !policy.escalation && snapshot.status === 'waiting_permission' && !snapshot.permission
+      ? <p>先用 Fast 做局部修改。需要更多调查时可转入 Agent，命令、网络和费用仍受本次授权限制。</p> : null}
+    {policy?.escalation ? <p role="status">第 {policy.escalation.step} 步从 Fast 转入 Agent，{escalationReasons[policy.escalation.reason]}。沿用原授权和剩余预算。</p> : null}
     {snapshot.pauseReason ? <p>{pauseReasons[snapshot.pauseReason] ?? snapshot.pauseReason}</p> : null}
     {pendingRetry ? <p>{retryReasons[pendingRetry.reason]}。约 {Math.ceil(pendingRetry.delayMs / 1000)} 秒后自动重新发送（第 {pendingRetry.number}/{pendingRetry.limit} 次{pendingRetry.retryAfterMs !== undefined ? '，等待时间由模型服务指定' : ''}；重试不计入步数）。</p> : null}
     {snapshot.controlUnavailableReason ? <p role="status">{snapshot.controlUnavailableReason}</p> : null}
-    {snapshot.independentVerification ? <p>{snapshot.independentVerification.status === 'preparing' ? '编码前将先生成并冻结独立验收检查。' : `已冻结 ${snapshot.independentVerification.criteriaCount} 条独立验收检查；自动返修 ${snapshot.independentVerification.repairRounds}/2 轮。`}{snapshot.independentVerification.lastResult === 'passed' ? '独立验收已通过。' : snapshot.independentVerification.lastResult === 'failed' ? '独立验收未通过。' : snapshot.independentVerification.lastResult === 'invalid' ? '验收检查自身出错，尚不能判断实现是否正确。' : ''}</p> : null}
+    {snapshot.independentVerification ? <p>{snapshot.independentVerification.status === 'preparing' ? '编码前将先生成并冻结独立验收检查。' : `已冻结 ${snapshot.independentVerification.criteriaCount} 条独立验收检查。自动返修 ${snapshot.independentVerification.repairRounds}/${snapshot.independentVerification.repairLimit ?? 2} 轮。`}{snapshot.independentVerification.lastResult === 'passed' ? '独立验收已通过。' : snapshot.independentVerification.lastResult === 'failed' ? '独立验收未通过。' : snapshot.independentVerification.lastResult === 'invalid' ? '验收检查自身出错，尚不能判断实现是否正确。' : ''}</p> : null}
     {snapshot.plan ? <section aria-label="任务计划">
       <h4>任务计划</h4>
       <p>已完成 {snapshot.plan.nodes.filter(node => node.status === 'done').length} / {snapshot.plan.nodes.length} 项 · 计划版本 {snapshot.plan.version}</p>
@@ -89,7 +136,8 @@ function TaskPanel({ codingRunId, api }: PanelProps) {
         {node.evidenceRefs.length ? <small> · 证据 {node.evidenceRefs.join('、')}</small> : null}
       </li>)}</ol>
     </section> : null}
-    <p className="meta">输入 {snapshot.cost.inputTokens ?? '未知'} / 输出 {snapshot.cost.outputTokens ?? '未知'} tokens · 费用 {snapshot.cost.costUsd === null ? '待权威账本核定' : `$${snapshot.cost.costUsd.toFixed(4)}`} · {snapshot.cost.pendingSettlements} 笔待结算 · {snapshot.cost.unknownAttempts} 笔用量待核对</p>
+    {snapshot.requestBudget ? <RequestBudget data={snapshot.requestBudget} /> : null}
+    <p className="meta">任务累计输入 {snapshot.cost.inputTokens ?? '未知'} / 输出 {snapshot.cost.outputTokens ?? '未知'} tokens · 费用 {snapshot.cost.costUsd === null ? '待权威账本核定' : `$${snapshot.cost.costUsd.toFixed(4)}`} · {snapshot.cost.pendingSettlements} 笔待结算 · {snapshot.cost.unknownAttempts} 笔用量待核对</p>
     {snapshot.cost.costUsd === null && snapshot.cost.knownCostUsd !== undefined ? <p>已确认费用小计 ${snapshot.cost.knownCostUsd.toFixed(4)}；另有 {snapshot.cost.unknownCostCount} 笔金额未确认。</p> : null}
     {!snapshot.controlUnavailableReason && snapshot.status === 'waiting_permission' && !snapshot.permission ? <div className="coding-permission-card">
       <h4>允许这次任务在候选目录中工作</h4>

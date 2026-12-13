@@ -1,0 +1,242 @@
+[
+  {
+    "id": "repair-rounds",
+    "category": "bug",
+    "split": "development",
+    "origin": "893bf63c:apps/desktop/electron/native-coding-repair-budget.ts",
+    "workspace": "2088baf494154249ac5c452529876ed5f9e78d4694b272b687df6642a65f4de9",
+    "fingerprint": "670b3471e5e2f49e9fdee9f25e8951490faff4ea0e4932afcf7faeb40caeba17"
+  },
+  {
+    "id": "native-routing",
+    "category": "bug",
+    "split": "development",
+    "origin": "3aca30af:apps/desktop/src/views/DesktopViews.tsx",
+    "workspace": "52b1947cb54e83228cdaceb6d13cc4a54e645203928d289cce0085887400a0be",
+    "fingerprint": "84d166dbb414c9ce1a18327fef90915d5a71844ce74bf5383e2d4e0945560062"
+  },
+  {
+    "id": "provider-json",
+    "category": "bug",
+    "split": "development",
+    "origin": "9589705b:packages/shared/src/agent-review.ts",
+    "workspace": "0cbe3e3b01728802314f719c042266bf83d353a403ff4a81395e875f218b19c8",
+    "fingerprint": "37d063ee0c736b4e03872771675283cb044e9b25327538c072697c6035e00458"
+  },
+  {
+    "id": "bare-setting",
+    "category": "bug",
+    "split": "development",
+    "origin": "dd56bba3:apps/desktop/electron/project-memory-recall.ts",
+    "workspace": "2f98e6aff48075e0030b4ecee609c446648dfb72afe05d98b920daff29810782",
+    "fingerprint": "fda9282f4bd8f5e1d7f3976edd396eba39bf2687017ef64a21d0b63cd62cb83c"
+  },
+  {
+    "id": "preferences",
+    "category": "bug",
+    "split": "development",
+    "origin": "e21abbc5:apps/desktop/electron/native-conversation.ts",
+    "workspace": "d3d579d1524e6551ea4ee04d1a6a978116055211c42369e59165483576f3a850",
+    "fingerprint": "15f24523f3801867267d99f1e23d2306fea4f688bda8ca961bd6c1824021f7dc"
+  },
+  {
+    "id": "retry-origin",
+    "category": "bug",
+    "split": "holdout",
+    "origin": "539cb139:apps/desktop/electron/coding-retry-context.ts",
+    "workspace": "59c825d07586ff6c1b20e0bdcc969f7d17d2a6ac12cec65b35712d4a99ddee48",
+    "fingerprint": "616f3c8737b595698a10d7c532f987cdaecf65d65e2fda92bd680584c6d85513"
+  },
+  {
+    "id": "embedding-width",
+    "category": "bug",
+    "split": "holdout",
+    "origin": "128acbcf:packages/shared/src/retrieval-memory.ts",
+    "workspace": "71b12eaef132c2d866445bf93a56cee4a769df6912ab53c52be33f43f0944825",
+    "fingerprint": "6491cef2df6b4a2347df0527c044f70b0b93dbeffe4f8ca1f000051be63c6bd3"
+  },
+  {
+    "id": "read-cycle",
+    "category": "bug",
+    "split": "holdout",
+    "origin": "4f16b61d:apps/desktop/electron/native-coding-loop.ts",
+    "workspace": "0af94fe1ade8b59cfb761af911cb2883e8a80c263e5b1eb2d7bd2b51b0637d17",
+    "fingerprint": "b1f84f2723bbb771149bd7bf5244dbb4b288f0c35f30d54d0b4370843f34f24f"
+  },
+  {
+    "id": "queue-view",
+    "category": "cross",
+    "split": "development",
+    "origin": "studio-scenario/queue-view",
+    "workspace": "399a0c5f48ee14f6ec847d8339f3470c0ffbad7791f90004fe5cd9d49672813a",
+    "fingerprint": "e6856b0b5c409e7692667c5930eb01b6f2e88eb9ee7c9bfd42100daba81807b9"
+  },
+  {
+    "id": "tag-search",
+    "category": "cross",
+    "split": "development",
+    "origin": "studio-scenario/tag-search",
+    "workspace": "0aaf78e580cd70cced8f2274b05f9338b4752c725876fc05bd8b60b0b0c73a47",
+    "fingerprint": "9c7d9193bc1d11f1e5c67189cec7e564b0760ef4450179f7b33f92ff12c38d31"
+  },
+  {
+    "id": "stream-records",
+    "category": "cross",
+    "split": "development",
+    "origin": "studio-scenario/stream-records",
+    "workspace": "c4a263fb5f4fd3c1fa07ac44bc79a5677307aa1c27d81f2802cd8e58dd213e97",
+    "fingerprint": "e49c693ceed9580b7e92e6e12d014019886436cc49ea970f0f47cac6bb7a0e1b"
+  },
+  {
+    "id": "config-migration",
+    "category": "cross",
+    "split": "development",
+    "origin": "studio-scenario/config-migration",
+    "workspace": "d2bcc097856201470e13734a3d367abedb8caff28dfb75947b39d772c68f974c",
+    "fingerprint": "2f119a369592636bbc26f702f9464259e09f60c9fda88a5f68796f25486ad77a"
+  },
+  {
+    "id": "activity-export",
+    "category": "cross",
+    "split": "holdout",
+    "origin": "studio-scenario/activity-export",
+    "workspace": "4008f915a965d0842ed58846eb024af4b74e0125f75375d559f32c5bb8a3a30f",
+    "fingerprint": "67120d48a201140f2c33d66b97864e0e647a1c8f90b50bef7898bef47e968c43"
+  },
+  {
+    "id": "draft-revision",
+    "category": "cross",
+    "split": "holdout",
+    "origin": "studio-scenario/draft-revision",
+    "workspace": "b552cd88384bc4614439ed279ee4ef15276c4ffe582b1c56f3677aba4c11a854",
+    "fingerprint": "a8d83207ce8bd4f907813b3a8b7b968d9b94e6dcd47359e39ffd8f5048eec902"
+  },
+  {
+    "id": "task-slice",
+    "category": "backend",
+    "split": "development",
+    "origin": "studio-sqlite/task-slice",
+    "workspace": "ec0ed8e305b4d1849a90de37fd9c2d2914e79a03ae185b5725bca1099c7644f7",
+    "fingerprint": "eddd59f357dd8eec55c1817c9154a5da1fca17be8a44074d4e5dde6f0661d53f"
+  },
+  {
+    "id": "usage-total",
+    "category": "backend",
+    "split": "development",
+    "origin": "studio-sqlite/usage-total",
+    "workspace": "01e6ca2b07a974fff33fc35b2eb694f2893afde63c99261fe3279c6dd3b64584",
+    "fingerprint": "e6f474ea14742584ecb3ed7395f74bbf8a9d1304e3a7ef9df7a04baf0d79b313"
+  },
+  {
+    "id": "finish-lease",
+    "category": "backend",
+    "split": "development",
+    "origin": "studio-sqlite/finish-lease",
+    "workspace": "ddbfa770768a05f060f96588c178498bd1d9d4d5f0f9798629fbfc8fe5e642c2",
+    "fingerprint": "63ea92dfd04378f6a595c9795002e020f2bab2bf45bf33b0d5b3be283a13f192"
+  },
+  {
+    "id": "retry-delay",
+    "category": "backend",
+    "split": "holdout",
+    "origin": "studio-http/retry-delay",
+    "workspace": "33cdab5b60dd1d539d94a9817c3accc34044304726b43272de476b4340abf2db",
+    "fingerprint": "a92f64bfce1da3edef536c70440e472acd1ead476e2694bd73e87a03a30dc9f7"
+  },
+  {
+    "id": "enqueue-once",
+    "category": "backend",
+    "split": "holdout",
+    "origin": "studio-sqlite/enqueue-once",
+    "workspace": "88a9d6cd37bbdd7f881698742520c8b1b2cbe3473edcbdc8cedbe31d0818783a",
+    "fingerprint": "7561a13de9662021db28cf9d0729441736511879c275fe927f8aa7e679e54d31"
+  },
+  {
+    "id": "quota-tests",
+    "category": "testing",
+    "split": "development",
+    "origin": "studio-test/quota-tests",
+    "workspace": "9e0bebb927658bb43433d2b79a284cdb6fee6e3c82eeaa8cd4465afc08de2d46",
+    "fingerprint": "ca4405dd59499d24d0ee149359ddc3eb04ae3674e66fc245cf48b859562b5fe4"
+  },
+  {
+    "id": "path-tests",
+    "category": "testing",
+    "split": "development",
+    "origin": "studio-test/path-tests",
+    "workspace": "0bc0868d83e098d5f380bb6dc30adbb946e041049a10ab93f788a58253a5e7db",
+    "fingerprint": "9b799845e116862f3d40dec7d340a1205e997f1cd3e13f6a4126881dfd615a31"
+  },
+  {
+    "id": "stream-tests",
+    "category": "testing",
+    "split": "development",
+    "origin": "studio-test/stream-tests",
+    "workspace": "2191e2ad178b02de350fbef3e1003ffc065776e1d2b2aafb83c2bff81fde1d83",
+    "fingerprint": "6713da8eb8bfee691c6749716088dd34d23135807078fa3be00ee630e790f889"
+  },
+  {
+    "id": "undo-tests",
+    "category": "testing",
+    "split": "development",
+    "origin": "studio-test/undo-tests",
+    "workspace": "8b13172457033bb8eb4037f0c93bc2af662c6e6bb1da9c0e4c1e490a326e447c",
+    "fingerprint": "41941f994a7ddf31e6b620fae6014d84c16d950e7a193027bac3b6aad986b1aa"
+  },
+  {
+    "id": "loader-tests",
+    "category": "testing",
+    "split": "holdout",
+    "origin": "studio-test/loader-tests",
+    "workspace": "42039f52821d9b33e616a42639fcf3d4f0f65e996c984d7c8f21e9ff5aee681a",
+    "fingerprint": "7f97c25891fbea0710c642fcc18cc09781e3c642398ff912f5a1570225705af2"
+  },
+  {
+    "id": "handoff-export",
+    "category": "history",
+    "split": "development",
+    "origin": "studio-history/handoff-export",
+    "workspace": "a98224b67819aca08f4f0575587ff19cc24d9bad828c78418bdfd1aeaac50b8f",
+    "fingerprint": "2e0d0b6319135b7f6b05bc647ec7fe4ee019c8527b6f6477f2b0c16f11b8b848"
+  },
+  {
+    "id": "handoff-restart",
+    "category": "history",
+    "split": "development",
+    "origin": "studio-history/handoff-restart",
+    "workspace": "ca44b85dc99c3e8010acd4b4409f62af9e155406a9cb1fc327ba241f5568d665",
+    "fingerprint": "727b40ebd06984c1f827c646d1ed10594098099faf2a55489bd779f868c606c3"
+  },
+  {
+    "id": "handoff-events",
+    "category": "history",
+    "split": "holdout",
+    "origin": "studio-history/handoff-events",
+    "workspace": "c7d23a67aefb904804d3d07f06920d64931195c74f1a3aaaf1c108f9cd0496a5",
+    "fingerprint": "f164c05500c197c1157257dd16b9c0e3db1063d520e16bbfb1498ee862a52add"
+  },
+  {
+    "id": "notify-policy",
+    "category": "memory",
+    "split": "development",
+    "origin": "studio-memory/notify-policy",
+    "workspace": "a0650103cce824dcad725deda2a21b690efaf6612f6842d03f58a3f23d4ab14d",
+    "fingerprint": "02f95b34b5fda2b0de766ff05c6c8c25dddfa6d31a7d94e0f4408acd84413870"
+  },
+  {
+    "id": "storage-key",
+    "category": "memory",
+    "split": "development",
+    "origin": "studio-memory/storage-key",
+    "workspace": "da6cb79575c04eeab45da6147883b1d06bc0162f59e0f04eff111400480ef2aa",
+    "fingerprint": "91a6217c1a7c027088d7e91a4c3e18f22413bb57b46334cde72313b1724936f3"
+  },
+  {
+    "id": "billing-tier",
+    "category": "memory",
+    "split": "holdout",
+    "origin": "studio-memory/billing-tier",
+    "workspace": "6ba9a76063822d9658006d6b7ca996efbecade0a04a15d039c6a4789844a985c",
+    "fingerprint": "fe27c46097f8f7663228251892a5cd4f887f3f1792ed45065fbd5b87e1af91b7"
+  }
+]

@@ -1261,6 +1261,15 @@ describe('IPC contract parsers', () => {
   })
 
   it('keeps Native Provider and confirmed OpenCode configuration payloads distinct', () => {
+    const native = { projectId: 'project-1', executor: 'native-model', providerId: 'saved-deepseek' }
+    for (const nativeMode of ['auto', 'fast', 'agent']) {
+      expect(parseSaveCodingRuntimeConfigurationInput({ ...native, nativeMode })).toEqual({ ...native, nativeMode })
+    }
+    for (const nativeMode of ['turbo', 2, null, false]) {
+      expect(() => parseSaveCodingRuntimeConfigurationInput({ ...native, nativeMode })).toThrow()
+    }
+    expect(() => parseSaveCodingRuntimeConfigurationInput({ ...native, nativeMode: 'fast', nativeVersion: 3 })).toThrow()
+    expect(() => parseSaveCodingRuntimeConfigurationInput({ ...native, executor: 'opencode-http', nativeMode: 'fast', binaryPath: '/bin/opencode', modelId: 'm', detectedVersion: '1.0' })).toThrow()
     expect(parseSaveCodingRuntimeConfigurationInput({
       projectId: 'project-1',
       executor: 'native-model',

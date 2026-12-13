@@ -1,6 +1,7 @@
+import { validateCapacityEvidence, type CodingCapacityEvidence } from './native-coding-capacity'
 import { validateCodingPlanHistory } from './native-coding-plan'
 import { isDeepStrictEqual } from 'node:util'
-import { validateNativeHistory, parseCodingCommandRules, type NativeToolMessage, type AgentProviderUsage, type AgentRuntimeState, type CodingModelRetryReason, type CodingPlanRevision } from '@ai-devflow/shared'
+import { isNativeCodingMode, nativeEscalationReasons, validateNativeHistory, parseCodingCommandRules, type NativeToolMessage, type AgentProviderUsage, type AgentRuntimeState, type CodingModelRetryReason, type CodingPlanRevision } from '@ai-devflow/shared'
 import type { NativeToolCapabilityGrantRecord, NativeToolAuditRecord } from './native-tool-registry'
 import type { CodingExecutorStartInput } from './coding-executor'
 import type { CodingCommandPlan, CodingExecutionProfile } from './coding-command-runner'
@@ -16,7 +17,7 @@ export type NativeCodingStatus = 'ready' | 'running' | 'waiting_input' | 'waitin
 export type NativeCodingQuestion = { id: string; toolCallId: string; text: string; options: string[]; objectiveVersion: number }
 /** Saved on a failed attempt before the host waits; the next attempt with `retryOf` re-sends the same step. */
 export type CodingModelRetry = { reason: CodingModelRetryReason; number: number; limit: number; delayMs: number; notBefore: string; retryAfterMs?: number }
-export type CodingModelAttempt = { id: string; operationKey: string; requestDigest: string; step: number; objectiveVersion: number; status: 'started' | 'completed' | 'not_sent' | 'unknown'; createdAt: string; completedAt?: string; usage?: AgentProviderUsage; error?: string; acknowledgedBy?: string; retry?: CodingModelRetry; retryOf?: string }
+export type CodingModelAttempt = { capacity?: CodingCapacityEvidence; fastTurn?: 'initial' | 'repair'; id: string; operationKey: string; requestDigest: string; step: number; objectiveVersion: number; status: 'started' | 'completed' | 'not_sent' | 'unknown'; createdAt: string; completedAt?: string; usage?: AgentProviderUsage; error?: string; acknowledgedBy?: string; retry?: CodingModelRetry; retryOf?: string }
 export type CodingMemoryRead = {
   toolCallId: string
   scopeDigest: string
@@ -29,6 +30,9 @@ export type CodingAcceptanceWorker = { sessionId: string; objectiveVersion: numb
 export type NativeCodingSession = {
   schemaVersion: 1
   executorVersion: 3
+  /** Historical sessions without a mode keep their original Agent semantics. */
+  mode?: import('@ai-devflow/shared').NativeCodingMode
+  escalation?: import('@ai-devflow/shared').NativeCodingEscalation
   id: string
   localProjectId: string
   codingRunId: string
@@ -44,6 +48,7 @@ export type NativeCodingSession = {
   transcript: NativeToolMessage[]
   question?: NativeCodingQuestion
   attempts: CodingModelAttempt[]
+  capacityBlock?: CodingCapacityEvidence
   planHistory?: CodingPlanRevision[]
   toolReceipts: CodingToolReceipt[]
   memoryReads?: CodingMemoryRead[]
@@ -138,6 +143,12 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
     !Number.isSafeInteger(session.version) || session.version < 1 || !Number.isSafeInteger(session.objectiveVersion) || session.objectiveVersion < 1 ||
     !['ready', 'running', 'waiting_input', 'waiting_task', 'waiting_permission', 'review', 'paused', 'reconciling', 'applying', 'verifying', 'completed', 'cancelled', 'failed', 'delivery_conflict'].includes(session.status) ||
     !timestamp(session.createdAt) || !timestamp(session.updatedAt) || session.updatedAt < session.createdAt) throw new Error('Invalid native coding session')
+  if (session.mode !== undefined && !isNativeCodingMode(session.mode)) throw new Error('Invalid Native coding mode')
+  const upgrade = session.escalation
+  if (upgrade !== undefined && (!upgrade || session.mode !== 'auto' || session.parent || session.privateAcceptanceFor ||
+      !nativeEscalationReasons.includes(upgrade.reason) || !Number.isSafeInteger(upgrade.step) || upgrade.step < 1 || upgrade.step > session.steps))
+    throw new Error('Invalid Native coding escalation')
+  if (previous?.escalation && !isDeepStrictEqual(previous.escalation, upgrade)) throw new Error('Native coding escalation is immutable')
   validateNativeHistory(session.transcript, true)
   if (session.independentVerification) validateIndependentVerification(session.independentVerification, previous?.independentVerification)
   else if (previous?.independentVerification) throw new Error('Independent verification history cannot be removed')
@@ -190,8 +201,18 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
   if (![session.steps, session.activeMilliseconds, session.writerEpoch].every(natural) || !session.limits || !Object.values(session.limits).every(item => natural(item) && item > 0) || session.limits.batchSteps > 12 || session.limits.maxSteps > 10000 || session.limits.maxActiveMilliseconds > 24 * 60 * 60_000) throw new Error('Invalid coding execution bounds')
   if (session.writer && (!identifier(session.writer.owner) || !natural(session.writer.processId) || session.writer.processId < 1 || session.writer.epoch !== session.writerEpoch || !timestamp(session.writer.expiresAt))) throw new Error('Invalid coding writer')
   for (const records of [session.attempts, session.toolReceipts, session.commands, session.pendingInput, session.revisions, session.permissions]) if (new Set(records.map(item => item.id)).size !== records.length || records.some(item => !identifier(item.id))) throw new Error('Duplicate coding operation identity')
+  if (session.capacityBlock !== undefined) {
+    validateCapacityEvidence(session.capacityBlock)
+    if (!session.capacityBlock.blockedBy) throw new Error('Invalid coding capacity block')
+  }
   const earlierAttempts = new Set<string>()
   for (const attempt of session.attempts) {
+    if (attempt.capacity !== undefined) {
+      validateCapacityEvidence(attempt.capacity)
+      if (attempt.capacity.blockedBy) throw new Error('Invalid dispatched coding capacity')
+    }
+    if (attempt.fastTurn !== undefined && (attempt.status !== 'completed' || !['initial', 'repair'].includes(attempt.fastTurn) || !session.mode || session.mode === 'agent'))
+      throw new Error('Invalid Fast decision')
     if (!identifier(attempt.operationKey) || !digest(attempt.requestDigest) || !natural(attempt.step) || attempt.step < 1 || !natural(attempt.objectiveVersion) || attempt.objectiveVersion < 1 || attempt.objectiveVersion > session.objectiveVersion || !['started', 'completed', 'not_sent', 'unknown'].includes(attempt.status) || !timestamp(attempt.createdAt) ||
       (attempt.retryOf !== undefined && !earlierAttempts.has(attempt.retryOf)) ||
       (attempt.retry !== undefined && (!['rate_limited', 'overloaded', 'server_error', 'connection_not_sent'].includes(attempt.retry.reason) || !natural(attempt.retry.number) || attempt.retry.number < 1 || !natural(attempt.retry.limit) || attempt.retry.number > attempt.retry.limit ||
@@ -225,13 +246,19 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
     if (previous.binding?.independentVerificationRequired !== undefined && session.binding?.independentVerificationRequired !== previous.binding.independentVerificationRequired) throw new Error('Independent verification requirement cannot change')
     if (previous.binding?.independentVerificationVersion !== undefined && session.binding?.independentVerificationVersion !== previous.binding.independentVerificationVersion) throw new Error('Independent verification version cannot change')
     if (previous.binding?.testInputPolicyVersion !== undefined && session.binding?.testInputPolicyVersion !== previous.binding.testInputPolicyVersion) throw new Error('Test input policy cannot change')
-    for (const key of ['schemaVersion', 'executorVersion', 'id', 'localProjectId', 'codingRunId', 'workflowRunId', 'nodeId', 'providerId', 'model', 'createdAt'] as const) {
+    for (const key of ['schemaVersion', 'executorVersion', 'mode', 'id', 'localProjectId', 'codingRunId', 'workflowRunId', 'nodeId', 'providerId', 'model', 'createdAt'] as const) {
       if (session[key] !== previous[key]) throw new Error('Coding session identity is immutable')
     }
     if (session.version !== previous.version + 1 || session.objectiveVersion < previous.objectiveVersion || session.updatedAt < previous.updatedAt ||
       (session.objective !== previous.objective && session.objectiveVersion === previous.objectiveVersion) ||
       !isDeepStrictEqual(session.transcript.slice(0, previous.transcript.length), previous.transcript)) throw new Error('Invalid coding checkpoint transition')
     for (const key of ['attempts', 'toolReceipts', 'commands', 'revisions', 'permissions'] as const) if (previous[key].some((record, index) => session[key][index]?.id !== record.id)) throw new Error('Coding receipts are append-only')
+    // A live model attempt acquires its decision phase once, when its reply is accepted.
+    // A later restart or usage update must not give back a consumed Fast turn.
+    if (previous.attempts.some((attempt, index) => !isDeepStrictEqual(attempt.capacity, session.attempts[index]?.capacity)))
+      throw new Error('Coding request capacity changed')
+    if (previous.attempts.some((attempt, index) => attempt.status !== 'started' && attempt.fastTurn !== session.attempts[index]?.fastTurn))
+      throw new Error('Fast decision is immutable')
     if (['completed', 'cancelled', 'failed'].includes(previous.status)) {
       // A late bill/receipt is still a fact, but cannot revive execution or alter its transcript.
       const execution = (record: NativeCodingSession) => {

@@ -1,0 +1,52 @@
+{
+  "provider": "fixture",
+  "model": "synthetic",
+  "scenario": "repair",
+  "arm": "auto",
+  "ok": true,
+  "policy": {
+    "mode": "auto",
+    "strategy": "agent",
+    "escalation": {
+      "reason": "repair_limit",
+      "step": 5
+    }
+  },
+  "steps": 8,
+  "approvals": [
+    {
+      "revision": "156ffb0617f03753d3256fdd028443ccd8014288a634c4b5bfe4765a32fc0d1d",
+      "status": "test_failed",
+      "independent": "failed",
+      "checkDigest": "46b878663dc1c433323845f292e001afd0a9694ca73d60411b2a21700f94ab70",
+      "failedCriteria": 1,
+      "acceptance": "passed"
+    },
+    {
+      "revision": "8d9c47e05ad341a08767d210c0a11b3fced6f21bc96712843d9a8347677ff25b",
+      "status": "test_failed",
+      "independent": "failed",
+      "checkDigest": "46b878663dc1c433323845f292e001afd0a9694ca73d60411b2a21700f94ab70",
+      "failedCriteria": 1,
+      "acceptance": "passed"
+    },
+    {
+      "revision": "f3c0b04edd2da5cfa3d4543156e89398862e33a66f447158416653506c5e2884",
+      "status": "technical_completed",
+      "independent": "passed",
+      "checkDigest": "46b878663dc1c433323845f292e001afd0a9694ca73d60411b2a21700f94ab70",
+      "failedCriteria": 0,
+      "acceptance": "passed"
+    }
+  ],
+  "trace": [
+    "submit_independent_checks",
+    "read_file",
+    "write_file",
+    "read_file",
+    "write_file",
+    "read_file",
+    "write_file",
+    "propose_changeset"
+  ]
+}

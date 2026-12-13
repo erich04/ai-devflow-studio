@@ -15,7 +15,7 @@ export function cleanupNativeCodingSession(store: LocalStore, command: Extract<C
   const queue = queues, id = `native-${command.codingRunId}`, fingerprint = codingDigest(JSON.stringify(command))
   const next = (queue.get(id) ?? Promise.resolve()).catch(() => undefined).then(async () => {
     const session = await store.getNativeCodingSession(id)
-    if (!session) throw new Error('Native v3 session not found')
+    if (!session) throw new Error('找不到 Native 编码会话。')
     const replay = session.commands.find(item => item.id === command.commandId)
     if (replay) { if (replay.digest !== fingerprint) throw new Error('Conflicting coding command'); return session }
     if (session.version !== command.expectedVersion) throw new Error('任务已更新，请刷新后重试。')

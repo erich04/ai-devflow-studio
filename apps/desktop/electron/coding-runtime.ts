@@ -386,7 +386,7 @@ export type CodingRuntime = Pick<ReturnType<typeof createCodingChangeControl>, '
   replyCodingPermission(input: ReplyCodingPermissionRuntimeInput): Promise<CodingPermissionRequest>
   renewCodingPermission(input: Pick<ReplyCodingPermissionRuntimeInput, 'requestId' | 'codingRunId' | 'decidedBy'>): Promise<CodingPermissionRequest>
   sessionPermissions(input: { codingRunId: string; revokeId?: string }): Promise<CodingSessionGrant[]>
-  recoverCodingAgentRuns(): Promise<CodingAgentRun[]>
+  recoverCodingAgentRuns(include?: (run: CodingAgentRun) => boolean): Promise<CodingAgentRun[]>
   subscribeCodingRun(input: { codingRunId: string }): Promise<LocalExecutionState>
   findManagedWorktree(input: OpenManagedWorktreeRuntimeInput): Promise<ManagedCodingWorkspace>
   deleteManagedWorktree(input: DeleteManagedWorktreeRuntimeInput): Promise<ManagedCodingWorkspace>
@@ -1628,10 +1628,10 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
       await deps.completeWorkflowBuild?.({ runId: current.runId, nodeId: current.nodeId, codingRunId: current.id, diffId: bundle.completion.diff.id, now: manual.completedAt })
       return
     }
-    if (bundle.snapshot.status !== 'completed' || bundle.completion.testEvidence?.status !== 'passed' || !bundle.completion.testEvidence.sourceTree) throw new Error('Native v3 has no complete delivery evidence')
+    if (bundle.snapshot.status !== 'completed' || bundle.completion.testEvidence?.status !== 'passed' || !bundle.completion.testEvidence.sourceTree) throw new Error('Native 交付缺少完整的验证记录。')
     const project = await findProject(current.projectId)
     const evidence = redactTestEvidenceForStorage(bundle.completion.testEvidence), proof = evidence.codingVerification
-    if (evidence.projectId !== project.id || evidence.runId !== current.runId || evidence.nodeId !== current.nodeId || evidence.command !== project.testCommand.trim() || evidence.exitCode !== 0 || !proof || proof.executionLocation !== 'private_verification' || [proof.verificationBefore, proof.verificationAfter, proof.deliveryAfter].some(digest => digest !== proof.productDigest)) throw new Error('Native v3 delivery provenance is invalid')
+    if (evidence.projectId !== project.id || evidence.runId !== current.runId || evidence.nodeId !== current.nodeId || evidence.command !== project.testCommand.trim() || evidence.exitCode !== 0 || !proof || proof.executionLocation !== 'private_verification' || [proof.verificationBefore, proof.verificationAfter, proof.deliveryAfter].some(digest => digest !== proof.productDigest)) throw new Error('Native 交付内容与验证记录不一致。')
     const completed: CodingAgentRun = { ...current, testEvidenceId: evidence.id, harness: bundle.codingRun.harness!, changedPaths: bundle.completion.diff.changedPaths,
       status: 'completed', diffArtifactId: bundle.completion.diff.id, completedAt: bundle.completion.testEvidence.createdAt, summary: bundle.completion.testEvidence.summary }
     const workflow = await findRun(current.runId)
@@ -1997,7 +1997,7 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
       await saveEvents([{ id: idGenerator('coding-event'), codingRunId: run.id, runId: run.runId, nodeId: run.nodeId,
         sequence: await nextSequence(run.id), kind: 'status', timestamp: now(), message: reply.kind === 'answer' ? '用户已回答问题；工具审批与最终验收仍独立执行。' : '用户跳过了问题。',
         metadata: { questionId: request.id, revision: request.revision, replyDigest, answeredBy: input.answeredBy }, redacted: true }])
-      // Questions belong to protocol 1 executors; a Native v3 session handles its own questions.
+      // Questions belong to protocol 1 executors; a Native harness session handles its own questions.
       if (completed.kind === 'harness') throw new Error('A legacy question cannot continue a protocol 2 coding session')
       if (completed.kind !== 'engine_completed') await persistPausedOutcome(claimedRun, completed)
       else if (!await settleCompletedExecutorResult({ expectedRun: claimedRun, completed, workspace, project, timestamp: now() })) throw new Error('Question completion lost its reservation')
@@ -2962,7 +2962,7 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
 
   return {
     async compactCodingSession(session) {
-      if (!executor.harness?.compact) throw new Error('Native v3 executor unavailable')
+      if (!executor.harness?.compact) throw new Error('Native 编码执行器不可用。')
       const run = await findCodingRun(session.parent?.codingRunId ?? session.codingRunId)
       await deps.sessionAuthority?.(run.projectId)
       return executor.harness.compact(session.codingRunId, () => assertExecutionContext(run))
@@ -2989,7 +2989,7 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
       return deps.store.listCodingAgentRuns(input.runId)
     },
 
-    async recoverCodingAgentRuns() {
+    async recoverCodingAgentRuns(include) {
       if (!deps.store.listCodingPermissionDecisions) {
         return []
       }
@@ -3000,6 +3000,7 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
       const recovered: CodingAgentRun[] = []
       const codingRuns = await deps.store.listCodingAgentRuns()
       for (let codingRun of codingRuns) {
+        if (include && !include(codingRun)) continue
         if (deps.projectId && codingRun.projectId !== deps.projectId) continue
         if (codingRun.harness && !executor.harness) {
           if (activeCodingStatuses.has(codingRun.status) && codingRun.summary !== NATIVE_CODING_EXECUTOR_UNAVAILABLE) {

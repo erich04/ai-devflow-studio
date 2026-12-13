@@ -1208,6 +1208,12 @@ describe('task status row projection (S1, plan §6.1)', () => {
     expect(running.nextAction).toMatchObject({ kind: 'running', persistentActionIds: ['stopCodingRun'], secondaryActionIds: ['viewCodingRecords'] })
     expect(running.nextAction.primaryActionId).toBeUndefined()
     expect(running.nextAction.copy).not.toContain('Agents')
+    const nativeReview = viewModelFor(buildNode, { codingActionProjection: projection({ id: 'view-progress' }, {
+      phase: 'running', activeRun: { id: 'coding-1', status: 'running', harness: { status: 'running' } }, liveHarnessStatus: 'review',
+    }) })
+    expect(nativeReview.nextAction).toMatchObject({ title: '等待你审查改动', persistentActionIds: ['stopCodingRun'] })
+    expect(nativeReview.nextAction.primaryActionId).toBeUndefined()
+    expect(nativeReview.nextAction.qualifier).not.toBe('正在编码')
     const question = viewModelFor(buildNode, { codingActionProjection: projection({ id: 'view-progress' }, { phase: 'waiting_input', activeRun: { id: 'coding-1', status: 'waiting_input' } }) })
     expect(question.nextAction).toMatchObject({ kind: 'waiting_input', title: '等待你回答编码问题', persistentActionIds: ['stopCodingRun'] })
     expect(question.nextAction.primaryActionId).toBeUndefined()

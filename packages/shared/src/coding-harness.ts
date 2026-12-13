@@ -1,7 +1,7 @@
 /** Harness turn protocol is versioned independently of executor implementation and file patches. */
 import type { CodingCommandRule, CodingPermissionMode } from './coding-command-policy'
 export const CODING_HARNESS_PROTOCOL_VERSION = 2 as const
-export const NATIVE_CODING_EXECUTOR_UNAVAILABLE = 'Native v3 任务尚未结算；请在模型与执行方式中切回 Native v3，再重新打开任务或重启应用继续恢复。'
+export const NATIVE_CODING_EXECUTOR_UNAVAILABLE = 'Native 任务尚未结算。请在模型与执行方式中切回 DevFlow Native，再重新打开任务或重启应用继续恢复。'
 export type CodingHarnessStatus = 'ready' | 'running' | 'waiting_input' | 'waiting_task' | 'waiting_permission' | 'review' | 'paused' | 'reconciling' | 'applying' | 'verifying' | 'completed' | 'cancelled' | 'failed' | 'delivery_conflict'
 type CommandBase = { protocolVersion: 2; codingRunId: string }
 type Mutation = CommandBase & { commandId: string; expectedVersion: number }
@@ -34,7 +34,58 @@ export type CodingPlanNode = {
   dropReason?: string
 }
 export type CodingPlanRevision = { version: number; objectiveVersion: number; nodes: CodingPlanNode[] }
+export type NativeCodingMode = 'auto' | 'fast' | 'agent'
+export function isNativeCodingMode(value: unknown): value is NativeCodingMode {
+  return value === 'auto' || value === 'fast' || value === 'agent'
+}
+
+/** A missing version on a stored Native configuration originally selected V2. */
+export function nativeModeForConfiguration(config: { nativeMode?: NativeCodingMode; nativeVersion?: 2 | 3 }): NativeCodingMode {
+  if (config.nativeMode !== undefined) {
+    if (!isNativeCodingMode(config.nativeMode) || config.nativeVersion !== undefined) throw new Error('Invalid Native coding mode')
+    return config.nativeMode
+  }
+  if (config.nativeVersion === 3) return 'agent'
+  if (config.nativeVersion === 2 || config.nativeVersion === undefined) return 'fast'
+  throw new Error('Invalid Native executor version')
+}
+export const nativeEscalationReasons = ['multi_file', 'needs_tools', 'more_context', 'multiple_sources', 'investigation_limit', 'repair_limit', 'edit_failed'] as const
+export type NativeCodingEscalation = { reason: typeof nativeEscalationReasons[number]; step: number }
+export type NativeCodingPolicy = {
+  escalation?: NativeCodingEscalation
+  mode: NativeCodingMode
+  strategy: 'fast' | 'agent'
+}
+export function nativePolicyLabel(policy: NativeCodingPolicy): string {
+  const strategy = policy.strategy === 'fast' ? 'Fast' : 'Agent'
+  return policy.mode === 'auto' ? 'Auto · ' + strategy : strategy
+}
+/** Last root request only. Never carry the prompt or a provider error across IPC here. */
+export type CodingRequestBudgetView = {
+  measurement: 'deepseek-v4-bpe-estimate' | 'deepseek-v4.1-bpe-estimate' | 'generic-estimate-v1'
+  windowSource: 'deepseek-2026-10-10' | 'compatible-unverified' | 'fallback'
+  tokens: number
+  reportedTokens: number | null
+  breakdown?: { content: number; schema: number; protocol: number }
+  fallbackReason?: 'meter-unavailable' | 'unverified-model'
+  windowTokens: number
+  outputTokens: number
+  safetyTokens: number
+  inputBudget: number
+  softThreshold: number
+  pressure: 'normal' | 'soft' | 'hard'
+  bytes: number
+  payloadLimit: number | null
+  payloadSource: 'client-guard' | 'configured' | 'unspecified'
+  remainingBytes: number | null
+  remainingCalls: number | null
+  blockedBy: 'task_calls' | 'payload_bytes' | 'task_bytes' | 'token_window' | null
+  summaries?: number
+  projectedTools?: number
+}
 export type CodingHarnessSnapshot = CodingHarnessSummary & {
+  requestBudget?: CodingRequestBudgetView
+  policy?: NativeCodingPolicy
   codingRunId: string; objectiveVersion: number; pauseReason?: string; steps: number; activeMilliseconds: number
   plan?: CodingPlanRevision
   controlUnavailableReason?: string
@@ -62,7 +113,7 @@ export type CodingHarnessSnapshot = CodingHarnessSummary & {
   modelRetries?: { total: number; recent: Array<{ attemptId: string; step: number; number: number; limit: number; reason: CodingModelRetryReason; delayMs: number; retryAfterMs?: number; pending: boolean }> }
   manualValidationPlan?: string
   permissionPolicy?: { mode: CodingPermissionMode; rules: CodingCommandRule[]; humanPrompts: number; automaticDecisions: number }
-  independentVerification?: { status: 'preparing' | 'frozen'; criteriaCount: number; repairRounds: number; lastResult?: 'passed' | 'failed' | 'invalid' | 'timed_out' | 'cancelled' }
+  independentVerification?: { status: 'preparing' | 'frozen'; criteriaCount: number; repairRounds: number; repairLimit?: 1 | 2; lastResult?: 'passed' | 'failed' | 'invalid' | 'timed_out' | 'cancelled' }
 }
 
 export function parseCodingHarnessCommand(value: unknown): CodingHarnessCommand {

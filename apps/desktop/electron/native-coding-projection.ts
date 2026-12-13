@@ -1,5 +1,6 @@
 import { currentCodingPlan } from './native-coding-plan'
 import { projectMemoryChecks } from './native-coding-memory-check'
+import { codingPolicy } from './native-coding-policy'
 import { redactSensitiveText, type CodingHarnessSnapshot, type CodingHarnessPage, type ModelCostRecord } from '@ai-devflow/shared'
 import type { LocalStore } from './local-store'
 import type { NativeCodingSession } from './native-coding-session'
@@ -23,6 +24,24 @@ export async function currentCodingDeliveryDigest(directory: string, excludedPat
 }
 
 /** Historical records never need a model, API key or the project's current executor. */
+export function latestCodingRequest(session: NativeCodingSession): CodingHarnessSnapshot['requestBudget'] {
+  const latest = session.attempts.at(-1)
+  const value = session.capacityBlock ?? latest?.capacity
+  if (!value) return
+  const usage = !session.capacityBlock && latest?.status === 'completed' ? latest.usage : undefined
+  const reported = usage?.usageCompleteness !== 'partial' && !usage?.missingUsageCount ? usage?.inputTokens : undefined
+  const { measurement, windowSource, tokens, windowTokens, outputTokens, safetyTokens, inputBudget, softThreshold,
+    bytes, payloadLimit, payloadSource, remainingBytes, remainingCalls, blockedBy } = value
+  return { measurement, windowSource, tokens, windowTokens, outputTokens, safetyTokens, inputBudget, softThreshold,
+    bytes, payloadLimit, payloadSource, remainingBytes, remainingCalls, blockedBy, pressure: value.tokenPressure,
+    ...(measurement === 'generic-estimate-v1' ? { fallbackReason: value.fallbackReason }
+      : { breakdown: { content: value.contentTokens, schema: value.schemaTokens, protocol: value.protocolTokens } }),
+    reportedTokens: reported !== undefined && Number.isSafeInteger(reported) && reported >= 0 ? reported : null,
+    summaries: session.compactions.filter(c => !c.projection).length,
+    projectedTools: session.compactions.reduce((n, c) => n + (c.projection?.receipt.compactedToolResults ?? 0), 0),
+  }
+}
+
 export async function codingHarnessSnapshot(session: NativeCodingSession, host: {
   store: LocalStore; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; runtimeUnavailableReason?: string
   costRecords?(projectId: string): Promise<ModelCostRecord[]>
@@ -32,6 +51,7 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     const approved = currentApprovedVerification(session)
     const objectiveRevisions = new Set(session.revisions.filter(item => item.objectiveVersion === session.objectiveVersion).map(item => item.digest))
     const objectiveEvidence = session.deliveryEvidence.filter(item => objectiveRevisions.has(item.revisionDigest))
+    const repairLimit = session.mode === 'fast' ? 1 : 2
     const childSessions = await Promise.all(session.children.map(async child => { const found = await host.store.getNativeCodingSession(child.sessionId); if (!found) throw new Error('Missing delegated session'); return found }))
     const acceptanceWorkers = await codingAcceptanceWorkers(host.store, session)
     const attempts = [...session.attempts, ...childSessions.flatMap(child => child.attempts), ...acceptanceWorkers.flatMap(worker => worker.attempts)].filter(attempt => attempt.status !== 'not_sent')
@@ -48,7 +68,8 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     }
     const plan = currentCodingPlan(session)
     const memoryChecks = projectMemoryChecks(session)
-    const result: CodingHarnessSnapshot = { protocolVersion: 2, sessionId: session.id, codingRunId: session.codingRunId, status: session.status, version: session.version,
+    const requestBudget = latestCodingRequest(session)
+    const result: CodingHarnessSnapshot = { protocolVersion: 2, ...(requestBudget && { requestBudget }), ...(session.mode ? { policy: codingPolicy(session) } : {}), sessionId: session.id, codingRunId: session.codingRunId, status: session.status, version: session.version,
       objectiveVersion: session.objectiveVersion, ...(session.pauseReason ? { pauseReason: session.pauseReason } : {}), steps: session.rootStepAttempts?.length ?? session.steps, activeMilliseconds: session.parent ? session.activeMilliseconds : codingActiveMilliseconds(session.activity),
       ...(session.parent ? { parent: { codingRunId: session.parent.codingRunId, mode: session.parent.mode } } : {}),
       messages: session.transcript.slice(historyOffset, historyOffset + 40).map((message, index) => ({ id: `message-${historyOffset + index}`, role: message.role, text: messageText(message).slice(0, 16000), truncated: messageText(message).length > 16000 })),
@@ -61,7 +82,7 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       ...(binding.permissionPolicy ? { permissionPolicy: { mode: binding.permissionPolicy.mode, rules: binding.permissionPolicy.rules, humanPrompts: [session, ...childSessions].reduce((sum, s) => sum + s.permissions.filter(p => p.source !== 'rule').length, 0), automaticDecisions: [session, ...childSessions].reduce((sum, s) => sum + s.permissions.filter(p => p.source === 'rule').length, 0) } } : {}),
       ...(binding.independentVerificationRequired && !binding.manualValidationPlan && !session.parent ? { independentVerification: {
         status: independentPlan || approved ? 'frozen' as const : 'preparing' as const, criteriaCount: approved?.tests.expectedTests ?? independentPlan?.criteria.length ?? session.acceptance.length,
-        repairRounds: Math.min(2, objectiveEvidence.filter(item => item.status === 'test_failed' && item.result?.status !== 'cancelled' && item.result?.independentVerification?.status !== 'invalid').length),
+        repairLimit, repairRounds: Math.min(repairLimit, objectiveEvidence.filter(item => item.status === 'test_failed' && item.result?.status !== 'cancelled' && item.result?.independentVerification?.status !== 'invalid').length),
         ...(objectiveEvidence.at(-1)?.result?.independentVerification ? { lastResult: objectiveEvidence.at(-1)!.result!.independentVerification!.status } : {}),
       } } : {}),
       ...(session.question ? { question: { id: session.question.id, text: session.question.text, options: session.question.options } } : {}),

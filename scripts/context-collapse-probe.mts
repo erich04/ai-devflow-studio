@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createOpenAiCompatibleAgentProvider, type AgentProvider, type NativeToolMessage } from '../packages/shared/src/index.ts'
+import { createOpenAiCompatibleAgentProvider, settleCodingRuntimeCost, type AgentProvider, type NativeToolMessage } from '../packages/shared/src/index.ts'
 import { createLocalStore } from '../apps/desktop/electron/local-store.ts'
 import { createNativeCodingSession } from '../apps/desktop/electron/native-coding-session.ts'
 import { createNativeCodingTools } from '../apps/desktop/electron/native-coding-tools.ts'
@@ -35,7 +35,7 @@ const record = compareSummary || locate || process.argv.includes('--record')
 const ambiguous = locate || process.argv.includes('--ambiguous')
 const cold = process.argv.includes('--cold')
 const thinking = process.argv.includes('--thinking')
-const model = 'deepseek-v4-flash'
+const model = 'deepseek-flash'
 const expected = 'q-' + randomBytes(6).toString('hex')
 const objective = '从已经读过且现已下线的 archive/routing.txt 中找出唯一的 ACTIVE_QUEUE 值。将它原样写入新文件 queue.txt，不含键名。仅写这个文件，使用 write_file，expectedHash 为空字符串。无需提问或提交，宿主在写入后立即验收。'
 const history: NativeToolMessage[] = []
@@ -102,6 +102,7 @@ async function run(arm: Arm) {
   try {
     const bytes: number[] = []
     const summaryIndices: number[] = []
+    const stages: Array<'summary' | 'initial' | 'after-recall' | 'followup'> = []
     const outputLimit = arm === 'summary' && wide ? 4096 : 768
     const summaryLimit = stress ? summaryStressLimit : outputLimit
     const failures: Array<{ step: number; cause: string }> = []
@@ -115,6 +116,9 @@ async function run(arm: Arm) {
         assert(bytes.length <= 4 && bytes.at(-1)! <= 96 * 1024 && body.max_tokens > 0 && body.max_tokens <= outputLimit)
         if (bytes.length === 1) assert.equal(wire.includes(expected), !needsRead)
         const summarizing = body.tools.some((tool: { function:{ name:string } }) => tool.function.name === 'compact_context')
+        const previous = (body.messages as NativeToolMessage[]).slice().reverse().find(m => m.role === 'assistant')
+        stages.push(summarizing ? 'summary' : previous?.role === 'assistant' &&
+          previous.tool_calls?.some(t => t.function.name === 'read_history') ? 'after-recall' : bytes.length === 1 ? 'initial' : 'followup')
         if (summarizing) {
           assert.equal(arm, 'summary')
           assert.equal(body.max_tokens, summaryLimit)
@@ -130,7 +134,7 @@ async function run(arm: Arm) {
     const provider: AgentProvider = { ...raw, resolveRequestPolicy: value => ({
       ...raw.resolveRequestPolicy!({ ...value, maxOutputTokens: 'tools' in value && Array.isArray(value.tools) &&
         value.tools.some(tool => tool.function.name === 'compact_context') ? summaryLimit : outputLimit }),
-      ...(arm === 'summary' && { maxInputBytes: 60 * 1024 }),
+      ...(arm === 'summary' && { contextTokens: 8000 + outputLimit + 12000 }),
     }), completeNativeConversation: async input => {
       try { return await raw.completeNativeConversation!(input) }
       catch (error) {
@@ -194,28 +198,42 @@ async function run(arm: Arm) {
     const archived = result.toolReceipts.filter(t => t.name === 'read_history')
     const reads = archived.length, searches = archived.filter(t => typeof t.input.needle === 'string').length
     const hits = archived.filter(t => typeof (t.result as { matchOffset?:number } | undefined)?.matchOffset === 'number').length
+    // Keep the complete post-read request visible; it is an upper bound on the
+    // incremental cost of recalling a fact, not a charge for the tool itself.
+    const measurements = result.attempts.map((attempt, i) => {
+      const usage = attempt.usage
+      const final = usage && usage.usageCompleteness !== 'partial' && !usage.missingUsageCount &&
+        usage.inputTokens !== undefined && usage.outputTokens !== undefined
+      const amount = final ? settleCodingRuntimeCost({ providerId: 'deepseek', model, usage,
+        runId:'probe', nodeId:'build', projectId:'project', userId:'probe', timestamp:attempt.createdAt }) : undefined
+      return { phase: stages[i] ?? 'local', estimated: attempt.capacity?.tokens ?? null,
+        input: amount?.inputTokens ?? null, hit: amount?.cacheReadTokens ?? null, output: amount?.outputTokens ?? null, usd: amount?.costUsd ?? null }
+    })
+    const sum = (key: 'input' | 'hit' | 'output' | 'usd', rows = measurements) =>
+      rows.every(row => row[key] !== null) ? rows.reduce((total, row) => total + row[key]!, 0) : null
+    const summaryTurns = measurements.filter(m => m.phase === 'summary')
     const cost = live ? {
-      reported: result.attempts.filter(a => a.usage).length,
+      reported: measurements.filter(m => m.input !== null).length,
       retries: result.attempts.flatMap(attempt => attempt.retry ? [attempt.retry.reason] : []),
-      inputTokens: result.attempts.reduce((n, a) => n + (a.usage?.inputTokens ?? 0), 0),
-      cacheReadTokens: result.attempts.reduce((n, a) => n + (a.usage?.cacheReadTokens ?? 0), 0),
-      outputTokens: result.attempts.reduce((n, a) => n + (a.usage?.outputTokens ?? 0), 0),
+      inputTokens: sum('input'), cacheReadTokens: sum('hit'), outputTokens: sum('output'), estimatedUsd: sum('usd'),
+      summaryUsd: sum('usd', summaryTurns), afterRecallUsd: sum('usd', measurements.filter(m => m.phase === 'after-recall')),
+      measurements,
     } : {}
     const summaries = result.compactions.filter(c => !c.projection)
     const fallbacks = result.compactions.filter(c => c.projection?.receipt.reason === 'summary_output_limit').length
     console.log(JSON.stringify({ backend: live ? model : 'fixture', arm, searches, hits,
+      estimates: result.attempts.map(a => a.capacity?.tokens ?? null),
       ...(failures.length && { failures }),
       ...(compareSummary && { outputLimit, summaryLimit, lengthStops, fallbacks, summaries: summaries.length, reopened,
         indexedReads: archived.filter(r => typeof r.input.messageIndex === 'number').length,
         summariesWithValue: summaries.filter(c => c.summary.includes(expected)).length,
         summaryThrough: summaries.map(c => c.through), summaryBytes: summaryIndices.reduce((n, i) => n + bytes[i]!, 0),
-        ...(live && { summaryInput: summaryIndices.reduce((n,i) => n + (result.attempts[i]?.usage?.inputTokens ?? 0),0),
-          summaryOutput: summaryIndices.reduce((n,i) => n + (result.attempts[i]?.usage?.outputTokens ?? 0),0) }) }),
+        ...(live && { summaryInput: sum('input', summaryTurns), summaryOutput: sum('output', summaryTurns) }) }),
       visible, thinking, cold, record, ambiguous, pinned: receipt?.collapse?.pinnedSourceLines ?? 0,
       pointers: receipt?.compactedToolResults ?? 0, spans: receipt?.collapsedSpansCommitted ?? 0,
       rebuilt: receipt?.collapse?.rebuiltSpans ?? 0, reads, requestBytes: bytes, totalRequestBytes: bytes.reduce((a,b) => a+b,0),
       verdict: correct ? 'correct' : !candidate ? 'missing_file' : 'wrong_value',
-      ...cost, elapsedMs: Math.round(performance.now() - started), correct, status: result.status, pauseReason: result.pauseReason }))
+      ...cost, elapsedMs: Math.round(performance.now() - started), correct, status: result.status, pauseReason: /^[a-z_]{1,56}$/.test(result.pauseReason ?? '') ? result.pauseReason : undefined }))
     assert(correct, 'Candidate did not pass the independent exact value check')
     assert.equal(receipt?.collapse?.pinnedSourceLines ?? 0, Number(pinned))
     if (arm === 'summary') {

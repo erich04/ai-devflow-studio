@@ -9,7 +9,7 @@ import { createLocalStore } from './local-store'
 import { codingContext, runtimeStateKey, runtimeStateMarker } from './native-coding-context'
 import { codingDigest } from './coding-candidate-workspace'
 import { createNativeCodingSession, mutateNativeCodingSession } from './native-coding-session'
-import { nativeRequestBudget } from './native-request-budget'
+import { codingRequestBudget } from './native-coding-capacity'
 
 const wire = createOpenAiCompatibleAgentProvider({ id: 'deepseek', model: 'deepseek-flash', apiKey: 'unused', baseUrl: 'https://api.deepseek.com', thinking: { mode: 'enabled', effort: 'high' } })
 const serialize = wire.serializeNativeRequest!
@@ -101,12 +101,12 @@ it('rebuilds only the compacted prefix, keeps exact human constraints, then stab
     { role: 'assistant', content: null, reasoning_content: `investigation ${index}`, tool_calls: [{ id: `read-${index}`, type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
     { role: 'tool', tool_call_id: `read-${index}`, content: JSON.stringify({ evidence: 'synthetic file evidence '.repeat(180) }) })
   const original = structuredClone(session.transcript)
-  const provider: AgentProvider = { ...wire, resolveRequestPolicy: input => ({ ...resolveRequestPolicy({ ...input, model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com' }), maxInputBytes: 30000 }) }
+  const provider: AgentProvider = { ...wire, resolveRequestPolicy: input => ({ ...resolveRequestPolicy({ ...input, model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com' }), maxInputBytes: 30000, contextTokens: 8000 + 4096 + 4080 }) }
   const input = { systemPrompt: 'Stable coding system', messages: session.transcript, tools: [], maxOutputTokens: 4096 }
   let compacted = 0, context = codingContext(session, provider, input, '{"objectiveVersion":1,"steps":10}')
   while (context.compact) {
     expect(++compacted).toBeLessThan(10)
-    expect(nativeRequestBudget(provider, context.request).overflow).toBe(false)
+    expect(codingRequestBudget(provider, context.request).blockedBy).toBeNull()
     validateNativeHistory(session.transcript.slice(0, context.compact.through))
     session.compactions.push({ ...context.compact, summary: 'Navigation summary; raw evidence is available via read_history.', attemptId: `summary-${compacted}`, createdAt: session.createdAt })
     context = codingContext(session, provider, input, '{"objectiveVersion":1,"steps":11}')

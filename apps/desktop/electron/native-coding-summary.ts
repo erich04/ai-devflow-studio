@@ -3,7 +3,7 @@ import {
   type AgentProvider, type NativeConversationRequest, type NativeToolMessage,
 } from '@ai-devflow/shared'
 import { publicHistoryMessage } from './archived-tool-result'
-import { nativeRequestBudget } from './native-request-budget'
+import { codingRequestBudget } from './native-coding-capacity'
 import { codingDigest } from './coding-candidate-workspace'
 import { indexHistory, type IndexedHistory } from './ttl-microcompact'
 
@@ -86,7 +86,7 @@ export function prepareCodingSummary(input: {
   from: number
   visible: NativeToolMessage[]
   omitted?: number[] | undefined
-  canRetainTail(tail: NativeToolMessage[]): boolean
+  canRetainTail(tail: NativeToolMessage[], targetCharacters: number): boolean
 }): { request: NativeConversationRequest; compact: SummaryPrefix } | undefined {
   const { source, from, visible, objectiveVersion, provider } = input
   const { steps, history, entries } = indexVisibleSteps(source, from, visible, input.omitted ?? [])
@@ -111,14 +111,21 @@ export function prepareCodingSummary(input: {
   // can use them. Measure real serialized requests only at complete boundaries.
   const preferred = steps.findIndex(step => step.through >= source.length - 12)
   let high = steps.length - 1
-  if (preferred >= 0 && input.canRetainTail(visible.slice(steps[preferred]!.visibleEnd))) high = preferred
+  let latest = steps.length - 1
+  while (latest >= 0 && visible[steps[latest - 1]?.visibleEnd ?? 0]?.role !== 'assistant') latest--
+  // Even when a twelve-message tail will not fit, prefer the most recent
+  // complete assistant batch and any following user corrections over none.
+  const wanted = latest > 0 ? Math.min(preferred, latest - 1) : preferred
+  if (wanted >= 0 && input.canRetainTail(visible.slice(steps[wanted]!.visibleEnd), target)) high = wanted
+  else if (latest > 0 && wanted < latest - 1 &&
+    input.canRetainTail(visible.slice(steps[latest - 1]!.visibleEnd), target)) high = latest - 1
   let low = 0
   let best: { request: NativeConversationRequest; step: Step } | undefined
   while (low <= high) {
     const mid = Math.floor((low + high) / 2)
     const step = steps[mid]!
     const request = requestFor(step)
-    if (nativeRequestBudget(provider, request).overflow) high = mid - 1
+    if (codingRequestBudget(provider, request).blockedBy) high = mid - 1
     else { best = { request, step }; low = mid + 1 }
   }
   if (!best) return

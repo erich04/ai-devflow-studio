@@ -3,12 +3,13 @@ import { initialCodingCriteria, independentReceipt } from './native-coding-crite
 import { assertCodingMemoryReadsCurrent, bindCodingMemorySearch } from './native-coding-memory'
 import { initialMemoryKeyCheck } from './native-coding-memory-check'
 import { registeredProjectMemory } from './coding-context'
+import { codingPolicy } from './native-coding-policy'
 import { completeCodingPlan } from './native-coding-plan'
 import { codingHarnessSnapshot, markCodingDeliveryConflict, currentCodingDeliveryDigest } from './native-coding-projection'
 import { mkdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { parseCodingHarnessCommand, parseCodingCommandRules, decideCodingCommand, sanitizeCodingDiffArtifact, redactSensitiveText, type AgentProvider, type CodingAgentRun, type CodingHarnessCommand, type CodingHarnessSnapshot, type CodingHarnessPage, type TestEvidence, type ModelCostRecord } from '@ai-devflow/shared'
+import { nativePolicyLabel, parseCodingHarnessCommand, parseCodingCommandRules, decideCodingCommand, sanitizeCodingDiffArtifact, redactSensitiveText, type AgentProvider, type CodingAgentRun, type CodingHarnessCommand, type CodingHarnessSnapshot, type CodingHarnessPage, type TestEvidence, type ModelCostRecord } from '@ai-devflow/shared'
 import type { CodingExecutor, CodingExecutorHarnessResult, CodingExecutorStartInput } from './coding-executor'
 import type { LocalStore } from './local-store'
 import { loadBaseAcceptance, prepareAcceptance, verifyAcceptance } from './acceptance-verification'
@@ -58,19 +59,22 @@ function shellPlan(command: string, profile: CodingExecutionProfile): CodingComm
   return codingShellPlan(command, profile)
 }
 
-type HarnessHost = { store: LocalStore; provider: AgentProvider; root: string; configVersion: number; approvedTests?: ApprovedCodingTests; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; network?: NativeCodingProfile['network']; commandRules?: NativeCodingProfile['commandRules']; changed?: (codingRunId: string) => void; costRecords?(projectId: string): Promise<ModelCostRecord[]> }
+type HarnessHost = { mode?: import('@ai-devflow/shared').NativeCodingMode; store: LocalStore; provider: AgentProvider; root: string; configVersion: number; approvedTests?: ApprovedCodingTests; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; network?: NativeCodingProfile['network']; commandRules?: NativeCodingProfile['commandRules']; changed?: (codingRunId: string) => void; costRecords?(projectId: string): Promise<ModelCostRecord[]> }
 type Harness = CodingExecutor & { settled(codingRunId: string): Promise<void>; shutdown(): Promise<void> }
 const services = new WeakMap<LocalStore, Map<string, Harness>>()
 export async function shutdownNativeCodingHarnesses(store: LocalStore): Promise<void> {
   await Promise.all([...services.get(store)?.values() ?? []].map(service => service.shutdown()))
   services.delete(store)
 }
+/** Historical name for callers pinned to the protocol 2 harness. */
+export const createNativeCodingExecutorV3 = createNativeCodingHarness
+
 /** IPC creates runtime facades repeatedly. Workers and command ownership must outlive those facades. */
-export function createNativeCodingExecutorV3(host: HarnessHost): Harness {
+export function createNativeCodingHarness(host: HarnessHost): Harness {
   const approvedTests = host.approvedTests ? structuredClone(validateApprovedCodingTests(host.approvedTests)) : undefined
   let cache = services.get(host.store)
   if (!cache) { cache = new Map(); services.set(host.store, cache) }
-  const key = JSON.stringify([host.root, host.configVersion, host.provider.id, host.provider.model, host.containerProfile, host.network, host.commandRules, approvedTests?.digest])
+  const key = JSON.stringify([host.root, host.configVersion, host.mode, host.provider.id, host.provider.model, host.containerProfile, host.network, host.commandRules, approvedTests?.digest])
   const existing = cache.get(key)
   if (existing) return existing
   const service = createHarnessService({ ...host, ...(approvedTests ? { approvedTests } : {}) }); cache.set(key, service); return service
@@ -84,7 +88,7 @@ function createHarnessService(host: HarnessHost): Harness {
   const stopping = new Map<string, Promise<void>>()
   let shuttingDown = false
   const sessionId = (id: string) => `native-${id}`
-  const read = async (id: string) => { const value = await host.store.getNativeCodingSession(sessionId(id)); if (!value?.binding) throw new Error('Native v3 session not found'); return value }
+  const read = async (id: string) => { const value = await host.store.getNativeCodingSession(sessionId(id)); if (!value?.binding) throw new Error('找不到 Native 编码会话。'); return value }
   const mutate = (id: string, change: (session: NativeCodingSession) => void) => mutateNativeCodingSession(host.store, sessionId(id), change)
   // One wall-clock union covers parent, children and commands. A blocked request
   // or a detached test cannot evade the bound by never reaching the next step.
@@ -252,6 +256,13 @@ function createHarnessService(host: HarnessHost): Harness {
         ? checkMemory(current) : assertCodingMemoryReadsCurrent(host.store, current),
       reconcileWorkers: () => commands.reconcile(),
       activity: (unitId, active) => activity(`${session.id}:${unitId}`, active),
+      budgetScope: async current => {
+        // Include completed children and replaced test authors: their spend survives plan revisions.
+        const root = current.parent || current.privateAcceptanceFor ? await read(codingRootRunId(current)) : current
+        const children = await Promise.all(root.children.map(child => read(child.codingRunId)))
+        const authors = await codingAcceptanceWorkers(host.store, root)
+        return [root, ...children, ...authors]
+      },
       rootActiveMilliseconds: async () => codingActiveMilliseconds((await read(codingRootRunId(session))).activity),
       rootStepsUsed: async () => { const root = await read(codingRootRunId(session)); return root.rootStepAttempts?.length ?? root.attempts.length },
       reserveRootStep: async attemptId => {
@@ -434,7 +445,7 @@ function createHarnessService(host: HarnessHost): Harness {
       changedPaths: [], startedAt: session.createdAt, redacted: true }),
       // `running` keeps the existing workflow reservation active; v2 turn state is explicit below.
       status: session.status === 'cancelled' ? 'cancelled' : session.status === 'failed' ? 'failed' : 'running',
-      summary: session.pauseReason ?? `Native v3 · ${session.status} · ${session.rootStepAttempts?.length ?? session.steps} 个模型步骤`,
+      summary: session.pauseReason ?? `Native ${session.mode ? nativePolicyLabel(codingPolicy(session)) : 'v3'} · ${session.status} · ${session.rootStepAttempts?.length ?? session.steps} 个模型步骤`,
       harness: { protocolVersion: 2, sessionId: session.id, status: session.status, version: session.version },
       ...(revisionFor(session) ? { changedPaths: revisionFor(session)!.operations.map(operation => operation.path) } : {}),
     }
@@ -798,9 +809,15 @@ function createHarnessService(host: HarnessHost): Harness {
           const verifierInvalid = evidence.result?.independentVerification?.status === 'invalid' ||
             acceptance?.status === 'baseline_mismatch' || acceptance?.status === 'unavailable'
           if (verifierInvalid && draft.status === 'ready') draft.status = 'paused'
-          if (draft.status === 'paused' || draft.status === 'ready') { draft.pauseReason = verifierInvalid ? 'independent_verification_invalid' : evidence.status === 'evidence_invalid' ? 'invalid_test_plan' : 'final_test_failed'; draft.transcript.push({ role: 'user', content: JSON.stringify({ finalVerification: evidence, deliveryRestored: true,
-            failedRequirements: evidence.result?.independentVerification?.failedRequirements?.length ? evidence.result.independentVerification.failedRequirements : currentIndependentChecks(draft)?.criteria.filter(item => evidence.result?.independentVerification?.failedCriteria.includes(item.id)),
-            instruction: verifierInvalid ? 'The independent checker could not evaluate the requirement. Candidate correctness is unknown. This is not an implementation repair attempt; the frozen check requires investigation.' : 'Check publicVerification and independentVerification separately; both must pass. Read the supplied public command diagnostics first; read_command can page the retained log by logId without rerunning it. Repair the candidate against the approved objective, then submit a NEW revision for human approval. If the approved objective changes an old public expectation, stage the smallest corresponding test-input update and call propose_changeset to request separate exact-content authorization. Preserve unrelated assertions and never change the host fixed acceptance. The independent plan digest and the public test plan digest identify different objects and are not expected to match.' }) }) }
+          // A failed check stays in deliveryEvidence and in the repair feedback.
+          // It describes the previous revision, not a pause in the next one.
+          if (draft.status === 'paused') draft.pauseReason = verifierInvalid ? 'independent_verification_invalid' : evidence.status === 'evidence_invalid' ? 'invalid_test_plan' : 'final_test_failed'
+          else delete draft.pauseReason
+          if (draft.status === 'paused' || draft.status === 'ready') {
+            draft.transcript.push({ role: 'user', content: JSON.stringify({ finalVerification: evidence, deliveryRestored: true,
+              failedRequirements: evidence.result?.independentVerification?.failedRequirements?.length ? evidence.result.independentVerification.failedRequirements : currentIndependentChecks(draft)?.criteria.filter(item => evidence.result?.independentVerification?.failedCriteria.includes(item.id)),
+              instruction: verifierInvalid ? 'The independent checker could not evaluate the requirement. Candidate correctness is unknown. This is not an implementation repair attempt; the frozen check requires investigation.' : 'Check publicVerification and independentVerification separately; both must pass. Read the supplied public command diagnostics first; read_command can page the retained log by logId without rerunning it. Repair the candidate against the approved objective, then submit a NEW revision for human approval. If the approved objective changes an old public expectation, stage the smallest corresponding test-input update and call propose_changeset to request separate exact-content authorization. Preserve unrelated assertions and never change the host fixed acceptance. The independent plan digest and the public test plan digest identify different objects and are not expected to match.' }) })
+          }
           if (draft.status === 'ready' && draft.binding!.independentVerificationRequired && !draft.binding!.approvedVerification) {
             const revisions = new Set(draft.revisions.filter(item => item.objectiveVersion === draft.objectiveVersion).map(item => item.digest))
             const failures = draft.deliveryEvidence.filter(item => revisions.has(item.revisionDigest) && item.status === 'test_failed' && item.result?.status !== 'cancelled' && item.result?.independentVerification?.status !== 'invalid').length
@@ -819,15 +836,16 @@ function createHarnessService(host: HarnessHost): Harness {
     descriptor: { stateVersion: 1, id: 'coding-executor-native', version: 3, kind: 'native', availability: { status: 'available', reasonCode: null }, capabilities: ['cancellation', 'checkpoint_continuation', 'structured_diff', 'structured_test_evidence', 'workspace_edit', 'workspace_read'] },
     engine: 'native', providerId: host.provider.id, modelId: host.provider.model, billing: 'metered', ...(host.provider.billingProvider ? { billingProvider: host.provider.billingProvider } : {}),
     ensure: async ({ project }) => {
-      if (!host.provider.supportsNativeTools || !host.provider.completeNativeConversation || !host.provider.serializeNativeRequest) throw new Error('Native v3 requires a verified native tool provider')
+      if (!host.provider.supportsNativeTools || !host.provider.completeNativeConversation || !host.provider.serializeNativeRequest) throw new Error('DevFlow Native 需要支持原生工具调用的模型提供方。请在项目设置中检查编码模型。')
       return { projectId: project.id, engine: 'native', status: 'ready' }
     },
     async start(input: CodingExecutorStartInput) {
       await executor.ensure({ project: input.runtimeContext.project })
       const { reportProviderCall: _calls, reportPermissionPolicyDecision: _permissions, assertContextCurrent: _assert, ...context } = input.runtimeContext
-      if (!context.workspace.baseCommitSha) throw new Error('Native v3 requires an immutable input commit')
+      if (!context.workspace.baseCommitSha) throw new Error('DevFlow Native requires an immutable input commit')
       const session = createNativeCodingSession({ id: sessionId(input.request.id), codingRunId: input.request.id, workflowRunId: context.run.id, nodeId: context.node.id,
         localProjectId: context.project.id, providerId: host.provider.id, model: host.provider.model, objective: context.userInstruction, now: new Date().toISOString() })
+      session.mode = host.mode ?? 'agent'
       const profile: CodingExecutionProfile = { kind: 'os_sandbox', network: 'none' }
       const dependencyPlan = await codingDependencyPlan(context.workspace.worktreePath, profile, ['node_modules', '.cache', 'coverage'], codingDependencyCacheOptions(2))
       const testPlan = codingCommandWithDependencyCache(shellPlan(context.project.testCommand, profile), dependencyPlan)
@@ -849,7 +867,7 @@ function createHarnessService(host: HarnessHost): Harness {
       if (!await host.store.saveNativeCodingSession(session, 0)) throw new Error('Native coding run already exists')
       return result(input.request.id)
     },
-    async continuePermission() { throw new Error('Native v3 uses coding harness protocol 2; a v1 permission cannot continue it') },
+    async continuePermission() { throw new Error('当前 Native 会话使用协议 2。旧协议的授权无法继续此任务。') },
     async cancel({ codingRun }) {
       verifications.get(codingRun.id)?.abort()
       await commandQueues.get(codingRun.id)?.catch(() => undefined)
