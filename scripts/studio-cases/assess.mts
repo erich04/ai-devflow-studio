@@ -12,7 +12,7 @@ import { measurePrivateSnapshots } from './evidence.ts'
 import { digestExecutionJson } from '../../packages/shared/src/execution-job.ts'
 
 const wave = process.argv[2]
-assert(wave === 'original' || wave === 'preflight' || wave === 'compact')
+assert(wave === 'original' || wave === 'preflight' || wave === 'compact' || wave === 'coverage')
 const seen = new Set<number>()
 const digest = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
 function count(n: unknown) {
@@ -147,7 +147,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       baseline: raw.baseline,
       baselineFailures: safeList(raw.baselineFailures),
       preflight,
-      ...(wave === 'compact' && {
+      ...((wave === 'compact' || wave === 'coverage') && {
         invalidCoverage: count(
           raw.planCoverage.filter(
             (r: { required: number; submitted: number; unknown: number; extraFields: boolean }) =>

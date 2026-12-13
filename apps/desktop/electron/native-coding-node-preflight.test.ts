@@ -9,6 +9,7 @@ import { CodingCandidateWorkspace } from './coding-candidate-workspace'
 import { CodingCommandRunner } from './coding-command-runner'
 import { classifyIndependentPreflight, preflightIndependentChecks } from './native-coding-check-preflight'
 import {
+  independentChecksFromResponse,
   freezeIndependentChecks,
   validateFrozenIndependentChecks,
   type IndependentCheckSource,
@@ -143,3 +144,33 @@ it.skipIf(!image)(
   },
   60000,
 )
+
+it('reports shape counts to the author without echoing untrusted check text, ids or a failed draft', () => {
+  const submit = (checks: unknown[]) =>
+    independentChecksFromResponse(
+      { ...base, nodeBaseline: true },
+      {
+        kind: 'tools',
+        toolCalls: [{ function: { name: 'submit_independent_checks', arguments: JSON.stringify({ checks }) } }],
+      } as unknown as Parameters<typeof independentChecksFromResponse>[1],
+      then,
+    )
+  const row = { ...check, baselineExpectation: 'fail' }
+  expect(submit([row]).checks).toEqual([row])
+  for (const [checks, expected] of [
+    [[row, row], 'Received 2 entries for 1'],
+    [[{ ...row, criterionId: 'PRIVATE' }], '0 of 1'],
+  ] as const) {
+    let problem: unknown
+    try {
+      submit([...checks])
+    } catch (error) {
+      problem = error
+    }
+    expect(problem).toMatchObject({
+      message: 'independent_verification_plan_invalid',
+      feedback: expect.stringContaining(expected),
+    })
+    expect(JSON.stringify(problem)).not.toMatch(/PRIVATE|value.mjs/)
+  }
+})
