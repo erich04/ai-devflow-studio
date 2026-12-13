@@ -1,13 +1,12 @@
 import { reconstructWholeFileDiff } from '@ai-devflow/shared'
 import { createHash, randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
 import {
-  access,
   lstat,
   mkdir,
   open,
   readFile,
   rename,
+  rm,
   stat,
   writeFile,
 } from 'node:fs/promises'
@@ -157,6 +156,7 @@ function canonicalChangeSetDigest(input: {
 async function inspectSafeExistingTarget(
   root: string,
   relativePath: string,
+  maxBytes = MAX_FILE_BYTES,
 ): Promise<{ targetPath: string; size: number; mode: number }> {
   if (!isCanonicalRelativePath(relativePath)) {
     throw new Error(`Coding Change Set path is unsafe: ${relativePath}`)
@@ -178,7 +178,7 @@ async function inspectSafeExistingTarget(
       throw new Error(`Coding Change Set path has a non-directory parent: ${relativePath}`)
     }
     if (index === segments.length - 1) {
-      if (!info.isFile() || info.size > MAX_FILE_BYTES) {
+      if (!info.isFile() || info.size > maxBytes) {
         throw new Error(
           `Coding Change Set only supports bounded existing regular files: ${relativePath}`,
         )
@@ -396,6 +396,27 @@ async function fsyncPath(filePath: string): Promise<void> {
   }
 }
 
+function validFileMode(mode: number): boolean {
+  return Number.isInteger(mode) && mode >= 0 && mode <= 0o777
+}
+
+// The mode passed to open is filtered by the process umask. Set the recorded
+// permissions on the new inode before syncing and publishing it, never by
+// changing the process-wide umask or by reopening the published path.
+async function writeTransactionFile(file: string, content: string, mode: number): Promise<void> {
+  if (!validFileMode(mode)) {
+    throw new Error('Coding Change Set file mode is invalid')
+  }
+  const handle = await open(file, 'wx', 0o600)
+  try {
+    await handle.writeFile(content)
+    await handle.chmod(mode)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
 async function persistManifest(directory: string, manifest: TransactionManifest): Promise<void> {
   const manifestPath = path.join(directory, 'manifest.json')
   const temporaryPath = `${manifestPath}.${randomUUID()}.tmp`
@@ -419,19 +440,57 @@ async function restoreManifest(
   manifest: TransactionManifest,
   directory: string,
   worktreePath: string,
+  changeSet: CodingChangeSet,
 ): Promise<void> {
-  for (const entry of manifest.entries) {
-    const target = await inspectSafeExistingTarget(worktreePath, entry.path)
-    if (entry.targetPath !== target.targetPath) {
-      throw new Error('Coding Change Set transaction target is invalid')
+  const conflict = new Error('Coding Change Set recovery conflict. Check the original worktree and backups.')
+  if (!Array.isArray(manifest.entries) || manifest.entries.length !== changeSet.changes.length) throw conflict
+
+  // Check every entry against the approved changes before replacing even the
+  // first file. A crash can occur on either side of a rename or a rollback.
+  const pending: Array<{
+    entry: TransactionManifest['entries'][number]
+    before: string
+    mode: number
+    maxBytes: number
+  }> = []
+  for (const [index, change] of changeSet.changes.entries()) {
+    const entry = manifest.entries[index]
+    const backup = `${sha256(change.path).slice(0, 24)}.backup`
+    if (
+      !entry || entry.path !== change.path ||
+      entry.backupPath !== path.join(directory, backup) ||
+      entry.expectedFileDigest !== change.expectedFileDigest ||
+      (entry.fileMode !== undefined && !validFileMode(entry.fileMode))
+    ) throw conflict
+    const before = await readCodingWorkspaceTextFile(directory, backup)
+    if (sha256(before) !== change.expectedFileDigest) throw conflict
+    const replacement = applyExactReplacements(before, change.replacements)
+    if (sha256(replacement) !== entry.replacementFileDigest) throw conflict
+    // Only the approved output can extend the normal input bound during recovery.
+    const maxBytes = Math.max(MAX_FILE_BYTES, Buffer.byteLength(replacement))
+    const target = await inspectSafeExistingTarget(worktreePath, change.path, maxBytes)
+    if (entry.targetPath !== target.targetPath) throw conflict
+    const current = sha256(await readFile(target.targetPath))
+    if (current === change.expectedFileDigest) continue
+    if (
+      current !== entry.replacementFileDigest ||
+      (entry.fileMode !== undefined && target.mode !== entry.fileMode)
+    ) throw conflict
+    pending.push({ entry, before, mode: target.mode, maxBytes })
+  }
+
+  for (const { entry, before, mode, maxBytes } of pending) {
+    const restorePath = path.join(directory, `${randomUUID()}.restore`)
+    await writeTransactionFile(restorePath, before, entry.fileMode ?? 0o600)
+    try {
+      const target = await inspectSafeExistingTarget(worktreePath, entry.path, maxBytes)
+      if (target.mode !== mode || sha256(await readFile(target.targetPath)) !== entry.replacementFileDigest) {
+        throw conflict
+      }
+      await rename(restorePath, target.targetPath)
+    } finally {
+      await rm(restorePath, { force: true })
     }
-    await access(entry.backupPath, constants.R_OK)
-    const restorePath = path.join(directory, `${sha256(entry.path).slice(0, 24)}.restore`)
-    await writeFile(restorePath, await readFile(entry.backupPath), {
-      mode: entry.fileMode ?? 0o600,
-    })
-    await fsyncPath(restorePath)
-    await rename(restorePath, entry.targetPath)
   }
   manifest.status = 'rolled_back'
   manifest.entries = manifest.entries.map((entry) => ({ ...entry, applied: false }))
@@ -471,13 +530,14 @@ export async function applyCodingChangeSetAtomically(input: {
       }
     }
     if (existing.status === 'preparing' || existing.status === 'applying') {
-      await restoreManifest(existing, directory, input.worktreePath)
+      await restoreManifest(existing, directory, input.worktreePath, input.changeSet)
       throw new Error('Interrupted Coding Change Set transaction was rolled back safely')
     }
     throw new Error('Coding Change Set transaction was previously rolled back')
   }
 
   const entries: TransactionManifest['entries'] = []
+  const writes: Array<{ file: string; content: string; mode: number }> = []
   for (const change of input.changeSet.changes) {
     const content = await readCodingWorkspaceTextFile(input.worktreePath, change.path)
     if (sha256(content) !== change.expectedFileDigest) {
@@ -489,9 +549,8 @@ export async function applyCodingChangeSetAtomically(input: {
     const stagedPath = path.join(directory, `${key}.staged`)
     const target = await inspectSafeExistingTarget(input.worktreePath, change.path)
     const fileMode = target.mode
-    await writeFile(backupPath, content, { encoding: 'utf8', mode: fileMode, flag: 'wx' })
-    await writeFile(stagedPath, replacement, { encoding: 'utf8', mode: fileMode, flag: 'wx' })
-    await Promise.all([fsyncPath(backupPath), fsyncPath(stagedPath)])
+    writes.push({ file: backupPath, content, mode: 0o600 })
+    writes.push({ file: stagedPath, content: replacement, mode: fileMode })
     entries.push({
       path: change.path,
       targetPath: target.targetPath,
@@ -502,6 +561,10 @@ export async function applyCodingChangeSetAtomically(input: {
       fileMode,
       applied: false,
     })
+  }
+  // A stale later file must not leave exclusive backup files blocking a retry.
+  for (const { file, content, mode } of writes) {
+    await writeTransactionFile(file, content, mode)
   }
   const manifest: TransactionManifest = {
     stateVersion: 1,
@@ -519,7 +582,7 @@ export async function applyCodingChangeSetAtomically(input: {
     for (const entry of manifest.entries) {
       const current = await inspectSafeExistingTarget(input.worktreePath, entry.path)
       if (
-        current.targetPath !== entry.targetPath ||
+        current.targetPath !== entry.targetPath || current.mode !== entry.fileMode ||
         sha256(await readFile(current.targetPath)) !== entry.expectedFileDigest
       ) {
         throw new Error(`Coding Change Set target changed during application: ${entry.path}`)
@@ -535,7 +598,7 @@ export async function applyCodingChangeSetAtomically(input: {
     manifest.updatedAt = new Date().toISOString()
     await persistManifest(directory, manifest)
   } catch (error) {
-    await restoreManifest(manifest, directory, input.worktreePath)
+    await restoreManifest(manifest, directory, input.worktreePath, input.changeSet)
     throw error
   }
   return {

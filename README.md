@@ -120,7 +120,15 @@ _知识页展示仓库 Markdown 索引与当前任务的引用。同一份文档
 
 费用待确认的调用有可靠上界时按上界占用预算；否则当前操作会展示继续确认卡，由 Lead/Owner 明确勾选有限授权。它不修改历史账单，也不关闭预算。对话按步骤保留查询进展，每步最多自动重试两次。完整策略与容量、私有内容备份及会话工具授权见 [ADR 0027](docs/adr/0027-request-recovery-and-budget-continuation.md)；原生对话的后续决定见 [ADR 0028](docs/adr/0028-native-conversations-and-proposal-review.md)。
 
-桌面一级导航的**任务中心**汇总当前项目的团队请求与本地执行，提供待领取、进行中、待你处理和已完成筛选。点击标题先预览；只有“领取并进入”才领取任务。门禁的内置仓库只读审查可独立于开发执行器选择，无需 OpenCode。
+桌面端的**任务中心**汇总当前项目的团队请求与本地任务。点击标题可预览内容，预览不会领取任务或推进流程。
+
+| 任务状态 | 下一步 |
+| --- | --- |
+| 待领取 | 点击「领取并开始」，为这条请求创建本地任务。 |
+| 领取待恢复 | 点击「恢复领取」，继续上次中断的领取流程。 |
+| 待同步本地任务 | 团队端已记录任务，本机列表中尚未找到。点击「同步任务状态」刷新，避免重复领取。 |
+
+- **门禁审查**可单独选择内置仓库只读审查，无需 OpenCode。
 - **可恢复同步**：持久化发件箱保存脱敏同步任务，支持有限次数重试与重启恢复。桌面端仍是本地 Run 和完整执行记录的权威来源。
 - **GitHub 交付（GitHub Delivery）**：交付意图（Delivery Intent）绑定精确提交、Run 版本、测试、仓库绑定和交付包。发布前必须取得独立签名的 Web 批准。遵循最小权限的 GitHub App 支持推送获准的精确分支，并通过 API 核验 Draft pull request。DevFlow 永不合并代码，也不强制推送、删除远端分支或发布标签。
 
@@ -382,8 +390,10 @@ corepack pnpm verify
 | `corepack pnpm test:harness-delivery` / `corepack pnpm test:recall-coding` | [配置离线 Node 镜像](docs/guides/devflow-tested-delivery.md)后运行三类执行器验收和冻结候选的召回对照。前者需要本地 OpenCode。 |
 | `corepack pnpm test:delivery-docker --compose --browser` | Chromium、Web、TLS、API、独立 Postgres 和真实 Docker Worker，通过模拟模型验证派发、有限修复与产物。 |
 | `corepack pnpm test:e2e` | 使用隔离演示服务验证浏览器工作台与 Web 交互。 |
+| `corepack pnpm test:studio-onboarding-postgres-smoke` | 从空团队创建项目，在 Web 提交请求，再用 Electron 配对、预览和领取。验证并发保存策略时的版本冲突和桌面审批。需先构建桌面端，安装 Chromium，并将 `DEVFLOW_DATABASE_URL` 指向可创建临时 schema 的专用测试库。 |
 | `corepack pnpm test:electron-smoke` | 真实 Electron 主进程/preload、本地 SQLite 与流程操作。 |
-| `corepack pnpm test:native-coding-electron-smoke` | 通过受控本地模型服务验证 Native Coding 批准、工作树修改、测试与证据。 |
+| `corepack pnpm test:native-coding-electron-smoke` | 默认验证 Auto 升级、批准、工作树修改、测试与证据。追加 `--fast` 单独验证 Fast。两者均使用受控本地模型。 |
+| `node scripts/native-coding-electron-smoke.mjs --legacy-approval` | 在临时应用生成待审批的 V2 改动，关闭后用当前桌面端恢复。核对原始差异、审批次数和模型请求次数。 |
 | `node scripts/native-coding-electron-smoke.mjs --harness-v3` | 通过兼容参数选择 Native Agent，在真实 Electron 窗口用本地模拟模型验证问答、修订审批、独立验证与工作流。另加 `--manual-acceptance` 检查无自动测试的人工验收。实现与发布验收分开，见 [Native 使用指南](docs/guides/native-coding-harness-v3.md)。 |
 | `corepack pnpm test:build-test-electron-smoke` | 通过本机模型替身与真实 Electron 验证开发/测试决定页、修订清单、自动修复、证据失效与显式确认。 |
 | `corepack pnpm test:workbench-conversation-electron-smoke` | 真实 Electron 中验证答疑对话、逐步骤恢复、预算继续、原生工具、候选人工确认保存与重启历史；模型端点为本地模拟。 |

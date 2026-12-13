@@ -18,6 +18,15 @@ export function isolatedE2eEnv(inherited, explicit) {
   }
 }
 
+// xvfb-run and dbus-run-session supply these for the Electron process only.
+export function isolatedElectronEnv(inherited, explicit) {
+  const session = {}
+  for (const key of ['XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS']) {
+    if (inherited[key]) session[key] = inherited[key]
+  }
+  return isolatedE2eEnv(inherited, { ...session, ...explicit })
+}
+
 const MIN_PRIVATE_PORT = 1024
 const MAX_PORT_BASE = 65533
 

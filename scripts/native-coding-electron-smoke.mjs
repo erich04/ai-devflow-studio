@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron, expect } from '@playwright/test'
-import { resolveE2eRuntime } from './e2e-runtime.mjs'
+import { isolatedE2eEnv, isolatedElectronEnv, resolveE2eRuntime } from './e2e-runtime.mjs'
 import { stopNativeSmokeProcess } from './native-smoke-process.mjs'
 import { runBuildTestScenario } from './build-test-electron-scenarios.mjs'
 
@@ -86,7 +86,7 @@ function spawnQuiet(command, args, env = {}) {
   return spawn(command, args, {
     cwd: rootDir,
     shell: process.platform === 'win32' && command.endsWith('.cmd'),
-    env: { ...process.env, ...env },
+    env: isolatedE2eEnv(process.env, env),
     detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -395,6 +395,42 @@ async function completePreBuildWorkflow(page, run, projectId) {
 let apiProcess
 let viteProcess
 let app
+
+async function launchDesktop(entry) {
+  app = await electron.launch({
+    // Startup reads the saved team and provider credentials before the first window.
+    timeout: 45_000,
+    args: [
+      '-r',
+      path.join(rootDir, 'scripts/native-coding-smoke-bootstrap.cjs'),
+      entry,
+      ...(process.platform === 'linux' && process.env.CI === 'true' && process.env.DEVFLOW_CODING_SMOKE_NO_SANDBOX === 'true' ? ['--no-sandbox'] : []),
+    ],
+    cwd: desktopDir,
+    env: isolatedElectronEnv(process.env, {
+      DEVFLOW_NATIVE_SMOKE_MODEL_URL: modelUrl,
+      DEVFLOW_USER_DATA_DIR: userDataDir,
+      DEVFLOW_DATA_PROFILE_REGISTRY_PATH: path.join(userDataDir, 'data-profiles.json'),
+      DEVFLOW_API_BASE_URL: apiUrl,
+      DEVFLOW_ENABLE_FAKE_RUNTIME: 'true',
+      DEVFLOW_CODING_ENGINE: '',
+      DEVFLOW_CODING_EXECUTOR: '',
+      DEVFLOW_NATIVE_CODING_PROVIDER_ID: '',
+      DEVFLOW_OPENCODE_BIN: path.join(tempRoot, 'opencode-not-installed'),
+      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+      VITE_DEV_SERVER_URL: desktopUrl,
+    }),
+  })
+  app.process().stderr?.on('data', chunk => process.stderr.write(chunk))
+  app.on('close', () => console.log('Isolated Native Electron application closed.'))
+  const page = await app.firstWindow({ timeout: 30_000 })
+  await page.waitForLoadState('domcontentloaded')
+  await app.evaluate(({ dialog }, selectedPath) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selectedPath] })
+  }, repositoryPath)
+  return page
+}
+
 const watchdog = setTimeout(() => {
   console.error('Native smoke timed out; closing only its isolated Electron application.', { modelRequests: modelRequests.length })
   void app?.close()
@@ -427,7 +463,9 @@ try {
   await runCommand('git', ['add', '.'], { cwd: repositoryPath })
   await runCommand('git', ['commit', '-m', 'baseline'], { cwd: repositoryPath })
 
-  await runCommand(corepack, ['pnpm', '--filter', '@ai-devflow/desktop', 'build'])
+  if (!process.argv.includes('--built-desktop')) {
+    await runCommand(corepack, ['pnpm', '--filter', '@ai-devflow/desktop', 'build'])
+  }
   // Check the actual distribution before creating any legacy test build.
   const dist = path.join(desktopDir, 'dist-electron')
   let continuationIncluded = false
@@ -474,51 +512,8 @@ try {
       version: 1, container: { kind: 'container', image: process.env.DEVFLOW_ACCEPTANCE_IMAGE, network: 'none' },
     }))
   }
-  app = await electron.launch({
-    args: [legacyDir ?? '.', ...(process.platform === 'linux' && process.env.CI === 'true' && process.env.DEVFLOW_CODING_SMOKE_NO_SANDBOX === 'true' ? ['--no-sandbox'] : [])],
-    cwd: desktopDir,
-    env: {
-      ...process.env,
-      DEVFLOW_USER_DATA_DIR: userDataDir,
-      DEVFLOW_DATA_PROFILE_REGISTRY_PATH: path.join(userDataDir, 'data-profiles.json'),
-      DEVFLOW_API_BASE_URL: apiUrl,
-      DEVFLOW_ENABLE_FAKE_RUNTIME: 'true',
-      DEVFLOW_CODING_ENGINE: '',
-      DEVFLOW_CODING_EXECUTOR: '',
-      DEVFLOW_NATIVE_CODING_PROVIDER_ID: '',
-      DEVFLOW_OPENCODE_BIN: path.join(tempRoot, 'opencode-not-installed'),
-      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
-      VITE_DEV_SERVER_URL: desktopUrl,
-    },
-  })
-  app.process().stderr?.on('data', chunk => process.stderr.write(chunk))
-  app.on('close', () => console.log('Isolated Native Electron application closed.'))
-  const page = await app.firstWindow()
+  let page = await launchDesktop(legacyDir ?? '.')
   livePage = page
-  await page.waitForLoadState('domcontentloaded')
-  // Only this isolated test process stores synthetic credentials; OS keychain
-  // acceptance is a separate signed-installation check, not part of this fixture.
-  await app.evaluate(({ safeStorage }) => {
-    safeStorage.isAsyncEncryptionAvailable = async () => true
-    safeStorage.encryptStringAsync = async (value) => Buffer.from(`isolated-native-smoke:${value}`)
-    safeStorage.decryptStringAsync = async (bytes) => {
-      if (!bytes.toString().startsWith('isolated-native-smoke:')) throw new Error('Unexpected test credential')
-      return { result: bytes.toString().slice('isolated-native-smoke:'.length), shouldReEncrypt: false }
-    }
-  })
-  await app.evaluate((_, endpoint) => {
-    const original = globalThis.fetch
-    globalThis.fetch = (input, init) => {
-      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
-      if (url.hostname === 'api.deepseek.com') return original(`${endpoint}${url.pathname}`, init)
-      if (!['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('Smoke test blocks external requests')
-      return original(input, init)
-    }
-  }, modelUrl)
-  await app.evaluate(({ dialog }, selectedPath) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selectedPath] })
-  }, repositoryPath)
-
   const project = await page.evaluate(async () => window.aiDevFlowDesktop.selectLocalProject())
   expect(project?.path).toBe(repositoryPath)
   await page.evaluate(async (input) => window.aiDevFlowDesktop.pairDesktop(input), {
@@ -780,6 +775,39 @@ try {
   expect(changeSetPreview.unifiedDiff).toContain('diff --git a/src/message.js b/src/message.js')
 
   await expect.poll(async () => (await page.evaluate(runId => window.aiDevFlowDesktop.getCodingChangeHistory({ runId }), run.id)).reviews.at(-1)?.status).toBe('completed')
+  const pendingWorkspace = waitingState.managedCodingWorkspaces.find(item => item.codingRunId === started.codingRun.id)
+  expect(pendingWorkspace).toBeDefined()
+  const pendingFile = path.join(pendingWorkspace.worktreePath, 'src/message.js')
+  const original = 'export const message = "old"\n'
+  expect(await readFile(pendingFile, 'utf8')).toBe(original)
+  const requestsAtShutdown = modelRequests.length
+  const oldPid = app.process().pid
+  await app.close()
+  app = undefined
+  page = await launchDesktop('.')
+  expect(app.process().pid).not.toBe(oldPid)
+  // Pending approval must survive a new Electron main process, with no
+  // legacy-start alias. A new prompt, grant, proposal or local edit is a failure.
+  expect(await app.evaluate(({ app }) => app.getAppPath())).toBe(desktopDir)
+  const reads = () => page.evaluate(() => window.aiDevFlowDesktop.listCredentialAccess())
+  await expect.poll(reads).toEqual(expect.arrayContaining(
+    ['team', 'provider'].map(category => expect.objectContaining({ category, operation: 'decrypt', state: 'succeeded' })),
+  ))
+  expect((await reads()).filter(item => !['waiting', 'succeeded'].includes(item.state))).toEqual([])
+  const recovered = await page.evaluate(async () => window.aiDevFlowDesktop.loadState())
+  expect(recovered.codingRuns.filter(item => item.id === started.codingRun.id)).toMatchObject([{
+    status: 'waiting_permission', changeSetId: permission.changeSetId,
+  }])
+  expect(recovered.codingPermissionRequests.filter(item =>
+    item.codingRunId === permission.codingRunId && item.status === 'pending')).toEqual([permission])
+  const restoredPreview = await page.evaluate(input =>
+    window.aiDevFlowDesktop.getCodingChangeSetPreview(input), {
+    changeSetId: permission.changeSetId, codingRunId: permission.codingRunId,
+  })
+  expect(restoredPreview).toEqual(changeSetPreview)
+  expect(await readFile(pendingFile, 'utf8')).toBe(original)
+  expect(recovered.codingPermissionDecisions.filter(item => item.requestId === permission.id)).toEqual([])
+  expect(modelRequests).toHaveLength(requestsAtShutdown)
   await page.evaluate(async (input) => window.aiDevFlowDesktop.replyCodingPermission(input), {
     requestId: permission.id,
     codingRunId: permission.codingRunId,
@@ -796,10 +824,12 @@ try {
     changedPaths: ['src/message.js'],
     runtimeCostSummary: { source: 'provider_reported' },
   })
+  expect(completedState.codingPermissionDecisions.filter(item => item.requestId === permission.id))
+    .toMatchObject([{ codingRunId: codingRun.id, decision: 'approved' }])
   const workspace = completedState.managedCodingWorkspaces.find((candidate) =>
     candidate.codingRunId === codingRun.id)
-  expect(await readFile(path.join(workspace.worktreePath, 'src/message.js'), 'utf8'))
-    .toBe('export const message = "new"\n')
+  expect(workspace.id).toBe(pendingWorkspace.id)
+  expect(await readFile(pendingFile, 'utf8')).toBe('export const message = "new"\n')
   expect(await readFile(path.join(repositoryPath, 'src/message.js'), 'utf8'))
     .toBe('export const message = "old"\n')
   expect(completedState.testEvidence.some((evidence) =>
@@ -820,7 +850,7 @@ try {
   const sharedPrefix = `{"stateVersion":2,"brief":${JSON.stringify(sentBrief)},`
   expect(codingRequests.every((request) => request.messages[1].content.startsWith(sharedPrefix))).toBe(true)
   expect((await page.evaluate(() => window.aiDevFlowDesktop.loadState())).settings.knowledgeReviewExecutor).toBe('native-agent')
-  console.log('DevFlow Native Electron smoke passed: real Main, local model server, built-in repository review without OpenCode, exact approval, managed-worktree edit, saved test, Diff, Trace, Evidence, and provider-reported cost.')
+  console.log('Native V2 approval resumed after restart in the current desktop without replay. Verified real Main, local model server, built-in repository review without OpenCode, exact approval, managed-worktree edit, saved test, Diff, Trace, Evidence, and provider-reported cost.')
   }
   }
   livePassed = true

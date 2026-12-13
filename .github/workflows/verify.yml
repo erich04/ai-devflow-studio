@@ -62,12 +62,20 @@ jobs:
       - run: corepack pnpm test:electron-smoke
       - name: Collapse and retrieve a closed tool result in the workbench
         run: node scripts/workbench-conversation-electron-smoke.mjs
-      - name: Native v2 compatibility in real Electron
-        run: node scripts/native-coding-electron-smoke.mjs
-      - name: Native v3 task, question, approval and evidence in real Electron
-        run: node scripts/native-coding-electron-smoke.mjs --harness-v3
-      - name: Native v3 manual acceptance without fabricated test evidence
-        run: node scripts/native-coding-electron-smoke.mjs --harness-v3 --manual-acceptance
+      - name: Native Auto promotion and independent review in Electron
+        run: node scripts/native-coding-electron-smoke.mjs --built-desktop
+      - name: Native Fast proposal and independent acceptance in Electron
+        run: node scripts/native-coding-electron-smoke.mjs --built-desktop --fast
+      - name: Native Agent question, approval and evidence in Electron
+        run: node scripts/native-coding-electron-smoke.mjs --built-desktop --harness-v3
+      - name: Native Agent manual acceptance without fabricated test evidence
+        run: node scripts/native-coding-electron-smoke.mjs --built-desktop --harness-v3 --manual-acceptance
+      - name: Keep project permissions on Native V2 write and rollback with a private umask
+        run: |
+          umask 077
+          corepack pnpm exec vitest run apps/desktop/electron/coding-change-set.test.ts
+      - name: Resume a saved Native V2 approval after restarting into the current desktop
+        run: node scripts/native-coding-electron-smoke.mjs --built-desktop --legacy-approval
       - run: corepack pnpm build:desktop-pilot
       - run: corepack pnpm test:desktop-pilot-smoke
       - run: node scripts/desktop-artifact-trio.mjs stage out/desktop-pilot/artifact-index.json out/verify-candidate-desktop

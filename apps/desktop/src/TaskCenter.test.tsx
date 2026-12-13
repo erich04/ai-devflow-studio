@@ -12,8 +12,31 @@ it('previews without claiming, then claims only through the row action', () => {
   expect(screen.getByRole('dialog')).toHaveTextContent('新增搜索')
   expect(input.onClaim).not.toHaveBeenCalled(); expect(input.onOpen).not.toHaveBeenCalled()
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
-  fireEvent.click(screen.getByRole('button', { name: '领取任务：团队请求' }))
+  const claim = screen.getByRole('button', { name: '领取任务：团队请求' })
+  expect(claim).toHaveTextContent('领取并开始')
+  fireEvent.click(claim)
   expect(input.onClaim).toHaveBeenCalledExactlyOnceWith(request)
+})
+it('resumes an existing claim but only refreshes when its local task is missing after creation', () => {
+  const input = props()
+  const claim = { runId: 'claimed-run', claimedAt: run.createdAt, materializedAt: null }
+  const pending: WorkRequest = { ...request, status: 'claim_pending', version: 2, claim }
+  const view = render(<TaskCenter {...input} requests={[pending]} />)
+  const resume = screen.getByRole('button', { name: '领取任务：团队请求' })
+  expect(resume).toHaveTextContent('恢复领取')
+  fireEvent.click(resume)
+  expect(input.onClaim).toHaveBeenCalledExactlyOnceWith(pending)
+
+  const created: WorkRequest = {
+    ...pending, status: 'materialized', version: 3, claim: { ...claim, materializedAt: run.updatedAt },
+  }
+  view.rerender(<TaskCenter {...input} requests={[created]} />)
+  const sync = screen.getByRole('button', { name: '同步任务：团队请求' })
+  expect(sync).toHaveTextContent('同步任务状态')
+  fireEvent.click(sync)
+  expect(input.onRefresh).toHaveBeenCalledOnce()
+  expect(input.onClaim).toHaveBeenCalledTimes(1)
+  expect(input.onOpen).not.toHaveBeenCalled()
 })
 it('keeps search and filter on return and distinguishes unknown counts from empty results', () => {
   const input = props(); const first = render(<TaskCenter {...input} />)

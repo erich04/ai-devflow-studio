@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { isolatedE2eEnv, resolveE2eRuntime } from './e2e-runtime.mjs'
+import { isolatedE2eEnv, isolatedElectronEnv, resolveE2eRuntime } from './e2e-runtime.mjs'
 
 describe('E2E runtime isolation', () => {
   it('starts the demo from explicit settings and keeps operator credentials out of child processes', () => {
@@ -17,6 +17,14 @@ describe('E2E runtime isolation', () => {
       DEVFLOW_CAPTURE_DOC_SCREENSHOTS: '1', COREPACK_HOME: 'tools', DEVFLOW_SESSION_SECRET: 'ephemeral', PORT: '5000',
     })
     expect(inherited.DEVFLOW_SESSION_SECRET).toBe('production')
+  })
+
+  it('preserves the virtual display session only for Electron, without inheriting app secrets', () => {
+    const session = { DISPLAY: ':99', XAUTHORITY: 'temporary-xauth', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/tmp/test-bus' }
+    const inherited = { ...session, DEEPSEEK_API_KEY: 'private', NODE_OPTIONS: '--env-file=.env', DEVFLOW_USER_DATA_DIR: 'old' }
+    expect(isolatedElectronEnv(inherited, { DEVFLOW_USER_DATA_DIR: 'fixture' }))
+      .toEqual({ ...session, DEVFLOW_USER_DATA_DIR: 'fixture' })
+    expect(isolatedE2eEnv(inherited, {})).toEqual({ DISPLAY: ':99' })
   })
 
   it('uses one explicit private port block when requested', async () => {
