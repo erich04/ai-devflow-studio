@@ -10,6 +10,7 @@ export type Edit = { path: string; before: string; after: string }
 export type IssueWorkload = {
   id: string
   issue?: number
+  studio?: {checks: import('./benchmark/definition').Check[];setup:string}
   benchmark?: import('./benchmark/definition').Case
   source: string
   objective: string

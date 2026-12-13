@@ -26,12 +26,12 @@ function valid(result: Observation, failing: boolean) {
 }
 
 export async function evaluateCase(
-  task: Case,
+  task: Pick<Case, 'checks' | 'setup' | 'mutants'> & { edits?: Case['edits'] },
   files: IssueFiles,
   run: Run,
   check: (name: string, ok: boolean) => void,
 ) {
-  if (task.mutants) {
+  if (task.mutants && task.edits) {
     const argv = ['--test', '--test-reporter=tap', task.edits[0]!.path]
     const clean = await run(argv)
     const control = valid(clean, false)

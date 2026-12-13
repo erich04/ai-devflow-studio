@@ -8,6 +8,9 @@
     ]
   },
   "include": [
+    "scripts/clarification-crosscheck.mts",
+    "scripts/memory-recovery-live.mts",
+    "scripts/studio-cases/*.ts",
     "scripts/benchmark/*.ts",
     "scripts/benchmark/*.mts",
     "scripts/acceptance-cases.mts",

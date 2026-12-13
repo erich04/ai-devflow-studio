@@ -187,7 +187,9 @@ export async function judgeIssue(task: IssueWorkload, files: IssueFiles) {
     return []
   }
   const run = (argv: string[], source = files) => observe(source, argv, image)
-  if (task.benchmark) {
+  if (task.studio) {
+    await evaluateCase(task.studio, files, run, check)
+  } else if (task.benchmark) {
     await evaluateCase(task.benchmark, files, run, check)
   } else if (task.id === 'bank') {
     const client = task.allowed[0]!
