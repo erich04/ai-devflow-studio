@@ -39,6 +39,7 @@ import type {
   ListProjectMemoriesInput,
   ProjectMemoryPage,
   UpdateProjectMemoryInput,
+  ReviewProjectMemoryInput,
   SetStandingAgreementInput,
   Artifact,
   CommandSafetyResult,
@@ -277,6 +278,7 @@ export const ipcChannels = {
   listProjectMemories: 'devflow:project-memory:list',
   setStandingAgreement: 'devflow:project-memory:standing',
   updateProjectMemory: 'devflow:project-memory:update',
+  reviewProjectMemory: 'devflow:project-memory:review',
   forgetProjectMemory: 'devflow:project-memory:forget',
   forgetProjectMemorySource: 'devflow:project-memory:forget-source',
   clearProjectMemory: 'devflow:project-memory:clear',
@@ -819,6 +821,7 @@ export type DevFlowDesktopApi = BuildTestDesktopApi & ContextEngineeringApi & {
   configureProjectMemory?: (input: ConfigureProjectMemoryInput) => Promise<ProjectMemoryStatus>
   listProjectMemories?: (input: ListProjectMemoriesInput) => Promise<ProjectMemoryPage>
   setStandingAgreement?: (input: SetStandingAgreementInput) => Promise<ProjectMemoryStatus>
+  reviewProjectMemory?: (input: ReviewProjectMemoryInput) => Promise<ProjectMemoryStatus>
   updateProjectMemory?: (input: UpdateProjectMemoryInput) => Promise<ProjectMemoryStatus>
   forgetProjectMemory?: (input: ForgetProjectMemoryInput) => Promise<ProjectMemoryStatus>
   forgetProjectMemorySource?: (input: ForgetProjectMemorySourceInput) => Promise<ProjectMemoryStatus>
@@ -1447,30 +1450,58 @@ export function parseSetStandingAgreementInput(value: unknown): SetStandingAgree
   return { projectId: readExactRequiredIdentifier(value, 'projectId'), expectedRevision: value.expectedRevision,
     text: value.text.trim(), confirm: 'user-authored' }
 }
+function readMemoryTarget(value: Record<string, unknown>) {
+  if (typeof value.expectedRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.expectedRevision))
+    throw Error('请刷新记忆后重试。')
+  return {
+    projectId: readExactRequiredIdentifier(value, 'projectId'),
+    memoryId: readProjectMemoryId(value),
+    expectedRevision: value.expectedRevision,
+  }
+}
+export function parseReviewProjectMemoryInput(value: unknown): ReviewProjectMemoryInput {
+  if (!isRecord(value) || (value.action !== 'confirm' && value.action !== 'quarantine'))
+    throw Error('未知的记忆处理方式。')
+  rejectUnexpectedFields(
+    value,
+    ['projectId', 'memoryId', 'action', 'expectedRevision'],
+    'project Memory review payload',
+  )
+  return { ...readMemoryTarget(value), action: value.action }
+}
 export function parseUpdateProjectMemoryInput(value: unknown): UpdateProjectMemoryInput {
   if (!isRecord(value)) throw new Error('Invalid project Memory update payload')
-  rejectUnexpectedFields(value, ['projectId', 'memoryId', 'text'], 'project Memory update payload')
-  if (typeof value.text !== 'string' || !value.text.trim() || new TextEncoder().encode(value.text).byteLength > PROJECT_MEMORY_MAX_EDIT_BYTES ||
-      value.text.includes('\0')) {
+  rejectUnexpectedFields(value, ['projectId', 'memoryId', 'text', 'expectedRevision'], 'project Memory update payload')
+  if (
+    typeof value.text !== 'string' ||
+    !value.text.trim() ||
+    new TextEncoder().encode(value.text).byteLength > PROJECT_MEMORY_MAX_EDIT_BYTES ||
+    value.text.includes('\0')
+  ) {
     throw new Error('记忆内容不能为空，且不能超过 4 KB。')
   }
-  return { projectId: readExactRequiredIdentifier(value, 'projectId'), memoryId: readProjectMemoryId(value), text: value.text.trim() }
+  return { ...readMemoryTarget(value), text: value.text.trim() }
 }
 export function parseForgetProjectMemoryInput(value: unknown): ForgetProjectMemoryInput {
   if (!isRecord(value)) throw new Error('Invalid project Memory forget payload')
-  rejectUnexpectedFields(value, ['projectId', 'memoryId'], 'project Memory forget payload')
-  return { projectId: readExactRequiredIdentifier(value, 'projectId'), memoryId: readProjectMemoryId(value) }
+  rejectUnexpectedFields(value, ['projectId', 'memoryId', 'expectedRevision'], 'project Memory forget payload')
+  return readMemoryTarget(value)
 }
 export function parseForgetProjectMemorySourceInput(value: unknown): ForgetProjectMemorySourceInput {
   if (!isRecord(value)) throw new Error('Invalid project Memory source payload')
   rejectUnexpectedFields(value, ['projectId', 'documentId'], 'project Memory source payload')
-  return { projectId: readExactRequiredIdentifier(value, 'projectId'), documentId: readExactRequiredIdentifier(value, 'documentId') }
+  return {
+    projectId: readExactRequiredIdentifier(value, 'projectId'),
+    documentId: readExactRequiredIdentifier(value, 'documentId'),
+  }
 }
 export function parseClearProjectMemoryInput(value: unknown): ClearProjectMemoryInput {
   if (!isRecord(value)) throw new Error('Invalid project Memory clear payload')
-  rejectUnexpectedFields(value, ['projectId', 'confirm'], 'project Memory clear payload')
+  rejectUnexpectedFields(value, ['projectId', 'bankId', 'confirm'], 'project Memory clear payload')
   if (value.confirm !== 'clear') throw new Error('Clearing project Memory requires explicit confirmation')
-  return { projectId: readExactRequiredIdentifier(value, 'projectId'), confirm: 'clear' }
+  if (typeof value.bankId !== 'string' || !/^df-memory-[a-f0-9]{32}$/u.test(value.bankId))
+    throw new Error('Invalid memory bank')
+  return { projectId: readExactRequiredIdentifier(value, 'projectId'), bankId: value.bankId, confirm: 'clear' }
 }
 export function parseRefreshProjectKnowledgePageInput(value: unknown): RefreshProjectKnowledgePageInput {
   if (!isRecord(value)) throw new Error('Invalid knowledge page payload')

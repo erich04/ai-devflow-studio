@@ -1,6 +1,7 @@
 import { ARCHIVE_MATCH_WINDOW, ARCHIVE_NEEDLE_LIMIT } from '@ai-devflow/shared'
 import { archivedMessage, archivedTextPage, archivedToolResult, publicHistoryMessage } from './archived-tool-result'
 import { isPersistedOutputPath, persistedOutputFile } from './tool-result-offload'
+import { validateMemoryCitations } from './project-memory-feedback'
 import { unfinishedPlanWork } from './native-coding-plan'
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
@@ -72,7 +73,7 @@ const builtinDefinitions = [
   definition('cancel_command', '停止本任务已启动的指定命令并等待进程退出；保留实际取消/完成结果，不代表测试通过。不能停止其他任务的命令。', { id: string(200) }, ['id'], 'command'),
   definition('inspect_diff', '列出变化；提供 path 时分页回读该文件变更前后的真实内容。', { path: string(1000), offset: integer(200000), limit: integer(16000) }, []),
   definition('read_evidence', '分页读取本次任务调查测试、最终验证和已冻结修订；记录不代表自动验收。', { offset: integer(100000000), limit: integer(16000) }, []),
-  definition('propose_changeset', '宿主冻结真实文件供人审查；不是模型自报完成。必须单独调用。', { summary: string(4000) }, ['summary'], 'write'),
+  definition('propose_changeset', '宿主冻结真实文件供人审查。必须单独调用。memoryRefs 仅填写实际影响这版修改的 memory_search 结果 id，最多 8 个。', { summary: string(4000), memoryRefs:{type:'array',items:string(104),maxItems:8} }, ['summary'], 'write'),
   definition('delegate_task', '委派一个只读或独立候选编码子任务；最大深度 1，最多同时 3 个。子额度计入根额度。', { title: string(300), prompt: string(16000), mode: { type: 'string', enum: ['read_only', 'isolated_coding'] }, paths: { type: 'array', items: string(1000), maxItems: 100 }, maxTokens: integer(10000000), maxCostUsd: { type: 'number', minimum: 0, maximum: 1000000 } }, ['title', 'prompt', 'mode', 'paths', 'maxTokens', 'maxCostUsd'], 'command'),
   definition('await_task', '等待子任务至多 5 秒，返回实际状态与有来源的结果；必须单独调用。问题必须交给人回答。', { codingRunId: string(200) }, ['codingRunId']),
   definition('cancel_task', '取消并明确从本轮冻结中排除子任务；其历史保留。', { codingRunId: string(200) }, ['codingRunId'], 'command'),
@@ -284,6 +285,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       const current = await host.store.getNativeCodingSession(host.sessionId)
       if (!current || current.status !== 'running' || current.objectiveVersion !== ctx.session.objectiveVersion || current.pendingInput.length)
         throw new Error('Submission authority changed while preparing acceptance')
+      validateMemoryCitations(current,input.memoryRefs)
       const unfinished = unfinishedPlanWork(current)
       if (unfinished) throw new Error(unfinished)
       if (host.commands.hasActiveCommands) throw new Error('Commands are still running; wait before freezing')

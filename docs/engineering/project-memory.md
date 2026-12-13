@@ -1,25 +1,23 @@
 # 项目记忆（Hindsight）
 
-本页说明已配对桌面项目的记忆。设计沿革见 [ADR 0030](../adr/0030-hindsight-project-memory.md)，现行实验见[交付与记忆复测](../validation/2026-12-12-lifecycle/README.md)。旧版本地候选库已退出召回流程。
+本页说明已配对桌面项目的记忆。设计沿革见 [ADR 0030](../adr/0030-hindsight-project-memory.md)，现行策略见 [ADR 0034](../adr/0034-project-memory-evidence.md)，最新对照见[污染、纠正与恢复](../validation/2026-12-13-memory-lifecycle/README.md)。旧版本地候选库已退出召回流程。
 
 ## 当前行为
 
-开启后，DevFlow 自动把以下内容写入项目的 Hindsight bank，由 Hindsight 抽取事实并归纳观察：
+开启后，桌面先记录本地来源，再把符合规则的内容交给 Hindsight 抽取事实、归纳观察。面板的「仅本地」计数对应没有外发的来源。
 
 | 来源 | 文档 id | 何时写入 |
 |---|---|---|
-| 讨论的公开消息 | `conversation:<id>`；长讨论的后续段为 `conversation:<id>:<n>` | 最后一段在对话空闲 3 分钟后发送，之后每轮替换；写满的段只发一次 |
-| 结束的 Coding Run | `coding-run:<id>` | 运行结束时（任何结果，`fake` 除外） |
+| 讨论中用户本人的消息 | `conversation:<id>`；长讨论的后续段为 `conversation:<id>:<n>` | 最后一段在对话空闲 3 分钟后发送，之后每轮替换；写满的段只发一次 |
+| 编码任务的宿主测试成败计数 | `coding-run:<id>` | 结束且有明确测试结果时。不会把模型总结、日志、代码或助手自报通过当作学习材料 |
 | 被批准的澄清、设计、验收包 | `artifact:<id>` | 审批通过时 |
-| Gate 评审结果 | `artifact:<id>` | 保存时 |
-| 旧版本地 Agent 记忆 | `legacy:agent-memory` | 开启时或启动时，每个 bank 一次 |
 | Git 提交信息（当前分支最近 30 天） | `commits:<日期>` | 每 10 分钟检查；当天的在最后一个提交 30 分钟后 |
 
-旧版记忆的迁移规则见 ADR 0030「旧记忆迁移与移除」：只复制当前归属用户在本项目可见的有效记忆；忘记这个来源或清空后不会再写入；本地数据不删除。
+旧版记忆副本和自动 Gate 评审只留在本地。历史上已送出的材料不会因此从远端物理删除。旧格式事实需要能在有效来源中找到引用，观察需要返回完整的来源事实供核对。编码计数只用于记录，不能作为项目规则直接召回。
 
 讨论按段写入（ADR 0030「长讨论分段」）：每段不超过 46 KiB，从最早的消息开始装入，写满后不再变化。在任意一段上「忘记此来源」都会忘记整段讨论，之后新增的段也不写入。分段之前采集的长讨论只留下了最新部分，后台会把它们的分段重新排队，每个项目每次启动最多 5 段，记忆页显示还剩多少段。
 
-编码简报、阶段 Agent、Gate 评审和讨论栏会从这个 bank 召回记忆，讨论栏和 Native v3 根任务还可以用 `memory_search` 主动检索，规则见 [ADR 0031](../adr/0031-reversible-context-and-tested-delivery.md)。编码简报另外带上知识页「每个任务都适用的约定」，补上请求里没提到的约定。
+编码简报、阶段 Agent、Gate 评审和讨论栏会从这个 bank 召回记忆，讨论栏和统一 Native 根任务还可以用 `memory_search` 主动检索，规则见 [ADR 0031](../adr/0031-reversible-context-and-tested-delivery.md)。知识页「每个任务都适用的约定」需本人确认具体版本后才可附加。
 
 ### 先区分三种来源
 
@@ -53,13 +51,17 @@
 
 ### 维护事实和知识页
 
+- 先找到事实或经历，核对来源。点击「确认有效 30 天」认可当前版本，阅读不续期。明确的同键不同值默认全部保留在管理页，召回时不擅自选择。确认其中一个版本会替代此前选择。过期后需重新核对。
+- 「隔离」阻止该条进入工作上下文。用户可以在来源有效时重新确认。编辑、删除先在本机停用旧说法。远端未响应时核对当前内容后再操作。重读页面发现版本冲突时，编辑器保留草稿并阻止覆盖。
+- 「忘记此来源」会立即撤销后续使用并安排远端删除。「清空记忆」还会移除常驻约定，改用新库。更换账号、组织或 Hindsight 服务后请重新核对设置。切回原配对时，原来的撤销与待清理工作仍有效。关闭记忆会停用召回，不能代替清空。
+
 「项目记忆」面板提供开关、分页浏览、编辑、删除、忘记来源与清空，还能阅读五个知识页。详见[面板](../../apps/desktop/src/components/ProjectMemoryPanel.tsx)和[主进程接口](../../apps/desktop/electron/ipc-contract.ts)。
 
 Hindsight 1.0.0 只接受对原始事实（world）和经历（experience）的编辑与删除；观察（observation）随来源重新归纳。记忆面板在事实和经历上提供修改操作。编辑或忘记后，早于本次变更且尚未重写的知识页会被隐藏，直至 Hindsight 返回更新的页面。
 
 知识页是 Hindsight 的 mental model，id 为 `devflow-<页面>`，由后台 worker 在中继运行时为每个开启的 bank 创建（每次启动检查一次）。阅读知识页不调用模型；Hindsight 归纳后改写（每页最多每 6 小时一次）和「立即整理」会调用模型并计入团队预算；2026-10-29 用 DeepSeek Flash 实测每页一次约 0.8 美分。
 
-「每个任务都适用的约定」（`devflow-essentials`，最多 700 tokens）是唯一进入提示词的知识页：每次编码时读取（不调用模型），脱敏后按整行截到 2,500 字节放进简报，不占召回预算；页面为空、读取失败或简报放不下时不带。讨论、阶段 Agent 和 Gate 在原有记忆预算内尝试附上同一页的短版（含标题最多 600 字节，按整行截取），首条相关记忆优先。2026-10-31 在评估 bank 上写出 15 条规则、1,271 字节，编码实测见[记忆优化验证](../validation/project-memory-optimization-20261031.md)第 5 节。
+「每个任务都适用的约定」（`devflow-essentials`，最多 700 tokens）是唯一可进入提示词的知识页。页面非空且最新时，点击「允许附加本版 30 天」才会启用。点击「停止附加本版」、更新版本、过期或复核单条记忆后需要重新确认。每次编码时只读已允许的版本，脱敏后按整行截到 2,500 字节放进简报，不占召回预算；页面为空、读取失败或简报放不下时不带。讨论、阶段 Agent 和 Gate 在原有记忆预算内尝试附上同一页的短版（含标题最多 600 字节，按整行截取），首条相关记忆优先。2026-10-31 在评估 bank 上写出 15 条规则、1,271 字节，编码实测见[记忆优化验证](../validation/project-memory-optimization-20261031.md)第 5 节。
 
 ### 实现入口
 
@@ -81,22 +83,26 @@ Linux Docker 的 `host.docker.internal` 指向网桥地址，访问不到只监�
 
 中继日志只记录未完成调用的状态和原因（`memory_not_enabled`、`budget_not_ready`、`budget_unavailable` 等），不记录 bank、提示或回答。
 
-## Native Coding v3 的主动查询
+## 统一 Native 运行时的主动查询
 
-使用和编码简报相同的项目记忆配置。处于运行状态的根任务可以根据刚读出的文件标识符查询项目决定。每次默认 4 条，上限 8 条、4,000 字节。一个任务最多查询 4 次，包括失败、空结果和重启前的查询。子任务与独立验收作者不能使用这个工具。无有效归属、配对或中继时不会向模型提供它。
+使用和编码简报相同的项目记忆配置。处于运行状态的根任务可以根据刚读出的文件标识符查询项目决定。每次默认 4 条，上限 8 条、4,000 字节。一个任务最多查询 4 次，包括失败、空结果和重启前的查询。子任务与独立验收作者不能使用这个工具。没有有效归属或配对时不可用。读取已有事实无需调用抽取模型。
 
 本地会话在返回记忆前记录查询时间、授权范围摘要和命中项的 ID 及内容摘要，展示层只显示命中数量。继续执行、收下模型回复和批准交付前会重新检查作用域和变更记录。内容失效时应先核对项目记忆，再取消旧任务并新建任务。该检查依赖 DevFlow 管理的失效记录，不能监测绕过 DevFlow 对远端存储所作的全部修改。诊断与手工复跑见[验证指南](../guides/devflow-tested-delivery.md)。
 
-在 V3 中，`memory_search` 的单独配置名查询会去除仅前缀相同的候选。若已在初始简报中注入相似名称或明确的毫秒修订，`read_file` 还能返回行号提醒。审批前请核实后续修订是否解决了差异。该提示不会自动选值或代替项目测试。适用范围见 [ADR 0031](../adr/0031-reversible-context-and-tested-delivery.md)。
+`memory_search` 的单独配置名查询会去除仅前缀相同的候选。若已在初始简报中注入相似名称或明确的毫秒修订，`read_file` 还能返回行号提醒。审批前请核实后续修订是否解决了差异。该提示不会自动选值或代替项目测试。适用范围见 [ADR 0031](../adr/0031-reversible-context-and-tested-delivery.md)。
+
+明确的整数字面量还会随结果返回 `citedInteger`，包含完整键、值和证据 ID，便于核对。它只描述本次查询的一致结果，不改变写权限。根任务可在 `propose_changeset.memoryRefs` 声明最多 8 条已查询的记忆。只有宿主把它们与同一目标下冻结的修订和独立检查结果关联后才计数。面板显示最近 128 条关联结果。失败后的隔离提醒人核对，不能直接证明记忆是失败原因。
 
 ## 验证
 
-先按[隔离容器演练](../guides/devflow-task-lifecycle.zh-CN.md#记忆与启动)准备镜像，再运行 `corepack pnpm test:memory-settings-electron` 与 `corepack pnpm test:memory-ranking`。这两项不复用现有 bank，不调用上游模型。离线查看排名与延迟可用 `corepack pnpm report:lifecycle`。
+先按[隔离容器演练](../guides/devflow-task-lifecycle.zh-CN.md#记忆与启动)准备镜像，再运行 `corepack pnpm test:memory-settings-electron`、`corepack pnpm test:memory-ranking` 和 `corepack pnpm test:memory-lifecycle`。默认都不复用现有 bank，不调用上游模型。离线查看排名与延迟可用 `corepack pnpm report:lifecycle`。
 
 ```sh
 corepack pnpm exec vitest run \
   apps/desktop/electron/project-memory-capture.test.ts \
   apps/desktop/electron/project-memory-local-store.test.ts \
+  apps/desktop/electron/project-memory-governance.test.ts \
+  apps/desktop/electron/project-memory-feedback.test.ts \
   apps/desktop/electron/project-memory-service.test.ts \
   apps/desktop/electron/memory-model-relay.test.ts \
   apps/desktop/electron/project-memory-recall.test.ts \

@@ -4,6 +4,8 @@ import { HindsightError, type HindsightClient, type HindsightMemory } from './hi
 import { RECALL_DEADLINE_MS, rerankMemoryLanes, type RerankStrategy } from './project-memory-rerank'
 import type { LocalStore } from './local-store'
 import { activeProjectMemoryConfiguration } from './project-memory-capture'
+import { essentialsReview } from './project-memory-review'
+import { expiredDuringRead, governRecalledMemories, validateMemorySources, resolveAssignments, memoryFingerprint, projectMemoryBindingDigest as bindingDigest } from './project-memory-governance'
 import { currentKnowledgePageText, knowledgePageModelId } from './project-memory-service'
 
 /**
@@ -40,7 +42,7 @@ const SEARCH_MAX_TOKENS = 4_096
  */
 const recallTokens = (budget: MemoryRecallBudget) => Math.min(8_192, Math.max(1_024, budget.maxBytes))
 
-export type ProjectMemoryRecallItem = { id: string; statement: string; contentDigest: string }
+export type ProjectMemoryRecallItem = { id: string; statement: string; contentDigest: string; statementDigest?: string }
 export type ProjectMemoryRecall = { items: ProjectMemoryRecallItem[]; degraded: boolean }
 /** Registered by Main for the coding brief, stage Agents, Gate review and the discussion bar. */
 export type ProjectMemoryRecallPort = {
@@ -53,7 +55,7 @@ export type ProjectMemoryRecallPort = {
    * `intents` are the separate asks of the request (`splitRecallIntents`): each is recalled beside
    * the whole query. Keep distinct first hits before ranking the remaining evidence.
    */
-  recall(input: { projectId: string; userId: string; query: string; intents?: readonly string[]; budget: MemoryRecallBudget; signal?: AbortSignal; expectedScopeDigest?: string }): Promise<ProjectMemoryRecall | null>
+  recall(input: { projectId: string; userId: string; query: string; intents?: readonly string[]; budget: MemoryRecallBudget; signal?: AbortSignal; expectedScopeDigest?: string; receipt?: boolean }): Promise<ProjectMemoryRecall | null>
   /**
    * Throws when memory recalled at `recalledAt` should no longer be used: the project's memory
    * was turned off, changed owner or was cleared, or one of these memories was edited or deleted.
@@ -229,6 +231,8 @@ export function rankMemoryCandidates(query: string, hits: readonly HindsightMemo
  * Only an exact ID votes across queries. Repeated text does not create votes. */
 export function fuseRecalledMemories(lists: readonly (readonly HindsightMemory[])[]) {
   type Candidate = { memory: HindsightMemory; rank: number; lane: number; score: number }
+  const provenance = (memory:HindsightMemory) => JSON.stringify([memory.revision,
+    memory.supports?.map(fact => JSON.stringify([fact.id,fact.documentId,fact.revision,fact.text])).sort()])
   const entries = new Map<string, Candidate>()
   const conflicts = new Set<string>()
   lists.forEach((list, lane) => {
@@ -237,7 +241,8 @@ export function fuseRecalledMemories(lists: readonly (readonly HindsightMemory[]
       const prior = entries.get(memory.id)
       if (prior) {
         const old = prior.memory
-        if (memory.text !== old.text || memory.type !== old.type || memory.occurredAt !== old.occurredAt || memory.documentId !== old.documentId)
+        if (memory.text !== old.text || memory.type !== old.type || memory.occurredAt !== old.occurredAt || memory.documentId !== old.documentId ||
+            provenance(memory)!==provenance(old))
           conflicts.add(memory.id)
       }
       if (voted.has(memory.id)) return
@@ -288,7 +293,7 @@ async function readBefore<T>(deadline: number, signal: AbortSignal | undefined, 
   }
 }
 
-type RecallStore = Partial<Pick<LocalStore,'discussionSearchSources'>> & Pick<LocalStore, 'getDesktopPairingCredential' | 'resolveLocalProjectMemoryPrincipal' | 'getProjectMemoryConfiguration'>
+type RecallStore = Partial<Pick<LocalStore,'discussionSearchSources'>> & Pick<LocalStore, 'getDesktopPairingCredential' | 'resolveLocalProjectMemoryPrincipal' | 'getProjectMemoryConfiguration' | 'currentProjectMemorySources'>
 export function createProjectMemoryRecall(deps: {
   store: RecallStore
   transportAvailable: boolean
@@ -298,13 +303,8 @@ export function createProjectMemoryRecall(deps: {
 }) {
   const searches = new Map<string, DiscussionSearchStats>()
   const recent = new Map<string, ProjectMemoryRecallStats>()
-  function bindingDigest(c: ProjectMemoryConfiguration) {
-    return createHash('sha256').update(JSON.stringify([
-      c.projectId, c.ownerUserId, c.pairingBinding, c.endpoint, c.bankId, c.generation, c.clearedAt,
-    ])).digest('hex')
-  }
   function scopeKey(c: ProjectMemoryConfiguration) {
-    return createHash('sha256').update(JSON.stringify([c.projectId, c.ownerUserId, c.pairingBinding, c.endpoint, c.bankId, c.generation, c.updatedAt])).digest('hex')
+    return createHash('sha256').update(JSON.stringify([c.projectId, c.ownerUserId, c.pairingBinding, c.endpoint, c.bankId, c.generation, c.updatedAt, c.evidenceRevision])).digest('hex')
   }
   async function active(projectId: string, userId?: string) {
     if (!deps.transportAvailable) return null
@@ -316,6 +316,7 @@ export function createProjectMemoryRecall(deps: {
     const current = await active(previous.projectId, previous.ownerUserId)
     return current !== null && current.bankId === previous.bankId && current.endpoint === previous.endpoint &&
       current.generation === previous.generation && current.clearedAt === previous.clearedAt &&
+      current.evidenceRevision === previous.evidenceRevision &&
       JSON.stringify(current.pairingBinding) === JSON.stringify(previous.pairingBinding) &&
       ids.every(id => current.changedMemories?.[id] === previous.changedMemories?.[id])
   }
@@ -324,14 +325,16 @@ export function createProjectMemoryRecall(deps: {
       const memories = await readBefore(deadline, signal, async bounded => {
         const client = await deps.client(configuration)
         bounded.throwIfAborted()
-        return client.recallMemories(configuration.bankId, { ...ask, signal: bounded })
+        const hits = await client.recallMemories(configuration.bankId, { ...ask, signal: bounded })
+        bounded.throwIfAborted()
+        return validateMemorySources(deps.store, configuration, hits.filter(item => !item.id.startsWith(STANDING_ID_PREFIX) && item.id!==PROJECT_MEMORY_ESSENTIALS_ID))
       })
-      return { memories: memories.filter(item => !item.id.startsWith(STANDING_ID_PREFIX)), degraded: false }
+      return { memories: memories.items, withheld:memories.withheld, degraded: false }
     } catch (error) {
       signal?.throwIfAborted()
       // Memory is background: an unavailable Hindsight never blocks the work that asked for it.
       deps.onDegraded?.(error instanceof HindsightError ? error.message : 'recall_failed')
-      return { memories: [] as HindsightMemory[], degraded: true, timedOut: error instanceof HindsightError && error.code === 'timeout' }
+      return { memories: [] as HindsightMemory[], withheld:0, degraded: true, timedOut: error instanceof HindsightError && error.code === 'timeout' }
     }
   }
   return {
@@ -368,11 +371,13 @@ export function createProjectMemoryRecall(deps: {
       const plan = planMemoryRecall(input.query, input.intents ?? [], input.budget)
       if (!plan.length) return { degraded: false, items: [] }
       input.signal?.throwIfAborted()
+      const readAt = Date.now()
       const start = performance.now()
       const results = await Promise.all(plan.map(item => query(configuration, item, input.signal, start + RECALL_DEADLINE_MS - 25)))
       const all = results.flatMap(item => item.memories)
       const primaryFailed = results[0]!.degraded
-      const lanes = results.map((item, index) => rankMemoryCandidates(plan[index]!.query, item.memories))
+      const compatible = new Set(resolveAssignments(all,configuration))
+      const lanes = results.map((item, index) => rankMemoryCandidates(plan[index]!.query, item.memories.filter(hit=>compatible.has(hit))))
       const primaryStatus = primaryFailed ? (results[0]!.timedOut ? 'timeout' : 'failed') : results[0]!.memories.length ? 'hits' : 'empty'
       const reranked = await rerankMemoryLanes(lanes.map((lane, i) => {
         const query = plan[i]!.query
@@ -380,15 +385,16 @@ export function createProjectMemoryRecall(deps: {
           historicalQuestion.test(query) || codeLiterals(query).size > 0 }
       }), primaryFailed ? undefined : deps.reranker, start, input.signal)
       const { memories, conflictingIds } = fuseRecalledMemories(reranked.lists)
-      const items = primaryFailed ? [] : memories.map(memory => projectMemoryIdentity(memory, projectMemoryStatement(memory)))
-      if (!await stillCurrent(configuration, all.map(memory => memory.id))) return { degraded: true, items: [] }
+      const items = primaryFailed ? [] : memories.map(memory => ({ ...projectMemoryIdentity(memory, projectMemoryStatement(memory)),
+        ...(input.receipt ? {statementDigest:memoryFingerprint(memory.text)} : {}) }))
+      if (!await stillCurrent(configuration, all.map(memory => memory.id)) || expiredDuringRead(configuration,readAt)) return { degraded: true, items: [] }
       input.signal?.throwIfAborted()
       const key = scopeKey(configuration)
       recent.delete(key)
       if (recent.size >= 64) recent.delete(recent.keys().next().value!)
       recent.set(key, { primaryStatus, ...reranked.stats, queries: plan.length, failedQueries: results.filter(item => item.degraded).length, primaryFailed,
         tokenLimit: plan.reduce((sum, item) => sum + item.maxTokens, 0), candidates: all.length,
-        uniqueItems: memories.length, conflictingIds,
+        withheld: results.reduce((n,item)=>n+item.withheld,all.length-compatible.size), uniqueItems: memories.length, conflictingIds,
         revisionPromotions: lanes.filter(lane => lane.revisionPromoted).length,
         literalPromotions: lanes.filter(lane => lane.literalPromoted).length,
         fitItems: selectMemoryWithinBudget(items, item => item.statement, input.budget).length,
@@ -406,6 +412,8 @@ export function createProjectMemoryRecall(deps: {
       const recalledAt = Date.parse(input.recalledAt)
       if (!Number.isFinite(recalledAt)) throw new Error('Project memory recall time is unknown')
       const changedSince = (time: string | undefined) => time !== undefined && Date.parse(time) >= recalledAt
+      if (expiredDuringRead(configuration,recalledAt)) throw new Error('Project memory review expired')
+      if (changedSince(configuration.evidenceChangedAt)) throw new Error('Project memory sources have changed')
       if (changedSince(configuration.clearedAt)) throw new Error('Project memory was cleared')
       if (input.ids.some((id) => changedSince(configuration.changedMemories?.[id.slice(PROJECT_MEMORY_IDENTITY_PREFIX.length)]))) {
         throw new Error('A recalled memory was edited or deleted')
@@ -421,7 +429,7 @@ export function createProjectMemoryRecall(deps: {
           return client.listMentalModels(configuration.bankId, bounded)
         })
         const page = pages.find((model) => model.id === PROJECT_MEMORY_ESSENTIALS_ID)
-        if (!await stillCurrent(configuration, [PROJECT_MEMORY_ESSENTIALS_ID])) return null
+        if (!await stillCurrent(configuration, [PROJECT_MEMORY_ESSENTIALS_ID]) || !essentialsReview(configuration,page)?.approved) return null
         const header = input.compact ? COMPACT_ESSENTIALS_HEADER : ESSENTIALS_HEADER
         const limit = input.compact ? COMPACT_ESSENTIALS_BYTES - Buffer.byteLength(header) - 1 : PROJECT_MEMORY_ESSENTIALS_MAX_BYTES
         const text = clipLines(redactSensitiveText(currentKnowledgePageText(configuration, page)).value.trim(), limit)
@@ -437,6 +445,7 @@ export function createProjectMemoryRecall(deps: {
     async search(input: { projectId: string; query: string; limit: number; signal?: AbortSignal }) {
       const configuration = await active(input.projectId)
       if (!configuration) return null
+      const readAt=Date.now()
       const started = performance.now()
       const deadline = started + RECALL_DEADLINE_MS
       const text = clipQuery(input.query)
@@ -460,7 +469,8 @@ export function createProjectMemoryRecall(deps: {
           : 'empty'
       let fallback: DiscussionSearchStats['fallback'] = 'unused'
       let sourceMatch = false
-      let hits = result.memories
+      let hits = resolveAssignments(result.memories,configuration)
+      let withheld = result.withheld + result.memories.length - hits.length
       const sources = deps.store.discussionSearchSources?.bind(deps.store)
       if (
         (primary === 'timeout' || primary === 'empty') &&
@@ -492,12 +502,15 @@ export function createProjectMemoryRecall(deps: {
               (item) =>
                 item.documentId &&
                 linked.has(item.documentId) &&
-                !item.id.startsWith(STANDING_ID_PREFIX) &&
+                !item.id.startsWith(STANDING_ID_PREFIX) && item.id!==PROJECT_MEMORY_ESSENTIALS_ID &&
                 Buffer.byteLength(item.text) <= 2048 &&
                 match(item.text),
             )
+            const eligible = await governRecalledMemories(deps.store, configuration, candidates)
+            bounded.throwIfAborted()
+            withheld += eligible.withheld
             const minMatchedTerms = Math.min(2, new Set(tokenizeMemoryText(text)).size)
-            const ranked = rankMemoryByRelevance(candidates, text, (item) => redactSensitiveText(item.text).value, {
+            const ranked = rankMemoryByRelevance(eligible.items, text, (item) => redactSensitiveText(item.text).value, {
               minMatchedTerms,
             })
             return { items: ranked.map((hit) => hit.item), sourceMatch: valid.sourceMatch }
@@ -515,7 +528,7 @@ export function createProjectMemoryRecall(deps: {
         !(await stillCurrent(
           configuration,
           hits.map((item) => item.id),
-        ))
+        )) || expiredDuringRead(configuration,readAt)
       )
         return { degraded: true as const, items: [] }
       input.signal?.throwIfAborted()
@@ -535,6 +548,7 @@ export function createProjectMemoryRecall(deps: {
         fallback,
         elapsedMs: Math.round(performance.now() - started),
         returned: items.length,
+        ...(withheld ? {withheld} : {}),
         ...(sourceMatch && { sourceMatch: true }),
       })
       return {

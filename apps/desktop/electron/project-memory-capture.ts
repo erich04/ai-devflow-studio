@@ -46,14 +46,18 @@ export function projectMemoryPairingMatches(config: Pick<ProjectMemoryConfigurat
 }
 
 type OwnerStore = Pick<LocalStore, 'getDesktopPairingCredential' | 'resolveLocalProjectMemoryPrincipal' | 'getProjectMemoryConfiguration'>
-/** The project's memory configuration, if it is on and still belongs to the current user. */
-export async function activeProjectMemoryConfiguration(store: OwnerStore, projectId: string): Promise<ProjectMemoryConfiguration | null> {
+/** A disabled bank is still private. Reuse this boundary for listing, background work and editing. */
+export async function ownedProjectMemoryConfiguration(store: OwnerStore, projectId: string): Promise<ProjectMemoryConfiguration | null> {
   const config = await store.getProjectMemoryConfiguration(projectId)
-  if (!config?.enabled) return null
+  if (!config) return null
   const pairing = await store.getDesktopPairingCredential()
   if (!projectMemoryPairingMatches(config, pairing)) return null
   const scope = await resolveProjectMemoryScope(store, projectId, 'project-memory')
   return scope?.userId === config.ownerUserId ? config : null
+}
+export async function activeProjectMemoryConfiguration(store: OwnerStore, projectId: string): Promise<ProjectMemoryConfiguration | null> {
+  const config = await ownedProjectMemoryConfiguration(store, projectId)
+  return config?.enabled ? config : null
 }
 
 type ConversationSource = Pick<WorkbenchConversation, 'id' | 'localProjectId' | 'title' | 'status' | 'messages' | 'updatedAt'>
@@ -155,6 +159,8 @@ export function buildCodingRunMemoryDocument(input: {
     documentId: `coding-run:${run.id}`, sourceKind: 'coding_run', sourceId: run.id,
     title: clip(`${workflow.title}${node ? ` · ${node.title}` : ''}`, 300), payload,
     context: 'Record of one DevFlow coding run on this project: the user\'s request, what the coding agent did and claimed, the files it changed, and HOST_VERIFIED test results that DevFlow ran itself.',
+    ...(tests.length ? { hostTests: { passed: tests.filter(test => test.status === 'passed' && test.exitCode === 0).length,
+      failed: tests.filter(test => test.status === 'failed').length } } : {}),
     tags: ['source:coding', `engine:${run.engine}`], occurredAt: run.startedAt,
   }
 }

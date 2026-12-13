@@ -1,0 +1,105 @@
+{
+  "corpus": "aaeb2fa105efcd1bb12ba2c818eae05389c45a6cfde33d7c688e8c76669130b8",
+  "environment": {
+    "imageId": "sha256:77e776a17b02b571500a193fa34a9f006fa5f15284303f3b616bd23a734ec525",
+    "documents": 40,
+    "forgotten": 8,
+    "confirmed": 4
+  },
+  "byGroup": [
+    {
+      "group": "clean",
+      "count": 4,
+      "raw": {
+        "active": 4,
+        "obsolete": 0,
+        "ambiguous": 0
+      },
+      "governed": {
+        "active": 4,
+        "obsolete": 0,
+        "ambiguous": 0
+      }
+    },
+    {
+      "group": "echo",
+      "count": 4,
+      "raw": {
+        "active": 4,
+        "obsolete": 4,
+        "ambiguous": 0
+      },
+      "governed": {
+        "active": 4,
+        "obsolete": 0,
+        "ambiguous": 0
+      }
+    },
+    {
+      "group": "replacement",
+      "count": 4,
+      "raw": {
+        "active": 4,
+        "obsolete": 4,
+        "ambiguous": 0
+      },
+      "governed": {
+        "active": 4,
+        "obsolete": 0,
+        "ambiguous": 0
+      }
+    },
+    {
+      "group": "confirmed",
+      "count": 4,
+      "raw": {
+        "active": 4,
+        "obsolete": 4,
+        "ambiguous": 0
+      },
+      "governed": {
+        "active": 4,
+        "obsolete": 0,
+        "ambiguous": 0
+      }
+    },
+    {
+      "group": "disputed",
+      "count": 4,
+      "raw": {
+        "active": 0,
+        "obsolete": 0,
+        "ambiguous": 4
+      },
+      "governed": {
+        "active": 0,
+        "obsolete": 0,
+        "ambiguous": 0
+      }
+    },
+    {
+      "group": "withdrawn",
+      "count": 4,
+      "raw": {
+        "active": 0,
+        "obsolete": 4,
+        "ambiguous": 4
+      },
+      "governed": {
+        "active": 0,
+        "obsolete": 0,
+        "ambiguous": 0
+      }
+    }
+  ],
+  "raw": {
+    "active": 16,
+    "obsolete": 16,
+    "ambiguous": 8
+  },
+  "governed": {
+    "active": 16,
+    "obsolete": 0,
+    "ambiguous": 0
+  }
+}

@@ -767,8 +767,8 @@ try {
     )[0]?.values ?? [],
   }
   database.close()
-  if (schemaVersion !== 43) {
-    throw new Error(`Packaged Desktop did not initialize schema 43: ${schemaVersion}`)
+  if (schemaVersion !== 44) {
+    throw new Error(`Packaged Desktop did not initialize schema 44: ${schemaVersion}`)
   }
   const [toolId, source, installationId, installationVersion, started, succeeded, records, results] =
     workflowEvaluationAudit ?? []

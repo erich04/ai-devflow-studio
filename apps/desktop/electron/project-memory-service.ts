@@ -2,6 +2,7 @@ import {
   PROJECT_KNOWLEDGE_PAGE_REFRESH_SECONDS, PROJECT_KNOWLEDGE_PAGES, PROJECT_MEMORY_MISSIONS, PROJECT_MEMORY_POLICY_VERSION,
   type ProjectKnowledgePageId, type ProjectMemoryConfiguration, type ProjectMemoryDocument,
 } from '@ai-devflow/shared'
+import { learningMaterial } from './project-memory-governance'
 import { HindsightError, type HindsightClient, type HindsightMentalModel, type HindsightMentalModelDefinition } from './hindsight-client'
 import type { ProjectMemoryClaim, ProjectMemorySettlement } from './project-memory-store'
 
@@ -199,11 +200,13 @@ export class ProjectMemoryService {
       return
     }
     if (claim.action === 'submit') {
+      const material = learningMaterial(document)
+      if (!material) return settle('excluded')
       try {
         await this.configure(client, document.bankId)
         await client.retainDocument(document.bankId, {
-          documentId: document.documentId, operationId: document.operationId, content: document.payload,
-          context: document.context, timestamp: document.occurredAt, tags: document.tags,
+          documentId: document.documentId, operationId: document.operationId, content: material.content,
+          context: material.context, timestamp: document.occurredAt, tags: document.tags,
           metadata: { df_document: document.id, df_source_kind: document.sourceKind, df_source_id: document.sourceId,
             df_digest: document.contentDigest, df_policy: PROJECT_MEMORY_POLICY_VERSION },
         })

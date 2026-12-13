@@ -3,10 +3,10 @@ import { redactSensitiveText } from './redaction'
 
 /**
  * Project memory stored in Hindsight (ADR 0030). Hindsight owns extraction, consolidation and
- * recall; DevFlow owns capture, scope, budget and the user's controls. There are no memory
- * candidates and no per-item approval.
+ * recall. DevFlow owns capture, source validation, scope, budget, and
+ * optional review of facts and explicit approval of the Essentials page.
  */
-export const PROJECT_MEMORY_POLICY_VERSION = 'hindsight-project-memory-v1' as const
+export const PROJECT_MEMORY_POLICY_VERSION = 'hindsight-project-memory-v2' as const
 /** A document larger than this is trimmed from the oldest part, never cut mid-message. */
 export const PROJECT_MEMORY_MAX_DOCUMENT_BYTES = 48 * 1024
 /** A conversation is retained once it has been idle this long, then again after each later turn. */
@@ -16,7 +16,7 @@ export const PROJECT_MEMORY_MAX_RETAIN_ATTEMPTS = 3
 /** `legacy`: the Memory an earlier DevFlow version kept locally, copied in once per bank. `commit`: one day of Git commit messages. */
 export type ProjectMemorySourceKind = 'conversation' | 'coding_run' | 'artifact' | 'legacy' | 'commit'
 export const PROJECT_MEMORY_SOURCE_KINDS: readonly ProjectMemorySourceKind[] = ['conversation', 'coding_run', 'artifact', 'legacy', 'commit']
-export type ProjectMemoryDocumentStatus = 'queued' | 'submitted' | 'retained' | 'failed' | 'delete_pending' | 'deleted'
+export type ProjectMemoryDocumentStatus = 'queued' | 'submitted' | 'retained' | 'excluded' | 'failed' | 'delete_pending' | 'deleted'
 
 export type ProjectMemoryPairingBinding = {
   organizationId: string; projectId: string; userId: string; authAccountId?: string; localProjectId: string
@@ -36,7 +36,28 @@ export function validateStandingText(text: unknown): asserts text is string {
   }
 }
 export type StandingAgreement = { revision: string; text: string }
+/** Scope is inherited from exactly one project bank. Never includes the statement or prompt. */
+export type ProjectMemoryReview = {
+  id: string
+  version: number
+  state: 'confirmed' | 'quarantined' | 'corrected' | 'deleted'
+  reason: 'owner' | 'pending' | 'failed_check' | 'superseded'
+  assignment?: { key: string; value: string }
+  reviewedAt: string
+  fingerprint: string
+  document?: { id: string; digest: string }
+  expiresAt?: string
+  /** Older or rejected wordings cannot be revived under a fresh remote id. */
+  retired: string[]
+}
+export type ProjectMemoryFeedback = {
+  usage: string
+  outcome: 'passed' | 'failed'
+  recordedAt: string
+}
 export type ProjectMemoryConfiguration = {
+  feedback?: ProjectMemoryFeedback[]
+  reviews?: ProjectMemoryReview[]
   standingAgreement?: StandingAgreement
   projectId: string
   /** The memory owner: the paired user, or the local project's principal. */
@@ -54,6 +75,9 @@ export type ProjectMemoryConfiguration = {
   clearedAt?: string
   /** Hindsight memory id → when the user edited or deleted it; earlier recalls of it are stale. */
   changedMemories?: Record<string, string>
+  /** Changed locally before publishing a revocation. Prior reads cannot authorize continued use. */
+  evidenceRevision?: string
+  evidenceChangedAt?: string
   /** Banks of earlier generations that still have to be deleted in Hindsight. */
   pendingBankDeletions?: string[]
   createdAt: string
@@ -64,6 +88,10 @@ export type ProjectMemoryDocument = {
   projectId: string
   ownerUserId: string
   bankId: string
+  /** Immutable digest actually submitted. A title-only change must not revoke the remote binding. */
+  submittedDigest?: string
+  /** Typed host counts. Agent text, test logs and command arguments cannot create this evidence. */
+  hostTests?: { passed: number; failed: number }
   /** Stable per source; a later revision replaces the earlier one in Hindsight. */
   documentId: string
   sourceKind: ProjectMemorySourceKind
@@ -91,13 +119,14 @@ export type ProjectMemoryDocument = {
   updatedAt: string
 }
 export type ProjectMemoryDocumentInput = Pick<ProjectMemoryDocument,
-  'documentId' | 'sourceKind' | 'sourceId' | 'title' | 'payload' | 'context' | 'tags' | 'occurredAt'> & { notBefore?: string }
+  'documentId' | 'sourceKind' | 'sourceId' | 'title' | 'payload' | 'context' | 'tags' | 'occurredAt' | 'hostTests'> & { notBefore?: string }
 
 /** Per-process aggregate only. Excludes prompts, memory bodies, identifiers and credentials. */
 export type ProjectMemoryRecallStats = {
   queries: number
   failedQueries: number
   primaryFailed: boolean
+  withheld?: number
   primaryStatus?: 'hits' | 'empty' | 'timeout' | 'failed'
   rerankStatus?: 'reranked' | 'rerank_skipped' | 'rerank_timeout' | 'rerank_failed'
   rerankMethod?: 'none' | 'lexical' | 'similarity'
@@ -128,10 +157,12 @@ export type DiscussionSearchStats = {
   fallback: 'unused' | 'hits' | 'empty' | 'timeout' | 'failed'
   elapsedMs: number
   returned: number
+  withheld?: number
   sourceMatch?: true
 }
 
 export type ProjectMemoryStatus = {
+  feedback?: { passed:number; failed:number; isolated:number }
   lastSearch?: DiscussionSearchStats
   standingAgreement?: StandingAgreement
   lastRecall?: ProjectMemoryRecallStats
@@ -161,6 +192,8 @@ export const PROJECT_MEMORY_KINDS: readonly ProjectMemoryKind[] = ['observation'
 export const PROJECT_MEMORY_PAGE_SIZE = 50
 export const PROJECT_MEMORY_MAX_EDIT_BYTES = 4_000
 export type ProjectMemoryItem = {
+  expectedRevision?: string
+  review?: Pick<ProjectMemoryReview, 'version' | 'state' | 'reason' | 'expiresAt' | 'reviewedAt'> & { expired: boolean; changed: boolean }
   /** Hindsight's memory id. */
   id: string
   kind: ProjectMemoryKind
@@ -171,11 +204,13 @@ export type ProjectMemoryItem = {
 }
 export type ProjectMemoryPage = { items: ProjectMemoryItem[]; total: number; offset: number; limit: number }
 export type ListProjectMemoriesInput = { projectId: string; kind: ProjectMemoryKind; query?: string; offset?: number }
-export type UpdateProjectMemoryInput = { projectId: string; memoryId: string; text: string }
-export type ForgetProjectMemoryInput = { projectId: string; memoryId: string }
+export type ProjectMemoryTarget = { projectId: string; memoryId: string; expectedRevision: string }
+export type UpdateProjectMemoryInput = ProjectMemoryTarget & { text: string }
+export type ForgetProjectMemoryInput = ProjectMemoryTarget
+export type ReviewProjectMemoryInput = ProjectMemoryTarget & { action: 'confirm' | 'quarantine' }
 /** `documentId` is DevFlow's local document id, as listed in the status. */
 export type ForgetProjectMemorySourceInput = { projectId: string; documentId: string }
-export type ClearProjectMemoryInput = { projectId: string; confirm: 'clear' }
+export type ClearProjectMemoryInput = { projectId: string; bankId: string; confirm: 'clear' }
 export type ConfigureProjectMemoryInput = {
   projectId: string; enabled: boolean; endpoint: string; providerId: string
   /** Omitted keeps the saved key; an empty string removes it. */
@@ -208,6 +243,7 @@ export const PROJECT_KNOWLEDGE_PAGES: ReadonlyArray<{ id: ProjectKnowledgePageId
     query: '总结用户明确表达过的偏好：沟通方式（答复语言、详略、说明顺序）、工作方式和代码风格。只写用户自己说过的，用中文。' },
 ]
 export type ProjectKnowledgePage = {
+  contextReview?: { expectedRevision: string; approved: boolean; expiresAt?: string }
   id: ProjectKnowledgePageId
   title: string
   /** Markdown written by Hindsight; empty until the first refresh that found memories. */
@@ -247,6 +283,8 @@ export const PROJECT_MEMORY_MISSIONS = {
 const DOCUMENT_ID = /^[a-z][a-z0-9_-]{0,40}:[A-Za-z0-9._:-]{1,200}$/u
 export function isValidProjectMemoryDocumentInput(input: ProjectMemoryDocumentInput): boolean {
   return DOCUMENT_ID.test(input.documentId) && PROJECT_MEMORY_SOURCE_KINDS.includes(input.sourceKind) &&
+    (input.hostTests === undefined || (input.sourceKind === 'coding_run' && !!input.hostTests &&
+      [input.hostTests.passed, input.hostTests.failed].every(count => Number.isSafeInteger(count) && count >= 0 && count <= 10000))) &&
     Boolean(input.sourceId) && input.sourceId.length <= 200 && Boolean(input.title.trim()) && input.title.length <= 300 &&
     Boolean(input.payload.trim()) && utf8ByteLength(input.payload) <= PROJECT_MEMORY_MAX_DOCUMENT_BYTES &&
     Boolean(input.context.trim()) && input.context.length <= 1_000 && input.tags.length <= 8 &&

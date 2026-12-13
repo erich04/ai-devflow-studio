@@ -1,3 +1,4 @@
+import { memoryFeedback } from './project-memory-feedback'
 import { retainedUserMatch } from './memory-source-signal.js'
 import { failedRelayMarker } from './memory-relay-diagnostic.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -84,31 +85,143 @@ export function setStandingAgreement(db: Database, input: SetStandingAgreementIn
   writeConfiguration(db, config)
   return config
 }
-export type ProjectMemoryConfigurationInput = Omit<ProjectMemoryConfiguration, 'bankId' | 'createdAt' | 'updatedAt' | 'standingAgreement'>
-export function configureProjectMemory(db: Database, input: ProjectMemoryConfigurationInput, now: string): ProjectMemoryConfiguration {
-  if (!input.projectId || !input.ownerUserId || !input.providerId || input.providerId.length > 200 ||
-      (input.encryptedApiKey !== null && (typeof input.encryptedApiKey !== 'string' || !input.encryptedApiKey))) {
+export type ProjectMemoryConfigurationInput = Pick<
+  ProjectMemoryConfiguration,
+  'projectId' | 'ownerUserId' | 'pairingBinding' | 'enabled' | 'endpoint' | 'encryptedApiKey' | 'providerId'
+>
+
+function bankScope(input: ProjectMemoryConfigurationInput) {
+  const { projectId, ownerUserId, pairingBinding: binding } = input
+  const endpoint = new URL(normalizeHindsightEndpoint(input.endpoint))
+  // Existing local projects use both spellings for the default Hindsight server.
+  if (endpoint.protocol === 'http:' && endpoint.hostname === 'localhost') endpoint.hostname = '127.0.0.1'
+  return digest(
+    JSON.stringify([
+      projectId,
+      ownerUserId,
+      endpoint.origin,
+      binding && [
+        binding.organizationId,
+        binding.projectId,
+        binding.userId,
+        binding.authAccountId,
+        binding.localProjectId,
+      ],
+    ]),
+  )
+}
+
+/** Persist only bank-local bookkeeping. Never archive a credential, prompt or standing agreement. */
+type BankState = Pick<
+  ProjectMemoryConfiguration,
+  | 'bankId'
+  | 'generation'
+  | 'clearedAt'
+  | 'changedMemories'
+  | 'pendingBankDeletions'
+  | 'feedback'
+  | 'reviews'
+  | 'evidenceRevision'
+  | 'evidenceChangedAt'
+>
+function bankState(config: BankState): BankState {
+  const {
+    bankId,
+    generation,
+    clearedAt,
+    changedMemories,
+    pendingBankDeletions,
+    feedback,
+    reviews,
+    evidenceRevision,
+    evidenceChangedAt,
+  } = config
+  return {
+    bankId,
+    ...(generation ? { generation } : {}),
+    ...(clearedAt ? { clearedAt } : {}),
+    ...(changedMemories ? { changedMemories } : {}),
+    ...(pendingBankDeletions ? { pendingBankDeletions } : {}),
+    ...(feedback ? { feedback } : {}),
+    ...(reviews ? { reviews } : {}),
+    ...(evidenceRevision ? { evidenceRevision } : {}),
+    ...(evidenceChangedAt ? { evidenceChangedAt } : {}),
+  }
+}
+function activateBank(
+  db: Database,
+  input: ProjectMemoryConfigurationInput,
+  previous: ProjectMemoryConfiguration | null,
+) {
+  const scope = bankScope(input)
+  if (previous) {
+    const prior = bankScope(previous)
+    if (scope === prior) return bankState(previous)
+    db.run(
+      `insert into project_memory_inactive_banks(project_id, scope_digest, json) values (?, ?, ?)
+      on conflict(project_id, scope_digest) do update set json = excluded.json`,
+      [previous.projectId, prior, JSON.stringify(bankState(previous))],
+    )
+    const args = [input.projectId, scope]
+    const restored = rows<BankState>(
+      db,
+      'select json from project_memory_inactive_banks where project_id = ? and scope_digest = ?',
+      args,
+    )[0]
+    if (restored) {
+      db.run('delete from project_memory_inactive_banks where project_id = ? and scope_digest = ?', args)
+      return bankState(restored)
+    }
+  }
+  // Keep the legacy ID for a fresh local-only project. A previous paired
+  // configuration may already own that ID, so never reuse it on a switch.
+  return {
+    bankId:
+      !previous && !input.pairingBinding
+        ? projectMemoryBankId(input.projectId, input.ownerUserId)
+        : `df-memory-${scope.slice(0, 32)}`,
+  }
+}
+
+export function configureProjectMemory(
+  db: Database,
+  input: ProjectMemoryConfigurationInput,
+  now: string,
+): ProjectMemoryConfiguration {
+  if (
+    !input.projectId ||
+    !input.ownerUserId ||
+    !input.providerId ||
+    input.providerId.length > 200 ||
+    (input.encryptedApiKey !== null && (typeof input.encryptedApiKey !== 'string' || !input.encryptedApiKey))
+  ) {
     throw new Error('Invalid project memory configuration')
   }
-  if (!db.exec('select id from local_projects where id = ?', [input.projectId])[0]?.values.length) throw new Error('Project memory project is missing')
+  if (!db.exec('select id from local_projects where id = ?', [input.projectId])[0]?.values.length)
+    throw new Error('Project memory project is missing')
   const previous = getProjectMemoryConfiguration(db, input.projectId)
-  // The same owner keeps their generation and change records; banks awaiting deletion stay queued.
-  const sameOwner = previous?.ownerUserId === input.ownerUserId
-  const generation = input.generation ?? (sameOwner ? previous?.generation : undefined)
-  const clearedAt = input.clearedAt ?? (sameOwner ? previous?.clearedAt : undefined)
-  const changedMemories = input.changedMemories ?? (sameOwner ? previous?.changedMemories : undefined)
-  const pendingBankDeletions = input.pendingBankDeletions ?? previous?.pendingBankDeletions
-  const bankId = projectMemoryBankId(input.projectId, input.ownerUserId, generation)
-  const { generation: _generation, clearedAt: _cleared, changedMemories: _changed, pendingBankDeletions: _pending, ...base } = input
-  const config: ProjectMemoryConfiguration = { ...base, endpoint: normalizeHindsightEndpoint(input.endpoint), bankId,
-    ...(generation ? { generation } : {}), ...(clearedAt ? { clearedAt } : {}),
-    ...(changedMemories && Object.keys(changedMemories).length ? { changedMemories } : {}),
-    ...(pendingBankDeletions?.length ? { pendingBankDeletions } : {}),
-    createdAt: previous?.bankId === bankId ? previous.createdAt : now, updatedAt: now }
-  // Configuration snapshots may be stale. Only the explicit editor can write a preference.
-  delete config.standingAgreement
-  if (previous?.bankId === bankId && previous.endpoint === config.endpoint &&
-      JSON.stringify(previous.pairingBinding) === JSON.stringify(config.pairingBinding) && previous.standingAgreement) {
+  // Reopening a stale settings panel must not rewind a generation or undo a hold.
+  const { projectId, ownerUserId, pairingBinding, enabled, encryptedApiKey, providerId } = input
+  const state = activateBank(db, input, previous)
+  const config: ProjectMemoryConfiguration = {
+    projectId,
+    ownerUserId,
+    enabled,
+    encryptedApiKey,
+    providerId,
+    ...state,
+    ...(pairingBinding ? { pairingBinding } : {}),
+    endpoint: normalizeHindsightEndpoint(input.endpoint),
+    createdAt: previous?.bankId === state.bankId ? previous.createdAt : now,
+    updatedAt: now,
+  }
+  if (previous && (previous.bankId !== state.bankId || previous.endpoint !== config.endpoint)) {
+    // Prompt receipts also exist outside Native's tool ledger. They carry
+    // a read time, so changing scopes must leave a durable boundary.
+    config.evidenceChangedAt = now
+    config.evidenceRevision = randomUUID()
+  }
+  if (previous?.bankId === state.bankId && previous.endpoint === config.endpoint && previous.standingAgreement) {
     config.standingAgreement = previous.standingAgreement
   }
   writeConfiguration(db, config)
@@ -121,7 +234,51 @@ function sourceDocuments(db: Database, row: Pick<ProjectMemoryDocument, 'bankId'
     .filter((item) => item.sourceKind === row.sourceKind && item.sourceId === row.sourceId)
 }
 const contentDigest = (input: ProjectMemoryDocumentInput) =>
-  digest(JSON.stringify([input.title, input.payload, input.context, input.tags, input.occurredAt]))
+  digest(JSON.stringify([input.title, input.payload, input.context, input.tags, input.occurredAt,
+    ...(input.hostTests ? [input.hostTests.passed, input.hostTests.failed] : [])]))
+
+/** Never return the full bank. Queries are bounded and use the bank + document index. */
+export function currentProjectMemorySources(db: Database, projectId: string, bankId: string, ids: readonly string[]) {
+  const config = getProjectMemoryConfiguration(db, projectId)
+  const keys = [...new Set(ids)]
+  if (
+    !keys.length ||
+    keys.length > 128 ||
+    keys.some((k) => typeof k !== 'string' || k.length > 300) ||
+    !config?.enabled ||
+    config.bankId !== bankId
+  )
+    return []
+  const docs = rows<ProjectMemoryDocument>(
+    db,
+    'select json from project_memory_documents where project_id=? and bank_id=? and document_id in (' +
+      keys.map(() => '?').join(',') +
+      ')',
+    [projectId, bankId, ...keys],
+  )
+  return docs.filter(
+    (doc) =>
+      doc.projectId === projectId &&
+      doc.ownerUserId === config.ownerUserId &&
+      doc.bankId === bankId &&
+      doc.status === 'retained' &&
+      doc.retainedAt &&
+      Number.isFinite(Date.parse(doc.retainedAt)) &&
+      doc.contentDigest === contentDigest(doc) &&
+      (!config.clearedAt || Date.parse(doc.createdAt) > Date.parse(config.clearedAt)),
+  )
+}
+
+function revokeEarlierReads(db: Database, projectId: string, bankId: string, now: string) {
+  const active = getProjectMemoryConfiguration(db, projectId)
+  if (active?.bankId === bankId)
+    writeConfiguration(db, {
+      ...active,
+      reviews: (active.reviews ?? []).filter((r) => r.id !== 'devflow-essentials'),
+      evidenceRevision: randomUUID(),
+      evidenceChangedAt: now,
+    })
+}
 
 /**
  * Record the latest revision of a source for the worker. Called inside the store's durable
@@ -142,19 +299,21 @@ export function upsertProjectMemoryDocument(db: Database, config: ProjectMemoryC
   if (existing?.contentDigest === nextDigest) return existing
   // Hindsight never sees the title: a new title alone is recorded without sending the document again.
   if (existing && existing.payload === input.payload && existing.context === input.context && existing.occurredAt === input.occurredAt &&
-      JSON.stringify(existing.tags) === JSON.stringify(input.tags)) {
-    const renamed: ProjectMemoryDocument = { ...existing, title: input.title, contentDigest: nextDigest, updatedAt: now }
+      JSON.stringify(existing.hostTests) === JSON.stringify(input.hostTests) && JSON.stringify(existing.tags) === JSON.stringify(input.tags)) {
+    const renamed: ProjectMemoryDocument = { ...existing, submittedDigest: existing.submittedDigest ?? existing.contentDigest, title: input.title, contentDigest: nextDigest, updatedAt: now }
     writeDocument(db, renamed)
     return renamed
   }
   const row: ProjectMemoryDocument = {
     id: existing?.id ?? randomUUID(), projectId: config.projectId, ownerUserId: config.ownerUserId, bankId: config.bankId,
     documentId: input.documentId, sourceKind: input.sourceKind, sourceId: input.sourceId, title: input.title,
+    ...(input.hostTests ? { hostTests: input.hostTests } : {}),
     contentDigest: nextDigest, payload: input.payload, context: input.context, tags: [...input.tags], occurredAt: input.occurredAt,
     status: 'queued', operationId: randomUUID(), attempts: 0, notBefore: input.notBefore ?? now,
     createdAt: existing?.createdAt ?? now, updatedAt: now,
     ...(existing?.retainedAt ? { retainedAt: existing.retainedAt } : {}),
   }
+  if (existing?.retainedAt) revokeEarlierReads(db, config.projectId, config.bankId, now)
   writeDocument(db, row)
   return row
 }
@@ -167,7 +326,8 @@ export type ProjectMemoryClaim = {
  * `submit: false` holds new retains (their model calls could not be paid now) but still polls
  * and deletes.
  */
-export function claimProjectMemoryDocument(db: Database, now: string, options: { submit?: boolean } = {}): ProjectMemoryClaim | null {
+export function claimProjectMemoryDocument(db: Database, now: string, options: { submit?: boolean } = {},
+    eligible: (configuration: ProjectMemoryConfiguration) => boolean): ProjectMemoryClaim | null {
   const configs = new Map(listProjectMemoryConfigurations(db).map((config) => [config.projectId, config]))
   const due = listProjectMemoryDocuments(db)
     .filter((row) => ['queued', 'submitted', 'delete_pending'].includes(row.status) && row.notBefore <= now && !(row.leaseUntil && row.leaseUntil > now))
@@ -175,18 +335,18 @@ export function claimProjectMemoryDocument(db: Database, now: string, options: {
     .sort((left, right) => left.notBefore.localeCompare(right.notBefore))
   for (const row of due) {
     const config = configs.get(row.projectId)
-    if (!config) continue
-    if (row.status !== 'delete_pending' && (!config.enabled || config.bankId !== row.bankId)) continue
+    if (!config || config.bankId !== row.bankId || config.ownerUserId !== row.ownerUserId || !eligible(config)) continue
+    if (row.status !== 'delete_pending' && !config.enabled) continue
     const action = row.status === 'delete_pending' ? 'delete' : row.status === 'queued' ? 'submit' : 'poll'
     const leaseToken = randomUUID()
     const claimed: ProjectMemoryDocument = { ...row, leaseToken, leaseUntil: new Date(Date.parse(now) + 60_000).toISOString(),
-      ...(action === 'submit' ? { status: 'submitted' as const, attempts: row.attempts + 1 } : {}) }
+      ...(action === 'submit' ? { status: 'submitted' as const, submittedDigest: row.contentDigest, attempts: row.attempts + 1 } : {}) }
     writeDocument(db, claimed)
     return { document: claimed, config, leaseToken, action }
   }
   return null
 }
-export type ProjectMemorySettlement = 'pending' | 'retained' | 'retry' | 'resend' | 'deleted' | 'unknown'
+export type ProjectMemorySettlement = 'pending' | 'retained' | 'excluded' | 'retry' | 'resend' | 'deleted' | 'unknown'
 export function settleProjectMemoryDocument(db: Database, id: string, leaseToken: string, result: ProjectMemorySettlement, now: string, error?: string): void {
   const row = rows<ProjectMemoryDocument>(db, 'select json from project_memory_documents where id = ?', [id])[0]
   if (!row || row.leaseToken !== leaseToken) return
@@ -202,6 +362,10 @@ export function settleProjectMemoryDocument(db: Database, id: string, leaseToken
     // Cleanup keeps its status until the remote document is gone.
     if (result === 'deleted') next.status = 'deleted'
     next.notBefore = later(result === 'deleted' ? 0 : 60_000)
+  } else if (result === 'excluded') {
+    next.status = 'excluded'
+    next.attempts = Math.max(0, row.attempts - 1)
+    delete next.submittedDigest
   } else if (result === 'retained') {
     next.status = 'retained'; next.retainedAt = now
   } else if (result === 'pending') {
@@ -225,7 +389,8 @@ export function settleProjectMemoryDocument(db: Database, id: string, leaseToken
  */
 export function forgetProjectMemoryDocument(db: Database, projectId: string, id: string, now: string): ProjectMemoryDocument {
   const row = rows<ProjectMemoryDocument>(db, 'select json from project_memory_documents where id = ? and project_id = ?', [id, projectId])[0]
-  if (!row) throw new Error('Memory document not found')
+  if (!row || getProjectMemoryConfiguration(db, projectId)?.bankId !== row.bankId) throw new Error('Memory document not found')
+  if (!forgotten(row)) revokeEarlierReads(db, projectId, row.bankId, now)
   let chosen = row
   for (const item of sourceDocuments(db, row).filter((document) => document.projectId === projectId)) {
     if (forgotten(item)) continue
@@ -236,6 +401,59 @@ export function forgetProjectMemoryDocument(db: Database, projectId: string, id:
   }
   return chosen
 }
+/** Runs in the same serialized durable mutation as the host's delivery evidence. */
+export function recordProjectMemoryFeedback(
+  db: Database,
+  session: import('./native-coding-session').NativeCodingSession,
+  now: string,
+) {
+  const current = getProjectMemoryConfiguration(db, session.localProjectId)
+  if (!current) return
+  const next = memoryFeedback(current, session, now)
+  if (next !== current) writeConfiguration(db, next)
+}
+
+/** Atomic with the local revocation. A failed or late remote operation cannot clear a newer hold. */
+export function saveProjectMemoryReview(
+  db: Database,
+  expected: ProjectMemoryConfiguration,
+  review: import('@ai-devflow/shared').ProjectMemoryReview,
+  now: string,
+) {
+  const current = getProjectMemoryConfiguration(db, expected.projectId)
+  if (
+    !current?.enabled ||
+    current.bankId !== expected.bankId ||
+    current.ownerUserId !== expected.ownerUserId ||
+    current.updatedAt !== expected.updatedAt ||
+    current.endpoint !== expected.endpoint ||
+    JSON.stringify(current.pairingBinding) !== JSON.stringify(expected.pairingBinding) ||
+    current.evidenceRevision !== expected.evidenceRevision
+  )
+    throw Error('记忆状态已变化，请重新读取。')
+  const previous = current.reviews?.find((entry) => entry.id === review.id)
+  if (review.version !== (previous?.version ?? 0) + 1) throw Error('记忆版本已变化，请重新读取。')
+  const others = (current.reviews ?? []).filter((row) => row.id !== review.id && row.id !== 'devflow-essentials')
+  const reviews = others.map((row): import('@ai-devflow/shared').ProjectMemoryReview => {
+    const duplicate = row.fingerprint === review.fingerprint || review.retired.includes(row.fingerprint)
+    const sameSetting = review.assignment && row.assignment?.key === review.assignment.key
+    if ((!duplicate && !sameSetting) || row.state === 'quarantined' || row.state === 'deleted') return row
+    const { expiresAt: _expires, ...prior } = row
+    return {
+      ...prior,
+      version: row.version + 1,
+      state: 'quarantined',
+      reason: 'superseded',
+      reviewedAt: now,
+      retired: [...new Set([...row.retired, row.fingerprint])],
+    }
+  })
+  reviews.push(review)
+  const next = { ...current, reviews, evidenceRevision: randomUUID(), evidenceChangedAt: now }
+  writeConfiguration(db, next)
+  return next
+}
+
 const MAX_CHANGED_MEMORIES = 2_000
 /**
  * The user edited or deleted one memory in Hindsight. Receipts that sent it earlier become stale.
@@ -260,7 +478,7 @@ export function clearProjectMemory(db: Database, projectId: string, now: string)
   const config = getProjectMemoryConfiguration(db, projectId)
   if (!config) throw new Error('Project memory is not configured')
   const generation = (config.generation ?? 0) + 1
-  const bankId = projectMemoryBankId(projectId, config.ownerUserId, generation)
+  const bankId = `df-memory-${digest(JSON.stringify([config.bankId, generation])).slice(0, 32)}`
   for (const row of listProjectMemoryDocuments(db, projectId).filter((item) => item.bankId === config.bankId)) {
     const { leaseToken: _lease, leaseUntil: _until, lastError: _error, lastRelayFailure: _failure, retainedAt: _retained, ...rest } = row
     writeDocument(db, { ...rest, status: 'deleted', payload: '', updatedAt: now })
@@ -270,6 +488,10 @@ export function clearProjectMemory(db: Database, projectId: string, now: string)
   const next: ProjectMemoryConfiguration = { ...config, generation, bankId, clearedAt: now,
     pendingBankDeletions: [...new Set([...(config.pendingBankDeletions ?? []), config.bankId])], updatedAt: now }
   delete next.changedMemories
+  delete next.feedback
+  delete next.reviews
+  delete next.evidenceRevision
+  delete next.evidenceChangedAt
   delete next.standingAgreement
   writeConfiguration(db, next)
   return next

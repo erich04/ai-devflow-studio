@@ -195,6 +195,7 @@ import {
   parseListProjectMemoriesInput,
   parseSetStandingAgreementInput,
   parseUpdateProjectMemoryInput,
+  parseReviewProjectMemoryInput,
   parseReplyCodingPermissionInput,
   parseReplyCodingQuestionInput,
   parseRenewCodingPermissionInput,
@@ -337,7 +338,8 @@ import { createCodingModelContext } from './coding-model-context'
 import { createHindsightClient, HINDSIGHT_PROTOCOL, normalizeHindsightEndpoint, type HindsightClient } from './hindsight-client'
 import { registerProjectMemoryRecall } from './coding-context'
 import { standingEditor } from './project-memory-store'
-import { resolveProjectMemoryScope } from './project-memory-capture'
+import { essentialsReview, reviewPresentation, reviewProjectMemory } from './project-memory-review'
+import { ownedProjectMemoryConfiguration, projectMemoryPairingMatches, resolveProjectMemoryScope } from './project-memory-capture'
 import { emptyKnowledgePages, currentKnowledgePageText, knowledgePageModelId, ProjectMemoryService } from './project-memory-service'
 import { captureCommitProjectMemory } from './project-memory-commits'
 import { desktopMemoryReranker } from './native-memory-rerank'
@@ -567,6 +569,14 @@ let projectMemoryService: Promise<ProjectMemoryService> | undefined
 let projectMemoryRecall: ProjectMemoryRecallService | undefined
 async function projectMemoryHindsightClient(config: ProjectMemoryConfiguration) {
   return createHindsightClient({ endpoint: config.endpoint,
+    // The pairing can rotate during a long poll or between two remote calls.
+    fetcher: async (url, init) => {
+      const current = await ownedProjectMemoryConfiguration(await getStore(), config.projectId)
+      if (!current || current.bankId !== config.bankId || current.endpoint !== config.endpoint ||
+          current.encryptedApiKey !== config.encryptedApiKey || current.enabled !== config.enabled ||
+          current.providerId !== config.providerId) throw new Error('项目记忆归属或配置已变化。')
+      return fetch(url, init)
+    },
     ...(config.encryptedApiKey ? { apiKey: await credentialAccess.decrypt(config.encryptedApiKey, 'provider', AbortSignal.timeout(2_000)) } : {}),
   })
 }
@@ -715,10 +725,8 @@ async function migrateLegacyMemory(projectId: string): Promise<void> {
 async function ownedProjectMemory(projectId: string) {
   const store = await getStore()
   if (!(await store.listProjects()).some((project) => project.id === projectId)) throw new Error('本地项目不存在。')
-  const configuration = await store.getProjectMemoryConfiguration(projectId)
-  if (!configuration) throw new Error('本项目尚未配置项目记忆。')
-  const scope = await resolveProjectMemoryScope(store, projectId, 'project-memory')
-  if (!scope || scope.userId !== configuration.ownerUserId) throw new Error('项目记忆属于另一位用户，不能查看或修改。')
+  const configuration = await ownedProjectMemoryConfiguration(store, projectId)
+  if (!configuration) throw new Error('当前用户尚未配置此项目的记忆，不能查看或修改。')
   if (!hindsightTransportAvailable) throw new Error('当前构建未启用 Hindsight 传输。')
   return { store, configuration, client: await projectMemoryHindsightClient(configuration) }
 }
@@ -726,25 +734,87 @@ async function ownedProjectMemory(projectId: string) {
 async function projectKnowledgePages(projectId: string): Promise<ProjectKnowledgePages> {
   const { configuration, client } = await ownedProjectMemory(projectId)
   const models = new Map((await client.listMentalModels(configuration.bankId)).map((model) => [model.id, model]))
-  return { projectId, pages: PROJECT_KNOWLEDGE_PAGES.map((page) => {
-    const model = models.get(knowledgePageModelId(page.id))
-    return { id: page.id, title: page.title, content: redactProjectMemoryText(currentKnowledgePageText(configuration, model)).value, stale: model?.stale ?? false,
-      ...(model?.refreshedAt ? { refreshedAt: model.refreshedAt } : {}), ...(model?.failedAt ? { failedAt: model.failedAt } : {}) }
-  }), ...(memoryRelay ? {} : { unavailableReason: '记忆模型中继未运行，知识页暂时不会更新。' }) }
+  const current = (await ownedProjectMemory(projectId)).configuration
+  if (
+    current.bankId !== configuration.bankId ||
+    current.updatedAt !== configuration.updatedAt ||
+    current.evidenceRevision !== configuration.evidenceRevision ||
+    current.changedMemories?.[knowledgePageModelId('essentials')] !==
+      configuration.changedMemories?.[knowledgePageModelId('essentials')]
+  )
+    throw Error('项目记忆已变化，请重新读取。')
+  return {
+    projectId,
+    pages: PROJECT_KNOWLEDGE_PAGES.map((page) => {
+      const model = models.get(knowledgePageModelId(page.id))
+      const contextReview = essentialsReview(configuration, model)
+      return {
+        id: page.id,
+        title: page.title,
+        ...(contextReview
+          ? {
+              contextReview: {
+                expectedRevision: contextReview.expectedRevision,
+                approved: contextReview.approved,
+                ...(contextReview.expiresAt ? { expiresAt: contextReview.expiresAt } : {}),
+              },
+            }
+          : {}),
+        content: redactProjectMemoryText(currentKnowledgePageText(configuration, model)).value,
+        stale: model?.stale ?? false,
+        ...(model?.refreshedAt ? { refreshedAt: model.refreshedAt } : {}),
+        ...(model?.failedAt ? { failedAt: model.failedAt } : {}),
+      }
+    }),
+    ...(memoryRelay ? {} : { unavailableReason: '记忆模型中继未运行，知识页暂时不会更新。' }),
+  }
 }
-async function listProjectMemories(input: ReturnType<typeof parseListProjectMemoriesInput>): Promise<ProjectMemoryPage> {
+async function listProjectMemories(
+  input: ReturnType<typeof parseListProjectMemoriesInput>,
+): Promise<ProjectMemoryPage> {
   const { store, configuration, client } = await ownedProjectMemory(input.projectId)
   const offset = input.offset ?? 0
-  const page = await client.listMemories(configuration.bankId, { type: input.kind, ...(input.query ? { query: input.query } : {}),
-    offset, limit: PROJECT_MEMORY_PAGE_SIZE })
-  const sources = new Map((await store.listProjectMemoryDocuments(input.projectId))
-    .filter((document) => document.bankId === configuration.bankId).map((document) => [document.documentId, document]))
-  return { total: page.total, offset, limit: PROJECT_MEMORY_PAGE_SIZE, items: page.items.map((memory) => {
-    const source = memory.documentId ? sources.get(memory.documentId) : undefined
-    return { id: memory.id, kind: memory.type, text: redactProjectMemoryText(memory.text).value,
-      ...(memory.occurredAt ? { date: memory.occurredAt.slice(0, 10) } : {}), ...(memory.editedAt ? { editedAt: memory.editedAt } : {}),
-      ...(source ? { source: { documentId: source.id, sourceKind: source.sourceKind, title: source.title } } : {}) }
-  }) }
+  const page = await client.listMemories(configuration.bankId, {
+    type: input.kind,
+    ...(input.query ? { query: input.query } : {}),
+    offset,
+    limit: PROJECT_MEMORY_PAGE_SIZE,
+  })
+  const sources = new Map(
+    (await store.listProjectMemoryDocuments(input.projectId))
+      .filter((document) => document.bankId === configuration.bankId)
+      .map((document) => [document.documentId, document]),
+  )
+  const current = await ownedProjectMemory(input.projectId)
+  if (
+    current.configuration.bankId !== configuration.bankId ||
+    current.configuration.endpoint !== configuration.endpoint ||
+    current.configuration.updatedAt !== configuration.updatedAt ||
+    current.configuration.evidenceRevision !== configuration.evidenceRevision
+  )
+    throw Error('项目记忆已变化，请重新读取。')
+  return {
+    total: page.total,
+    offset,
+    limit: PROJECT_MEMORY_PAGE_SIZE,
+    items: page.items
+      .filter((memory) => {
+        const source = memory.documentId ? sources.get(memory.documentId) : undefined
+        return source?.status !== 'deleted' && source?.status !== 'delete_pending'
+      })
+      .map((memory) => {
+        const source = memory.documentId ? sources.get(memory.documentId) : undefined
+        return {
+          id: memory.id,
+          kind: memory.type,
+          ...reviewPresentation(configuration, memory),
+          text: redactProjectMemoryText(memory.text).value,
+          ...(memory.occurredAt ? { date: memory.occurredAt.slice(0, 10) } : {}),
+          ...(memory.editedAt ? { editedAt: memory.editedAt } : {}),
+          ...(source ? { source: { documentId: source.id, sourceKind: source.sourceKind, title: source.title } } : {}),
+        }
+      }),
+  }
 }
 /**
  * ADR 0030 decision 3: once memory is set up for one project, a newly paired project that has no
@@ -755,15 +825,20 @@ async function autoEnableProjectMemory(projectId: string): Promise<void> {
   if (!hindsightTransportAvailable) return
   const store = await getStore()
   if (await store.getProjectMemoryConfiguration(projectId)) return
-  const template = (await store.listProjectMemoryConfigurations())
-    .filter((item) => item.enabled && item.projectId !== projectId).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0]
   const pairing = await store.getDesktopPairingCredential()
-  if (!template || pairing?.localProjectId !== projectId) return
+  if (pairing?.localProjectId !== projectId || !pairing.authAccountId) return
+  // Never move a bank credential or opt another account into remote learning.
+  const template = (await store.listProjectMemoryConfigurations())
+    .filter((item) => item.enabled && item.projectId !== projectId && item.encryptedApiKey === null &&
+      item.ownerUserId === pairing.userId && item.pairingBinding?.authAccountId === pairing.authAccountId &&
+      item.pairingBinding?.organizationId === pairing.organizationId)
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0]
+  if (!template) return
   if (!(await store.listProviderCredentials()).some((item) => item.providerId === template.providerId)) return
   const scope = await resolveProjectMemoryScope(store, projectId, 'project-memory')
   if (!scope) return
   await store.configureProjectMemory({ projectId, ownerUserId: scope.userId, pairingBinding: projectMemoryPairingBinding(pairing),
-    enabled: true, endpoint: template.endpoint, encryptedApiKey: template.encryptedApiKey, providerId: template.providerId })
+    enabled: true, endpoint: template.endpoint, encryptedApiKey: null, providerId: template.providerId })
   await migrateLegacyMemory(projectId)
   wakeHindsight()
 }
@@ -822,8 +897,8 @@ const memoryConsolidation = consolidationControl(async projectId => {
 async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStatus> {
   const store = await getStore()
   if (!(await store.listProjects()).some((project) => project.id === projectId)) throw new Error('本地项目不存在。')
-  const configuration = await store.getProjectMemoryConfiguration(projectId)
-  const active = await activeProjectMemoryConfiguration(store, projectId)
+  const configuration = await ownedProjectMemoryConfiguration(store, projectId)
+  const active = configuration?.enabled ? configuration : null
   const lastSearch = active ? projectMemoryRecall?.lastSearch(active) : undefined
   const lastRecall = active ? projectMemoryRecall?.lastRecall(active) : undefined
   const pairedProject = (await store.getDesktopPairingCredential())?.localProjectId === projectId
@@ -834,8 +909,8 @@ async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStat
   for (const document of documents) counts[document.status] = (counts[document.status] ?? 0) + 1
   const unavailableReason = !hindsightTransportAvailable ? '当前构建未启用 Hindsight 传输。'
     : !memoryRelay ? `记忆模型中继未运行${memoryRelayFailure ? `：${memoryRelayFailure}` : ''}。`
-      : configuration?.enabled && !active ? '项目配对或记忆归属已变化，请重新开启项目记忆。'
-        : undefined
+      : !configuration && (await store.getProjectMemoryConfiguration(projectId))?.enabled
+        ? '项目配对或记忆归属已变化，请重新开启项目记忆。' : undefined
   return {
     projectId, configured: Boolean(configuration), enabled: Boolean(active),
     transportAvailable: hindsightTransportAvailable, pairedProject,
@@ -844,9 +919,14 @@ async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStat
       tokenFile: process.env.DEVFLOW_MEMORY_RELAY_TOKEN?.trim() ? null : memoryRelayTokenFile(),
       hindsightBaseUrl: `http://host.docker.internal:${memoryRelayPort}/v1` },
     ...(active ? { standingAgreement: standingEditor(active) } : {}),
+    ...(active && active.feedback?.length ? {feedback:{
+      passed: active.feedback.filter(e=>e.outcome==='passed').length,
+      failed: active.feedback.filter(e=>e.outcome==='failed').length,
+      isolated: active.reviews?.filter(entry=>entry.reason==='failed_check').length??0,
+    }} : {}),
     counts, ...(lastRecall ? { lastRecall } : {}), ...(lastSearch ? { lastSearch } : {}),
     recent: recentProjectMemorySources(documents),
-    ...(conversationBackfillRemaining.get(projectId) ? { conversationBackfill: { remainingSegments: conversationBackfillRemaining.get(projectId)! } } : {}),
+    ...(active && conversationBackfillRemaining.get(projectId) ? { conversationBackfill: { remainingSegments: conversationBackfillRemaining.get(projectId)! } } : {}),
     ...(unavailableReason ? { unavailableReason } : {}),
   }
 }
@@ -2987,16 +3067,15 @@ function registerIpcHandlers() {
     const input = parseConfigureProjectMemoryInput(payload)
     const store = await getStore()
     if (!(await store.listProjects()).some((project) => project.id === input.projectId)) throw new Error('本地项目不存在。')
-    const previous = await store.getProjectMemoryConfiguration(input.projectId)
+    const previous = await ownedProjectMemoryConfiguration(store, input.projectId)
     const endpoint = normalizeHindsightEndpoint(input.endpoint)
-    const keepKey = (ownerUserId: string) => input.apiKey === undefined
-      ? Promise.resolve(previous?.endpoint === endpoint && previous.ownerUserId === ownerUserId ? previous.encryptedApiKey : null)
+    const keepKey = (ownerUserId: string, pairing: Awaited<ReturnType<typeof store.getDesktopPairingCredential>>) => input.apiKey === undefined
+      ? Promise.resolve(previous?.endpoint === endpoint && previous.ownerUserId === ownerUserId &&
+          projectMemoryPairingMatches(previous,pairing) ? previous.encryptedApiKey : null)
       : input.apiKey ? credentialAccess.encrypt(input.apiKey, 'provider') : Promise.resolve(null)
-    if (!input.enabled && previous) {
-      // Turning memory off keeps its owner, pairing and bank, even after the pairing changed.
-      const { bankId: _bank, createdAt: _created, updatedAt: _updated, ...kept } = previous
-      await store.configureProjectMemory({ ...kept, enabled: false, endpoint, providerId: input.providerId,
-        encryptedApiKey: await keepKey(previous.ownerUserId) })
+    if (!input.enabled) {
+      if (!previous) throw new Error('项目记忆归属已变化，请刷新。')
+      await store.configureProjectMemory({ ...previous, enabled: false })
       wakeHindsight()
       return projectMemoryStatus(input.projectId)
     }
@@ -3015,7 +3094,7 @@ function registerIpcHandlers() {
     await store.configureProjectMemory({
       projectId: input.projectId, ownerUserId: scope.userId,
       ...(paired ? { pairingBinding: projectMemoryPairingBinding(paired) } : {}),
-      enabled: input.enabled, endpoint, encryptedApiKey: await keepKey(scope.userId), providerId: input.providerId,
+      enabled: input.enabled, endpoint, encryptedApiKey: await keepKey(scope.userId,paired), providerId: input.providerId,
     })
     if (input.enabled) await migrateLegacyMemory(input.projectId)
     wakeHindsight()
@@ -3028,21 +3107,19 @@ function registerIpcHandlers() {
     await store.setStandingAgreement(input)
     return projectMemoryStatus(input.projectId)
   })
+  ipcMain.handle(ipcChannels.reviewProjectMemory, async (_,payload:unknown)=>{
+    const input=parseReviewProjectMemoryInput(payload)
+    await reviewProjectMemory(await ownedProjectMemory(input.projectId),input)
+    return projectMemoryStatus(input.projectId)
+  })
   ipcMain.handle(ipcChannels.updateProjectMemory, async (_, payload: unknown) => {
     const input = parseUpdateProjectMemoryInput(payload)
-    const { store, configuration, client } = await ownedProjectMemory(input.projectId)
-    // Hindsight re-embeds the memory and consolidates again; that consolidation is a model call.
-    await client.updateMemory(configuration.bankId, input.memoryId, redactProjectMemoryText(input.text).value)
-    await store.markProjectMemoryChanged(input.projectId, input.memoryId)
-    await emptyKnowledgePages(store, input.projectId, client, configuration.bankId)
+    await reviewProjectMemory(await ownedProjectMemory(input.projectId),{...input,action:'correct'})
     return projectMemoryStatus(input.projectId)
   })
   ipcMain.handle(ipcChannels.forgetProjectMemory, async (_, payload: unknown) => {
     const input = parseForgetProjectMemoryInput(payload)
-    const { store, configuration, client } = await ownedProjectMemory(input.projectId)
-    await client.invalidateMemory(configuration.bankId, input.memoryId, 'deleted by the user in DevFlow')
-    await store.markProjectMemoryChanged(input.projectId, input.memoryId)
-    await emptyKnowledgePages(store, input.projectId, client, configuration.bankId)
+    await reviewProjectMemory(await ownedProjectMemory(input.projectId),{...input,action:'delete'})
     return projectMemoryStatus(input.projectId)
   })
   ipcMain.handle(ipcChannels.forgetProjectMemorySource, async (_, payload: unknown) => {
@@ -3067,7 +3144,7 @@ function registerIpcHandlers() {
   ipcMain.handle(ipcChannels.clearProjectMemory, async (_, payload: unknown) => {
     const input = parseClearProjectMemoryInput(payload)
     const { store } = await ownedProjectMemory(input.projectId)
-    await store.clearProjectMemory(input.projectId)
+    await store.clearProjectMemory(input.projectId, input.bankId)
     wakeHindsight()
     return projectMemoryStatus(input.projectId)
   })

@@ -1,0 +1,19 @@
+{
+  "reviewed": true,
+  "corrected": true,
+  "isolatedAfterRestart": true,
+  "imageId": "sha256:77e776a17b02b571500a193fa34a9f006fa5f15284303f3b616bd23a734ec525",
+  "before": {
+    "graph": false,
+    "reranking": false,
+    "local": "lexical"
+  },
+  "after": {
+    "graph": true,
+    "reranking": true,
+    "local": "lexical"
+  },
+  "appReconfigured": true,
+  "agreementRestored": true,
+  "renderer": true
+}

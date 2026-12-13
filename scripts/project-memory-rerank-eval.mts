@@ -16,6 +16,7 @@ import {
   CONVERSATION_MEMORY_RECALL_BUDGET,
   selectMemoryWithinBudget,
   type ProjectMemoryConfiguration,
+  type ProjectMemoryDocument,
 } from '../packages/shared/src/index.ts'
 import { timingPlan, timingSummary } from './recall-timings.mjs'
 import { withRecallBank } from './disposable-hindsight.mts'
@@ -78,7 +79,47 @@ await withRecallBank(corpus, async ({ endpoint, id, count, imageId }) => {
     providerId: 'none',
     encryptedApiKey: null,
   }
+  // Chunk-mode fixtures are the complete set of approved source documents.
+  // Bind only these exact texts; never treat an arbitrary remote hit as local.
+  const manifest = new Map(corpus.map((row) => [row.document_id, row.content]))
   const store = {
+    currentProjectMemorySources: async (
+      project: string,
+      bank: string,
+      keys: readonly string[],
+    ): Promise<ProjectMemoryDocument[]> => {
+      if (project !== projectId || bank !== id) return []
+      return keys.flatMap((documentId) => {
+        const payload = manifest.get(documentId)
+        if (!payload) return []
+        const digest = createHash('sha256').update(payload).digest('hex')
+        const at = config.createdAt
+        return [
+          {
+            documentId,
+            id: documentId,
+            sourceId: documentId,
+            payload,
+            sourceKind: 'artifact' as const,
+            tags: ['kind:design'],
+            ownerUserId: userId,
+            projectId,
+            bankId: id,
+            title: documentId,
+            contentDigest: digest,
+            context: 'Approved ranking fixture',
+            occurredAt: at,
+            updatedAt: at,
+            createdAt: at,
+            status: 'retained' as const,
+            operationId: documentId,
+            attempts: 1,
+            notBefore: at,
+            retainedAt: at,
+          },
+        ]
+      })
+    },
     getProjectMemoryConfiguration: async () => config,
     getDesktopPairingCredential: async () => null,
     resolveLocalProjectMemoryPrincipal: async () => ({

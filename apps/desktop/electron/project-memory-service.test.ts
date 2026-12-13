@@ -17,7 +17,7 @@ afterEach(async () => {
 const now = new Date().toISOString()
 const input: ProjectMemoryDocumentInput = { documentId: 'coding-run:c1', sourceKind: 'coding_run', sourceId: 'c1', title: '删除确认',
   payload: 'Outcome: completed\nHOST_VERIFIED test run by DevFlow: `pnpm test` passed', context: 'Record of one DevFlow coding run.',
-  tags: ['source:coding', 'engine:native'], occurredAt: now, notBefore: now }
+  hostTests: { passed: 1, failed: 0 }, tags: ['source:coding', 'engine:native'], occurredAt: now, notBefore: now }
 
 async function fixture() {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'devflow-project-memory-service-')); directories.push(directory)
@@ -52,7 +52,7 @@ it('configures the bank once and sends the document with its source metadata, th
   expect(await service.process()).toBe(1)
   expect(client.configureMemoryBank).toHaveBeenCalledWith(config.bankId, PROJECT_MEMORY_MISSIONS)
   expect(client.retainDocument).toHaveBeenCalledWith(config.bankId, {
-    documentId: 'coding-run:c1', operationId: document.operationId, content: input.payload, context: input.context,
+    documentId: 'coding-run:c1', operationId: document.operationId, content: 'DevFlow recorded 1 passing and 0 failing test commands in this coding run.', context: expect.stringContaining('Host execution counts'),
     timestamp: now, tags: ['source:coding', 'engine:native'],
     metadata: { df_document: document.id, df_source_kind: 'coding_run', df_source_id: 'c1', df_digest: document.contentDigest, df_policy: PROJECT_MEMORY_POLICY_VERSION },
   })

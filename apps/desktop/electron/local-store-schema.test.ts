@@ -48,7 +48,7 @@ function readMigrationSourceDigests(): string[] {
 
 describe('LocalStore schema boundary', () => {
   it('keeps every historical migration contiguous and hash-locked', () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(43)
+    expect(CURRENT_SCHEMA_VERSION).toBe(44)
     expect(schemaMigrationVersions).toEqual(
       Array.from({ length: CURRENT_SCHEMA_VERSION }, (_, index) => index + 1),
     )
@@ -96,6 +96,7 @@ describe('LocalStore schema boundary', () => {
       '960d83abfb3defbaf07372ccf7b7db053e0f2f4085cfadac5b2af86d4118473b',
       "0cae1e08fc26e5fc8b6322eafaffa4209d50f3dd8e4825e3ff0a09bba71e3f48",
       '0da4491592f1c995241eafe029526716671a27e864f8140c8e88144f26247d87',
+      '9da93654ae5471ef67b419ea8c0eba49259f94ab41dcb82e841b02589ead8dfa',
     ])
   })
 
@@ -149,6 +150,7 @@ describe('LocalStore schema boundary', () => {
   }
 
   it.each([
+    { from: 'schema 43', migrated: 43, nativeLayout: false, rows: ['local_projects', 'project_memory_configurations', 'native_coding_sessions'] },
     { from: 'schema 40', migrated: 40, nativeLayout: false, rows: ['local_projects'] },
     { from: "main's schema 41", migrated: 41, nativeLayout: false, rows: ['local_projects', 'project_memory_configurations'] },
     { from: "the Native v3 draft's schema 41", migrated: 40, storedVersion: 41, nativeLayout: true, rows: ['local_projects', 'native_coding_sessions'] },
@@ -174,7 +176,7 @@ describe('LocalStore schema boundary', () => {
     for (const table of rows) db.run(rowInserts[table]!)
     migrateLocalStoreSchema(db, hooks)
 
-    expect(readLocalStoreSchemaVersion(db)).toBe(43)
+    expect(readLocalStoreSchemaVersion(db)).toBe(44)
     expect(objects(db)).toEqual(objects(fresh))
     expect(Object.keys(rowInserts).map((table) => count(db, table)))
       .toEqual(Object.keys(rowInserts).map((table) => (rows.includes(table) ? 1 : 0)))

@@ -12,9 +12,63 @@ export const HINDSIGHT_PROTOCOL = {
 export type HindsightCandidate = { documentId: string; metadata: Record<string, string> }
 export type HindsightOperation = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'not_found'
 export type HindsightClient = ReturnType<typeof createHindsightClient>
+export type HindsightSourceRevision = { document: string; digest: string; policy: string }
+export type HindsightSourceFact = { id: string; documentId: string; text: string; revision?: HindsightSourceRevision }
 export type HindsightMemory = {
-  id: string; text: string; type: 'observation' | 'world' | 'experience'; documentId?: string; occurredAt?: string
+  revision?: HindsightSourceRevision
+  /** Only attached when every supporting fact was returned in the same bounded read. */
+  supports?: HindsightSourceFact[]
+  id: string
+  text: string
+  type: 'observation' | 'world' | 'experience'
+  documentId?: string
+  occurredAt?: string
 }
+function factRevision(value: unknown): { revision?: HindsightSourceRevision } {
+  if (!value || typeof value !== 'object') return {}
+  const metadata = value as Record<string, unknown>
+  if (!['df_digest', 'df_document', 'df_policy'].some((key) => Object.hasOwn(metadata, key))) return {}
+  const valueOf = (v: unknown) => (typeof v === 'string' && v.length <= 128 ? v : '')
+  return {
+    revision: {
+      document: valueOf(metadata.df_document),
+      digest: valueOf(metadata.df_digest),
+      policy: valueOf(metadata.df_policy),
+    },
+  }
+}
+function observationSupport(ids: unknown, source: unknown): { supports?: HindsightSourceFact[] } {
+  if (
+    !Array.isArray(ids) ||
+    !ids.length ||
+    ids.length > 16 ||
+    new Set(ids).size !== ids.length ||
+    !source ||
+    typeof source !== 'object' ||
+    Array.isArray(source)
+  )
+    return {}
+  const supports: HindsightSourceFact[] = []
+  for (const id of ids) {
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/u.test(id) || !Object.hasOwn(source, id)) return {}
+    const fact = (source as Record<string, Record<string, unknown>>)[id]
+    if (
+      !fact ||
+      fact.id !== id ||
+      (fact.type !== 'world' && fact.type !== 'experience') ||
+      typeof fact.document_id !== 'string' ||
+      !fact.document_id ||
+      fact.document_id.length > 300 ||
+      typeof fact.text !== 'string' ||
+      !fact.text.trim() ||
+      Buffer.byteLength(fact.text) > 8192
+    )
+      return {}
+    supports.push({ id, text: fact.text, documentId: fact.document_id, ...factRevision(fact.metadata) })
+  }
+  return { supports }
+}
+
 export type HindsightMentalModelDefinition = {
   id: string; name: string; sourceQuery: string; maxTokens: number; trigger: Record<string, unknown>
 }
@@ -204,14 +258,15 @@ export function createHindsightClient(input: {
       } catch (error) { if (!(error instanceof HindsightError && error.status === 404)) throw error }
     },
     /**
-     * Project memory recall (ADR 0030): Hindsight is the memory's authority, so its text is used
-     * as recalled. Observations replace the raw facts they consolidate. Retrieval only; no model call.
+     * Return claims and their bounded source links for local validation.
+     * Never infer a missing source for a consolidated observation.
      */
     async recallMemories(bank: string, input: { query: string; maxTokens: number; preferObservations?: boolean; signal?: AbortSignal }): Promise<HindsightMemory[]> {
       if (!Number.isSafeInteger(input.maxTokens) || input.maxTokens < 64 || input.maxTokens > 8_192) throw new HindsightError('protocol')
       const result = await request('POST', `${bankPath(bank)}/memories/recall`, {
         query: input.query, types: ['observation', 'world', 'experience'], prefer_observations: input.preferObservations ?? true,
-        budget: 'low', max_tokens: input.maxTokens, include: { entities: null },
+        budget: 'low', max_tokens: input.maxTokens, include: { entities: null,
+          source_facts: { max_tokens: Math.min(2048, input.maxTokens), max_tokens_per_observation: 768 } },
       }, input.signal, 5_000)
       // max_tokens bounds the text; many short memories can still be several hundred results.
       if (!Array.isArray(result.results) || result.results.length > 1_024) throw new HindsightError('protocol')
@@ -225,6 +280,8 @@ export function createHindsightClient(input: {
         const occurredAt = [item.occurred_start, item.mentioned_at].find((time): time is string =>
           typeof time === 'string' && Number.isFinite(Date.parse(time)))
         return [{ id: item.id, text: item.text, type: item.type as HindsightMemory['type'],
+          ...factRevision(item.metadata),
+          ...(item.type === 'observation' ? observationSupport(item.source_fact_ids, result.source_facts) : {}),
           ...(typeof item.document_id === 'string' && item.document_id.length <= 300 ? { documentId: item.document_id } : {}),
           ...(occurredAt ? { occurredAt } : {}) }]
       })
@@ -246,12 +303,40 @@ export function createHindsightClient(input: {
             !item.text.trim() || Buffer.byteLength(item.text) > 16_384 || item.fact_type !== input.type) return []
         const occurredAt = [item.occurred_start, item.mentioned_at, item.date].find((time): time is string =>
           typeof time === 'string' && Number.isFinite(Date.parse(time)))
-        return [{ id: item.id, text: item.text, type: input.type,
+        return [{ id: item.id, text: item.text, type: input.type, ...factRevision(item.metadata),
           ...(typeof item.document_id === 'string' && item.document_id.length <= 300 ? { documentId: item.document_id } : {}),
           ...(occurredAt ? { occurredAt } : {}),
           ...(typeof item.edited_at === 'string' && Number.isFinite(Date.parse(item.edited_at)) ? { editedAt: item.edited_at } : {}) }]
       })
       return { items, total: Number(page.total) }
+    },
+    async readMemory(bank: string, memoryId: string): Promise<HindsightMemory> {
+      if (!/^[A-Za-z0-9_-]{1,100}$/u.test(memoryId)) throw new HindsightError('protocol')
+      const item = await request(
+        'GET',
+        `${bankPath(bank)}/memories/${encodeURIComponent(memoryId)}`,
+        undefined,
+        undefined,
+        5000,
+      )
+      if (
+        item.id !== memoryId ||
+        item.state !== 'valid' ||
+        !['world', 'experience', 'observation'].includes(String(item.type)) ||
+        typeof item.text !== 'string' ||
+        !item.text.trim() ||
+        Buffer.byteLength(item.text) > 16384
+      )
+        throw new HindsightError('protocol')
+      return {
+        id: memoryId,
+        text: item.text,
+        type: item.type as HindsightMemory['type'],
+        ...factRevision(item.metadata),
+        ...(typeof item.document_id === 'string' && item.document_id.length <= 300
+          ? { documentId: item.document_id }
+          : {}),
+      }
     },
     /** Hindsight re-embeds the memory, drops what was derived from it and consolidates again. */
     async updateMemory(bank: string, memoryId: string, text: string) {

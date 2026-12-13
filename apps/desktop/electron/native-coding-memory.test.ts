@@ -93,7 +93,7 @@ it('does not send a racing recall to the model when the active bank changes', as
 
 it.each(['other','edited','cleared','owner','offline'] as const)('rechecks searched memory after a real SQLite restart (%s)', async scenario => {
   const seen: string[] = []
-  const client = { recallMemories: vi.fn(async () => [{ type:'world', id:'queue-limit', text:'Only 14 jobs fit' }]) }
+  const client = { recallMemories: vi.fn(async () => [{ type:'world', id:'queue-limit', documentId:'artifact:limit', text:'Only 14 jobs fit' }]) }
   const recall = (store: Awaited<ReturnType<typeof createLocalStore>>) => createProjectMemoryRecall({
     store, transportAvailable:true, client:async () => client as unknown as HindsightClient,
   })
@@ -105,8 +105,14 @@ it.each(['other','edited','cleared','owner','offline'] as const)('rechecks searc
   const dbPath = path.join(f.root,'local.sqlite')
   let closed = false
   try {
-    await f.store.configureProjectMemory({ projectId:'project', ownerUserId:'user', enabled:true,
+    const config=await f.store.configureProjectMemory({ projectId:'project', ownerUserId:'user', enabled:true,
       endpoint:'http://127.0.0.1:8890', encryptedApiKey:null, providerId:'deepseek' })
+    const at=new Date().toISOString()
+    const source=await f.store.recordProjectMemoryDocument(config,{documentId:'artifact:limit',sourceKind:'artifact',sourceId:'limit',
+      title:'Limit',payload:'Only 14 jobs fit',context:'approved',tags:['kind:design'],occurredAt:at,notBefore:at})
+    const claim=await f.store.claimProjectMemoryDocument(at)
+    expect(claim?.document.id).toBe(source?.id)
+    await f.store.settleProjectMemoryDocument(source!.id,claim!.leaseToken,'retained',at)
     registerProjectMemoryRecall(f.store, recall(f.store))
     await f.authorize()
     await f.executor.settled('coding')
@@ -290,4 +296,39 @@ it('presents a duration mismatch at the whole-file read before an edit can be pr
     expect(JSON.stringify(result)).not.toContain('17059')
     expect((await f.get()).snapshot.memoryChecks?.items[0]).toMatchObject({path:'pause.ts',kind:'unmatched_duration',lines:[1]})
   } finally { await cleanup(f) }
+})
+
+it('surfaces a complete integer only for a consistent exact-key lookup without granting any action', async () => {
+  const port = memory()
+  const setting = 'MINT_CACHE_TTL_S'
+  const answer = (n: number) =>
+    projectMemoryIdentity({ id: 'item' + n }, '[fact 2026-12-12，今天] ' + setting + ' = ' + n)
+  const cases = [
+    { query: setting, items: [answer(109)] },
+    { query: setting, items: [answer(109), answer(10)] },
+    { query: 'Explain ' + setting, items: [answer(109)] },
+  ]
+  const results: string[] = []
+  const f = await codingHarnessFixture(async (request) => {
+    const i = port.recall.mock.calls.length
+    if (i) results.push(JSON.stringify(request.messages.at(-1)))
+    const next = cases[i]
+    return next ? codingToolReply('lookup' + i, 'memory_search', { query: next.query }) : stop()
+  })
+  try {
+    port.recall.mockImplementation(async () => ({
+      items: cases[port.recall.mock.calls.length - 1]!.items,
+      degraded: false,
+    }))
+    registerProjectMemoryRecall(f.store, port)
+    await f.authorize()
+    await f.executor.settled('coding')
+    expect(results).toHaveLength(3)
+    expect(results[0]).toContain('citedInteger')
+    expect(results[0]).toContain('pm-item109')
+    expect(results[1]).not.toContain('citedInteger')
+    expect(results[2]).not.toContain('citedInteger')
+  } finally {
+    await cleanup(f)
+  }
 })

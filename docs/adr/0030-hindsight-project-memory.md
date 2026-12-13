@@ -2,6 +2,8 @@
 
 2026-10-28 接受，2026-10-31 补充长讨论、召回与常驻知识页，2026-12-12 补充检索开关、显式讨论约定和 Native v3 主动查询。现行行为参见[项目记忆指南](../engineering/project-memory.md)与 [ADR 0031](0031-reversible-context-and-tested-delivery.md)。
 
+> 2026-12-13 起，下文记录当时的设计。外发范围、归属切换、自动配置、知识页授权、逐条复核、主动引用和撤销按 [ADR 0034](0034-project-memory-evidence.md) 执行。
+
 ## 背景
 
 ADR 0024 第 4、5 节让 Coding Run 产出「记忆候选」，再按规则或人工晋升为正式记忆；2026-10-22 的[记忆共享与学习计划](../plans/memory-sharing-and-learning-2026-10-22.zh-CN.md)把讨论、阶段产物也接入这条候选链路，并增加「业务规则待确认」队列。ADR 0027 只把正式记忆以影子模式送进 Hindsight。实际使用中有三个问题：

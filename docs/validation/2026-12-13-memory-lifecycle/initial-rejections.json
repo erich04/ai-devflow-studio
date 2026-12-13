@@ -1,0 +1,44 @@
+[
+  [
+    {
+      "event": "extracted",
+      "facts": 1,
+      "observations": 1,
+      "recallItems": 2,
+      "bindings": 1,
+      "linkedObservations": 1,
+      "extractedCorrect": true,
+      "echoFound": false,
+      "recalledCorrect": false
+    },
+    {
+      "event": "not-confirmed",
+      "stage": "provenance",
+      "requests": 2,
+      "sequence": 2,
+      "kind": "AssertionError",
+      "ms": 14953
+    }
+  ],
+  [
+    {
+      "event": "extracted",
+      "facts": 1,
+      "observations": 1,
+      "recallItems": 2,
+      "bindings": 1,
+      "linkedObservations": 1,
+      "extractedCorrect": true,
+      "echoFound": false,
+      "recalledCorrect": false
+    },
+    {
+      "event": "not-confirmed",
+      "stage": "provenance",
+      "requests": 2,
+      "sequence": 2,
+      "kind": "AssertionError",
+      "ms": 16517
+    }
+  ]
+]

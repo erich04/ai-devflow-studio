@@ -1,0 +1,426 @@
+{
+  "count": 1218,
+  "imageId": "sha256:77e776a17b02b571500a193fa34a9f006fa5f15284303f3b616bd23a734ec525",
+  "digest": "bec618aa57761545a7389b114aebd81c00ff51206d3269e5ead7cd96c42e434c",
+  "measured": {
+    "discussion-original": {
+      "count": 36,
+      "p50Ms": 41.5,
+      "p95Ms": 54.7,
+      "maxMs": 55.7,
+      "outcomes": {
+        "baseline": 36
+      }
+    },
+    "discussion-focus": {
+      "count": 36,
+      "p50Ms": 30.1,
+      "p95Ms": 35.7,
+      "maxMs": 42.9,
+      "outcomes": {
+        "rerank_skipped": 36
+      }
+    },
+    "discussion-lexical": {
+      "count": 36,
+      "p50Ms": 30.7,
+      "p95Ms": 36.9,
+      "maxMs": 40.1,
+      "outcomes": {
+        "reranked": 32,
+        "rerank_skipped": 4
+      }
+    },
+    "discussion-apple": {
+      "count": 36,
+      "p50Ms": 212.5,
+      "p95Ms": 267.5,
+      "maxMs": 278.6,
+      "outcomes": {
+        "reranked": 29,
+        "rerank_skipped": 7
+      }
+    },
+    "coding-focus": {
+      "count": 36,
+      "p50Ms": 30.5,
+      "p95Ms": 52.3,
+      "maxMs": 54.4,
+      "outcomes": {
+        "rerank_skipped": 36
+      }
+    },
+    "coding-lexical": {
+      "count": 36,
+      "p50Ms": 30.6,
+      "p95Ms": 33.9,
+      "maxMs": 34.1,
+      "outcomes": {
+        "reranked": 32,
+        "rerank_skipped": 4
+      }
+    },
+    "coding-apple": {
+      "count": 36,
+      "p50Ms": 206,
+      "p95Ms": 257.1,
+      "maxMs": 645.8,
+      "outcomes": {
+        "reranked": 29,
+        "rerank_skipped": 7
+      }
+    },
+    "coding-original": {
+      "count": 36,
+      "p50Ms": 33.5,
+      "p95Ms": 52.1,
+      "maxMs": 52.4,
+      "outcomes": {
+        "baseline": 36
+      }
+    },
+    "long-lexical": {
+      "count": 36,
+      "p50Ms": 114.3,
+      "p95Ms": 126.3,
+      "maxMs": 195.1,
+      "outcomes": {
+        "reranked": 32,
+        "rerank_skipped": 4
+      }
+    },
+    "long-apple": {
+      "count": 36,
+      "p50Ms": 301.8,
+      "p95Ms": 343.8,
+      "maxMs": 375.7,
+      "outcomes": {
+        "reranked": 29,
+        "rerank_skipped": 7
+      }
+    },
+    "long-original": {
+      "count": 36,
+      "p50Ms": 119.8,
+      "p95Ms": 133,
+      "maxMs": 209.4,
+      "outcomes": {
+        "baseline": 36
+      }
+    },
+    "long-focus": {
+      "count": 36,
+      "p50Ms": 114.4,
+      "p95Ms": 150.1,
+      "maxMs": 195.3,
+      "outcomes": {
+        "rerank_skipped": 36
+      }
+    }
+  },
+  "samples": 432,
+  "pairedEstimates": {
+    "discussion": {
+      "original": {
+        "count": 36,
+        "hits": 27,
+        "mrr": 0.6227,
+        "p50Ms": 42.8,
+        "p95Ms": 79.1,
+        "maxMs": 85.9,
+        "outcomes": {
+          "baseline": 36
+        }
+      },
+      "focus": {
+        "count": 36,
+        "hits": 27,
+        "mrr": 0.6227,
+        "p50Ms": 43.5,
+        "p95Ms": 81,
+        "maxMs": 86.7,
+        "outcomes": {
+          "rerank_skipped": 36
+        }
+      },
+      "lexical": {
+        "count": 36,
+        "hits": 30,
+        "mrr": 0.7176,
+        "p50Ms": 43.7,
+        "p95Ms": 79.9,
+        "maxMs": 87.1,
+        "outcomes": {
+          "reranked": 32,
+          "rerank_skipped": 4
+        }
+      },
+      "apple": {
+        "count": 36,
+        "hits": 29,
+        "mrr": 0.6806,
+        "p50Ms": 212.1,
+        "p95Ms": 288.4,
+        "maxMs": 428.2,
+        "outcomes": {
+          "rerank_timeout": 1,
+          "reranked": 28,
+          "rerank_skipped": 7
+        }
+      },
+      "outage": {
+        "count": 36,
+        "hits": 30,
+        "mrr": 0.7176,
+        "p50Ms": 43.8,
+        "p95Ms": 79.8,
+        "maxMs": 86.8,
+        "outcomes": {
+          "reranked": 32,
+          "rerank_skipped": 4
+        }
+      }
+    },
+    "coding": {
+      "original": {
+        "count": 36,
+        "hits": 29,
+        "mrr": 0.6301,
+        "p50Ms": 46.4,
+        "p95Ms": 56.9,
+        "maxMs": 59.6,
+        "outcomes": {
+          "baseline": 36
+        }
+      },
+      "focus": {
+        "count": 36,
+        "hits": 29,
+        "mrr": 0.6301,
+        "p50Ms": 47.5,
+        "p95Ms": 57.9,
+        "maxMs": 61.1,
+        "outcomes": {
+          "rerank_skipped": 36
+        }
+      },
+      "lexical": {
+        "count": 36,
+        "hits": 30,
+        "mrr": 0.7176,
+        "p50Ms": 47.6,
+        "p95Ms": 58.1,
+        "maxMs": 61.1,
+        "outcomes": {
+          "reranked": 32,
+          "rerank_skipped": 4
+        }
+      },
+      "apple": {
+        "count": 36,
+        "hits": 30,
+        "mrr": 0.684,
+        "p50Ms": 213.7,
+        "p95Ms": 269,
+        "maxMs": 385.2,
+        "outcomes": {
+          "reranked": 29,
+          "rerank_skipped": 7
+        }
+      },
+      "outage": {
+        "count": 36,
+        "hits": 30,
+        "mrr": 0.7176,
+        "p50Ms": 47.6,
+        "p95Ms": 58.2,
+        "maxMs": 61.4,
+        "outcomes": {
+          "reranked": 32,
+          "rerank_skipped": 4
+        }
+      }
+    },
+    "long": {
+      "original": {
+        "count": 36,
+        "hits": 6,
+        "mrr": 0.129,
+        "p50Ms": 134.5,
+        "p95Ms": 172.2,
+        "maxMs": 240.2,
+        "outcomes": {
+          "baseline": 36
+        }
+      },
+      "focus": {
+        "count": 36,
+        "hits": 27,
+        "mrr": 0.3725,
+        "p50Ms": 137.8,
+        "p95Ms": 174.3,
+        "maxMs": 245.9,
+        "outcomes": {
+          "rerank_skipped": 36
+        }
+      },
+      "lexical": {
+        "count": 36,
+        "hits": 30,
+        "mrr": 0.4199,
+        "p50Ms": 138.1,
+        "p95Ms": 174,
+        "maxMs": 245,
+        "outcomes": {
+          "reranked": 32,
+          "rerank_skipped": 4
+        }
+      },
+      "apple": {
+        "count": 36,
+        "hits": 29,
+        "mrr": 0.4037,
+        "p50Ms": 309.3,
+        "p95Ms": 381.4,
+        "maxMs": 420.1,
+        "outcomes": {
+          "reranked": 29,
+          "rerank_skipped": 7
+        }
+      },
+      "outage": {
+        "count": 36,
+        "hits": 30,
+        "mrr": 0.4199,
+        "p50Ms": 137,
+        "p95Ms": 174.4,
+        "maxMs": 241.5,
+        "outcomes": {
+          "reranked": 32,
+          "rerank_skipped": 4
+        }
+      }
+    },
+    "held-discussion": {
+      "original": {
+        "count": 20,
+        "hits": 16,
+        "mrr": 0.7042,
+        "p50Ms": 46.1,
+        "p95Ms": 48.7,
+        "maxMs": 49.5,
+        "outcomes": {
+          "baseline": 20
+        }
+      },
+      "focus": {
+        "count": 20,
+        "hits": 16,
+        "mrr": 0.7042,
+        "p50Ms": 46.8,
+        "p95Ms": 49.5,
+        "maxMs": 50.1,
+        "outcomes": {
+          "rerank_skipped": 20
+        }
+      },
+      "lexical": {
+        "count": 20,
+        "hits": 17,
+        "mrr": 0.6792,
+        "p50Ms": 46.9,
+        "p95Ms": 49.6,
+        "maxMs": 50.4,
+        "outcomes": {
+          "reranked": 16,
+          "rerank_skipped": 4
+        }
+      },
+      "apple": {
+        "count": 20,
+        "hits": 17,
+        "mrr": 0.6833,
+        "p50Ms": 226.6,
+        "p95Ms": 265.4,
+        "maxMs": 269.8,
+        "outcomes": {
+          "reranked": 15,
+          "rerank_skipped": 5
+        }
+      },
+      "outage": {
+        "count": 20,
+        "hits": 17,
+        "mrr": 0.6792,
+        "p50Ms": 46.9,
+        "p95Ms": 49.6,
+        "maxMs": 50.3,
+        "outcomes": {
+          "reranked": 16,
+          "rerank_skipped": 4
+        }
+      }
+    },
+    "held-coding": {
+      "original": {
+        "count": 20,
+        "hits": 18,
+        "mrr": 0.7242,
+        "p50Ms": 46.8,
+        "p95Ms": 48.8,
+        "maxMs": 50,
+        "outcomes": {
+          "baseline": 20
+        }
+      },
+      "focus": {
+        "count": 20,
+        "hits": 18,
+        "mrr": 0.7242,
+        "p50Ms": 47.9,
+        "p95Ms": 49.8,
+        "maxMs": 51.4,
+        "outcomes": {
+          "rerank_skipped": 20
+        }
+      },
+      "lexical": {
+        "count": 20,
+        "hits": 18,
+        "mrr": 0.6863,
+        "p50Ms": 48,
+        "p95Ms": 50.1,
+        "maxMs": 51.4,
+        "outcomes": {
+          "reranked": 16,
+          "rerank_skipped": 4
+        }
+      },
+      "apple": {
+        "count": 20,
+        "hits": 18,
+        "mrr": 0.6905,
+        "p50Ms": 227.7,
+        "p95Ms": 268.2,
+        "maxMs": 270,
+        "outcomes": {
+          "reranked": 15,
+          "rerank_skipped": 5
+        }
+      },
+      "outage": {
+        "count": 20,
+        "hits": 18,
+        "mrr": 0.6863,
+        "p50Ms": 48.2,
+        "p95Ms": 50,
+        "maxMs": 51.4,
+        "outcomes": {
+          "reranked": 16,
+          "rerank_skipped": 4
+        }
+      }
+    }
+  },
+  "ranks": 740
+}

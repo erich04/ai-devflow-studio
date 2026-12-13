@@ -35,6 +35,7 @@ async function fixture(includeMemories = false) {
     retainDocument: vi.fn(async () => {}),
     recallMemories: vi.fn(async () => []),
     listMemories: vi.fn(async () => ({ items: [], total: 0 })),
+    readMemory: vi.fn(async () => { throw Error('Unexpected curation') }),
     updateMemory: vi.fn(async () => {}),
     invalidateMemory: vi.fn(async () => {}),
     deleteBank: vi.fn(async () => {}),

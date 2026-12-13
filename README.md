@@ -94,7 +94,7 @@ _在历史步骤上的操作不会改变实际进度。「材料与版本」按�
 
 - **仓库知识与常驻上下文（ADR 0025）**：仓库根目录的 `AGENTS.md`（无则 `CLAUDE.md`，上限 32 KiB）作为 L0 项目说明随各阶段调用一致提供；项目知识目录（默认 `docs/knowledge/`）按 front matter 的 `stages` 与 `gate` 组装为 L1 阶段知识上下文，Gate 治理检查仅针对声明覆盖当前阶段的规范文档。旧词法检索仅保留给显式调用方与评估基线。详见 [ADR 0025](docs/adr/0025-resident-knowledge-context.md)。
 - **Hindsight 仓库知识投影（试验）**：选定知识可用于讨论、需求、设计、评审、编码和测试来源核验，支持配对项目显式启用本机私有知识投影。采用版本化语义模型、可恢复投影与当前原文回读；本地 Compose 使用自带 `intfloat/multilingual-e5-small` 的多语言镜像，网络闸门默认关闭。见[接入说明](docs/engineering/hindsight-integration.md)与[全链路验证记录](docs/validation/hindsight-fullchain-validation-20261020.md)。
-- **项目记忆**（[ADR 0030](docs/adr/0030-hindsight-project-memory.md)）按已配对项目和归属用户隔离 Hindsight bank。关闭后停止为该项目召回。旧版候选队列和本地记忆库已移除。
+- **[项目记忆](docs/engineering/project-memory.md)** 按项目与账号隔离 Hindsight bank，召回时核对本地来源和冲突。用户可确认、更正、隔离或忘记。Native 可记录哪条记忆影响了修改，独立检查失败后可将相关记忆交还用户核对。见 [ADR 0034](docs/adr/0034-project-memory-evidence.md) 和[污染与恢复对照](docs/validation/2026-12-13-memory-lifecycle/README.md)。
   - 开启后脱敏采集公开讨论、结束的非 `fake` 编码任务、已批准材料、Gate 结果与当前分支近期提交。Hindsight 的抽取、归纳和知识页整理经 Electron 本机中继计入项目预算。中继持有调用凭据。
   - 新 bank 默认关闭服务端重排和图扩展。已有 bank 的显式选择在重启后保留，可在「项目记忆」查看生效值。应用侧另做多意图补查、修订核验和有界重排。用户可编辑事实、忘记来源或清空，单独维护有版本的讨论约定。自动整理的知识页不能代替用户确认。详见[项目记忆说明](docs/engineering/project-memory.md)。
 - **有界上下文**。Native Coding 和 OpenCode 共用编码任务简报。批准前按 UTF-8 字节检查必需内容下限，组装时再检查完整简报。超过 24,000 字节时可在尚未启动的桌面任务中退回修改方案并重新签收。可选记忆可以省略，必要输入不会被静默截断。
@@ -186,9 +186,9 @@ DevFlow 是采用 TypeScript/pnpm 的单一仓库，围绕**本地执行、团�
 | 子系统 | 在架构中的作用 | 实现入口 |
 | --- | --- | --- |
 | **阶段生成、决定页与对话** | 澄清/设计生成正式产物；纯函数投影驱动 01–04 统一决定页与本机修订清单；「答疑」通过受限只读工具调查流程、产物、仓库文件、知识、项目记忆与待批准改动。Direct Provider 与只读 OpenCode 是两种执行选择。 | [`workflow-agent.ts`](packages/shared/src/workflow-agent.ts)、[`gate-decision/`](apps/desktop/src/app/gate-decision)、[`build-test/`](apps/desktop/src/app/build-test)、[`workbench-conversation-service.ts`](apps/desktop/electron/workbench-conversation-service.ts) |
-| **编码编排** | `coding-runtime` 准备受管理工作树和 Coding Brief，检查权限与预算，调用选定执行器，归档不可变变更修订、自检历史、差异、测试、用量和结果（桌面 schema 43）。Native Coding（统一运行时与历史 v2 续跑）与 OpenCode（支持问答、有界子任务与公开文档工具）共用 Coding Executor 契约。 | [`coding-runtime.ts`](apps/desktop/electron/coding-runtime.ts)、[`coding-executor.ts`](apps/desktop/electron/coding-executor.ts)、[`native-coding-executor-v2.ts`](apps/desktop/electron/native-coding-executor-v2.ts)、[`native-coding-harness.ts`](apps/desktop/electron/native-coding-harness.ts) |
+| **编码编排** | `coding-runtime` 准备受管理工作树和 Coding Brief，检查权限与预算，调用选定执行器，归档不可变变更修订、自检历史、差异、测试、用量和结果（桌面 schema 44）。Native Coding（统一运行时与历史 v2 续跑）与 OpenCode（支持问答、有界子任务与公开文档工具）共用 Coding Executor 契约。 | [`coding-runtime.ts`](apps/desktop/electron/coding-runtime.ts)、[`coding-executor.ts`](apps/desktop/electron/coding-executor.ts)、[`native-coding-executor-v2.ts`](apps/desktop/electron/native-coding-executor-v2.ts)、[`native-coding-harness.ts`](apps/desktop/electron/native-coding-harness.ts) |
 | **有界运行时与协作** | 观察、行动、评估、检查点保存组成有明确限制及恢复能力的执行循环。Supervisor/Specialist 协作增加预定义任务依赖、限定权限、共享预算与工作区归属；与单次阶段生成或审查调用分别建模。 | [`agent-runtime-runtime.ts`](apps/desktop/electron/agent-runtime-runtime.ts)、[`specialist-runtime-coordinator.ts`](apps/desktop/electron/specialist-runtime-coordinator.ts) |
-| **知识与项目记忆** | `AGENTS.md` 与 `docs/knowledge/` 按阶段常驻组装（ADR 0025）。Hindsight 项目记忆由本地采集队列自动写入，经桌面中继计入项目预算，并向编码简报、阶段、评审和答疑提供多语言召回与知识页（ADR 0030）。私有会话历史、工具事件和派生摘要单独保存。 | [`repository-knowledge.ts`](apps/desktop/electron/repository-knowledge.ts)、[`project-memory-service.ts`](apps/desktop/electron/project-memory-service.ts)、[`memory-model-relay.ts`](apps/desktop/electron/memory-model-relay.ts)、[`coding-context.ts`](apps/desktop/electron/coding-context.ts) |
+| **知识与项目记忆** | `AGENTS.md` 与 `docs/knowledge/` 按阶段常驻组装（ADR 0025）。Hindsight 项目记忆由本地采集队列自动写入，经桌面中继计入项目预算，并向编码简报、阶段、评审和答疑提供多语言召回与知识页（ADR 0034）。私有会话历史、工具事件和派生摘要单独保存。 | [`repository-knowledge.ts`](apps/desktop/electron/repository-knowledge.ts)、[`project-memory-service.ts`](apps/desktop/electron/project-memory-service.ts)、[`memory-model-relay.ts`](apps/desktop/electron/memory-model-relay.ts)、[`coding-context.ts`](apps/desktop/electron/coding-context.ts) |
 | **工具与 MCP** | 主进程管理的注册表校验工具定义与执行权限。可信本地 stdio MCP 安装与 OpenCode 对话临时只读 MCP 桥接各有边界。 | [`native-tool-registry.ts`](apps/desktop/electron/native-tool-registry.ts)、[`local-mcp-client.ts`](apps/desktop/electron/local-mcp-client.ts)、[`workbench-mcp-bridge.ts`](apps/desktop/electron/workbench-mcp-bridge.ts) |
 | **模型调用治理** | 每次请求预留预算并保存用量；结算上传失败保留有效结果，重放账本。未知费用保留为未知，有可靠上界时占用预算，否则使用明确的有限继续授权；运行时与权限限制仍独立生效。 | [`governed-provider.ts`](packages/shared/src/governed-provider.ts)、[`model-call-budget.ts`](apps/api/src/repositories/model-call-budget.ts) |
 
@@ -372,6 +372,7 @@ corepack pnpm verify
 | `corepack pnpm report:lifecycle` | [离线复算](docs/validation/2026-12-12-lifecycle/README.md)两批交付、失败案例、三执行器对照、记忆排名、队列和容器开销。 |
 | `corepack pnpm test:worker-faults` | 强杀 Worker、重启 API、短暂断开数据库并中断模拟模型响应。需 Docker 和[固定镜像](docs/guides/devflow-worker-operations.zh-CN.md#验证)。 |
 | `corepack pnpm test:task-lifecycle --browser` | 使用临时 Postgres、Docker、Chromium 和固定模型回放完成三个任务。[准备镜像与复现步骤](docs/guides/devflow-task-lifecycle.zh-CN.md) |
+| `corepack pnpm test:memory-lifecycle` | 在独立 Hindsight 容器验证 24 个合成场景的记忆污染、撤销与明确赋值。默认无外部模型调用。 |
 | `corepack pnpm test:memory-ranking` / `corepack pnpm test:memory-settings-electron` | 在独立 Hindsight 容器对照召回、延迟与 Electron 重启后的配置。 |
 | `corepack pnpm report:delivery` | 离线核算[早期长任务、摘要、记忆和执行器对照](docs/validation/2026-12-12-devflow/README.md)。 |
 | `corepack pnpm test:context-collapse --locate` / `corepack pnpm test:context-scheduling` | 断开并重开 SQLite 后查找长记录，再测分批准备时的事件循环间隔。两条命令都不访问模型服务。 |

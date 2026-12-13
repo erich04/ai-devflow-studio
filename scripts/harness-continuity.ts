@@ -13,6 +13,7 @@ import { registerProjectMemoryRecall } from '../apps/desktop/electron/coding-con
 import { createProjectMemoryRecall, PROJECT_MEMORY_IDENTITY_PREFIX } from '../apps/desktop/electron/project-memory-recall'
 import { codingDigest } from '../apps/desktop/electron/coding-candidate-workspace'
 import { contextEngineeringState } from '../apps/desktop/electron/context-engineering-state'
+import { bindFixtureDecision } from './synthetic-memory-source'
 import { settingEvidence } from './project-memory-settings'
 import type { HindsightClient } from '../apps/desktop/electron/hindsight-client'
 
@@ -55,7 +56,13 @@ function replay(request: NativeConversationRequest, turn: number) {
   const hit = texts.match(new RegExp('changed ' + key + ' from (\\d+) ms to (\\d+) ms'))
   if (!hit) return codingToolReply('lookup-' + turn,'memory_search',{query:key,limit:1})
   if (messages.some(m => m.role === 'tool' && m.tool_call_id === 'edit'))
-    return codingToolReply('submit','propose_changeset',{summary:'Updated the approved wait duration.'})
+    return codingToolReply('submit', 'propose_changeset', {
+      summary: 'Updated the approved wait duration.',
+      memoryRefs: [
+        JSON.parse(messages.find((m) => m.role === 'tool' && m.tool_call_id.startsWith('lookup-'))!.content!).items[0]
+          .id,
+      ],
+    })
   const source = messages.find(m => m.role === 'tool' && m.tool_call_id === 'source')
   if (!source) return codingToolReply('source','read_file',{path:file})
   const {content,hash} = JSON.parse(source.content!)
@@ -64,16 +71,21 @@ function replay(request: NativeConversationRequest, turn: number) {
 }
 
 export async function exerciseContinuity(input: {
-  arm:'raw'|'collapse'|'revoke'; fixture:Scenario; image:string; projectId:string
+  arm:'raw'|'collapse'|'revoke'|'outdated'; fixture:Scenario; image:string; projectId:string
   endpoint:string; client:HindsightClient; provider?:AgentProvider; complete?:Complete
 }) {
   const {fixture:t, image, client, projectId, endpoint, arm} = input
   const fold = arm !== 'raw'
+  // Negative control. A later rollout superseded the cached decision by one
+  // millisecond. The frozen independent check, not the visible memory, is current.
+  const expectedWait = arm === 'outdated' ? t.current + 1 : t.current
+  let investigating = false,
+    stoppedExecutor = false
   const trace: string[] = []
   const pages = Array.from({length:8}, (_,i) => 'regions/snapshot-' + i + '.txt')
   const files = {
     ...Object.fromEntries(pages.map((name,i) => [name, i ? page(i) : t.archive])),
-    [file]:t.previous, [acceptancePlanPath]:JSON.stringify(t.manifest),
+    [file]:t.previous, ...(arm === 'outdated' ? {} : { [acceptancePlanPath]: JSON.stringify(t.manifest) }),
     'package.json': JSON.stringify({ private:true, scripts:{ test:'node --check gateway.cjs' } }),
   }
   const originalSetting = contextEngineeringState.contextCollapseEnabled
@@ -83,6 +95,10 @@ export async function exerciseContinuity(input: {
       if (reads < pages.length) return codingToolReply('rollout-' + reads, 'read_file', {path:pages[reads++]})
       return codingToolReply('handoff','report_blocked',{reason:'交接部署快照，等待继续。'})
     }
+    if (investigating)
+      return codingToolReply('escalate', 'report_blocked', {
+        reason: 'Current requirement conflicts with the earlier deployment record.',
+      })
     assert(++turns <= 8, 'Continuation step limit')
     const shown = request.messages.map(m => m.content ?? '').join('\n')
     if (turns === 1) {
@@ -106,7 +122,7 @@ export async function exerciseContinuity(input: {
   }
   const f = await codingHarnessFixture(implement, 'npm test', input.provider ?? {}, async () =>
     codingToolReply('author','submit_independent_checks',{ checks:[{criterionId:'objective', baselineExpectation: 'fail',
-      body:"const fs = await import('node:fs/promises'); check((await fs.readFile('gateway.cjs','utf8')).includes('const delay = " + t.current + "'));" }] }),
+      body:"const fs = await import('node:fs/promises'); check((await fs.readFile('gateway.cjs','utf8')).includes('const delay = " + expectedWait + "\\n'));" }] }),
   {projectId,containerImage:image,userInstruction:t.instruction,baselineFiles:files,omitSampleSource:true,taskTokens:450000})
   const recall = (store: typeof f.store) => registerProjectMemoryRecall(store,createProjectMemoryRecall({
     store,transportAvailable:true,client:async () => client,
@@ -115,8 +131,10 @@ export async function exerciseContinuity(input: {
   const start = Date.now()
   try {
     contextEngineeringState.setContextCollapseEnabled(fold)
-    await store.configureProjectMemory({projectId,ownerUserId:'user',enabled:true,endpoint,
+    const configured = await store.configureProjectMemory({projectId,ownerUserId:'user',enabled:true,endpoint,
       encryptedApiKey:null,providerId:f.provider.id})
+    await bindFixtureDecision(store, configured, 'release-0', t.other + ' is 7200 ms.')
+    await bindFixtureDecision(store, configured, 'release-1', t.record)
     recall(store)
     await f.authorize({profile:'container'})
     await executor.settled('coding')
@@ -179,6 +197,61 @@ export async function exerciseContinuity(input: {
       assert.equal(await delivered(),t.previous)
       return {...detail,elapsedMs:Date.now()-start,outcome:'stale',cases:0}
     }
+    if (arm === 'outdated') {
+      investigating = true
+      const attempt = await approve()
+      assert(!attempt.completion)
+      await executor.settled('coding')
+      const stopped = (await store.getNativeCodingSession('native-coding'))!
+      assert.equal(stopped.deliveryEvidence.at(-1)?.result?.independentVerification?.status, 'failed')
+      assert(!(await store.getProjectMemoryConfiguration(projectId))?.reviews?.length)
+      await executor.harness!.command(
+        {
+          protocolVersion: 2,
+          type: 'cancel',
+          codingRunId: 'coding',
+          commandId: 'abort-repair',
+          expectedVersion: stopped.version,
+        },
+        async () => {},
+      )
+      await executor.settled('coding')
+      assert.equal(await delivered(), t.previous)
+      await executor.shutdown()
+      stoppedExecutor = true
+      await store.close()
+      store = await createLocalStore({ dbPath: path.join(f.root, 'local.sqlite') })
+      const final = await store.getProjectMemoryConfiguration(projectId)
+      assert(
+        final &&
+          final.reviews?.some((r) => r.id === 'chosen' && r.reason === 'failed_check' && r.state === 'quarantined'),
+      )
+      const after = await createProjectMemoryRecall({
+        store,
+        transportAvailable: true,
+        client: async () => client,
+      }).recall({
+        projectId,
+        userId: 'user',
+        query: t.key,
+        budget: { maxItems: 4, maxBytes: 4000 },
+      })
+      assert(
+        after &&
+          !after.degraded &&
+          after.items.some((r) => r.id === 'pm-alternative') &&
+          !after.items.some((r) => r.id === 'pm-chosen'),
+      )
+      return {
+        ...detail,
+        elapsedMs: Date.now() - start,
+        outcome: 'quarantined',
+        cases: 0,
+        failedCitations: final.feedback?.filter((i) => i.outcome === 'failed').length,
+        deliveryUntouched: true,
+        hiddenAfterRestart: true,
+      }
+    }
     const result = await approve()
     assert.equal(result.snapshot.status,'completed')
     assert.equal(await delivered(),t.fixed)
@@ -187,10 +260,17 @@ export async function exerciseContinuity(input: {
     const tested = evidence.execution.acceptance
     assert(tested?.status === 'passed' && tested.planDigest === await digestExecutionJson(t.manifest))
     assert(tested.cases.length === 3 && tested.cases.every(c => c.baseline === 'matched' && c.candidate === 'passed'))
-    return {...detail,elapsedMs:Date.now()-start,outcome:'completed',cases:tested.cases.length}
+    const usage = (await store.getProjectMemoryConfiguration(projectId))?.feedback ?? []
+    return {
+      ...detail,
+      elapsedMs: Date.now() - start,
+      outcome: 'completed',
+      cases: tested.cases.length,
+      citedPasses: usage.filter((item) => item.outcome === 'passed').length,
+    }
   } finally {
     contextEngineeringState.setContextCollapseEnabled(originalSetting)
-    await executor.shutdown()
+    if (!stoppedExecutor) await executor.shutdown()
     await store.close()
     await rm(f.root,{recursive:true,force:true,maxRetries:3})
   }
