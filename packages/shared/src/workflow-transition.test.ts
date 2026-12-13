@@ -1197,10 +1197,11 @@ describe('handoff capacity before signature', () => {
     evidence.artifacts = [...evidence.artifacts, {...active,id:'old-design',content:'x'.repeat(24001)},
       {...active,runId:'another',content:'x'.repeat(24001)}]
     expect(codingBriefFootprint(run,evidence.artifacts)).toEqual(initial)
-    active.summary += 'x'.repeat(CODING_BRIEF_MAX_BYTES - initial.minimumBytes - 1)
+    active.summary += 'x'.repeat(CODING_BRIEF_MAX_BYTES - initial.minimumBytes - 2)
     const decide = () => evaluateWorkflowCommand({run,evidence,command:{type:'approve_gate',nodeId:gateId}})
     expect(decide().allowed).toBe(true)
     active.summary += 'x'
+    expect(codingBriefFootprint(run,evidence.artifacts)?.minimumBytes).toBe(23_999)
     expect(decide()).toMatchObject({allowed:false,blockers:[{code:'coding_brief_too_large'}]})
   })
 })

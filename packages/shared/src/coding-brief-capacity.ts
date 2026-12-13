@@ -2,6 +2,13 @@ import type { Artifact, WorkflowNode, WorkflowRun } from './domain'
 import { contextBytes } from './execution-context'
 
 export const CODING_BRIEF_MAX_BYTES = 24_000
+// These exact strings occupy space before a managed workspace can be created.
+export const codingBriefWorkspace = {
+  worktreePath: '<managed-worktree-created-after-budget-approval>',
+  branchName: '<managed-branch-created-after-budget-approval>',
+} as const
+// Both values are non-empty after defaults have been applied.
+const minimumVariableBytes = 2
 export const approvedStageTitle = 'Approved stage artifact (complete)'
 export const stageArtifactText = (artifact: Artifact) =>
   `- ${artifact.title} (${artifact.kind}): ${artifact.summary}\n  ${artifact.content}`
@@ -60,7 +67,7 @@ export function codingPreamble(
 }
 
 /** A strict lower bound. Only linked, indivisible materials count. Use
- * the shorter non-V3 header, without any variable workspace or test input.
+ * the shorter non-V3 header, with the canonical workspace and empty instruction and command.
  * Final assembly still checks the exact instruction, decisions and memory. */
 export function codingBriefFootprint(
   run: WorkflowRun,
@@ -68,7 +75,7 @@ export function codingBriefFootprint(
 ): CodingBriefFootprint | undefined {
   const build = run.nodes.find((node) => node.kind === 'task' && node.stage === 'build')
   if (!build) return
-  const sections = [codingPreamble({ run, node: build, worktreePath: '', branchName: '' }, '', '', [])]
+  const sections = [codingPreamble({ run, node: build, ...codingBriefWorkspace }, '', '', [])]
   let clarificationBytes = 0,
     designBytes = 0
   for (const gate of run.nodes) {
@@ -94,13 +101,13 @@ export function briefCapacityMessage(size: CodingBriefFootprint) {
   const used = `需求正文 ${format(size.clarificationBytes)} 字节，方案正文 ${format(size.designBytes)} 字节。含任务说明等固定内容，编码简报至少需要 ${format(size.minimumBytes)} 字节，上限为 ${format(CODING_BRIEF_MAX_BYTES)} 字节。`
   return (
     used +
-    (remaining > 0
+    (remaining >= minimumVariableBytes
       ? `最多还可用 ${format(remaining)} 字节，开发指令、决策和记忆还会占用空间。`
-      : `请在修订清单中要求精简正文和摘要，至少腾出 ${format(1 - remaining)} 字节，并为开发指令、决策和记忆留出空间。`)
+      : `请在修订清单中要求精简正文和摘要，至少腾出 ${format(minimumVariableBytes - remaining)} 字节，并为开发指令、决策和记忆留出空间。`)
   )
 }
 
 export function exceedsCodingBrief(size: CodingBriefFootprint | undefined) {
   // Even an empty test command and instruction have non-empty runtime defaults.
-  return !!size && size.minimumBytes >= CODING_BRIEF_MAX_BYTES
+  return !!size && size.minimumBytes + minimumVariableBytes > CODING_BRIEF_MAX_BYTES
 }

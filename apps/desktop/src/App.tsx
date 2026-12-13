@@ -776,7 +776,7 @@ export function App() {
   })
   const buildNode = selectedRun?.nodes.find(n => n.stage === 'build' && n.kind === 'task')
   const testNode = selectedRun?.nodes.find(n => n.stage === 'test' && n.kind === 'test') ?? selectedRun?.nodes.find(n => n.stage === 'test')
-  const briefRecovery = selectedRun && oversizedBuildTarget(selectedRun, artifacts)
+  const briefRecovery = selectedRun && oversizedBuildTarget(selectedRun, artifacts, scopedEvents)
   const canReturnToDesign = Boolean(selectedRun && briefRecovery &&
     canReturnOversizedBuild(selectedRun, briefRecovery.gate, desktopPairing, Date.now()))
   const buildTest = useBuildTestController({ api: desktopApi, requestedBy: currentUser?.id, otherWriteBusy: Boolean(pendingInspectorAction || isStartingCodingAgent || isRunningTests || isRunningAgentReview), runtimeBudgetApprovalId,

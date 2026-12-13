@@ -72,6 +72,13 @@ function explicitConstraints(content: string, preserveBlocks: boolean): string[]
   return retained
 }
 
+/** Raised only after optional retrieval and extractive compaction have been exhausted. */
+export class ContextCapacityError extends Error {
+  constructor(readonly requiredBytes: number, readonly limitBytes: number) {
+    super('Context budget cannot preserve the current request, Memory and explicit constraints; narrow the task before calling the Provider')
+  }
+}
+
 export function compactExecutionContext(input: {
   pinned: string
   sources: ContextSource[]
@@ -114,7 +121,7 @@ export function compactExecutionContext(input: {
     if (protectedBytes > maxBytes) {
       // A best-effort optional section must not make a previously executable brief fail.
       if (beforeReservation) return beforeReservation
-      throw new Error('Context budget cannot preserve the current request, Memory and explicit constraints; narrow the task before calling the Provider')
+      throw new ContextCapacityError(protectedBytes, maxBytes)
     }
     // Approved inputs, Memory, pinned text and extracted constraints may consume the reservation.
     // Only optional upgrades to full narrative are limited by the best-effort reserved space.

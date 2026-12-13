@@ -5,7 +5,7 @@ import {
   SavedProposalSelectionError,
 } from './artifact-identity'
 import type { AgentEvent, Artifact, DesignRevisionIdentity, WorkflowNode, WorkflowRun } from './domain'
-import { codingBriefFootprint, exceedsCodingBrief } from './coding-brief-capacity'
+import { CODING_BRIEF_MAX_BYTES, codingBriefFootprint, exceedsCodingBrief } from './coding-brief-capacity'
 import { canApproveGate } from './gates'
 import type { DesktopPairingCredential } from './domain'
 import { redactSensitiveText } from './redaction'
@@ -139,9 +139,9 @@ export function listDesignApprovals(events: readonly AgentEvent[], runId: string
     .sort((left, right) => right.timestamp.localeCompare(left.timestamp) || right.sequence - left.sequence)
 }
 
-/** Narrow recovery for a design approved before capacity preflight existed.
+/** A legacy oversize design or a measured failure of the exact runtime brief.
  * The store additionally checks for any coding attempts or test evidence. */
-export function oversizedBuildTarget(run: WorkflowRun, artifacts: readonly Artifact[]) {
+export function oversizedBuildTarget(run: WorkflowRun, artifacts: readonly Artifact[], events: readonly AgentEvent[] = []) {
   if (run.status !== 'building' || run.pullRequestUrl) return
   const build = run.nodes.find(node => node.id === run.currentNodeId)
   if (!build || build.kind !== 'task' || build.stage !== 'build' || build.status !== 'running' ||
@@ -157,7 +157,15 @@ export function oversizedBuildTarget(run: WorkflowRun, artifacts: readonly Artif
   if (!run.nodes.some(node => node.id===material.artifact.nodeId && node.kind==='agent' &&
     node.stage==='design' && node.status==='success')) return
   const size = codingBriefFootprint(run, artifacts)
-  if (size && exceedsCodingBrief(size)) return {gate, build, design:material.artifact, size}
+  if (!size) return
+  const overflow = [...events].reverse().find(event => {
+    const failure = event.briefOverflow
+    return event.kind === 'error' && event.runId === run.id && event.nodeId === build.id &&
+      failure && failure.runVersion === run.version && failure.design.artifactId === material.artifact.id &&
+      failure.design.updatedAt === material.artifact.updatedAt && failure.limitBytes === CODING_BRIEF_MAX_BYTES &&
+      Number.isSafeInteger(failure.requiredBytes) && failure.requiredBytes > failure.limitBytes
+  })?.briefOverflow
+  if (overflow || exceedsCodingBrief(size)) return {gate, build, design:material.artifact, size, overflow}
 }
 
 /** Mirror the local creator fallback in resolveTrustedWorkflowActor. A

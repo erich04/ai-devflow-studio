@@ -105,7 +105,12 @@ export function useBuildTestController(input: { api: DevFlowDesktopApi | null; b
       const reason = [...latest.codingPermissionDecisions].reverse().find(d => d.requestId === change?.request.id && d.decision === 'rejected' && !d.decidedBy.startsWith('devflow-'))?.comment
       const opaqueCount = taskCodingRuns(latest).filter(r => r.engine === 'opencode-http').length
       if (!current.current.requestedBy) throw new Error('请先完成当前项目的团队配对。')
-      const result = await api.runCodingAgent({ runId: latest.run.id, nodeId: latest.buildNode.id, projectId: latest.run.projectId, requestedBy: current.current.requestedBy, userInstruction: `Implement the approved design for ${latest.run.title}.`, ...(id !== 'startCoding' && previous ? { context: { kind: id, previousCodingRunId: previous.id, ...(change?.record ? { changeSetId: change.id } : {}), ...(id === 'refix' && failed ? { failedTestEvidenceId: failed.id } : {}), ...(reason ? { reason } : {}) } } : {}), ...(opaqueCount >= 3 ? { additionalAttemptAfterCount: opaqueCount } : {}), ...(current.current.runtimeBudgetApprovalId.trim() ? { runtimeBudgetApprovalId: current.current.runtimeBudgetApprovalId.trim() } : {}) }); current.current.applyState(result.state)
+      const result = await api.runCodingAgent({ runId: latest.run.id, nodeId: latest.buildNode.id, projectId: latest.run.projectId, requestedBy: current.current.requestedBy, userInstruction: `Implement the approved design for ${latest.run.title}.`, ...(id !== 'startCoding' && previous ? { context: { kind: id, previousCodingRunId: previous.id, ...(change?.record ? { changeSetId: change.id } : {}), ...(id === 'refix' && failed ? { failedTestEvidenceId: failed.id } : {}), ...(reason ? { reason } : {}) } } : {}), ...(opaqueCount >= 3 ? { additionalAttemptAfterCount: opaqueCount } : {}), ...(current.current.runtimeBudgetApprovalId.trim() ? { runtimeBudgetApprovalId: current.current.runtimeBudgetApprovalId.trim() } : {}) }).catch(async (error: unknown) => {
+        // A pre-reservation failure can leave a trusted overflow receipt without a Coding Run.
+        if (id === 'startCoding' && current.current.facts?.run.id === latest.run.id) await sync(api).catch(() => undefined)
+        throw error
+      })
+      current.current.applyState(result.state)
     }, false)
     if ((id === 'reviseChange' || id === 'reviseRepair') && run && request?.changeSetId) return write('提交修订清单', request.id, { kind: 'revision', codingRunId: run.id, requestId: request.id }, async api => {
       if (!api.reviseCodingChangeSet || !current.current.requestedBy) throw new Error('当前桌面版本不支持修改，请重新启动。')

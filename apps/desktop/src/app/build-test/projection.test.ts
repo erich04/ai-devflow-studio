@@ -113,3 +113,23 @@ it('offers a confirmed return to review only before a first attempt with the req
   expect(view.bar.notes.map(n=>n.text).join('')).toContain('30,000')
   expect(button(project({facts:{...f,canReturnToDesign:false},stage:'build'}),'returnToDesign')?.enabled).toBe(false)
 })
+
+it('distinguishes measured overflow from an impossible handoff and lets settings be retried', async () => {
+  const { designRevisionFixture } = await import('../../testing/design-revision')
+  const { advanceWorkflowAfterGateApproval, oversizedBuildTarget, buildDesignRevisionIdentity } = await import('@ai-devflow/shared')
+  const { run, artifacts, design } = await designRevisionFixture()
+  const f = buildTestFacts()
+  f.run = advanceWorkflowAfterGateApproval({ run, approvedNodeId: run.currentNodeId, now: run.updatedAt }).run
+  f.buildNode = f.run.nodes.find(n => n.stage === 'build')!
+  f.testNode = f.run.nodes.find(n => n.stage === 'test')!
+  f.briefRecovery = oversizedBuildTarget(f.run, artifacts, [{
+    id: 'overflow', runId: run.id, nodeId: f.buildNode.id, kind: 'error', message: '', timestamp: run.updatedAt,
+    sequence: 2, briefOverflow: { runVersion: f.run.version, design: await buildDesignRevisionIdentity(design),
+      requiredBytes: 25_004, limitBytes: 24_000 },
+  }])
+  f.canReturnToDesign = true
+  const view = project({ facts: f, stage: 'build' })
+  expect(button(view,'returnToDesign')?.confirmBefore).toContain('重新确认')
+  expect(button(view,'startCoding')).toBeDefined()
+  expect(view.bar.notes.map(n => n.text).join('')).toContain('25,004')
+})

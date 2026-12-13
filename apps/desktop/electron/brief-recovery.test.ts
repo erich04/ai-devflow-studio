@@ -27,9 +27,11 @@ const at = '2026-11-01T11:00:00.000Z'
 afterEach(async () => {
   for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true })
 })
-async function setup(large = true) {
+async function setup(large: boolean | number = true) {
   const f = await designRevisionFixture()
-  if (large) f.design.content = '方案'.repeat(4900)
+  if (typeof large === 'number') {
+    f.design.content += 'x'.repeat(large - codingBriefFootprint(f.run, f.artifacts)!.minimumBytes)
+  } else if (large) f.design.content = '方案'.repeat(4900)
   const gateId = f.run.currentNodeId
   const { run } = advanceWorkflowAfterGateApproval({
     run: f.run,
@@ -298,5 +300,50 @@ it('refuses a normal sized build, stale design, changed actor rights or a write 
     } finally {
       f.store.close()
     }
+  }
+})
+
+it('records a real V3 assembly overflow below the preflight threshold and allows an audited return after restart', async () => {
+  const { createFakeCodingEngineAdapter } = await import('./coding-engine')
+  const { createCodingExecutorCompatibilityAdapter } = await import('./coding-executor')
+  const { createCodingRuntime } = await import('./coding-runtime')
+  const { recoverOversizedBrief } = await import('./brief-recovery')
+  const { oversizedBuildTarget } = await import('@ai-devflow/shared')
+  const f = await setup(23_500)
+  const executor = createCodingExecutorCompatibilityAdapter(createFakeCodingEngineAdapter())
+  executor.descriptor = { ...executor.descriptor, version: 3 }
+  const start = vi.spyOn(executor, 'start')
+  try {
+    expect(oversizedBuildTarget(f.run, f.artifacts)).toBeUndefined()
+    await f.store.upsertProject({
+      id: f.run.projectId, name: 'Test', path: roots[0]!, packageManager: 'npm',
+      detectedTestCommand: 'npm test', testCommand: 'npm test', createdAt: at, updatedAt: at,
+    })
+    const runtime = createCodingRuntime({ store: f.store, executor, now: () => at })
+    const attempt = () => runtime.runCodingAgent({
+      runId: f.run.id, nodeId: f.run.currentNodeId, projectId: f.run.projectId, requestedBy: f.run.creatorId,
+      providerId: executor.providerId, userInstruction: 'Only implement the approved design. Private detail.',
+    })
+    await expect(attempt()).rejects.toThrow('narrow the task')
+    await expect(attempt()).rejects.toThrow('narrow the task')
+    expect(start).not.toHaveBeenCalled()
+    expect(await f.store.listCodingAgentRuns()).toHaveLength(0)
+  } finally {
+    f.store.close()
+  }
+  const store = await createLocalStore({ dbPath: f.dbPath })
+  try {
+    const events = await store.listEvents(f.run.id)
+    expect(events).toHaveLength(2)
+    expect(JSON.stringify(events)).not.toContain('Private detail')
+    const target = oversizedBuildTarget(f.run, f.artifacts, events)
+    expect(target?.overflow?.requiredBytes).toBeGreaterThan(24_000)
+    expect(oversizedBuildTarget({ ...f.run, version: f.run.version + 1 }, f.artifacts, events)).toBeUndefined()
+    const result = await recoverOversizedBrief(store, f.input, at)
+    expect(result.run.currentNodeId).toBe(f.gateId)
+    expect(result.event.briefRecovery?.overflow).toEqual(target!.overflow)
+    expect((await store.listEvents(f.run.id))[0]?.designAudit).toMatchObject(f.input.expectedDesignRevision)
+  } finally {
+    store.close()
   }
 })

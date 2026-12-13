@@ -1,4 +1,4 @@
-import { briefCapacityMessage, testEvidenceFreshnessRule } from '@ai-devflow/shared'
+import { briefCapacityMessage, exceedsCodingBrief, testEvidenceFreshnessRule } from '@ai-devflow/shared'
 import { describeCodingRunFailure } from './errors'
 import { composeRevisionText, measureRevisionText, numberItems } from '../gate-decision/revision-list'
 import type { GateButton, GateButtonId, GateNote, ListView } from '../gate-decision/projection'
@@ -100,9 +100,14 @@ export function projectBuildTestDecision(input: { facts: BuildTestFacts; stage: 
   else if (stage === 'build') {
     if (!run && f.briefRecovery) {
       bar.row = 'B3'
-      bar.title = '已确认的材料超出编码简报上限'
-      bar.notes.push(note(briefCapacityMessage(f.briefRecovery.size), 'block'))
-      const back = add('returnToDesign','返回方案评审',true)
+      const { size, overflow } = f.briefRecovery
+      const adjustable = overflow && !exceedsCodingBrief(size)
+      bar.title = adjustable ? '上次开发所需的简报超出上限' : '已确认的材料超出编码简报上限'
+      if (adjustable) {
+        bar.notes.push(note(`上次组装简报需要 ${overflow.requiredBytes.toLocaleString('en-US')} 字节，上限为 ${overflow.limitBytes.toLocaleString('en-US')} 字节。可精简方案，或调整开发设置后重试。`, 'block'))
+        startButton('startCoding', '调整后重试')
+      } else bar.notes.push(note(briefCapacityMessage(size), 'block'))
+      const back = add('returnToDesign','返回方案评审',!adjustable)
       view.identity.returnVersion = f.run.version
       back.confirmBefore = '保留原方案和签核记录。精简方案后需要重新确认。再点一次返回评审。'
       if (!f.canReturnToDesign || f.testEvidence.some(item => item.runId === f.run.id) || f.codingRuns.some(item => item.runId === f.run.id)) {
