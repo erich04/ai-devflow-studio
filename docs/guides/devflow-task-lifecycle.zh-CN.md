@@ -53,6 +53,8 @@ corepack pnpm test:task-lifecycle --browser
 
 ### Native 编码的三种预算
 
+[30 题首轮对照与原始回执](../validation/2026-12-12-runtime-evidence/README.md)区分初稿、盲修、最后候选和真实交付。主 Agent 在读过源文件后，连续 4 轮搜索无结果，或连续至少 6 轮搜索中最后 3 轮没有发现新路径时，暂停一轮全文与通配搜索。仍可按路径读取、查看历史、修订计划或报告阻塞。该临时调整不会放宽写入权限。
+
 桌面任务详情里的“主任务最近一次请求”展示这一轮发送前的估算、模型返回的输入量及两者的范围。任务累计费用仍来自账本。最近一轮不包含子任务，也不会拿估算填补缺失回执。查看[词表、校准与重建说明](../../apps/desktop/electron/tokenizers/README.md)和[校准记录](../validation/2026-12-12-runtime-evidence/token-calibration.json)。
 
 | 限制 | 如何判断 | 如何应对 |

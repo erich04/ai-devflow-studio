@@ -1,7 +1,8 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { schedule } from './protocol'
-import { score, validateRows, type Trial } from './score'
+import { panel, score, validateRows, type Trial } from './score'
 
 const no = [{ hash: 'b'.repeat(64), passed: [], failed: ['check'], calls: 1, changed: 1 }]
 const yes = [{ hash: 'c'.repeat(64), passed: ['check'], failed: [], calls: 1, changed: 1 }]
@@ -95,4 +96,18 @@ describe('first observed trial only', () => {
     ])
       expect(() => validateRows([good, extra], false)).toThrow()
   })
+})
+
+it('rebuilds the frozen 120-trial panel from the published redacted receipts', () => {
+  const read = (file: string) =>
+    readFileSync(
+      new URL('../../docs/validation/2026-12-12-runtime-evidence/delivery-v1/' + file, import.meta.url),
+      'utf8',
+    )
+  const rows = read('trials.jsonl')
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => JSON.parse(line) as Trial)
+  expect(rows).toHaveLength(120)
+  expect(panel(rows)).toEqual(JSON.parse(read('summary.json')))
 })

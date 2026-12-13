@@ -1,5 +1,6 @@
 import { requestInputTokenBound } from '@ai-devflow/shared'
 import { deferCodingSummary, preserveCodingResults, warmCodingPrefix } from './native-coding-context-priority'
+import { focusSearchTurn } from './native-coding-search-turn'
 import { planDelivery, fitCodingOutput } from './native-coding-delivery-budget'
 import { pendingCodingPermission } from './native-coding-permissions'
 import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './native-coding-policy'
@@ -440,7 +441,7 @@ export class NativeCodingLoop {
           maxOutputTokens: defaultPolicy?.maxOutputTokens ?? provider.defaultReviewOutputTokens ?? 8192, signal: controller.signal }
         const turn = codingTurn(session, [...this.host.tools.definitions, ...sessionControlTools(session)],
           session.parent?.mode === 'read_only' ? readOnlySystemPrompt : systemPrompt)
-        const normalInput = { ...turn, messages: session.transcript, ...requestOptions }
+        const normalInput = { ...focusSearchTurn(session, turn), messages: session.transcript, ...requestOptions }
         const previousAttempt = session.attempts.at(-1)
         const idleMs = previousAttempt ? Date.parse(this.now()) - Date.parse(previousAttempt.completedAt ?? previousAttempt.createdAt) : 0
         const cold = idleMs >= (this.host.ttl?.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS)
