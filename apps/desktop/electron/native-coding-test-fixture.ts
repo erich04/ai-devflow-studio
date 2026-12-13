@@ -10,7 +10,7 @@ import { createNativeCodingHarness } from './native-coding-harness'
 import type { ApprovedCodingTests } from './native-coding-approved-verification'
 
 /** Only the model endpoint is replaced. Git, SQLite, tools, processes and approval are real. */
-export async function codingHarnessFixture(model: NonNullable<AgentProvider['completeNativeConversation']>, testCommand = 'node -e "process.exit(0)"', providerOverrides: Partial<AgentProvider> = {}, acceptanceModel?: NonNullable<AgentProvider['completeNativeConversation']>, options: { mode?: import('@ai-devflow/shared').NativeCodingMode; criteria?: string[]; projectId?: string; memoryContext?: Array<{ id:string; revision:number; statement:string }>; omitSampleSource?: boolean; taskTokens?: number; containerImage?: string; commandRules?: CodingCommandRule[]; baselineFiles?: Record<string, string>; userInstruction?: string; approvedTests?: ApprovedCodingTests } = {}) {
+export async function codingHarnessFixture(model: NonNullable<AgentProvider['completeNativeConversation']>, testCommand = 'node -e "process.exit(0)"', providerOverrides: Partial<AgentProvider> = {}, acceptanceModel?: NonNullable<AgentProvider['completeNativeConversation']>, options: { onReceipt?: (receipt: import('./native-coding-session').CodingToolReceipt) => void; mode?: import('@ai-devflow/shared').NativeCodingMode; criteria?: string[]; projectId?: string; memoryContext?: Array<{ id:string; revision:number; statement:string }>; omitSampleSource?: boolean; taskTokens?: number; containerImage?: string; commandRules?: CodingCommandRule[]; baselineFiles?: Record<string, string>; userInstruction?: string; approvedTests?: ApprovedCodingTests } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-harness-lifecycle-'))
   const delivery = path.join(root, 'delivery'); await mkdir(delivery)
   if (!options.omitSampleSource) await writeFile(path.join(delivery, 'value.ts'), 'export const value = 1\n')
@@ -30,7 +30,24 @@ export async function codingHarnessFixture(model: NonNullable<AgentProvider['com
   for (const artifact of upstreamArtifacts) await store.saveArtifact(artifact)
   const node = run.nodes.find(item => item.stage === 'build' && item.kind === 'task')!
   const provider = { ...createFakeAgentProvider(), supportsNativeTools: true, serializeNativeRequest: (input: unknown) => JSON.stringify(input), ...providerOverrides, completeNativeConversation: withFixtureAcceptance(model, acceptanceModel) }
-  const executor = createNativeCodingHarness({ store, ...(options.mode && { mode: options.mode }), root: path.join(root, 'harness'), configVersion: 1, provider, ...(options.containerImage ? { containerProfile: { kind: 'container' as const, network: 'none' as const, image: options.containerImage } } : {}), ...(options.commandRules ? { commandRules: options.commandRules } : {}), ...(options.approvedTests ? { approvedTests: options.approvedTests } : {}) })
+  // Observe persisted receipts outside the store's serialized mutation queue.
+  // Reporting a tool request alone would count edits that failed or were denied.
+  const recorded = new Set<string>()
+  const save: typeof store.saveNativeCodingSession = async (session, version) => {
+    const committed = await store.saveNativeCodingSession(session, version)
+    if (committed && session.id === 'native-coding') {
+      for (const item of session.toolReceipts) {
+        if (item.status !== 'completed' || recorded.has(item.id)) continue
+        recorded.add(item.id)
+        options.onReceipt?.(item)
+      }
+    }
+    return committed
+  }
+  const observed = options.onReceipt ? new Proxy(store, {
+    get: (target, key) => key === 'saveNativeCodingSession' ? save : Reflect.get(target, key),
+  }) : store
+  const executor = createNativeCodingHarness({ store: observed, ...(options.mode && { mode: options.mode }), root: path.join(root, 'harness'), configVersion: 1, provider, ...(options.containerImage ? { containerProfile: { kind: 'container' as const, network: 'none' as const, image: options.containerImage } } : {}), ...(options.commandRules ? { commandRules: options.commandRules } : {}), ...(options.approvedTests ? { approvedTests: options.approvedTests } : {}) })
   const workspace = { id: 'workspace', projectId: project.id, codingRunId: 'coding', sourcePath: delivery, worktreePath: delivery, branchName: 'test', baseBranch: 'main', baseCommitSha: (await git(['rev-parse', 'HEAD'])).stdout.trim(), createdAt: now }
   const context = { id: 'coding', run, node, project, workspace, requestedBy: 'user', providerId: provider.id, userInstruction: options.userInstruction ?? 'Inspect value', now, upstreamArtifacts, knowledgeReferences: [], governanceChecks: [], gateDecisions: [], testEvidence: [], brief: buildCodingBrief({ project, executionModel:'native-harness-v3', ...(options.memoryContext && { memoryContext: options.memoryContext }), worktreePath: delivery, branchName: workspace.branchName, run, node, userInstruction: options.userInstruction ?? 'Inspect value', upstreamArtifacts, knowledgeReferences: [], governanceChecks: [], gateDecisions: [], testEvidence: [] }) }
   const started = await executor.start({ request: { stateVersion: 1, id: 'coding', executor: { id: executor.descriptor.id, version: 3 }, scope: { organizationId: null, projectId: null, userId: 'user', sessionId: 'local', localProjectId: project.id, managedWorkspaceId: workspace.id }, authority: { runId: run.id, nodeId: node.id, runVersion: run.version, policyVersion: 1 }, objectiveDigest: 'b'.repeat(64), contextDigest: 'c'.repeat(64), requiredCapabilities: ['workspace_read'], budget: { maxTokens: options.taskTokens ?? 10000, maxCostUsd: 1 }, expectedCheckpointVersion: 0, requestedAt: now, deadline: new Date(Date.now() + 60_000).toISOString() }, runtimeContext: context })

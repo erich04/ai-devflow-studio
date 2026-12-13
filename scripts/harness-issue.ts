@@ -196,12 +196,14 @@ export async function runTracedSession(
   send: () => Promise<unknown>,
   list: () => Promise<import('../apps/desktop/electron/opencode-http-adapter').OpencodeMessage[]>,
   trace: string[],
+  observeTool?: (part: unknown) => void,
 ) {
   async function record() {
     for (const message of await list()) {
       if (message.info.role !== 'assistant') continue
       for (const part of message.parts) {
         if (!part || typeof part !== 'object' || !('type' in part) || part.type !== 'tool') continue
+        observeTool?.(part)
         const name = 'tool' in part && typeof part.tool === 'string' ? part.tool : ''
         trace.push(['read', 'edit', 'write', 'apply_patch', 'grep', 'glob'].includes(name) ? name : 'other')
       }

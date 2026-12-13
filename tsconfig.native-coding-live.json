@@ -8,6 +8,8 @@
     ]
   },
   "include": [
+    "scripts/benchmark/*.ts",
+    "scripts/benchmark/*.mts",
     "scripts/acceptance-cases.mts",
     "scripts/harness-delivery.test.ts",
     "scripts/issue-judge.test.ts",

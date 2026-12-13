@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  acceptancePlanPath, codingTestGuidance, createOpenAiCompatibleAgentProvider, inspectHighConfidenceOutboundSecrets, parseOpenAiCompatibleProviderUsage,
+  acceptancePlanPath, codingTestGuidance, createOpenAiCompatibleAgentProvider, settleCodingRuntimeCost, inspectHighConfidenceOutboundSecrets, parseOpenAiCompatibleProviderUsage,
   type AcceptanceReceipt, type AgentProviderUsage, type WorkflowRun,
 } from '../packages/shared/src/index.ts'
 import { mutateNativeCodingSession } from '../apps/desktop/electron/native-coding-session.ts'
@@ -28,6 +28,8 @@ import { createGovernedOpencodeProxy } from '../apps/desktop/electron/governed-o
 import { deliveryFixtureResponse } from './harness-delivery-replay.ts'
 import { issueControls, issueEvidence, issueReplay, readEdits, repairRequest, runTracedSession } from './harness-issue.ts'
 import { applyEdits, issueWorkload, scenarios, type IssueFiles } from './issue-workloads.ts'
+import { nativeObservation, openObservation, summarizeTools, type ToolObservation } from './benchmark/instrument.ts'
+import { benchmarkWorkload, freezeSuite } from './benchmark/suite.ts'
 import { judgeIssue } from './issue-judge.ts'
 import { seed, savedCheck, instruction, errorInstruction } from './harness-delivery-fixture.ts'
 
@@ -36,9 +38,14 @@ const errors = options[0] === '--errors'
 const linked = options[0] === '--linked'
 const repair = options[0] === '--repair'
 const selected = scenarios.find(id=>options[0]==='--issue='+id)
+const benchmark = options[0]?.startsWith('--bench=') ? options[0].slice(8) : undefined
+if (benchmark !== undefined) {
+  const frozen = JSON.parse(await readFile(new URL('./benchmark/frozen-v1.json',import.meta.url),'utf8'))
+  assert.deepEqual(freezeSuite(), frozen)
+}
 const pro = !!selected && options[1]==='--pro'
 const kit = (selected==='filter'||selected==='syntax') && options[pro?2:1]==='--kit'
-const [only, ...extra] = options.slice(Number(!!selected || errors || linked || repair)+Number(pro)+Number(kit))
+const [only, ...extra] = options.slice(Number(benchmark !== undefined || !!selected || errors || linked || repair)+Number(pro)+Number(kit))
 if (repair && (flag !== '--fixture' || only !== 'auto')) throw new Error('Use --fixture --repair auto to exercise two known failed revisions offline')
 const replay = flag === '--fixture'
 const key = flag === '--deepseek' ? process.env.DEEPSEEK_API_KEY : undefined
@@ -48,10 +55,10 @@ const arms = ['v2','v3','opencode']
 const isNative = (mode: string): mode is 'v3' | 'fast' | 'agent' | 'auto' => ['v3','fast','agent','auto'].includes(mode)
 if ((!replay && !key) || (only !== undefined && !arms.includes(only) && !isNative(only)) || extra.length ||
     (linked && !['auto','agent'].includes(only ?? '')))
-  throw new Error('Choose --fixture or --deepseek [--errors | --linked | --issue=transport|bank|filter|syntax [--pro] [--kit]] [v2|v3|fast|agent|auto|opencode]. Paid mode needs DEEPSEEK_API_KEY.')
+  throw new Error('Choose --fixture or --deepseek [--errors | --linked | --bench=id | --issue=transport|bank|filter|syntax [--pro] [--kit]] [v2|v3|fast|agent|auto|opencode]. Paid mode needs DEEPSEEK_API_KEY.')
 if (!/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(image)) throw new Error('Set DEVFLOW_ACCEPTANCE_IMAGE')
 const model = pro ? 'deepseek-v4-pro' : 'deepseek-flash', baseUrl = 'https://api.deepseek.com'
-const task = selected ? await issueWorkload(selected,kit) : undefined
+const task = benchmark !== undefined ? benchmarkWorkload(benchmark) : selected ? await issueWorkload(selected,kit) : undefined
 const baseline = await seed(errors)
 const palette = "module.exports = { pc: 'Blue' }\n"
 const nextPalette = "module.exports = { desktop: 'Green' }\n"
@@ -77,12 +84,21 @@ const empty = () => ({ searches: undefined as ReturnType<typeof searchOutcomes>[
   policy:undefined as import('../packages/shared/src/index.ts').NativeCodingPolicy | undefined, implementationCalls:0, acceptanceCalls:0,
   approvals:[] as { revision:string; status:string; independent?:string; acceptance?:string; checkDigest?:string; failedCriteria?:number }[],
   planCoverage:[] as { required:number; submitted:number; unknown:number; extraFields:boolean }[], stage:'setup', status:0, steps:undefined as number | undefined, version:'', trace:[] as string[], pause:'' })
+let readings:ToolObservation[]=[]
+let priced=0, usd=0
 let metrics = empty()
 let activeArm = ''
 const pendingUsage: Promise<void>[]=[]
 function meter(usage?: AgentProviderUsage, remote=false) {
   if (task && !replay && !remote) return
   if (usage?.inputTokens === undefined || usage.outputTokens === undefined || usage.usageCompleteness === 'partial') return
+  if (remote && task && !replay) {
+    const amount=settleCodingRuntimeCost({providerId:'deepseek',model,usage,runId:'delivery',nodeId:'build',projectId:'lab',userId:'lab',timestamp:new Date().toISOString()})
+    if (typeof amount.costUsd==='number') {
+      priced++
+      usd+=amount.costUsd
+    }
+  }
   metrics.reported++
   metrics.inputTokens += usage.inputTokens
   metrics.outputTokens += usage.outputTokens
@@ -256,7 +272,8 @@ async function native(mode: 'fast' | 'agent' | 'auto' | 'v3') {
   }
   const fixture = await codingHarnessFixture(complete, 'npm test',
     projected, complete,
-    { mode:mode === 'v3' ? 'agent' : mode, containerImage:image, userInstruction:objective, omitSampleSource:true, baselineFiles:files, taskTokens:task?200000:100000 })
+    { ...(benchmark && {onReceipt:(item:import('../apps/desktop/electron/native-coding-session.ts').CodingToolReceipt)=>readings.push(nativeObservation(item,Date.now()))}),
+      mode:mode === 'v3' ? 'agent' : mode, containerImage:image, userInstruction:objective, omitSampleSource:true, baselineFiles:files, taskTokens:task?200000:100000 })
   try {
     // A fresh repair run inherits only the remaining calls. The transport
     // counts retries and enforces the aggregate limit across both workspaces.
@@ -392,6 +409,7 @@ async function opencode(root: string) {
           text:[objective,...codingTestGuidance(objective)].join('\n'),signal:AbortSignal.timeout(task?210000:90000) }),
         () => listOpencodeMessages({ ...common, sessionId:session.id, signal:AbortSignal.timeout(5000) }),
         metrics.trace,
+        part=>readings.push(openObservation(part)),
       )
     } finally {
       metrics.toolRequests = metrics.trace.filter(item=>item!=='blind-repair').length
@@ -429,6 +447,11 @@ let reference: string | undefined
 for (const arm of only ? [only] : arms) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'df-delivery-lab-'))
   metrics = empty()
+  readings=[]
+  priced=0
+  usd=0
+  let firstCandidateMs:number|null=null
+  const clockStart=Date.now()
   previousBytes = 0
   pendingNative.clear()
   activeArm = arm
@@ -450,6 +473,8 @@ for (const arm of only ? [only] : arms) {
           metrics.blocked='out-of-scope'
           throw new Error('Unexpected write location')
         }
+        if (Object.keys(files).some(name=>files[name]!==proposal[name]))
+          firstCandidateMs ??= Date.now()-clockStart
         metrics.stage='judge'
         const {hash,passed,failed,diagnostic}=await judgeIssue(task,proposal)
         if (kit) metrics.kitReferenced=Boolean(proposal['test/remaining.test.js']?.includes('dom-test-kit.ts'))
@@ -459,7 +484,9 @@ for (const arm of only ? [only] : arms) {
         assessments.push({hash,passed,failed,calls:metrics.calls,changed,diagnostic})
         if (!failed.length) break
         if (round===0 && metrics.calls<modelLimit && metrics.reported===metrics.calls) {
-          objective=baseObjective+repairRequest(failed,diagnostic)
+          objective=baseObjective+(task.benchmark ?
+            '\nYour prior proposal failed the following behavior groups: '+failed.join(', ')+'. Repair the current files. Preserve passing behavior.' :
+            repairRequest(failed,diagnostic))
           files=proposal
           metrics.trace.push('blind-repair')
         } else break
@@ -510,6 +537,10 @@ for (const arm of only ? [only] : arms) {
       arm, scenario:task?.id ?? (repair ? 'repair' : linked ? 'linked' : errors ? 'errors' : 'color'),
       ...(task && {issue:task.issue,source:task.source,kit,callLimit:modelLimit,maxOutputTokens,fileCount:Object.keys(task.files).length,...controls,assessments}), provider:replay ? 'fixture' : 'deepseek', model:replay ? 'synthetic' : model, ok, ...trace,
       ...(!replay && { inputTokens, cacheReadTokens, outputTokens }),
+      ...(benchmark && {
+        firstCandidateMs, toolStats:arm==='v2'?null:summarizeTools(readings,clockStart),
+        ...(!replay && { priced, estimatedUsd:priced===metrics.calls ? Number(usd.toFixed(10)):null })
+      }),
       elapsedMs: Math.round(performance.now() - started), receipt,
     }))
     await rm(root,{recursive:true,force:true,maxRetries:3})
