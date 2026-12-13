@@ -31,7 +31,7 @@ corepack pnpm test:task-lifecycle --browser
 1. **首次交付**。从工作请求进入云端队列，选择已审核计划。重复提交同一幂等键，核对任务 ID 一致。模型要先给出执行计划，再按步骤读取和修改受管文件。固定回放第一次故意漏掉空标签处理，验收失败后改正。最终应有 5 个通过项。
 2. **从同一版本重做**。重新从原始代码开始。看 `recall` 中的来源、经验数与隔离数，再对照验收结果。演练会检查过期的纠正请求无法覆盖新决定。
 3. **事故回归**。从通过的候选和已核验的计划生成新基线。先前 5 项期望转成必须保持的回归行为，增加规范化后 24 字符仍有效、25 字符应报错两项，总计 7 项。只改校验逻辑却破坏预览时，整次验收仍会失败。
-4. **核对成本**。比较 `usage`、`compute`、`context` 和最后的账本。调用数、输入输出 token、缓存命中、容器 CPU、峰值内存和任务历时分别计量。缺测保留为缺测。
+4. **核对成本**。比较 `usage`、`compute`、`context` 和最后的账本。调用数、输入输出 token、缓存命中、容器 CPU、峰值内存和任务历时分别计量。任一轮缺报某项用量时，对应总数显示 `null`。`reported` 保留已报小计，完全缺报时也为 `null`。`missingCalls` 统计输入输出均缺失的轮数，`partialCalls` 统计只报其中一项的轮数，`missingCacheCalls` 单独统计缺少缓存读数的轮数。实际测得的零仍显示为 0。
 
 [演练脚本](../../scripts/labels-lifecycle.mts)使用真实 HTTP、Postgres、Native Worker、容器和浏览器。固定回放替换的是模型回复。签署和操作员步骤用演练身份驱动，脚本不会向业务仓库提交代码，也不会把服务推到生产。
 
@@ -69,7 +69,7 @@ corepack pnpm delivery:tests check-service "$work/labels.draft.json" "$base.cont
 
 [需求](../../scripts/fixtures/service-draft/labels.brief.json)给出允许的文件、标准和测试层次。[示例提案](../../scripts/fixtures/service-draft/labels.proposal.json)给出具体输入和预期。宿主在原代码上执行每个输入，记录原行为，检查 ID、类型、路径与必须保留的约束。输出的 `needs_review` 表示还要人工确认，不能把生成草案当作验收结论。
 
-[故障对照](../../scripts/fixtures/service-draft/labels.controls.json)从同一份正确实现出发，每次只注入指定错误。既要正确实现通过，又要指定检查捕获故障。若 `only-ascii-spaces` 仍存活，检查 `TABS.1` 的输入是否含真正的制表符。在这份六项草案中应看到 `checks=6` 和 `detected=5`。这是单独的测试质量实验，使用临时目录，不会创建队列里的验收产物。
+[故障对照](../../scripts/fixtures/service-draft/labels.controls.json)从同一份正确实现出发，每次只注入指定错误。既要正确实现通过，又要指定检查捕获故障。只有取到可比较的页面文字才能判断预览是否错误。超时、无有效页面读数和进程异常不会计为成功检出。若 `only-ascii-spaces` 仍存活，检查 `TABS.1` 的输入是否含真正的制表符。在这份六项草案中应看到 `checks=6` 和 `detected=5`。这是单独的测试质量实验，使用临时目录，不会创建队列里的验收产物。
 
 [服务验证器](../../apps/worker/src/runner/service-probe.ts)目前支持受限的 Python 函数、WSGI JSON 接口和服务端 HTML 表单。[浏览器](../../scripts/service-browser.mts)只访问演练允许的页面，关闭页面 JavaScript。需要前端脚本、数据库或真实外部服务的页面应写专门的端到端测试。
 
@@ -90,6 +90,8 @@ corepack pnpm delivery:tests check-service "$work/labels.draft.json" "$base.cont
 ## 逐项对照与排障
 
 ### 编码执行器
+
+桌面端在评审前计算不可删减的已批准材料和固定说明所需的最低字节数，另为开发指令、测试命令各保留至少一个字节。实际启动还会装入所用执行器的说明、测试命令、记忆和其他约束。若简报仍超过 24,000 个 UTF-8 字节，主进程记录本次所需字节、任务版本和方案摘要，开发尚未开始。可以调整设置重试，也可以由具备审批权限的人点击「返回方案评审」并再次确认。原文和签核保留，修订后需要重新签核。已有编码或测试记录的任务不能用该入口回退。
 
 使用公开源树与受控重建任务。要运行 `transport` 或 `bank`，本地 Git 需含 `b9411fdd68aa7e8ff7120ba4322d73bd2aa8d2ad`。只检出浅历史时可获取包含该提交的主干历史。运行 OpenCode 需要可执行的 `opencode` 或 `DEVFLOW_OPENCODE_BIN`，本次实测为 1.18.15。
 
@@ -114,6 +116,8 @@ corepack pnpm test:memory-ranking
 上面用独立容器而非已保存的 bank。前者用临时身份和测试凭据存储，实际退出并重启 Electron，再比较有效开关和讨论约定。后者重建多语言语料并输出逐题排名和延迟。在 Mac 上若编译器与本地语言资源可用，可以比较 Apple 语义重排。遇到失败先检查镜像、本机资源和 `rerankStatus`，避免把降级为首轮检索的结果算成语义重排命中。
 
 ### 队列和容器
+
+从团队数据库 v35 升级时先暂停旧版 API 的新写入和任务领取，等待在途写入完成，备份数据库，再运行一次团队迁移。0036 按已有任务的组织补齐队列额度，0037 扩充任务事件和经验审查索引。迁移完成后再启用新版 API 和 Worker。旧版写入端不执行新准入逻辑，混用可能绕过配额或留下没有调度记录的组织。[升级测试](../../apps/api/src/db/execution-queue-live.test.ts)覆盖已有排队和租用任务、幂等重放、续租、不可改写的历史事件和重复迁移。
 
 每条命令独立运行。避免同时跑全量测试或其他负载，以免把机器争抢计入延迟基线。
 
