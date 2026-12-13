@@ -1,4 +1,5 @@
 import { rankMemoryByRelevance, redactSensitiveText, type ProjectMemoryRecallStats } from '@ai-devflow/shared'
+import { createRerankAdmission, type Outcome } from './memory-rerank-admission'
 import type { HindsightMemory } from './hindsight-client'
 
 export type SimilarityBatch = { query: string; texts: string[] }
@@ -10,6 +11,14 @@ type Lane = { query: string; items: readonly HindsightMemory[]; protected: boole
 const K = 16
 export const RECALL_DEADLINE_MS = 5000
 const RERANK_DEADLINE_MS = 350
+// Each live helper has its own admission state. Keep only counts and timestamps.
+const circuits = new WeakMap<MemoryReranker, ReturnType<typeof createRerankAdmission>>()
+function takePermit(provider: MemoryReranker) {
+  const take = circuits.get(provider) ?? createRerankAdmission()
+  circuits.set(provider, take)
+  return take()
+}
+type Admission = Pick<ProjectMemoryRecallStats, 'rerankBypass' | 'rerankRetryMs' | 'rerankProbe'>
 
 function clip(text: string, limit: number) {
   const bytes = new Uint8Array(limit)
@@ -102,9 +111,12 @@ export async function rerankMemoryLanes(
     : provider === 'lexical'
       ? 'lexical'
       : 'similarity'
-  const result = (rerankStatus: Status, lists = original) => ({
+  const admission: Admission = {}
+  const result = (rerankStatus: Status, lists = original, extra: Admission = {}) => ({
     lists,
     stats: {
+      ...admission,
+      ...extra,
       rerankStatus,
       rerankMethod: method,
       rerankCandidates: candidates,
@@ -129,7 +141,16 @@ export async function rerankMemoryLanes(
     }
   }
   const remaining = Math.floor(RECALL_DEADLINE_MS - (performance.now() - started)) - 25
-  if (!batches.length || remaining < 30) return result('rerank_skipped')
+  if (!batches.length) return result('rerank_skipped')
+  if (remaining < 30) return result('rerank_skipped', original, { rerankBypass: 'deadline' })
+  const permit = provider === 'lexical' ? undefined : takePermit(provider)
+  if (permit && !permit.allowed)
+    return result('rerank_skipped', original, {
+      rerankBypass: permit.reason,
+      ...(permit.retryMs > 0 && { rerankRetryMs: permit.retryMs }),
+    })
+  if (permit?.probe) admission.rerankProbe = true
+  let outcome: Outcome = 'fault'
   const controller = new AbortController()
   const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -149,18 +170,23 @@ export async function rerankMemoryLanes(
         : await Promise.race([deadline, provider(batches, combined)])
     signal?.throwIfAborted()
     if (controller.signal.aborted || performance.now() >= until) return result('rerank_timeout')
-    if (scores === null) return result('rerank_skipped')
+    if (scores === null) {
+      outcome = 'cancel'
+      return result('rerank_skipped', original, { rerankBypass: 'busy' })
+    }
     if (!Array.isArray(scores) || scores.length !== batches.length) return result('rerank_failed')
     const lists = original.slice()
     selected.forEach((index, i) => {
       lists[index] = reorder(original[index]!, batches[i]!, scores[i]!)
     })
     if (performance.now() >= until) return result('rerank_timeout')
+    outcome = 'ok'
     return result('reranked', lists)
   } catch {
     signal?.throwIfAborted()
     return result(controller.signal.aborted ? 'rerank_timeout' : 'rerank_failed')
   } finally {
+    permit?.finish(signal?.aborted ? 'cancel' : outcome)
     if (timer) clearTimeout(timer)
     if (onAbort) combined.removeEventListener('abort', onAbort)
   }

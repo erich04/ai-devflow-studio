@@ -103,6 +103,9 @@ export type ProjectMemoryRecallStats = {
   rerankMethod?: 'none' | 'lexical' | 'similarity'
   rerankCandidates?: number
   rerankMs?: number
+  rerankBypass?: 'busy' | 'cooldown' | 'deadline'
+  rerankRetryMs?: number
+  rerankProbe?: boolean
   tokenLimit: number
   candidates: number
   uniqueItems: number

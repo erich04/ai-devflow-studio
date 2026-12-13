@@ -288,6 +288,10 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       {status.lastRecall.rerankStatus && <p>本机重排{status.lastRecall.rerankMethod === 'lexical' ? '（关键词）' : status.lastRecall.rerankMethod === 'similarity' ? '（句向量）' : ''} · {{
         reranked: '已完成', rerank_skipped: '已跳过，使用初排', rerank_timeout: '超时，已回退初排', rerank_failed: '失败，已回退初排',
       }[status.lastRecall.rerankStatus]} · {status.lastRecall.rerankCandidates ?? 0} 条候选 · {status.lastRecall.rerankMs ?? 0} ms</p>}
+      {status.lastRecall.rerankBypass === 'cooldown' && <p>句向量服务连续失败，已暂时跳过。约 {Math.ceil((status.lastRecall.rerankRetryMs ?? 0) / 1000)} 秒后可在下一次召回时重新尝试。</p>}
+      {status.lastRecall.rerankBypass === 'busy' && <p>句向量服务正在处理其他查询，初排结果仍可用。</p>}
+      {status.lastRecall.rerankBypass === 'deadline' && <p>剩余时间不足，已保留初排结果。</p>}
+      {status.lastRecall.rerankProbe && <p>本次尝试恢复句向量重排。</p>}
       {status.lastRecall.primaryFailed ? <p role="status">{status.lastRecall.primaryStatus === 'timeout' ? '主查询超时' : '主查询失败'}，本次未使用召回结果。</p> :
         status.lastRecall.failedQueries > 0 && <p role="status">{status.lastRecall.failedQueries} 个子查询失败，其余结果仍可用。</p>}
       {!!status.lastRecall.literalPromotions && <p>有 {status.lastRecall.literalPromotions} 个查询将完整标识符匹配的记录排到首位。请结合来源核对当前值。</p>}

@@ -222,3 +222,13 @@ it('inspects on open and asks for an explicit scoped retry, then reads the bank 
   expect(screen.getByText(/已提交整合/)).toBeInTheDocument()
   expect(screen.queryByRole('button',{name:'重试整合'})).not.toBeInTheDocument()
 })
+
+it('explains when local ranking was skipped after repeated failures', async () => {
+  const memory = api(status({lastRecall:{queries:1,failedQueries:0,primaryFailed:false,primaryStatus:'hits',
+    tokenLimit:2000,candidates:28,uniqueItems:24,conflictingIds:0,fitItems:4,elapsedMs:26,
+    rerankMethod:'similarity',rerankStatus:'rerank_skipped',rerankMs:0,rerankCandidates:16,rerankBypass:'cooldown',rerankRetryMs:1227}}))
+  render(<ProjectMemoryPanel projectId="project-1" api={memory} />)
+  fireEvent.click(await screen.findByText(/最近一次自动召回/))
+  expect(screen.getByText(/连续失败.*2 秒后.*下一次召回/)).toBeVisible()
+  expect(screen.getByText(/已跳过，使用初排/)).toBeVisible()
+})
