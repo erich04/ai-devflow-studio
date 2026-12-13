@@ -10,7 +10,7 @@ import { validateNativeToolBatch, type NativeToolCall, type NativeToolMessage, t
 import { MODEL_INPUT_BYTES, resolveRequestPolicy, type ResolvedRequestPolicy, type ModelRequestPurpose } from './provider-request-policy'
 import { readProviderResponse, ProviderResponseReadError, type ResponseReadDiagnostics, type ProviderContentSink } from './provider-response'
 import { resolveDeepSeekPricingSnapshot } from './cost'
-import { describeStageAgentFailure, sanitizeStageAgentFailureDetails, type StageAgentFailureDetails } from './stage-agent-failure'
+import { describeStageAgentFailure, directTransportDetails, sanitizeStageAgentFailureDetails, type StageAgentFailureDetails } from './stage-agent-failure'
 import { interactionGuidance } from './clarification-scenarios'
 import { locateReviewMissingEvidence } from './review-grounding'
 import { describeProviderThinking, resolveProviderThinking, supportsProviderThinking, providerThinkingRequestFields, type EffectiveProviderThinking, type ProviderThinkingConfiguration } from './provider-thinking'
@@ -228,13 +228,13 @@ export class AgentProviderRequestError extends Error {
   }) {
     super(providerErrorMessage(input.code, input.httpStatus ?? null), { cause: input.cause })
     this.name = 'AgentProviderRequestError'
-    const details = sanitizeStageAgentFailureDetails(input.failureDetails)
-    if (details) this.failureDetails = details
     this.code = input.code
     this.deliveryState = input.deliveryState
     this.billingState = input.billingState
     this.retryable = input.retryable
     this.httpStatus = input.httpStatus ?? null
+    const details = directTransportDetails(this, sanitizeStageAgentFailureDetails(input.failureDetails))
+    if (details) this.failureDetails = details
     if (input.usage) this.usage = input.usage
     this.sanitizedCause = /^[a-z0-9_.:-]{1,96}$/u.test(input.sanitizedCause)
       ? input.sanitizedCause

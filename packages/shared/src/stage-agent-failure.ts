@@ -1,3 +1,4 @@
+import { transportRecovery, type TransportRecovery } from './provider-recovery'
 import type { AgentProviderRequestError } from './agent-review'
 import type { StageAgentTerminalReason } from './domain'
 
@@ -38,6 +39,7 @@ export type StageAgentFailureDetails = {
   code: StageAgentFailureCode
   source: StageAgentFailureSource
   hint: string
+  recovery?: TransportRecovery['action']
   httpStatus?: number
   /** Opaque relay instance + monotonically increasing call number; not a timestamp or secret. */
   relayRequestId?: string
@@ -48,6 +50,13 @@ export function safeRelayRequestId(value: unknown): string | undefined {
   return typeof value === 'string' && /^[a-f0-9]{32}:[1-9][0-9]{0,9}$/u.test(value) ? value : undefined
 }
 
+function transportHint(code: StageAgentFailureCode, action: TransportRecovery['action']): string {
+  const cause = code === 'network_error' ? '连接或传输失败。' : '模型响应超时。'
+  if (action === 'reconcile_first') return cause + '本次调用可能已送达或计费。请先核对执行记录和费用，确认是否需要再次发起。'
+  return cause + '本次请求没有发出，未产生本次调用费用。' + (action === 'manual_retry'
+    ? '检查网络和服务状态后可手动重试。' : '请检查连接配置，修复后再发起。')
+}
+
 /** Also used on loading older traces: absent/unknown contracts are simply ignored. */
 export function sanitizeStageAgentFailureDetails(value: unknown): StageAgentFailureDetails | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
@@ -55,11 +64,15 @@ export function sanitizeStageAgentFailureDetails(value: unknown): StageAgentFail
   if (v.version !== 1 || typeof v.code !== 'string' || !Object.hasOwn(hints, v.code) ||
     typeof v.source !== 'string' || !['budget_relay', 'provider', 'opencode_http', 'opencode_runtime', 'stage_validation', 'executor', 'lifecycle'].includes(v.source)) return undefined
   const code = v.code as StageAgentFailureCode
+  const recovery = v.source === 'provider' && (code === 'network_error' || code === 'timeout') &&
+    (v.recovery === 'manual_retry' || v.recovery === 'check_configuration' || v.recovery === 'reconcile_first')
+    ? v.recovery : undefined
   const relayRequestId = safeRelayRequestId(v.relayRequestId)
   const cleanupFailures = (['session_abort', 'process_stop', 'profile_dispose', 'relay_close'] as const)
     .filter((kind) => Array.isArray(v.cleanupFailures) && v.cleanupFailures.includes(kind))
   return {
-    version: 1, code, source: v.source as StageAgentFailureSource, hint: hints[code],
+    version: 1, code, source: v.source as StageAgentFailureSource, hint: recovery ? transportHint(code, recovery) : hints[code],
+    ...(recovery ? { recovery } : {}),
     ...(typeof v.httpStatus === 'number' && Number.isInteger(v.httpStatus) && v.httpStatus >= 100 && v.httpStatus <= 599 ? { httpStatus: v.httpStatus } : {}),
     ...(relayRequestId ? { relayRequestId } : {}),
     ...(cleanupFailures.length ? { cleanupFailures } : {}),
@@ -69,7 +82,7 @@ export function sanitizeStageAgentFailureDetails(value: unknown): StageAgentFail
 export function stageAgentFailureDetails(
   code: StageAgentFailureCode,
   source: StageAgentFailureSource,
-  metadata: Pick<StageAgentFailureDetails, 'httpStatus' | 'relayRequestId' | 'cleanupFailures'> = {},
+  metadata: Pick<StageAgentFailureDetails, 'httpStatus' | 'relayRequestId' | 'cleanupFailures' | 'recovery'> = {},
 ): StageAgentFailureDetails {
   return sanitizeStageAgentFailureDetails({ ...metadata, version: 1, code, source })!
 }
@@ -92,10 +105,25 @@ export function providerHttpCode(status?: number | null): StageAgentFailureCode 
       : status && status >= 500 ? 'provider_unavailable' : 'provider_request_failed'
 }
 
+// A concrete transport signal supersedes a stale input hint for this call.
+// Preserve relay, lifecycle or runtime diagnoses, especially unsettled charges.
+export function directTransportDetails(error: AgentProviderRequestError, prior?: StageAgentFailureDetails) {
+  const transport = transportRecovery(error)
+  if (!transport || (prior && (prior.source !== 'provider' ||
+    !['input_limit','context_limit','provider_request_failed','network_error','timeout','unknown_failure'].includes(prior.code)))) return prior
+  return stageAgentFailureDetails(transport.code, 'provider', {
+    ...(prior?.relayRequestId && {relayRequestId:prior.relayRequestId}),
+    ...(prior?.cleanupFailures && {cleanupFailures:prior.cleanupFailures}),
+    ...(error.httpStatus !== null && {httpStatus:error.httpStatus}),
+    recovery:transport.action,
+  })
+}
+
 // Delivery and billing state describe what may have happened. Only a classified
 // cause can tell the user whether reducing the input would help.
 export function providerFailureDetails(error: AgentProviderRequestError): StageAgentFailureDetails {
-  if (error.failureDetails) return error.failureDetails
+  const details = directTransportDetails(error, error.failureDetails)
+  if (details) return details
   const meta = error.httpStatus === null ? {} : {httpStatus:error.httpStatus}
   const provider = (code:StageAgentFailureCode)=>stageAgentFailureDetails(code,'provider',meta)
   switch (error.sanitizedCause) {
@@ -107,12 +135,6 @@ export function providerFailureDetails(error: AgentProviderRequestError): StageA
     case 'output_length': return provider('output_limit')
   }
   switch (error.code) {
-    case 'dns_failure':
-    case 'tls_failure':
-    case 'connection_failed':
-    case 'connection_reset':
-    case 'proxy_failure': return provider('network_error')
-    case 'provider_timeout': return provider('timeout')
     case 'cancelled_by_user': return provider('cancelled')
     case 'http_429': return provider('provider_rate_limit')
     case 'http_5xx': return provider('provider_unavailable')
