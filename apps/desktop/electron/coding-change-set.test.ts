@@ -79,7 +79,7 @@ describe('Coding Change Set v2', () => {
     expect(changeSet.unifiedDiff).toContain('diff --git a/beta.ts b/beta.ts')
     expect(() => verifyCodingChangeSetDigest(changeSet)).not.toThrow()
 
-    await applyCodingChangeSetAtomically({
+    const result = await applyCodingChangeSetAtomically({
       changeSet,
       worktreePath,
       now: '2026-08-29T08:01:00.000Z',
@@ -91,11 +91,21 @@ describe('Coding Change Set v2', () => {
       expect(alphaStat.isFile()).toBe(true)
     } else {
       expect(alphaStat.mode & 0o777).toBe(0o744)
+      const backups = (await readdir(result.transactionDirectory)).filter(name => name.endsWith('.backup'))
+      expect(backups).toHaveLength(2)
+      for (const file of backups) {
+        expect((await stat(path.join(result.transactionDirectory, file))).mode & 0o777).toBe(0o600)
+      }
     }
   })
 
-  it('rolls back every file when a persisted applying transaction is recovered', async () => {
-    const { root, worktreePath } = await fixture()
+  async function twoFileApproval(options: { nearLimit?: boolean } = {}) {
+    const { worktreePath } = await fixture()
+    const alpha = path.join(worktreePath, 'alpha.ts')
+    const beta = path.join(worktreePath, 'beta.ts')
+    if (options.nearLimit) await writeFile(beta, 'beta = 1'.padEnd(512 * 1024))
+    await chmod(alpha, 0o664)
+    await chmod(beta, 0o750)
     const changeSet = await prepareCodingChangeSet({
       id: 'change-set-recovery',
       codingRunId: 'coding-run-recovery',
@@ -109,29 +119,100 @@ describe('Coding Change Set v2', () => {
       expiresAt: '2026-08-29T08:15:00.000Z',
       proposal: [
         { path: 'alpha.ts', replacements: [{ oldText: '"old"', newText: '"new"' }] },
-        { path: 'beta.ts', replacements: [{ oldText: '= 1', newText: '= 2' }] },
+        { path: 'beta.ts', replacements: [{ oldText: '= 1', newText: options.nearLimit ? '= 20' : '= 2' }] },
       ],
     })
-    await applyCodingChangeSetAtomically({
+    return { alpha, beta, worktreePath, changeSet }
+  }
+
+  it('allows a clean retry when the last file drifted before any workspace writes', async () => {
+    const { alpha, beta, worktreePath, changeSet } = await twoFileApproval()
+    const original = await readFile(beta)
+    const apply = () => applyCodingChangeSetAtomically({ worktreePath, changeSet, now: '2026-08-29T08:01:00.000Z' })
+    await writeFile(beta, 'later edit')
+    await expect(apply()).rejects.toThrow('digest drifted')
+    expect(await readFile(alpha, 'utf8')).toContain('"old"')
+    await writeFile(beta, original)
+    await expect(apply()).resolves.toMatchObject({ changedPaths: ['alpha.ts', 'beta.ts'] })
+  })
+
+  async function interruptedChangeSet(options: { nearLimit?: boolean } = {}) {
+    const { alpha, beta, worktreePath, changeSet } = await twoFileApproval(options)
+    const { transactionDirectory } = await applyCodingChangeSetAtomically({
       changeSet,
       worktreePath,
       now: '2026-08-29T08:01:00.000Z',
     })
+    const manifestPath = path.join(transactionDirectory, 'manifest.json')
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
+      status: string
+      entries: Array<{ backupPath: string; fileMode?: number }>
+    }
+    manifest.status = 'applying'
+    const resume = async () => {
+      await writeFile(manifestPath, JSON.stringify(manifest), 'utf8')
+      return applyCodingChangeSetAtomically({ changeSet, worktreePath, now: '2026-08-29T08:02:00.000Z' })
+    }
+    return { alpha, beta, manifest, resume }
+  }
 
-    const transactionRoot = path.join(root, '.devflow-coding-transactions')
-    const [transactionName] = await readdir(transactionRoot)
-    const manifestPath = path.join(transactionRoot, transactionName!, 'manifest.json')
-    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>
-    await writeFile(manifestPath, JSON.stringify({ ...manifest, status: 'applying' }), 'utf8')
-
-    await expect(applyCodingChangeSetAtomically({
-      changeSet,
-      worktreePath,
-      now: '2026-08-29T08:02:00.000Z',
-    })).rejects.toThrow('rolled back safely')
-    await expect(readFile(path.join(worktreePath, 'alpha.ts'), 'utf8')).resolves.toBe('export const alpha = "old"\n')
-    await expect(readFile(path.join(worktreePath, 'beta.ts'), 'utf8')).resolves.toBe('export const beta = 1\n')
+  it('restores every file and its individual permissions after an interrupted application', async () => {
+    const { alpha, beta, resume } = await interruptedChangeSet()
+    await expect(resume()).rejects.toThrow('rolled back safely')
+    expect(await readFile(alpha, 'utf8')).toBe('export const alpha = "old"\n')
+    expect(await readFile(beta, 'utf8')).toBe('export const beta = 1\n')
+    if (process.platform !== 'win32') {
+      expect((await stat(alpha)).mode & 0o777).toBe(0o664)
+      expect((await stat(beta)).mode & 0o777).toBe(0o750)
+    }
   })
+
+  it('recovers a bounded original when the approved replacement grew past the input limit', async () => {
+    const { beta, resume } = await interruptedChangeSet({ nearLimit: true })
+    expect((await stat(beta)).size).toBe(512 * 1024 + 1)
+    await expect(resume()).rejects.toThrow('rolled back safely')
+    expect(await readFile(beta, 'utf8')).toBe('beta = 1'.padEnd(512 * 1024))
+  })
+
+  it('keeps legacy recovery private when the manifest predates saved file modes', async () => {
+    const { alpha, manifest, resume } = await interruptedChangeSet()
+    delete manifest.entries[0]!.fileMode
+    await expect(resume()).rejects.toThrow('rolled back safely')
+    expect(await readFile(alpha, 'utf8')).toContain('"old"')
+    if (process.platform !== 'win32') expect((await stat(alpha)).mode & 0o777).toBe(0o600)
+  })
+
+  it('leaves an already restored file in place while resuming the other entry', async () => {
+    const { alpha, beta, resume } = await interruptedChangeSet()
+    await writeFile(alpha, 'export const alpha = "old"\n')
+    const inode = (await stat(alpha)).ino
+    await expect(resume()).rejects.toThrow('rolled back safely')
+    expect((await stat(alpha)).ino).toBe(inode)
+    expect(await readFile(beta, 'utf8')).toBe('export const beta = 1\n')
+  })
+
+  it.runIf(process.platform !== 'win32')('keeps a subsequent permission change private during recovery', async () => {
+    const { alpha, beta, resume } = await interruptedChangeSet()
+    await chmod(beta, 0o600)
+    await expect(resume()).rejects.toThrow(/recovery conflict/)
+    expect((await stat(beta)).mode & 0o777).toBe(0o600)
+    expect(await readFile(alpha, 'utf8')).toContain('"new"')
+  })
+
+  it.each(['damaged backup', 'external edit', 'invalid mode', 'misplaced backup'])(
+    'leaves the entire tree intact when the second entry has a recovery conflict (%s)',
+    async problem => {
+      const { alpha, beta, manifest, resume } = await interruptedChangeSet()
+      const entry = manifest.entries[1]!
+      if (problem === 'damaged backup') await writeFile(entry.backupPath, 'incomplete')
+      if (problem === 'external edit') await writeFile(beta, 'later edit')
+      if (problem === 'invalid mode') entry.fileMode = 0o1777
+      if (problem === 'misplaced backup') entry.backupPath = manifest.entries[0]!.backupPath
+      await expect(resume()).rejects.toThrow(/recovery conflict/)
+      expect(await readFile(alpha, 'utf8')).toBe('export const alpha = "new"\n')
+      expect(await readFile(beta, 'utf8')).toBe(problem === 'external edit' ? 'later edit' : 'export const beta = 2\n')
+    },
+  )
 
   it('rejects symlinks, repeated anchors, digest drift, and tampered canonical state', async () => {
     const { worktreePath } = await fixture()

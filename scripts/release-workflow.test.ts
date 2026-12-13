@@ -199,6 +199,7 @@ describe('GitHub release workflow', () => {
 describe('GitHub verify workflow', () => {
   it('exercises Auto, Fast, Agent and saved V2 approvals separately in macOS Electron', () => {
     const job = jobBlock(readWorkflow(verifyWorkflowPath), 'macos-verify')
+    expect(job).toMatch(/umask 077\n\s+corepack pnpm exec vitest run apps\/desktop\/electron\/coding-change-set\.test\.ts/u)
     const commands = job.split('\n').map((line) => line.trim().replace(/^- /u, ''))
     const smoke = 'run: node scripts/native-coding-electron-smoke.mjs --built-desktop'
     const build = commands.indexOf('run: corepack pnpm build')
