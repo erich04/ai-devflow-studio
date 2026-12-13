@@ -10,7 +10,7 @@ import { parseEnv } from 'node:util'
 import { createServer } from 'node:net'
 import { _electron as electron } from '@playwright/test'
 import { serviceEnvironment } from './devflow-b-service-env.mjs'
-const root=fileURLToPath(new URL('..',import.meta.url)), requireDesktop=createRequire(new URL('../apps/desktop/package.json',import.meta.url))
+const root=fileURLToPath(new URL('../..',import.meta.url)), requireDesktop=createRequire(new URL('../../apps/desktop/package.json',import.meta.url))
 const ready=JSON.parse(await readFile(process.argv[2],'utf8'))
 assert(ready.schema.startsWith('b_live_')&&ready.scenario==='opencode')
 const postgres=JSON.parse(await readFile(path.join(path.dirname(ready.output),'postgres.json'),'utf8'))
@@ -37,7 +37,7 @@ try{
  start('web',['pnpm','--filter','@ai-devflow/web','exec','next','dev','-H','127.0.0.1','-p',new URL(ready.webUrl).port],common);await wait(`${ready.webUrl}/health`)
  const env=serviceEnvironment('desktop',process.env,{...common,DEVFLOW_B_HARNESS:'1',DEVFLOW_B_GATEWAY_CONFIG:ready.gatewayConfig,DEVFLOW_USER_DATA_DIR:ready.profile,DEVFLOW_DATA_PROFILE_REGISTRY_PATH:path.join(ready.output,'profiles.json')})
  delete env.ELECTRON_RUN_AS_NODE;delete env.VITE_DEV_SERVER_URL
- desktop=await electron.launch({executablePath:requireDesktop('electron'),cwd:path.join(root,'apps/desktop'),args:[path.join(root,'scripts/devflow-b-electron-bootstrap.cjs'),`--remote-debugging-port=${new URL(ready.cdpUrl).port}`],env})
+ desktop=await electron.launch({executablePath:requireDesktop('electron'),cwd:path.join(root,'apps/desktop'),args:[path.join(root,'scripts/archive/devflow-b-electron-bootstrap.cjs'),`--remote-debugging-port=${new URL(ready.cdpUrl).port}`],env})
  const page=await desktop.firstWindow();await page.waitForLoadState('domcontentloaded')
  const state=await page.evaluate(()=>window.aiDevFlowDesktop.loadState())
  assert(state.runs.some(run=>run.id===ready.runId),'Original B Run was not recovered')

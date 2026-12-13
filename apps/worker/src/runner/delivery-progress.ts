@@ -1,4 +1,4 @@
-import { digestExecutionJson, executionRecord, type ExecutionObject } from '@ai-devflow/shared'
+import { assessVerification, digestExecutionJson, executionRecord, type ExecutionObject } from '@ai-devflow/shared'
 import { DeliveryError, type DeliveryAttempt, type FileSet } from './verified-delivery'
 
 type Step = { criterionId:string; files:string[] }
@@ -50,8 +50,9 @@ export class DeliveryProgress {
     this.seen.add(revision)
     const proof = await this.delivery.check(files)
     const verification = { ...proof, repairRounds:this.repairs.length, repairs:[...this.repairs] }
-    if (proof.status === 'passed') return { status:'passed' as const, executionPlan, verification }
-    if (this.repairs.length >= 2 || lastTurn)
+    const decision = assessVerification({ outcome: proof.status, failedRevisions: this.repairs.length + 1, lastTurn })
+    if (decision === 'accepted') return { status:'passed' as const, executionPlan, verification }
+    if (decision !== 'repair')
       throw new DeliveryError('VERIFICATION_FAILED', 'Candidate rejected', { ...diagnostics, executionPlan, verification })
     const failed = proof.cases.filter(row => !row.passed).map(row => ({
       id:row.id, layer:row.layer ?? 'cli', reason:row.reason ?? 'unexpected_result', inspect:row.inspect ?? [],

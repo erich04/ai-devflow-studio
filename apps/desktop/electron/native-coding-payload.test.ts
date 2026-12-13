@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { validateNativeHistory, type NativeConversationRequest } from '@ai-devflow/shared'
 import { boundedContext } from './native-coding-context-fixture'
 import { codingContext, codingHistory, codingProjection } from './native-coding-context'
-import { codingRequestBudget } from './native-coding-capacity'
+import { codingRequestBudget } from './harness/capacity'
 
 function setup(limit: number, remaining?: { calls: number; bytes: number; previousBytes: number }) {
   const { provider, input, session } = boundedContext(8, limit, 3500)

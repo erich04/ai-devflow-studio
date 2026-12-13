@@ -1,4 +1,4 @@
-import { requestsLostAcknowledgement } from './native-coding-lost-reply'
+import { requestsLostAcknowledgement } from './harness/lost-reply'
 import ts from 'typescript'
 
 export type PublicStoreRoundTrip = { write: string; read: string }

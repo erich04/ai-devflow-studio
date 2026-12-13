@@ -1,3 +1,4 @@
+import type { CodingSandboxNetwork } from '@ai-devflow/shared'
 import { execFile } from 'node:child_process'
 import { access, lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
@@ -7,7 +8,7 @@ import { codingDigest } from './coding-candidate-workspace'
 
 type Command = { executable: string; args: string[] }
 type Backend = 'seatbelt' | 'bubblewrap' | 'landlock'
-export type CodingSandboxInput = Command & { cwd: string; temporaryDirectory: string; network: 'none' | 'enabled'; platform?: NodeJS.Platform; linuxBackend?: 'bubblewrap' | 'landlock' | undefined }
+export type CodingSandboxInput = Command & { cwd: string; temporaryDirectory: string; network: CodingSandboxNetwork; mirrorPort?: number; platform?: NodeJS.Platform; linuxBackend?: 'bubblewrap' | 'landlock' | undefined }
 const exec = promisify(execFile)
 const helperPath = () => path.join(import.meta.dirname, '..', 'dist-electron', 'native', 'coding-linux-sandbox')
 const runnable = async (file: string) => { try { await access(file, constants.X_OK); return true } catch { return false } }
@@ -49,36 +50,43 @@ async function readableRoots(platform: NodeJS.Platform, executable: string): Pro
 }
 
 /** Restrict reads as well as writes: host transcripts, frozen checks and credentials stay outside C/V. */
-export function codingSeatbeltPolicy(readable: string[], writable: string[], network: 'none' | 'enabled'): string {
+export function codingSeatbeltPolicy(readable: string[], writable: string[], network: CodingSandboxNetwork, mirrorPort?: number): string {
   const forms = ['(version 1)', '(deny default)', '(allow process-exec process-fork)', '(allow signal (target same-sandbox))',
     '(allow process-info* (target same-sandbox))', '(allow sysctl-read)', '(allow file-read-metadata)',
     `(allow file-read* (literal "/") ${[...readable, ...writable].map(root => `(subpath ${sb(root)})`).join(' ')})`,
     '(allow file-read* (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))',
     '(allow file-write-data (literal "/dev/null"))', `(allow file-write* ${writable.map(root => `(subpath ${sb(root)})`).join(' ')})`]
+  if (network === 'npm_registry') {
+    if (!mirrorPort || !Number.isInteger(mirrorPort) || mirrorPort < 1024 || mirrorPort > 65535) {
+      throw new Error('No npm mirror available')
+    }
+    forms.push(`(allow network-outbound (remote tcp "localhost:${mirrorPort}"))`)
+  }
   if (network === 'enabled') forms.push('(allow network-bind (local ip "*:*"))', '(allow network-inbound (local ip "*:*"))', '(allow network-outbound (remote ip "*:*"))',
     '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
     '(allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd"))')
   return forms.join('\n')
 }
 
-export async function codingSandboxAvailability(): Promise<{ available: boolean; reason: string }> {
+export async function codingSandboxAvailability(): Promise<{ available: boolean; reason: string; npmRegistry?: boolean }> {
   const available = process.platform === 'darwin' ? await runnable('/usr/bin/sandbox-exec')
     : process.platform === 'linux' && (await runnable('/usr/bin/bwrap') || await runnable('/bin/bwrap') || await runnable(helperPath()))
-  return { available, reason: available ? '仅可写本任务工作区和私有临时目录；宿主私有资料不可读，默认断网。启动时核验系统隔离，失败就停止。' : '本机系统沙箱不可用；不会自动改用无沙箱执行。请配置受管容器，或明确选择本机可信执行。' }
+  return { available, ...(available && process.platform === 'darwin' ? { npmRegistry: true } : {}), reason: available ? '仅可写本任务工作区和私有临时目录；宿主私有资料不可读，默认断网。启动时核验系统隔离，失败就停止。' : '本机系统沙箱不可用；不会自动改用无沙箱执行。请配置受管容器，或明确选择本机可信执行。' }
 }
 
 /** Probe before dispatch. Falling back after the real command starts would replay side effects. */
 export async function prepareCodingSandbox(input: CodingSandboxInput): Promise<Command & { backend: Backend; policyDigest: string }> {
   const platform = input.platform ?? process.platform
   if (!['darwin', 'linux'].includes(platform)) throw new Error('OS sandbox unavailable on this platform; no unconfined fallback')
+  if (input.network === 'npm_registry' && platform !== 'darwin') throw new Error('npm mirror requires the macOS sandbox')
   const cwd = await canonical(input.cwd), temporaryDirectory = await canonical(input.temporaryDirectory)
   const readonly = await readableRoots(platform, input.executable), writable = [cwd, temporaryDirectory]
   if (readonly.some(root => cwd === root || cwd.startsWith(`${root}/`) || temporaryDirectory === root || temporaryDirectory.startsWith(`${root}/`))) throw new Error('OS sandbox unavailable: task directories must not overlap system read roots')
-  const digest = codingDigest(JSON.stringify({ platform, readonly, writable, network: input.network }))
+  const digest = codingDigest(JSON.stringify({ platform, readonly, writable, network: input.network, mirrorPort: input.mirrorPort }))
   const wrap = (backend: Backend, executable: string, prefix: string[]): Command & { backend: Backend; policyDigest: string } => ({ executable, args: [...prefix, input.executable, ...input.args], backend, policyDigest: digest })
   const probe = async (command: Command) => { await exec(command.executable, command.args, { cwd, timeout: 5000, maxBuffer: 8192, env: { PATH: process.env.PATH, HOME: temporaryDirectory, TMPDIR: temporaryDirectory } }) }
   if (platform === 'darwin') {
-    const prefix = ['-p', codingSeatbeltPolicy(readonly, writable, input.network)]
+    const prefix = ['-p', codingSeatbeltPolicy(readonly, writable, input.network, input.mirrorPort)]
     try { await probe({ executable: '/usr/bin/sandbox-exec', args: [...prefix, '/usr/bin/true'] }) }
     catch { throw new Error('OS sandbox unavailable: macOS Seatbelt could not enforce the policy; no unconfined fallback') }
     return wrap('seatbelt', '/usr/bin/sandbox-exec', prefix)

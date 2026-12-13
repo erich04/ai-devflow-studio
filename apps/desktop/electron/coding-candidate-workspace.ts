@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { chmod, cp, link, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import type { BigIntStats } from 'node:fs'
 import path from 'node:path'
+import { excludedCodingInput } from './harness/input-policy'
 import os from 'node:os'
 
 const exec = promisify(execFile)
@@ -108,7 +109,7 @@ async function scanCodingTree(root: string, excludedPaths: string[], saveBlob?: 
   let totalBytes = 0, rootChecked = false
   const capacity = (size: number) => { if (size > 32 * 1024 * 1024 || files.length >= 200_000 || (totalBytes += size) > 2 * 1024 ** 3) throw new Error('Cannot establish complete coding manifest: capacity exceeded') }
   const clock = cache ? await filesystemClock(cache.clockFile) : null, hashes: CodingHashCache['files'] = new Map()
-  const excluded = (relative: string) => relative.toLowerCase() === '.git' || excludedPaths.some(item => item.includes('/') ? relative === item || relative.startsWith(`${item}/`) : relative.split('/').includes(item))
+  const excluded = (relative: string) => excludedCodingInput(relative, excludedPaths)
   const walk = async (directory: string, prefix: string): Promise<void> => {
     for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : 1)) {
       const relative = prefix ? `${prefix}/${entry.name}` : entry.name

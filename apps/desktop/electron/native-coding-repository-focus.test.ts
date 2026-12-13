@@ -138,7 +138,7 @@ it('signals costly discovery after distinct reads, without authorizing an edit o
     expect(stored!.transcript.some((m) => m.content?.includes('identifiersSeen'))).toBe(false)
     expect(stored!.status).toBe('paused')
     expect(stored!.revisions).toHaveLength(0)
-    const { discoveryGuidance } = await import('./native-coding-progress')
+    const { discoveryGuidance } = await import('./harness/progress')
     const active = { ...stored!, progressReads: true as const, progressFingerprints: ['a', 'b', 'c'] }
     const visible = active.transcript.slice(
       0,

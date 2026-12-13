@@ -5,8 +5,8 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron } from '@playwright/test'
-const root = fileURLToPath(new URL('..', import.meta.url))
-const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url))
+const root = fileURLToPath(new URL('../..', import.meta.url))
+const requireDesktop = createRequire(new URL('../../apps/desktop/package.json', import.meta.url))
 const ready = JSON.parse(await readFile(process.argv[2], 'utf8'))
 assert(ready.scenario === 'no-opencode' && ready.schema.startsWith('b_live_'))
 assert(ready.output.startsWith(path.join(root, '.tmp/devflow-b-20261023/no-opencode-')))
@@ -24,7 +24,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { stopReque
 try {
   await rm(path.join(ready.output, 'STOP'), { force: true })
   desktop = await electron.launch({ executablePath: requireDesktop('electron'), cwd: path.join(root, 'apps/desktop'),
-    args: [path.join(root, 'scripts/devflow-b-electron-bootstrap.cjs'), `--remote-debugging-port=${new URL(ready.cdpUrl).port}`], env })
+    args: [path.join(root, 'scripts/archive/devflow-b-electron-bootstrap.cjs'), `--remote-debugging-port=${new URL(ready.cdpUrl).port}`], env })
   const page = await desktop.firstWindow(); await page.waitForLoadState('domcontentloaded')
   const result = await page.evaluate(async ready => {
     const api = window.aiDevFlowDesktop, state = await api.loadState()

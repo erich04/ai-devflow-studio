@@ -91,7 +91,7 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
     if (status) onStatus?.({ codingRunId, status })
   }, [codingRunId, status, onStatus])
   const [permissionMode, setPermissionMode] = useState<CodingPermissionMode>('ask')
-  const [profile, setProfile] = useState<'os_sandbox' | 'trusted_local' | 'container'>('os_sandbox'), [allowNetwork, setAllowNetwork] = useState(false)
+  const [profile, setProfile] = useState<'os_sandbox' | 'trusted_local' | 'container'>('os_sandbox'), [network, setNetwork] = useState<'none' | 'npm_registry' | 'enabled'>('none')
   const accept = useCallback((next: CodingHarnessSnapshot) => setSnapshot(previous => previous?.codingRunId === next.codingRunId && previous.version > next.version ? previous : next), [])
   const refresh = useCallback(async () => {
     if (!api.codingHarness) return
@@ -166,7 +166,7 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
           ? '本次授权包括先用原始代码的独立副本，在断网容器内预检生成的 Node 检查。'
           : null}
       </p>}
-      <p>输入快照包含当前目录中的源文件与新增文件，依赖和缓存目录排除。摘要：{snapshot.execution?.inputDigest}</p>
+      <p>输入快照包含当前目录中的源文件与新增文件。新任务排除 .env、.env.*、.aws、.ssh、credentials、依赖和缓存目录，其他文件仍可能包含敏感信息。摘要：{snapshot.execution?.inputDigest}</p>
       {snapshot.execution?.dirtyPaths?.length ? <details open><summary>这次一并纳入的现有改动（授权即确认此输入）</summary><pre>{snapshot.execution.dirtyPaths.join('\n')}</pre></details> : null}
       <label><input type="checkbox" checked={manualMode} onChange={event => setManualMode(event.target.checked)} />本任务没有适用的自动测试，事先选择人工验收</label>
       {manualMode ? <label>人工验收计划<textarea aria-label="人工验收计划" value={manualPlan} onChange={event => setManualPlan(event.target.value)} /><small>写明检查步骤与预期结果。最终需填写实际检查依据；不会产生自动测试通过记录，工作流的测试门禁仍保留。</small></label> : <pre>{snapshot.execution?.testCommand || '尚无自动测试命令；请选择明确的人工验收计划。'}</pre>}
@@ -177,8 +177,12 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
       <p>{snapshot.execution?.profiles.find(item => item.kind === profile)?.reason}</p>
       <label>额外操作权限 <select value={permissionMode} onChange={event => setPermissionMode(event.target.value as CodingPermissionMode)}><option value="ask">逐条确认</option><option value="sandbox_rules">沙箱内按规则放行</option><option value="unattended">无人值守（需要确认时拒绝）</option></select></label>
       <p>规则按命令和参数逐项匹配；复合命令需确认。上面已展示的测试和安装计划属于本次开工授权。</p>
-      {profile === 'os_sandbox' ? <label><input type="checkbox" checked={allowNetwork} onChange={event => setAllowNetwork(event.target.checked)} />允许本任务沙箱命令联网（默认关闭，含安装脚本和子任务）</label> : null}
-      <button disabled={busy || !snapshot.execution?.profiles.find(item => item.kind === profile)?.available || (manualMode ? !manualPlan.trim() : !snapshot.execution?.testCommand.trim())} onClick={() => void command({ type: 'authorize', profile, permissionMode, ...(profile === 'os_sandbox' ? { network: allowNetwork ? 'enabled' : 'none' } : {}), ...(manualMode ? { manualValidationPlan: manualPlan } : {}) })}>授权并开始</button>
+      {profile === 'os_sandbox' && snapshot.execution?.profiles.some(item => item.kind === profile && item.npmRegistry) && <label>
+        <input type="checkbox" checked={network === 'npm_registry'} onChange={event => setNetwork(event.target.checked ? 'npm_registry' : 'none')} />
+        仅允许查询和下载公共 npm 包（包名会发送到 registry.npmjs.org，其他地址仍断网）
+      </label>}
+      {profile === 'os_sandbox' ? <label><input type="checkbox" checked={network === 'enabled'} onChange={event => setNetwork(event.target.checked ? 'enabled' : 'none')} />允许本任务沙箱命令联网（完整网络，默认关闭，含安装脚本和子任务）</label> : null}
+      <button disabled={busy || !snapshot.execution?.profiles.find(item => item.kind === profile)?.available || (manualMode ? !manualPlan.trim() : !snapshot.execution?.testCommand.trim())} onClick={() => void command({ type: 'authorize', profile, permissionMode, ...(profile === 'os_sandbox' ? { network } : {}), ...(manualMode ? { manualValidationPlan: manualPlan } : {}) })}>授权并开始</button>
     </div> : null}
     {!snapshot.controlUnavailableReason && snapshot.permission ? <div className="coding-permission-card"><h4>{snapshot.permission.title}</h4><pre>{snapshot.permission.details}</pre>
       <button disabled={busy} onClick={() => void command({ type: 'permission', permissionId: snapshot.permission!.id, decision: 'approved' })}>允许这次操作</button>

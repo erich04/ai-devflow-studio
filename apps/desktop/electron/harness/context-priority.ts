@@ -1,6 +1,6 @@
 import type { NativeToolMessage } from '@ai-devflow/shared'
-import type { NativeCodingSession } from './native-coding-session'
-import type { CodingCapacityEvidence } from './native-coding-capacity'
+import type { NativeCodingSession } from '../native-coding-session'
+import type { CodingCapacityEvidence } from './capacity'
 
 // Same observed hit threshold as the worker. A cold interval, changed
 // objective, summary, incomplete receipt or inconsistent split loses the hint.

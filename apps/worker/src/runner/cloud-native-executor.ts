@@ -1,5 +1,5 @@
 import {
-  deepSeekToolHistory, type DeliveryHistory, type ExecutionJob,
+  deepSeekToolHistory, nextHarnessTurn, nativeCallEnvelope, type DeliveryHistory, type ExecutionJob,
   classifyToolSideEffect, digestExecutionJson, evaluateToolTimeoutDecision, executionRecord,
   redactSensitiveText, type ExecutionObject, type NativeToolMessage, type NativeToolCall,
 } from '@ai-devflow/shared'
@@ -222,16 +222,18 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
     const metrics = (turns:number) => ({usage:summarizeUsage(samples),turns,toolCalls,toolCounts,rejectedPlans,
       ...(history && { context:history.summary() }),...(recall && {recall:recall.report})})
     let overflow: 'ready' | 'fold' | 'retried' = 'ready'
-    for (let turns = 1; turns <= maxTurns; turns++) {
+    for (let turns = 1; ; turns++) {
+      const turn = nextHarnessTurn({ used: turns - 1, maximum: maxTurns })
+      if (turn.phase === 'stop') break
       signal.throwIfAborted()
-      if (delivery && maxTurns>=6 && maxTurns-turns===2) messages.push({role:'user',
+      if (delivery && maxTurns >= 6 && turn.remaining === 3) messages.push({role:'user',
         content:'Three model replies left including this one. Prioritize missing edits, verify the essentials and finish for independent checks.'})
       const ceiling = provider === 'openai' ? { max_completion_tokens: maxOutputTokens } : { max_tokens: maxOutputTokens }
       const serialize = (view: NativeToolMessage[]) => JSON.stringify({ model,
         messages:[system, ...(provider==='deepseek' ? deepSeekToolHistory(view) : view)], tools, ...(budget && ceiling),
-        ...(delivery && turns===maxTurns && {tool_choice:'none'}) })
+        ...(delivery && turn.phase === 'submit' && {tool_choice:'none'}) })
       const checkpoint = 'Earlier tool results belong to the current task. Continue from them, do not restart. ' +
-        'Executed calls: '+JSON.stringify(toolCounts)+'. Remaining replies including this one: '+(maxTurns-turns+1)+
+        'Executed calls: '+JSON.stringify(toolCounts)+'. Remaining replies including this one: '+turn.remaining+
         (delivery ? '. Finish with a text reply to run the independent checks.' : '.')
       const projected = history?.project(messages,serialize,overflow==='fold',checkpoint)
       if (overflow === 'fold') overflow = 'retried'
@@ -247,7 +249,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         if (!(error instanceof ContextRejected)) throw error
         samples.push(error.usage)
         // Only a classified rejection with settled accounting gets another turn.
-        if (!history || overflow !== 'ready' || turns === maxTurns)
+        if (!history || overflow !== 'ready' || turn.phase === 'submit')
           throw new DeliveryError('CONTEXT_LIMIT', 'Provider rejected this context', { usage:summarizeUsage(samples), ...(history && { context:history.summary() }) })
         overflow = 'fold'
         continue
@@ -271,7 +273,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
             const bytes = await ctx.sandbox.readFile(ctx.handle, name, { maxBytes: 128 * 1024, encoding: 'buffer' })
             files[name] = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(bytes))
           }
-          const review = await trace.step('acceptance',()=>progress.verify(files, turns === maxTurns, metrics(turns)),r=>r.status!=='repair')
+          const review = await trace.step('acceptance',()=>progress.verify(files, turn.phase === 'submit', metrics(turns)),r=>r.status!=='repair')
           signal.throwIfAborted()
           if (review.status === 'repair') {
             messages.push({ role:'assistant', content:message.content,
@@ -318,6 +320,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         }
         return { id, action:parseAction(fn.name,args) }
       })
+      nativeCallEnvelope(wireCalls, tools.map(tool => tool.function.name))
       if (message.content != null && typeof message.content !== 'string') throw new Error('Invalid tool message')
       messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: wireCalls,
         ...(typeof message.reasoning_content === 'string' && { reasoning_content: message.reasoning_content }) })

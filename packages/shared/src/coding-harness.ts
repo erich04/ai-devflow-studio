@@ -7,9 +7,10 @@ type CommandBase = { protocolVersion: 2; codingRunId: string }
 type Mutation = CommandBase & { commandId: string; expectedVersion: number }
 export type CodingHarnessDetail = { kind: 'message' | 'diff'; id: string; offset: number; revisionDigest?: string }
 export type CodingHarnessPage = { historyOffset?: number; revisionOffset?: number; detail?: CodingHarnessDetail }
+export type CodingSandboxNetwork = 'none' | 'npm_registry' | 'enabled'
 export type CodingHarnessCommand =
   | (CommandBase & CodingHarnessPage & { type: 'get' })
-  | (Mutation & { type: 'authorize'; profile: 'os_sandbox' | 'trusted_local' | 'container'; network?: 'none' | 'enabled'; permissionMode?: CodingPermissionMode; manualValidationPlan?: string })
+  | (Mutation & { type: 'authorize'; profile: 'os_sandbox' | 'trusted_local' | 'container'; network?: CodingSandboxNetwork; permissionMode?: CodingPermissionMode; manualValidationPlan?: string })
   | (Mutation & { type: 'pause' | 'resume' | 'cancel' | 'retry_unknown' | 'renew_authorization' })
   | (Mutation & { type: 'cleanup_scratch' })
   | (Mutation & { type: 'steer'; text: string })
@@ -141,7 +142,7 @@ export type CodingHarnessSnapshot = CodingHarnessSummary & {
   messages: Array<{ id: string; role: 'user' | 'assistant' | 'tool'; text: string; truncated?: boolean }>
   question?: { id: string; text: string; options: string[] }
   permission?: { id: string; title: string; details: string }
-  execution?: { testCommand: string; dependencyCommand?: string; baseline: string; inputDigest?: string; dirtyPaths?: string[]; maxTokens?: number; maxCostUsd?: number; profiles: Array<{ kind: 'os_sandbox' | 'trusted_local' | 'container'; available: boolean; reason: string }> }
+  execution?: { testCommand: string; dependencyCommand?: string; baseline: string; inputDigest?: string; dirtyPaths?: string[]; maxTokens?: number; maxCostUsd?: number; profiles: Array<{ kind: 'os_sandbox' | 'trusted_local' | 'container'; available: boolean; reason: string; npmRegistry?: boolean }> }
   revision?: { id: string; digest: string; summary: string; files: Array<{ path: string; kind: string; sourcePath?: string; beforeHash: string | null; afterHash: string | null; binary: boolean; diff: string; truncated?: boolean }> }
   detail?: CodingHarnessDetail & { text: string; total: number; previous: number | null; next: number | null }
   /** Advisory conflicts with the initial memory at read time, independent of model output. */
@@ -189,7 +190,7 @@ export function parseCodingHarnessCommand(value: unknown): CodingHarnessCommand 
   if ('reviewOverride' in input && (typeof input.reviewOverride !== 'string' || !input.reviewOverride.trim() || input.reviewOverride.length > 2000)) throw new Error('Invalid peer review override')
   if ('revisionDigest' in input && (typeof input.revisionDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(input.revisionDigest))) throw new Error('Invalid revision digest')
   if ('profile' in input && !['os_sandbox', 'trusted_local', 'container'].includes(String(input.profile))) throw new Error('Invalid coding execution profile')
-  if ('network' in input && (input.type !== 'authorize' || input.profile !== 'os_sandbox' || !['none', 'enabled'].includes(String(input.network)))) throw new Error('Invalid sandbox network authorization')
+  if ('network' in input && (input.type !== 'authorize' || input.profile !== 'os_sandbox' || !['none', 'npm_registry', 'enabled'].includes(String(input.network)))) throw new Error('Invalid sandbox network authorization')
   if ('decision' in input && !['approved', 'rejected'].includes(String(input.decision))) throw new Error('Invalid coding permission decision')
   if ('permissionMode' in input && !['ask', 'sandbox_rules', 'unattended'].includes(String(input.permissionMode))) throw new Error('Invalid coding permission mode')
   if ('scope' in input && (input.decision !== 'approved' || !['once', 'task'].includes(String(input.scope)))) throw new Error('Invalid coding permission scope')

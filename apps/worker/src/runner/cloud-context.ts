@@ -1,4 +1,4 @@
-import { repeatedObservation, sha256Text, isArchiveNeedle, type NativeToolMessage } from '@ai-devflow/shared'
+import { advanceProgress, type HarnessProgress, sha256Text, isArchiveNeedle, type NativeToolMessage } from '@ai-devflow/shared'
 import { ContextCollapseEngine } from '@ai-devflow/shared/node/context-collapse'
 import { archivedTextPage } from '@ai-devflow/shared/node/archived-tool-result'
 import { DeliveryError } from './verified-delivery'
@@ -128,18 +128,17 @@ export class CloudContext {
 /** A batch identity excludes volatile call IDs. Writes and arbitrary commands
  * reset the read streak even if their textual acknowledgement is identical. */
 export class ReadProgress {
-  private fingerprints:string[] = []
-  private next:string|undefined
-  async observe(reads:unknown[] | null) {
+  private progress: HarnessProgress = { fingerprints: [] }
+  async observe(reads: unknown[] | null) {
     if (!reads) {
-      this.fingerprints=[]
-      this.next=undefined
+      this.progress = { fingerprints: [] }
       return 'continue'
     }
-    const current = await sha256Text(JSON.stringify(reads))
-    if (current === this.next) return 'stop'
-    this.fingerprints = [...this.fingerprints,current].slice(-9)
-    this.next = repeatedObservation(this.fingerprints,3,3)
-    return this.next ? 'warn' : 'continue'
+    const next = advanceProgress(this.progress, 'read', await sha256Text(JSON.stringify(reads)), 3)
+    if (next.stop) return 'stop'
+    this.progress = next
+    if (!next.nudge) return 'continue'
+    next.nudge.delivered = true
+    return 'warn'
   }
 }

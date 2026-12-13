@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { resolveRequestPolicy, type NativeConversationRequest } from '@ai-devflow/shared'
-import { codingRequestBudget, assertCodingCapacity, validateCapacityEvidence } from './native-coding-capacity'
-import { nativeRequestBudget } from './native-request-budget'
+import { codingRequestBudget, assertCodingCapacity, validateCapacityEvidence } from './capacity'
+import { nativeRequestBudget } from '../native-request-budget'
 
 const request: NativeConversationRequest = {
   systemPrompt: 'Hi',

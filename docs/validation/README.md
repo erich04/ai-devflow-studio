@@ -14,6 +14,10 @@
 | 第二个 Agent 值得用吗 | 24 次尝试含 2 次缺交，独立审查路径最终通过 17 次 | [配对和增量成本](2026-12-13-collaboration/README.md) |
 | 测试全绿能否复现原问题 | 12 题里 9 套终稿能复现旧问题，其中 8 套又检出两个指定变体并完成隔离交付 | [公开测试与反例](2026-12-13-test-comparison/README.md) |
 
+## 真实仓库对照的起点
+
+[优化前版本、任务选择与 27 个问题的证据](2026-12-13-native-baseline/README.md)固定两套独立评测的边界。历史小题、待运行的整仓任务和实际可合入的修订分别统计。
+
 ## 桌面编码
 
 ### 为什么保留原文
@@ -26,7 +30,7 @@
 
 ### 为什么保留两种执行器
 
-[Native 策略](../../apps/desktop/electron/native-coding-policy.ts)让宿主控制编辑范围、升级和审批。默认 Auto 从 Fast 开始，必要时在同一会话转入 Agent。OpenCode 有独立的工具循环，由适配层处理[子任务](../engineering/opencode-bounded-tasks.md)和授权。[容量检查](../../apps/desktop/electron/native-coding-capacity.ts)分别检查上下文、请求字节和整项任务上限。[提交预算](../../apps/desktop/electron/native-coding-delivery-budget.ts)按近期消耗提示收敛，真正的额度仍在请求前核验。
+[Native 策略](../../apps/desktop/electron/harness/policy.ts)让宿主控制编辑范围、升级和审批。默认 Auto 从 Fast 开始，必要时在同一会话转入 Agent。OpenCode 有独立的工具循环，由适配层处理[子任务](../engineering/opencode-bounded-tasks.md)和授权。[容量检查](../../apps/desktop/electron/harness/capacity.ts)分别检查上下文、请求字节和整项任务上限。[提交预算](../../apps/desktop/electron/harness/delivery-budget.ts)按近期消耗提示收敛，真正的额度仍在请求前核验。
 
 [30 题](2026-12-12-runtime-evidence/README.md)含 8 道历史修复的缩减版和 22 道构造题。20 道开发题、10 道预先留出的题，每条路径跑一次。历史 V2、Agent（记录中的 V3）、OpenCode、Auto 的首稿及最终成绩依次是 23 → 23、26 → 27、20 → 23、24 → 26。执行器的工具与权限有差异。`handoff-restart` 的撤销检查四路均失败。评分停在审批前，不能解释成 PR 交付率，也未完成[早期 31 题发布对照](../evaluation/README.md)。
 

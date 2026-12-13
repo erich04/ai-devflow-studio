@@ -5,9 +5,10 @@ import { codingDelegateRoles, ARCHIVE_MATCH_WINDOW, ARCHIVE_NEEDLE_LIMIT } from 
 import { archivedMessage, archivedTextPage, archivedToolResult, publicHistoryMessage } from './archived-tool-result'
 import { isPersistedOutputPath, persistedOutputFile } from './tool-result-offload'
 import { validateMemoryCitations } from './project-memory-feedback'
-import { unfinishedPlanWork } from './native-coding-plan'
+import { unfinishedPlanWork } from './harness/plan'
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
+import { privateCodingInput, excludedCodingInput } from './harness/input-policy'
 import { createAgentRuntime, resumeAgentRuntime, requestAgentAction, validateNativeToolValue, redactSensitiveValue, type AgentRuntimeScope, type NativeToolDefinition, type NativeToolJsonSchema } from '@ai-devflow/shared'
 import { createNativeToolRegistry, digestNativeToolValue, NativeToolExecutionError, type NativeToolRegistration } from './native-tool-registry'
 import { CodingCandidateWorkspace, atomicCodingFile, codingDigest, codingFilePath, codingRelativePath, snapshotCodingTree } from './coding-candidate-workspace'
@@ -18,7 +19,7 @@ import type { CodingLoopTools } from './native-coding-loop'
 import { codingCommandWithDependencyCache, codingDependencyCacheOptions, codingDependencyPlan } from './coding-dependency-preparation'
 import { restoreCodingDependencySeed } from './coding-dependency-seed'
 import { codingTestInputUpdate, codingTestInputPermissionDetails, visibleTestScope } from './coding-test-inputs'
-import { requireCodingPermission } from './native-coding-permissions'
+import { requireCodingPermission } from './harness/permissions'
 import { codingMatchingLines, queryCodingSymbols } from './coding-repository-query'
 import { codingSourceDiagnostics } from './coding-source-diagnostics'
 import { codingExtensionNames, type createCodingExtensions } from './native-coding-extensions'
@@ -135,7 +136,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   const change = (update: Parameters<typeof mutateNativeCodingSession>[2]) => mutateNativeCodingSession(host.store, host.sessionId, update)
   const readable = (relative: string) => {
     codingRelativePath(relative)
-    if (relative.split('/').some(part => /^\.env(?:\.|$)|^\.ssh$|^\.aws$|^credentials$/iu.test(part)) || workspace.identity.base.excludedPaths.some(item => relative === item || relative.startsWith(`${item}/`))) throw new Error('Path is outside authorized source scope')
+    if (privateCodingInput(relative) || excludedCodingInput(relative, workspace.identity.base.excludedPaths)) throw new Error('Path is outside authorized source scope')
   }
   const effectFile = (id: string) => path.join(workspace.root, 'effects', `${codingDigest(id)}.json`)
   const fileHash = async (relative: string) => { try { return (await workspace.read(relative)).hash } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error } }

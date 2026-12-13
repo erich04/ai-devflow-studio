@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "before": {
+    "commit": "678580203cabcf7cafc90fe80de80ded165914a6",
+    "tree": "188cec24601f7b84369c0974f30820ade0bdcf74",
+    "engine": "native-v3",
+    "strategy": "agent"
+  },
+  "legacy": {
+    "qualified": 31,
+    "arms": [
+      "native-v2",
+      "native-v3",
+      "opencode"
+    ],
+    "files": {
+      "docs/evaluation/native-coding-v3-tasks.json": "a851c0a7424670cc951a90f87c60bb933d4ed24d6b373b19df9286442adc689b",
+      "docs/evaluation/native-coding-v3-task-briefs.json": "fdcc09fe3baeb5e8db5d708abb2c1ee547418a38259ce8fe91c71b7ead25325f",
+      "docs/evaluation/native-coding-v3-qualification-20261011.json": "b4284a25b338525e0ccf54e825e48e3730706ea5082e2dc77db3d83a8c982c1c",
+      "docs/evaluation/native-coding-v3-public-test-plans.json": "8a55ca4129abd328b46a6730b0a9574f3f6c78d9365f010ccd50cabf3cdeb8fa",
+      "docs/evaluation/native-coding-v3-public-qualification-20261011.json": "c657ba4f2fe61310d33d17366d828dbbf68ae83260102c5b340411b1cad90696"
+    }
+  },
+  "repositories": {
+    "poolSha256": "abf05673c824dbee8992df823f5152e819a4354932b9639a35af04238db4f8ac",
+    "poolSize": 24,
+    "takeFirstQualified": 10,
+    "arms": [
+      "native-before",
+      "native-after",
+      "opencode"
+    ],
+    "model": "deepseek-flash",
+    "rotation": "cyclic",
+    "maxTrialsPerArm": 1
+  }
+}

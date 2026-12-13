@@ -1,6 +1,6 @@
-import { vitestAssertion } from './native-coding-vitest-assertions'
+import { vitestAssertion } from '../native-coding-vitest-assertions'
 import ts from 'typescript'
-import { codingDigest } from './coding-candidate-workspace'
+import { codingDigest } from '../coding-candidate-workspace'
 
 export const lostReplyHelper = '__devflowLoseReplyAfterCommit'
 

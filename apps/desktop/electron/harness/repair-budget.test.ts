@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { codingRepairBudget } from './native-coding-repair-budget'
+import { codingRepairBudget } from './repair-budget'
 
 it('sets earlier submission targets inside the existing total limit and releases them per repair round', () => {
   expect(codingRepairBudget({ maxSteps: 80, maxActiveMilliseconds: 900000 }, 30, 300000, 0)).toMatchObject({

@@ -7,7 +7,7 @@ import { codingDigest } from './coding-candidate-workspace'
 import { codingContext, codingHistory, codingProjection, runtimeStateMarker } from './native-coding-context'
 import { createNativeCodingSession } from './native-coding-session'
 import { boundedContext } from './native-coding-context-fixture'
-import { codingRequestBudget } from './native-coding-capacity'
+import { codingRequestBudget } from './harness/capacity'
 
 it('compacts only closed tool pairs, retains the full history, and can read the next bounded request', () => {
   const session = createNativeCodingSession({ id: 's', codingRunId: 'c', workflowRunId: 'r', nodeId: 'n', localProjectId: 'p', providerId: 'fake', model: 'test', objective: 'Preserve compatibility', now: new Date().toISOString() })

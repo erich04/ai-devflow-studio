@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -8,6 +10,39 @@ import { codingDigest } from './coding-candidate-workspace'
 import { codingShellPlan } from './coding-dependency-preparation'
 
 const directories: string[] = []
+it.runIf(process.platform === 'darwin')('restricts a command to its private read-only npm mirror and revokes it at exit', async ({ onTestFinished }) => {
+  const sibling = createServer((_request, response) => response.end('sibling'))
+  sibling.listen(0, '127.0.0.1')
+  await once(sibling, 'listening')
+  onTestFinished(() => { sibling.close(); sibling.closeAllConnections() })
+  const address = sibling.address()
+  if (!address || typeof address === 'string') throw new Error('Missing sibling listener')
+  const siblingUrl = `http://127.0.0.1:${address.port}/`
+  expect(await (await fetch(siblingUrl)).text()).toBe('sibling')
+  const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-mirror-')); directories.push(root)
+  const cwd = path.join(root, 'candidate')
+  await mkdir(cwd)
+  const runner = new CodingCommandRunner(path.join(root, 'receipts'))
+  const source = `
+    const url = process.env.npm_config_registry
+    const assert = require('node:assert/strict')
+    async function run() {
+      assert.equal((await fetch(url + '-/whoami')).status, 403)
+      await assert.rejects(fetch(${JSON.stringify(siblingUrl)}))
+      require('node:fs').writeFileSync('mirror.txt', url)
+    }
+    run().catch(e => { console.error(e); process.exitCode = 1 })
+  `
+  const job = await runner.start('registry', {
+    executable: process.execPath, args: ['-e', source], timeoutMs: 10000,
+    profile: { kind: 'os_sandbox', network: 'npm_registry' },
+  }, cwd)
+  const receipt = await runner.wait(job.id)
+  expect(receipt.status, (await runner.read(job.id, 0, 1000)).output).toBe('passed')
+  const url = await readFile(path.join(cwd, 'mirror.txt'), 'utf8')
+  expect(JSON.stringify(receipt)).not.toContain(url)
+  await expect(fetch(url)).rejects.toThrow()
+})
 it('executes an authorized real command, keeps paged output, and never reruns a completed command id', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-command-')); directories.push(root)
   const runner = new CodingCommandRunner(path.join(root, 'receipts'))

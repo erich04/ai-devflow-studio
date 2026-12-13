@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from 'node:util'
 import { COORDINATION_MAX_TASK_NODES, COORDINATION_MAX_DEPENDENCY_EDGES, redactSensitiveText, type CodingPlanNode, type CodingPlanRevision, type ReadOnlyFunctionDefinition } from '@ai-devflow/shared'
-import { codingRelativePath } from './coding-candidate-workspace'
-import type { NativeCodingSession } from './native-coding-session'
-import type { CodingDeliveryEvidence } from './coding-evidence-v3'
+import { codingRelativePath } from '../coding-candidate-workspace'
+import type { NativeCodingSession } from '../native-coding-session'
+import type { CodingDeliveryEvidence } from '../coding-evidence-v3'
 
 const verifyId = 'host-verify'
 const statuses = ['pending', 'in_progress', 'done', 'dropped'] as const

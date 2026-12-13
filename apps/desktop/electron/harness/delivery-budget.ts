@@ -1,5 +1,5 @@
 import { resolveDeepSeekPricingSnapshot } from '@ai-devflow/shared'
-import type { CodingModelAttempt, NativeCodingSession } from './native-coding-session'
+import type { CodingModelAttempt, NativeCodingSession } from '../native-coding-session'
 
 type Resource = 'steps' | 'time' | 'tokens' | 'cost'
 type Clock = { steps: number; milliseconds: number; now: string; verified: boolean }

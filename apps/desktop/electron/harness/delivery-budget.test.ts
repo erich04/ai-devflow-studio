@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { createNativeCodingSession, type CodingModelAttempt } from './native-coding-session'
-import { planDelivery, fitCodingOutput } from './native-coding-delivery-budget'
+import { createNativeCodingSession, type CodingModelAttempt } from '../native-coding-session'
+import { planDelivery, fitCodingOutput } from './delivery-budget'
 
 const now = '2026-12-12T19:00:00.000Z'
 function start(id: string, tokens: number) {

@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { rm } from 'node:fs/promises'
 import { expect, it } from 'vitest'
-import { codingHarnessFixture, codingToolReply } from './native-coding-test-fixture'
-import type { NativeCodingSession } from './native-coding-session'
+import { codingHarnessFixture, codingToolReply } from '../native-coding-test-fixture'
+import type { NativeCodingSession } from '../native-coding-session'
 
 const terms = ['first', 'next', 'then', 'later', 'finally', 'finished']
 async function explore(mode: 'empty' | 'same' | 'different' | 'no-read') {

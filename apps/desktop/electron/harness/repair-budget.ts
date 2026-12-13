@@ -1,3 +1,5 @@
+import { maxHarnessRepairs } from '@ai-devflow/shared'
+
 /** Scheduling guidance, not extra authorization or a larger execution limit.
  * The root's existing hard step/time/cost limits remain authoritative. */
 export function codingRepairBudget(
@@ -10,8 +12,8 @@ export function codingRepairBudget(
   // The first failed submission starts repair one; it does not consume it.
   // Report the current repair plus any later repair, but reserve only for
   // rounds after the candidate currently being prepared.
-  const repairRoundsRemaining = Math.min(2, Math.max(0, 3 - failedRevisions))
-  const laterRepairRounds = Math.max(0, 2 - failedRevisions)
+  const repairRoundsRemaining = Math.min(maxHarnessRepairs, Math.max(0, maxHarnessRepairs + 1 - failedRevisions))
+  const laterRepairRounds = Math.max(0, maxHarnessRepairs - failedRevisions)
   const reservedSteps = Math.floor(limits.maxSteps * 0.15) * laterRepairRounds
   const reservedMilliseconds = Math.floor(limits.maxActiveMilliseconds * 0.2) * laterRepairRounds
   const activeRemaining = Math.max(0, limits.maxActiveMilliseconds - usedMilliseconds)

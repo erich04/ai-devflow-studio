@@ -4,6 +4,8 @@ import { chmod, copyFile, lstat, mkdir, readFile, readdir, rename, rm } from 'no
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import initSqlJs from 'sql.js'
+import { codingExcludedPaths } from './coding-input'
+import { excludedCodingInput } from './harness/input-policy'
 import { atomicCodingFile } from './coding-candidate-workspace'
 import { ConversationContentStore } from './conversation-content-store'
 
@@ -14,13 +16,13 @@ const require = createRequire(import.meta.url)
 const exists = async (file: string) => { try { await lstat(file); return true } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error } }
 const safeRelative = (name: string) => !!name && !path.isAbsolute(name) && !name.includes('\\') && !name.includes('\0') && !name.includes(':') && name.split('/').every(part => part && part !== '.' && part !== '..') && roots.includes(name.split('/')[0]!)
 async function hashFile(file: string) { const hash = createHash('sha256'); for await (const chunk of createReadStream(file)) hash.update(chunk); return hash.digest('hex') }
-async function inventory(directory: string): Promise<BackupEntry[]> {
+async function inventory(directory: string, source = false): Promise<BackupEntry[]> {
   const files: BackupEntry[] = []
   const walk = async (relative: string): Promise<void> => {
     const file = path.join(directory, relative), info = await lstat(file)
     if (info.isSymbolicLink()) throw new Error('备份不跟随符号链接，请先核对资料目录。')
     if (info.isDirectory()) {
-      for (const name of (await readdir(file)).sort()) if (!['node_modules', '.cache', 'coverage'].includes(name)) await walk(`${relative}/${name}`)
+      for (const name of (await readdir(file)).sort()) if (!source || !excludedCodingInput(`${relative}/${name}`, codingExcludedPaths)) await walk(`${relative}/${name}`)
     } else if (info.isFile()) files.push({ path: relative, sha256: await hashFile(file), bytes: info.size, mode: info.mode & 0o777 })
     else throw new Error('资料目录包含非普通文件。')
   }
@@ -56,13 +58,13 @@ export async function backupNativeCodingData(profile: string, destination: strin
   if (destination === profile || destination.startsWith(profile + path.sep)) throw new Error('备份目录必须位于资料目录之外。')
   if (await exists(destination)) throw new Error('备份目标已存在，拒绝覆盖。')
   await assertStopped(profile)
-  const files = await inventory(profile), temporary = `${destination}.creating-${randomUUID()}`
+  const files = await inventory(profile, true), temporary = `${destination}.creating-${randomUUID()}`
   await mkdir(temporary, { mode: 0o700 })
   try {
     await copyEntries(profile, temporary, files)
     await assertStopped(profile)
-    if (JSON.stringify(files) !== JSON.stringify(await inventory(profile))) throw new Error('备份期间资料变化，请关闭应用后重试。')
-    const manifest: BackupManifest = { schemaVersion: 1, sourceProfile: profile, createdAt: new Date().toISOString(), platform: process.platform, excluded: ['node_modules', '.cache', 'coverage'], files }
+    if (JSON.stringify(files) !== JSON.stringify(await inventory(profile, true))) throw new Error('备份期间资料变化，请关闭应用后重试。')
+    const manifest: BackupManifest = { schemaVersion: 1, sourceProfile: profile, createdAt: new Date().toISOString(), platform: process.platform, excluded: [...codingExcludedPaths], files }
     await atomicCodingFile(path.join(temporary, 'manifest.json'), Buffer.from(JSON.stringify(manifest, null, 2)))
     await verifyNativeCodingBackup(temporary)
     await rename(temporary, destination)

@@ -1,6 +1,6 @@
-import { codingDigest } from './coding-candidate-workspace'
-import { mutateNativeCodingSession, type NativeCodingSession } from './native-coding-session'
-import type { LocalStore } from './local-store'
+import { codingDigest } from '../coding-candidate-workspace'
+import { mutateNativeCodingSession, type NativeCodingSession } from '../native-coding-session'
+import type { LocalStore } from '../local-store'
 import { decideCodingCommand } from '@ai-devflow/shared'
 
 export type CodingOperationPermission = { id: string; operationId: string; objectiveVersion: number; kind: 'command' | 'dependencies' | 'network' | 'mcp' | 'test_inputs'; digest: string; details: string; decision: 'pending' | 'approved' | 'rejected'; expiresAt: string; scope?: 'once' | 'task'; policyDigest?: string; source?: 'human' | 'rule' }

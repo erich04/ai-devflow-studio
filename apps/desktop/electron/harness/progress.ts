@@ -1,8 +1,8 @@
-import { codingDigest } from './coding-candidate-workspace'
-import type { NativeCodingSession } from './native-coding-session'
-import type { CodingLoopTools } from './native-coding-loop'
-import { repeatedObservation, type NativeToolCall, type NativeToolMessage } from '@ai-devflow/shared'
-import { codingIdentifiers } from './coding-repository-focus'
+import { codingDigest } from '../coding-candidate-workspace'
+import type { NativeCodingSession } from '../native-coding-session'
+import type { CodingLoopTools } from '../native-coding-loop'
+import { advanceProgress, type NativeToolCall, type NativeToolMessage } from '@ai-devflow/shared'
+import { codingIdentifiers } from '../coding-repository-focus'
 
 // Control tools, command polling and writes need their original scheduling.
 // A read-only step can be compared after all its results have been recorded.
@@ -12,28 +12,20 @@ export function isObservation(calls: NativeToolCall[], effects: CodingLoopTools[
 }
 
 export function recordCodingProgress(session: NativeCodingSession, kind: 'read' | 'text' | 'tool', identity: unknown): void {
-  const read = kind === 'read'
-  if (read !== !!session.progressReads) {
-    session.progressFingerprints = []
-    delete session.progressNudge
-    if (read) session.progressReads = true
-    else delete session.progressReads
-  }
-  const fingerprint = codingDigest(JSON.stringify(identity))
-  const limit = session.limits.noProgressLimit
-  const maxPeriod = read ? 3 : 1
-  session.progressFingerprints = [...session.progressFingerprints, fingerprint].slice(-maxPeriod * limit)
-  if (session.progressNudge?.fingerprint !== fingerprint) delete session.progressNudge
-  if (session.progressNudge?.delivered) {
+  const next = advanceProgress({
+    fingerprints: session.progressFingerprints,
+    ...(session.progressReads && { reads: true }),
+    ...(session.progressNudge && { nudge: session.progressNudge }),
+  }, kind, codingDigest(JSON.stringify(identity)), session.limits.noProgressLimit)
+  session.progressFingerprints = next.fingerprints
+  if (next.reads) session.progressReads = true
+  else delete session.progressReads
+  if (next.nudge) session.progressNudge = next.nudge
+  else delete session.progressNudge
+  if (next.stop) {
     session.status = 'paused'
     session.pauseReason = 'no_progress'
-    return
   }
-  if (session.progressNudge) return
-  // Detect e.g. A B A B A B. Warn only after the third complete cycle.
-  // A repeat must match both the next request AND its fresh result to pause.
-  const next = repeatedObservation(session.progressFingerprints, limit, maxPeriod)
-  if (next) session.progressNudge = { fingerprint:next, delivered:kind === 'text' }
 }
 
 // Different queries can spend a whole run without repeating a fingerprint.

@@ -4,12 +4,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { createFakeAgentProvider, type AgentProvider, type NativeToolCall } from '@ai-devflow/shared'
-import { createLocalStore } from './local-store'
-import { createNativeCodingExecutorV3 } from './native-coding-harness'
-import { codingHarnessFixture, codingToolReply } from './native-coding-test-fixture'
-import { NativeCodingLoop } from './native-coding-loop'
-import { codingPlanContext, currentCodingPlan, unfinishedPlanWork, updateCodingPlan } from './native-coding-plan'
-import { createNativeCodingSession, parseNativeCodingSession, updateNativeCodingSession, type CodingToolReceipt, type NativeCodingSession } from './native-coding-session'
+import { createLocalStore } from '../local-store'
+import { createNativeCodingExecutorV3 } from '../native-coding-harness'
+import { codingHarnessFixture, codingToolReply } from '../native-coding-test-fixture'
+import { NativeCodingLoop } from '../native-coding-loop'
+import { codingPlanContext, currentCodingPlan, unfinishedPlanWork, updateCodingPlan } from './plan'
+import { createNativeCodingSession, parseNativeCodingSession, updateNativeCodingSession, type CodingToolReceipt, type NativeCodingSession } from '../native-coding-session'
 
 function session() {
   return createNativeCodingSession({ id: 'session', localProjectId: 'project', codingRunId: 'run', workflowRunId: 'workflow', nodeId: 'build',

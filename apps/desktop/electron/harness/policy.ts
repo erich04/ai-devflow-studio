@@ -1,6 +1,6 @@
 import type { NativeCodingPolicy, NativeToolCall, ReadOnlyFunctionDefinition } from '@ai-devflow/shared'
-import { codingDigest } from './coding-candidate-workspace'
-import type { NativeCodingSession } from './native-coding-session'
+import { codingDigest } from '../coding-candidate-workspace'
+import type { NativeCodingSession } from '../native-coding-session'
 
 export function codingPolicy(session: NativeCodingSession): NativeCodingPolicy {
   const mode = session.mode ?? 'agent'

@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { boundedContext } from './native-coding-context-fixture'
-import { codingRequestBudget } from './native-coding-capacity'
-import { codingContext } from './native-coding-context'
-import { ContextCollapseEngine } from './context-collapse'
-import { compactAtBoundary } from './ttl-microcompact'
-import { preserveCodingResults, warmCodingPrefix } from './native-coding-context-priority'
+import { boundedContext } from '../native-coding-context-fixture'
+import { codingRequestBudget } from './capacity'
+import { codingContext } from '../native-coding-context'
+import { ContextCollapseEngine } from '../context-collapse'
+import { compactAtBoundary } from '../ttl-microcompact'
+import { preserveCodingResults, warmCodingPrefix } from './context-priority'
 
 it('uses a verified warm prefix only between soft and 94 percent and never past a hard stop', () => {
   const { session, provider, input } = boundedContext(9, 96000, 2200)

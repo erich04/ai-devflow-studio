@@ -10,7 +10,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, _electron as electron, expect } from '@playwright/test'
 import { createTodoFixture, requestTitle, requestBody } from './devflow-b-todo-fixture.mjs'
-const root = fileURLToPath(new URL('..', import.meta.url))
+const root = fileURLToPath(new URL('../..', import.meta.url))
 const environment = path.resolve(process.env.DEVFLOW_B_ENVIRONMENT ?? path.join(root, '.tmp/devflow-b-20261023'))
 const scenario = process.env.DEVFLOW_B_SCENARIO ?? 'opencode'
 assert(['opencode', 'no-opencode'].includes(scenario))
@@ -18,8 +18,8 @@ const stamp = Date.now()
 const output = path.resolve(process.env.DEVFLOW_B_OUTPUT ?? path.join(environment, `${scenario}-${stamp}`))
 await mkdir(output, { recursive: true, mode: 0o700 })
 await access(path.join(root, 'apps/desktop/dist-electron/main.js'))
-const requireApi = createRequire(new URL('../apps/api/package.json', import.meta.url))
-const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url))
+const requireApi = createRequire(new URL('../../apps/api/package.json', import.meta.url))
+const requireDesktop = createRequire(new URL('../../apps/desktop/package.json', import.meta.url))
 const { Pool } = requireApi('pg')
 const postgres = JSON.parse(await readFile(path.join(environment, 'postgres.json'), 'utf8'))
 assert.equal(postgres.container, 'devflow-b-20261023')
@@ -91,7 +91,7 @@ try {
   delete env.ELECTRON_RUN_AS_NODE;delete env.VITE_DEV_SERVER_URL
   if(scenario==='no-opencode')env.DEVFLOW_OPENCODE_BIN=path.join(output,'opencode-not-installed')
   desktop=await electron.launch({executablePath:requireDesktop('electron'),cwd:path.join(root,'apps/desktop'),
-    args:[path.join(root,'scripts/devflow-b-electron-bootstrap.cjs'),`--remote-debugging-port=${cdpPort}`],env})
+    args:[path.join(root,'scripts/archive/devflow-b-electron-bootstrap.cjs'),`--remote-debugging-port=${cdpPort}`],env})
   const window=await desktop.firstWindow();await window.waitForLoadState('domcontentloaded')
   await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1540,1000))
   await desktop.evaluate(({dialog},selected)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[selected]})},repo)
@@ -130,7 +130,7 @@ try {
     cdpUrl:`http://127.0.0.1:${cdpPort}`,gatewayConfig,profile:env.DEVFLOW_USER_DATA_DIR}
   await writeFile(path.join(output,'ready.json'),JSON.stringify(data,null,2),{mode:0o600})
   report.ready=data;await step('ready-with-zero-model-calls',data)
-  // Operator/root can use the real window via CDP and scripts/devflow-b-live-actions.mjs.
+  // Operator/root can use the real window via CDP and scripts/archive/devflow-b-live-actions.mjs.
   // Both business state and Postgres schema survive stopping; no acceptance is fabricated.
   while(!stopRequested){try{await access(path.join(output,'STOP'));break}catch{}await new Promise(resolve=>setTimeout(resolve,1000))}
 } catch(error) {

@@ -1,6 +1,6 @@
 import type { NativeConversationRequest } from '@ai-devflow/shared'
-import type { CodingToolReceipt, NativeCodingSession } from './native-coding-session'
-import { codingPolicy } from './native-coding-policy'
+import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
+import { codingPolicy } from './policy'
 
 const searches = new Set(['search_text', 'glob_files'])
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)

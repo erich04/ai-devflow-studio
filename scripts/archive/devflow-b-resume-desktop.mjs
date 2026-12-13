@@ -13,12 +13,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-const root = fileURLToPath(new URL('..', import.meta.url))
+const root = fileURLToPath(new URL('../..', import.meta.url))
 const exec = promisify(execFile)
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const digest = value => createHash('sha256').update(value).digest('hex')
-const bootstrap = path.join(root, 'scripts/devflow-b-electron-bootstrap.cjs')
-const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url))
+const bootstrap = path.join(root, 'scripts/archive/devflow-b-electron-bootstrap.cjs')
+const requireDesktop = createRequire(new URL('../../apps/desktop/package.json', import.meta.url))
 const preservedEnvironment = ['DEVFLOW_DEPLOYMENT_PROFILE', 'DEVFLOW_ENABLE_DEMO_DATA', 'DEVFLOW_ENABLE_FAKE_RUNTIME',
   'DEVFLOW_LOCAL_AUTH_ENABLED', 'DEVFLOW_REQUIRE_AUTH', 'DEV_AUTH_ENABLED', 'DEVFLOW_OPENCODE_BIN',
   'DEVFLOW_WEB_APP_URL', 'DEVFLOW_API_BASE_URL', 'DEVFLOW_NEXT_DIST_DIR', 'DEVFLOW_B_HARNESS',

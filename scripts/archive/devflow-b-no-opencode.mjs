@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, _electron as electron, expect } from '@playwright/test'
 import { createTodoFixture } from './devflow-b-todo-fixture.mjs'
-const root=fileURLToPath(new URL('..',import.meta.url)), requireDesktop=createRequire(new URL('../apps/desktop/package.json',import.meta.url))
+const root=fileURLToPath(new URL('../..',import.meta.url)), requireDesktop=createRequire(new URL('../../apps/desktop/package.json',import.meta.url))
 const base=JSON.parse(await readFile(process.argv[2],'utf8'))
 const output=path.join(path.dirname(base.output),`no-opencode-${Date.now()}`)
 await mkdir(output,{recursive:true,mode:0o700})
@@ -38,7 +38,7 @@ try{
     DEVFLOW_USER_DATA_DIR:path.join(output,'profile'),DEVFLOW_DATA_PROFILE_REGISTRY_PATH:path.join(output,'profiles.json'),
     DEVFLOW_OPENCODE_BIN:path.join(output,'opencode-not-installed'),DEVFLOW_ENABLE_FAKE_RUNTIME:'false',DEVFLOW_ENABLE_DEMO_DATA:'false'}
   delete env.ELECTRON_RUN_AS_NODE;delete env.VITE_DEV_SERVER_URL
-  desktop=await electron.launch({executablePath:requireDesktop('electron'),cwd:path.join(root,'apps/desktop'),args:[path.join(root,'scripts/devflow-b-electron-bootstrap.cjs'),`--remote-debugging-port=${cdpPort}`],env})
+  desktop=await electron.launch({executablePath:requireDesktop('electron'),cwd:path.join(root,'apps/desktop'),args:[path.join(root,'scripts/archive/devflow-b-electron-bootstrap.cjs'),`--remote-debugging-port=${cdpPort}`],env})
   const window=await desktop.firstWindow();await window.waitForLoadState('domcontentloaded')
   await desktop.evaluate(({dialog},selected)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[selected]})},repo)
   await window.locator('.topbar-project-menu > summary').click();await window.getByRole('button',{name:'选择本地仓库'}).click()

@@ -21,7 +21,7 @@ for (const [name, change] of Object.entries({ foreignProfile: { profile: '/Users
   test(`refuses descriptor ${name} before process inspection`, () => assert.throws(() => validateDescriptor({ ...ready, ...change }, `${output}/ready.json`, repository)))
 }
 for (const [name, change] of Object.entries({ wrongPid: { pid: 4243 }, anotherListener: { owners: [4242, 4243] },
-  wrongBinary: { executable: '/Applications/User.app/Electron' }, parentController: { command: 'node scripts/devflow-b-resume.mjs' },
+  wrongBinary: { executable: '/Applications/User.app/Electron' }, parentController: { command: 'node scripts/archive/devflow-b-resume.mjs' },
   wrongPort: { command: '/bundled/Electron /isolated/bootstrap.cjs --remote-debugging-port=65175' },
   foreignProfile: { environment: { ...evidence.environment, DEVFLOW_USER_DATA_DIR: '/foreign/profile' } },
   foreignGateway: { environment: { ...evidence.environment, DEVFLOW_B_GATEWAY_CONFIG: '/foreign/gateway.json' } },

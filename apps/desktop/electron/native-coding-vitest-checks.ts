@@ -1,5 +1,5 @@
 import { vitestAssertion } from './native-coding-vitest-assertions'
-import { replyDeliveryBody } from './native-coding-lost-reply'
+import { replyDeliveryBody } from './harness/lost-reply'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'

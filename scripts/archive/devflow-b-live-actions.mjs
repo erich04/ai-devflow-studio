@@ -1,5 +1,5 @@
 // Small operator/controller for the already running real Electron. Each mutating action is explicit.
-// Usage: node scripts/devflow-b-live-actions.mjs /absolute/ready.json status|generate|review|... [input.json]
+// Usage: node scripts/archive/devflow-b-live-actions.mjs /absolute/ready.json status|generate|review|... [input.json]
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'

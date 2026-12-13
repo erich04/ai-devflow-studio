@@ -1,5 +1,5 @@
 import { requestsTimeBoundary } from './native-coding-clock-fixtures'
-import { requestsLostAcknowledgement } from './native-coding-lost-reply'
+import { requestsLostAcknowledgement } from './harness/lost-reply'
 import { requestsDurableRoundTrip, requestsStoredRecovery } from './native-coding-storage-fixtures'
 import { redactSensitiveText, type NativeConversationRequest, type ReadOnlyFunctionDefinition } from '@ai-devflow/shared'
 import {

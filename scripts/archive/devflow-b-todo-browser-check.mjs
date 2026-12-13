@@ -1,5 +1,5 @@
 // Independent browser acceptance, not DevFlow canonical Test Evidence. No model/permission calls.
-// Usage: node scripts/devflow-b-todo-browser-check.mjs /absolute/ready.json EXACT_CODING_RUN_ID
+// Usage: node scripts/archive/devflow-b-todo-browser-check.mjs /absolute/ready.json EXACT_CODING_RUN_ID
 // Only a final change_acceptance pending / completed OpenCode Run is eligible. Reads its real
 // Electron preload state, serves its retained worktree on a random loopback port, and writes only
 // screenshots/report to the ignored scenario output. Never rewrites Todo sources or the profile.

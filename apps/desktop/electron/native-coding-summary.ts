@@ -3,7 +3,7 @@ import {
   type AgentProvider, type NativeConversationRequest, type NativeToolMessage,
 } from '@ai-devflow/shared'
 import { publicHistoryMessage } from './archived-tool-result'
-import { codingRequestBudget } from './native-coding-capacity'
+import { codingRequestBudget } from './harness/capacity'
 import { codingDigest } from './coding-candidate-workspace'
 import { indexHistory, type IndexedHistory } from './ttl-microcompact'
 

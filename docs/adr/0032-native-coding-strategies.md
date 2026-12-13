@@ -6,7 +6,7 @@
 
 新建的 Native 模型任务通过 [同一个宿主](../../apps/desktop/electron/native-coding-harness.ts) 和 [同一个执行循环](../../apps/desktop/electron/native-coding-loop.ts)。执行器描述符版本仍是 3，通信协议仍是 2。项目设置 `nativeMode` 决定初始策略和是否允许自动升级。当前策略只有 Fast 和 Agent 两种。
 
-[策略模块](../../apps/desktop/electron/native-coding-policy.ts) 决定本轮暴露的工具和何时结束快速调查。模型请求经过相同的序列化、记忆核验、压缩、重试、费用预留和用量记录。候选写入、命令权限、人工批准、验证、取消与恢复都使用原来的宿主机制。私有验收任务继续只读基线，子任务仍遵守各自的委派范围。
+[策略模块](../../apps/desktop/electron/harness/policy.ts) 决定本轮暴露的工具和何时结束快速调查。模型请求经过相同的序列化、记忆核验、压缩、重试、费用预留和用量记录。候选写入、命令权限、人工批准、验证、取消与恢复都使用原来的宿主机制。私有验收任务继续只读基线，子任务仍遵守各自的委派范围。
 
 ### Fast
 

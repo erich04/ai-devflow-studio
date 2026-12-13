@@ -6,7 +6,7 @@ import {
   type NativeConversationRequest,
   type ResolvedRequestPolicy,
 } from '@ai-devflow/shared'
-import { estimateV4Chat } from './deepseek-v4-chat'
+import { estimateV4Chat } from '../deepseek-v4-chat'
 
 type Provider = Pick<AgentProvider, 'id' | 'model' | 'resolveRequestPolicy' | 'serializeNativeRequest'>
 const safetyTokens = 8000
