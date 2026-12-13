@@ -1,0 +1,77 @@
+# DevFlow Studio 实测与复现
+
+这里汇总 2026 年 12 月的源码实测。要从头走一遍产品，先看[从工作请求到回归](../guides/devflow-task-lifecycle.zh-CN.md)。要核验某个结论，可以从下面的问题直接进入实现、原始记录和反例。安装包范围以[路线图的发布记录](../roadmap.md#当前发布)为准。
+
+| 要验证什么 | 重点读数 | 证据 |
+|---|---|---|
+| 旧工具结果还能找回来吗 | 合成档案 8 次都找回目标值，额外查询也计入开销 | [档案实验](2026-12-12-runtime-evidence/README.md#上下文与成本) |
+| 有限预算里能交出正确代码吗 | 同一组 30 题，Agent 首稿 26 题通过，限一次返修后 27 题 | [四路对照](2026-12-12-runtime-evidence/README.md#真实模型与独立判题) |
+| 能修 Studio 自己的问题吗 | 从 12 个历史问题提取模块，初轮 7 → 8 题通过 | [逐题人工介入](2026-12-12-studio-cases/README.md) |
+| 错误记忆会改变代码吗 | 核对来源后，应修改的 48 次中正确修改 44 次，另 24 次应保留的全部保留 | [记忆污染与纠正](2026-12-13-memory-lifecycle/README.md) |
+| 一万个任务怎么排队 | 三轮入队中位 1,163 条/秒。一次容量实验只领取 80 条 | [队列与容量](2026-12-13-reliability/README.md#一万个任务进入队列后会怎样) |
+| Worker 退出后会重复执行或扣费吗 | 普通任务可接管，可能已计费的调用暂停等核账 | [进程与网络故障](2026-12-13-reliability/README.md#进程消失时能重试哪些操作) |
+| 沙箱和追踪能证明什么 | 第一次浏览器交付成功，追踪丢了中间的召回记录。修复后重跑三个阶段 | [追踪缺口与复验](2026-12-13-reliability/README.md#长任务的追踪窗口) |
+| 第二个 Agent 值得用吗 | 24 次尝试含 2 次缺交，独立审查路径最终通过 17 次 | [配对和增量成本](2026-12-13-collaboration/README.md) |
+| 测试全绿能否复现原问题 | 12 题里 9 套终稿能复现旧问题，其中 8 套又检出两个指定变体并完成隔离交付 | [公开测试与反例](2026-12-13-test-comparison/README.md) |
+
+## 桌面编码
+
+### 为什么保留原文
+
+桌面端默认关闭后台预折叠。可在[上下文面板](../../apps/desktop/src/ContextEngineeringPanel.tsx)勾选「Context Collapse 后台预折叠」，本次进程生效。也可在启动时设置 `DEVFLOW_CONTEXT_COLLAPSE_ENABLED=1`。
+
+[共享折叠逻辑](../../packages/shared/src/node/context-collapse.ts)处理已闭合的工具调用和结果。[桌面上下文](../../apps/desktop/electron/native-coding-context.ts)按边界保留最新活动与来源标识，允许同会话回读。Worker 只在[本次租约](../../apps/worker/src/runner/cloud-context.ts)内保存原文。语义摘要会消耗一次模型调用，摘要本身不能证明原文或授权操作。
+
+[合成实验](2026-12-12-runtime-evidence/live-context.json)中，完整历史和折叠各跑两次，平均输入从 13,920 降至 3,469 token。另一组含生成摘要的开销，平均为 14,902。模拟窗口、输入和缓存状态都会影响差值。档案定位成功不能证明能正确执行跨多次修订的要求。详见[开放源码对照与取舍](../adr/0031-reversible-context-and-tested-delivery.md)。
+
+### 为什么保留两种执行器
+
+[Native 策略](../../apps/desktop/electron/native-coding-policy.ts)让宿主控制编辑范围、升级和审批。默认 Auto 从 Fast 开始，必要时在同一会话转入 Agent。OpenCode 有独立的工具循环，由适配层处理[子任务](../engineering/opencode-bounded-tasks.md)和授权。[容量检查](../../apps/desktop/electron/native-coding-capacity.ts)分别检查上下文、请求字节和整项任务上限。[提交预算](../../apps/desktop/electron/native-coding-delivery-budget.ts)按近期消耗提示收敛，真正的额度仍在请求前核验。
+
+[30 题](2026-12-12-runtime-evidence/README.md)含 8 道历史修复的缩减版和 22 道构造题。20 道开发题、10 道预先留出的题，每条路径跑一次。历史 V2、Agent（记录中的 V3）、OpenCode、Auto 的首稿及最终成绩依次是 23 → 23、26 → 27、20 → 23、24 → 26。执行器的工具与权限有差异。`handoff-restart` 的撤销检查四路均失败。评分停在审批前，不能解释成 PR 交付率，也未完成[早期 31 题发布对照](../evaluation/README.md)。
+
+### 真实问题如何进入开发
+
+以 #315 尾答恢复、#317 会话费用、#321 记忆重试为例，先把问题边界写进[任务目录](../../scripts/studio-cases/catalog.ts)，再冻结有缺陷的初始文件、参考实现和[单条规则被破坏的反例](../../scripts/studio-cases/controls.ts)。[四轮结果](2026-12-12-studio-cases/README.md#四轮结果)把缺交留在分母，分别记录模型的实现和私有测试质量。任务拆解、多文件集成、最终取舍和完整回归由维护端完成。第四轮首份私测只接受 4/12 份参考实现。下文公开测试实验的可见信息和返修方式不同，两组比例不能直接相减。
+
+## 记忆与后台服务
+
+### 召回了正确来源，仍然可能改错
+
+[事实复核](../../apps/desktop/electron/project-memory-review.ts)与[召回](../../apps/desktop/electron/project-memory-recall.ts)核验归属、来源和版本。冲突未解决时保留现状。用户的复核有效 30 天，读取不续期。参见[更正、隔离和遗忘](../adr/0034-project-memory-evidence.md)。
+
+24 个合成配置任务按三种顺序重复，并比较无记忆、原始召回、核对来源三组，共 216 次模型调用。[原始召回与核对后](2026-12-13-memory-lifecycle/README.md)正确修改从 9/48 到 44/48，应保留却被改动从 12/24 降到 0/24。另一个 1,218 条材料的检索实验中，长需求命中从 6/36 到词法重排的 30/36，但留出编码问题的首条正确结果平均倒数排名从 0.724 降到 0.686。检索命中和正确交付需要分别验证。
+
+### 一万个任务从入队到领取
+
+两个 API 副本共享 [PostgreSQL 队列](../../apps/api/src/repositories/postgres-execution-job-repository.ts)。24 个客户端向 20 个组织各提交 500 个任务，压测时放宽入队速率。三轮 p95 分别为 26.8、28.1、28.9 毫秒。两个节点各 24 槽，手动加入第三个 32 槽节点，合计领取 80 条，重复 0 条，还有 9,920 条排队。每个组织最多占 4 个有效租约。容量建议降到零时仍有积压。详见[容量与人工扩容](../guides/devflow-worker-operations.zh-CN.md)。
+
+### 安全接管和未知费用
+
+[Worker](../../apps/worker/src/runner/job-runner.ts)的旧租约无法提交新结果。终止正在执行命令的 Worker 后，实测在第 5.396 秒确认接管，旧提交被拒绝。若模型端已经收到请求，[网关](../../apps/api/src/repositories/model-gateway.ts)和[派发记录](../../apps/api/src/repositories/worker-model-dispatch.ts)保留可能产生的费用。保护期后，两份相同模拟账单只产生一次入账。实测还包括重启 API、数据库断连与模型响应中断。参见[何时可以重试](../adr/0033-worker-leases-and-model-routes.md)。本机多进程与容器测试未覆盖多机房故障。
+
+### 容器与追踪
+
+[桌面命令运行器](../../apps/desktop/electron/coding-command-runner.ts)为新增测试对照使用固定镜像、只读目录及断网容器。[Worker 的追踪窗口](../../apps/worker/src/runner/run-trace.ts)最多保留 64 条操作，优先保留开头和每类操作与结果的首次记录。修复 #342 后，[三轮浏览器交付](2026-12-13-reliability/trace-retention.json)能看到召回记录，验收分别通过 5/5、5/5、7/7。追踪有界，完整日志仍需独立管理。
+
+## 审查与交付
+
+### 让独立会话审查，还是由原作者自查
+
+[委派权限](../../apps/desktop/electron/native-coding-delegation.ts)限定角色和路径。[独立审查者](../../apps/desktop/electron/native-coding-peer-review.ts)看冻结差异，不能署名批准。12 题各尝试两次。22 次有初稿，自查和独立审查复用相同初稿并轮换先后。#318 两次缺交，#315 两次用完步数只能沿用初稿，剩下 20 次实际发起审查。初稿通过 14/24，自查后有效通过 13/24，缺交时保留原稿为 14/24，独立审查及按需返修后通过 17/24。自查和独立审查路径分别新增 70、91 次调用。自查要求重新提交，审查路径可以保留原稿。详见[比较设计及误判](2026-12-13-collaboration/README.md)。
+
+### 当实现和测试同时由模型编写
+
+[公开对照](../../apps/desktop/electron/native-coding-regression-runner.ts)只执行新增的独立 Node 测试。对同一修订分别跑两次原版和修改版。真实工作中仍须核对断言是否针对用户报告的错误。[五次同题并行演练](2026-12-13-test-comparison/README.md#再让两个-agent-从零写实现和公开测试)有四次完成隔离交付。第四场项目测试通过、审查同意，原版也全部通过，演练停在待审。脚本模拟协调和审批。开发、编写测试、返修和审查用真实模型。操作步骤见[桌面指南](../guides/native-coding-harness-v3.md#对照运行新增测试)。
+
+## 在本机核验
+
+在源码根目录使用 Node.js 24 和仓库固定的 pnpm 9.15.0。依赖安装后，以下命令读取已归档的结果，不会联系模型服务。
+
+```sh
+corepack pnpm report:peer-review
+corepack pnpm report:generated-suites
+corepack pnpm exec vitest run scripts/benchmark/score.test.ts scripts/studio-cases/score.test.ts scripts/studio-cases/generated-score.test.ts
+```
+
+要实际运行程序，可按[本地确定性演示](../../README.md#try-the-desktop-with-deterministic-demo-runtimes)启动 Electron，或按[测试交付指南](../guides/devflow-tested-delivery.md)准备隔离容器。真实提供方调用需另外授权，重放账本无法重新生成模型答案。发布验收、历史实验与当前源码分开保留。
