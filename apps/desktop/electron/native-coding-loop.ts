@@ -1,3 +1,5 @@
+import { requestInputTokenBound } from '@ai-devflow/shared'
+import { planDelivery, fitCodingOutput } from './native-coding-delivery-budget'
 import { pendingCodingPermission } from './native-coding-permissions'
 import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './native-coding-policy'
 import { isObservation, recordCodingProgress } from './native-coding-progress'
@@ -143,6 +145,7 @@ export class NativeCodingLoop {
     preflightIndependentChecks?(plan: FrozenIndependentChecks, operationId: string, signal: AbortSignal): Promise<IndependentPreflight>;
     stopPreviousWorker?: (writer: NonNullable<NativeCodingSession['writer']>) => Promise<boolean>; reconcileWorkers?: () => Promise<boolean>;
     activity?(unitId: string, active: boolean): Promise<void>; rootActiveMilliseconds?(): Promise<number>; rootStepsUsed?(): Promise<number>; reserveRootStep?(attemptId: string): Promise<boolean>; assertAuthority?(): Promise<void>
+    budgetScope?(session: NativeCodingSession): Promise<NativeCodingSession[]>
     assertMemoryCurrent?(session: NativeCodingSession): Promise<void>
     /** Backoff before an automatic re-send; resolves early when the batch is interrupted. */
     sleep?(milliseconds: number, signal: AbortSignal): Promise<void> }) {}
@@ -399,6 +402,12 @@ export class NativeCodingLoop {
           ...(wallClock ? { wallRemaining: wallClock.remainingMilliseconds } : {}), ...(lastVerificationMs ? { lastVerificationMs } : {}),
         }) : undefined
         const approved = currentApprovedVerification(session)
+        const defaultPolicy = provider.resolveRequestPolicy?.({})
+        const delivery = planDelivery(session, session.taskBudget && this.host.budgetScope ? await this.host.budgetScope(session) : [session], {
+          steps: session.limits.maxSteps - usedSteps,
+          milliseconds: Math.min(session.limits.maxActiveMilliseconds - elapsed, wallClock?.remainingMilliseconds ?? Infinity),
+          now: this.now(), verified: defaultPolicy?.capability === 'deepseek-2026-10-10',
+        })
         const runtimeState = { steps: { usedBeforeThisCall: usedSteps, remainingIncludingThisCall: Math.max(0, session.limits.maxSteps - usedSteps), maximum: session.limits.maxSteps },
           activeMilliseconds: { usedBeforeThisCall: elapsed, remaining: Math.max(0, session.limits.maxActiveMilliseconds - elapsed) },
           ...(wallClock ? { wallClock } : {}), ...(acceptanceSchedule ? { acceptanceSchedule: { ...acceptanceSchedule, ...(approved ? { repairRoundsRemaining: null } : {}) } } : {}),
@@ -427,7 +436,7 @@ export class NativeCodingLoop {
         const requestOptions = { operationKey, budgetAttemptId: attemptId,
           ...(session.taskBudget ? { taskBudget: session.taskBudget } : {}),
           onUsage: async (usage: AgentProviderUsage) => { await this.change(id, draft => { const attempt = draft.attempts.find(item => item.id === attemptId); if (attempt) attempt.usage = usage }) },
-          maxOutputTokens: provider.resolveRequestPolicy?.({}).maxOutputTokens ?? provider.defaultReviewOutputTokens ?? 8192, signal: controller.signal }
+          maxOutputTokens: defaultPolicy?.maxOutputTokens ?? provider.defaultReviewOutputTokens ?? 8192, signal: controller.signal }
         const turn = codingTurn(session, [...this.host.tools.definitions, ...sessionControlTools(session)],
           session.parent?.mode === 'read_only' ? readOnlySystemPrompt : systemPrompt)
         const normalInput = { ...turn, messages: session.transcript, ...requestOptions }
@@ -450,12 +459,20 @@ export class NativeCodingLoop {
           void collapse.schedule(reduced?.messages ?? active)
         }
         const context = planning ? { request: { ...planning.request, messages: continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions }, compact: undefined, local: undefined }
-          : codingContext(session, provider, normalInput, JSON.stringify(runtimeState))
+          : codingContext(session, provider, normalInput, JSON.stringify(runtimeState),
+            session.parent || session.privateAcceptanceFor ? undefined : delivery.advice)
         const request: NativeConversationRequest = context.request
         const maxOutput = provider.resolveRequestPolicy?.(request).maxOutputTokens ?? request.maxOutputTokens ?? 8192
         request.maxOutputTokens = context.compact ? Math.min(maxOutput, request.maxOutputTokens ?? 4096) : maxOutput
         validateNativeHistory(request.messages)
-        const serialized = provider.serializeNativeRequest(request)
+        let serialized = provider.serializeNativeRequest(request)
+        if (session.taskBudget && !planning && !context.compact) {
+          const output = fitCodingOutput(delivery, requestInputTokenBound(serialized), request.maxOutputTokens)
+          if (output < request.maxOutputTokens) {
+            request.maxOutputTokens = output
+            serialized = provider.serializeNativeRequest(request)
+          }
+        }
         // The final wire body includes runtime hints, selected strategy, tools and the
         // resolved output allowance. Re-admit summary, private author and normal turns alike.
         const capacity = codingRequestBudget(provider, request, serialized)

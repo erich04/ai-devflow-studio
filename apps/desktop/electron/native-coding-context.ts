@@ -158,7 +158,8 @@ function transportView(provider: AgentProvider, request: NativeConversationReque
   return { request }
 }
 
-export function codingContext(session: NativeCodingSession, provider: AgentProvider, input: NativeConversationRequest, runtimeState?: string): CodingContext {
+export function codingContext(session: NativeCodingSession, provider: AgentProvider, input: NativeConversationRequest, runtimeState?: string,
+  delivery?: ReturnType<typeof import('./native-coding-delivery-budget').planDelivery>['advice']): CodingContext {
   const { prior, pinned, active, omitted } = codingHistoryParts(session), from = prior?.through ?? 1
   const request = { ...input, messages: withRuntimeState(active, runtimeState) }
   const budget = codingRequestBudget(provider, request)
@@ -173,10 +174,10 @@ export function codingContext(session: NativeCodingSession, provider: AgentProvi
     // Advisory counters never trigger compaction or make a fitting body fail.
     const discovery = runtimeState && discoveryGuidance(session, visible)
     const dispatchRemaining = runtimeState ? dispatchGuidance(provider, projected.request) : undefined
-    if (runtimeState && (discovery || dispatchRemaining)) {
+    if (runtimeState && (discovery || dispatchRemaining || delivery)) {
       const state = jsonObject(runtimeState)
       if (!state) return projected
-      const advised = { ...request, messages: withRuntimeState(visible, JSON.stringify({ ...state, discovery, dispatchRemaining })) }
+      const advised = { ...request, messages: withRuntimeState(visible, JSON.stringify({ ...state, discovery, dispatchRemaining, delivery })) }
       if (belowCodingThreshold(codingRequestBudget(provider, advised))) return { ...projected, request: advised }
     }
     return projected

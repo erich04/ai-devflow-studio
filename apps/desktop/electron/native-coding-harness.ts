@@ -256,6 +256,13 @@ function createHarnessService(host: HarnessHost): Harness {
         ? checkMemory(current) : assertCodingMemoryReadsCurrent(host.store, current),
       reconcileWorkers: () => commands.reconcile(),
       activity: (unitId, active) => activity(`${session.id}:${unitId}`, active),
+      budgetScope: async current => {
+        // Include completed children and replaced test authors: their spend survives plan revisions.
+        const root = current.parent || current.privateAcceptanceFor ? await read(codingRootRunId(current)) : current
+        const children = await Promise.all(root.children.map(child => read(child.codingRunId)))
+        const authors = await codingAcceptanceWorkers(host.store, root)
+        return [root, ...children, ...authors]
+      },
       rootActiveMilliseconds: async () => codingActiveMilliseconds((await read(codingRootRunId(session))).activity),
       rootStepsUsed: async () => { const root = await read(codingRootRunId(session)); return root.rootStepAttempts?.length ?? root.attempts.length },
       reserveRootStep: async attemptId => {

@@ -641,3 +641,22 @@ it('records the actual wire estimate per attempt without synthesizing usage or m
   expect(session.attempts[1]!.usage?.inputTokens ?? null).toBeNull()
   expect(JSON.stringify(session.attempts[1]?.capacity)).not.toContain('Fix the value')
 })
+
+it('reserves headroom for a second delivery step without changing the root grant or the accounting quote', async () => {
+  const { store } = await sessionStore()
+  const network = scripted([blocked()])
+  const { provider, reservations } = deepSeek(network.fetcher)
+  const grant = { taskId: 'root', rootId: 'root', maxTokens: 90000, rootMaxTokens: 90000, maxCostUsd: 2, rootMaxCostUsd: 2 }
+  try {
+    await mutateNativeCodingSession(store, 'session', draft => { draft.taskBudget = grant })
+    const result = await new NativeCodingLoop({ store, provider, tools: noTools }).runBatch('session')
+    expect(result.pauseReason).toBe('scripted stop')
+    const quote = reservations[0]!
+    expect(quote.boundBasis).toBe('deepseek-request-bytes-v1')
+    expect(quote.inputTokens + quote.maxOutputTokens!).toBeLessThanOrEqual(grant.maxTokens / 2)
+    expect(quote.maxOutputTokens).toBeGreaterThanOrEqual(2048)
+    expect(result.attempts[0]!.capacity?.outputTokens).toBe(quote.maxOutputTokens)
+    expect(result.taskBudget).toEqual(grant)
+    expect(quote.task).toEqual(grant)
+  } finally { await store.close() }
+})
