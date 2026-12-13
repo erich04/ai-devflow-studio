@@ -84,6 +84,8 @@ export type ProjectMemoryDocument = {
   leaseToken?: string
   leaseUntil?: string
   lastError?: string
+  /** Diagnostic from a prior failed attempt, independent of the current retain state. */
+  lastRelayFailure?: {operationId:string; marker:string; at:string}
   retainedAt?: string
   createdAt: string
   updatedAt: string
@@ -135,7 +137,7 @@ export type ProjectMemoryStatus = {
   relay: { port: number; running: boolean; tokenFile: string | null; hindsightBaseUrl: string }
   counts: Partial<Record<ProjectMemoryDocumentStatus, number>>
   /** One entry per source: a conversation is listed once, however many segments it has. */
-  recent: Array<Pick<ProjectMemoryDocument, 'id' | 'sourceKind' | 'title' | 'status' | 'updatedAt' | 'lastError'>>
+  recent: Array<Pick<ProjectMemoryDocument, 'id' | 'sourceKind' | 'title' | 'status' | 'updatedAt' | 'lastError' | 'lastRelayFailure'>>
   /** Segments of earlier long conversations still waiting to be sent again, a few per run. */
   conversationBackfill?: { remainingSegments: number }
   unavailableReason?: string

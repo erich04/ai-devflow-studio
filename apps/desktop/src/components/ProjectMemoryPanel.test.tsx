@@ -196,3 +196,11 @@ it('shows live bank and local settings only on demand and never leaves stale val
   await act(async () => rerender(<ProjectMemoryPanel projectId="project-2" api={memory} />))
   expect(screen.queryByText(/图检索开启/)).toBeNull()
 })
+
+it('shows a prior relay failure without marking the successfully retried source failed',async()=>{
+  const details={marker:'[dfm:timeout:c797a965-61ec-4ca9-af77-3eff17f59369]',operationId:'op-original',at:'2026-12-01T00:00:00.000Z'}
+  const memory=api(status({recent:[{...status().recent[0]!,lastRelayFailure:details}]}))
+  render(<ProjectMemoryPanel projectId="project-1" api={memory}/>)
+  expect(await screen.findByText(/重试已成功/)).toHaveTextContent('模型请求超时')
+  expect(screen.getByText(/op-original/)).toHaveTextContent('model-call-c797a965-61ec-4ca9-af77-3eff17f59369')
+})

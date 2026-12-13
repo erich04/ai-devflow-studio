@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { timingSafeEqual } from 'node:crypto'
+import { relayReason } from './memory-relay-diagnostic.js'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 import {
   AgentProviderRequestError, classifyProviderTransportError, governedModelCall, modelCallMetadata,
   parseOpenAiCompatibleProviderUsage, ProviderResponseReadError, providerThinkingRequestFields, readProviderResponse,
@@ -14,7 +15,7 @@ const MAX_REQUEST_BYTES = 4 * 1024 * 1024
 
 export type MemoryRelayRoute = { projectId: string; binding: OpencodeProviderBinding }
 export type MemoryRelayCall = {
-  at: string; bankId: string; projectId?: string
+  at: string; bankId: string; projectId?: string; marker?: string
   status: 'succeeded' | 'refused' | 'failed'; usage?: AgentProviderUsage; reason?: string
 }
 export type MemoryModelRelay = Awaited<ReturnType<typeof createMemoryModelRelay>>
@@ -57,6 +58,9 @@ export async function createMemoryModelRelay(input: {
     const abort = () => { if (!res.writableEnded) controller.abort() }
     res.on('close', abort)
     const record = (call: Omit<MemoryRelayCall, 'at'>) => input.onCall?.({ at: new Date().toISOString(), ...call })
+    // This opaque id is shared by the sanitized upstream failure and the
+    // accounting attempt. Neither bank identity nor prompt content leaves the relay.
+    const reference = randomUUID()
     let bankId = ''
     let routedProjectId: string | undefined
     try {
@@ -92,10 +96,11 @@ export async function createMemoryModelRelay(input: {
       let governance: ModelCallGovernance
       try { governance = await input.governance(projectId) } catch {
         // No paired Team budget (or it cannot be read): refuse before any model call.
-        record({ bankId, projectId, status: 'refused', reason: 'budget_unavailable' })
-        reply(res, 403, 'DevFlow could not open this project\'s model budget; no model call was made.'); return
+        const marker = '[dfm:budget:' + reference + ']'
+        record({ bankId, projectId, status: 'refused', reason: 'budget_unavailable', marker })
+        reply(res, 403, 'DevFlow could not open this project\'s model budget; no model call was made. ' + marker); return
       }
-      const result = await governedModelCall({ governance, projectId, provider: modelCallMetadata(binding), prompt: raw,
+      const result = await governedModelCall({ governance, projectId, attemptId: 'model-call-' + reference, provider: modelCallMetadata(binding), prompt: raw,
         signal: controller.signal, maxOutputTokens: policy.maxOutputTokens,
         ...(policy.capability === 'deepseek-2026-10-10' ? { boundBasis: 'deepseek-context-v1' as const } : {}),
         action: async (observe) => {
@@ -143,11 +148,12 @@ export async function createMemoryModelRelay(input: {
     } catch (error) {
       const failure = error instanceof AgentProviderRequestError ? error : undefined
       const refused = failure?.sanitizedCause === 'budget_not_ready'
-      record({ bankId, ...(routedProjectId ? { projectId: routedProjectId } : {}), status: refused ? 'refused' : 'failed',
+      const marker = '[dfm:' + relayReason(failure?.code, refused) + ':' + reference + ']'
+      record({ bankId, marker, ...(routedProjectId ? { projectId: routedProjectId } : {}), status: refused ? 'refused' : 'failed',
         reason: failure?.sanitizedCause ?? 'relay_failed',
         ...(failure?.usage ? { usage: failure.usage } : {}) })
       // Hindsight records the call as failed; the document is retried later within its attempt limit.
-      reply(res, refused ? 429 : failure?.httpStatus ? 502 : 500, refused ? failure!.message : 'DevFlow memory relay could not complete the model call.')
+      reply(res, refused ? 429 : failure?.httpStatus ? 502 : 500, (refused ? '团队预算不足或不可用，未调用模型。' : 'DevFlow memory relay could not complete the model call.') + ' ' + marker)
     } finally { controllers.delete(controller); res.off('close', abort) }
   })
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(input.port, input.host ?? '127.0.0.1', resolve) })

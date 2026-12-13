@@ -122,3 +122,14 @@ describe('memory model relay', () => {
       governance: async () => governance().value })).rejects.toThrow('Memory relay token is invalid')
   })
 })
+
+it('joins a sanitized failure marker to the budget attempt without copying messages or upstream bodies',async()=>{
+  const failing=await relay({upstream:()=>new Response('provider detail and token',{status:500})})
+  const r=await failing.post(request)
+  const failure=await r.json()
+  const id=failing.budget.reserved[0]!.id
+  const marker='[dfm:upstream:'+id.replace('model-call-','')+']'
+  expect(failure.error.message).toContain(marker)
+  expect(failing.calls[0]).toMatchObject({marker})
+  expect(JSON.stringify(failure)).not.toMatch(/provider detail|token|known|secret/i)
+})

@@ -17,6 +17,14 @@ const KINDS: Array<{ kind: ProjectMemoryKind; label: string; empty: string }> = 
   { kind: 'world', label: '事实', empty: '还没有抽取到项目事实。' },
   { kind: 'experience', label: '经历', empty: '还没有记录 Agent 的经历。' },
 ]
+const RELAY_LABEL = new Map<string,string>([
+  ['timeout','模型请求超时'],['budget','团队预算不可用'],['transport','网络连接失败'],['rate_limit','模型限流'],
+  ['upstream','模型服务异常'],['format','响应格式或用量异常'],['internal','中继异常'],
+])
+function relayDescription(marker:string) {
+  const [,reason,id]=marker.slice(1,-1).split(':')
+  return (RELAY_LABEL.get(reason??'')??'中继异常')+' · 关联号 model-call-'+id
+}
 const SOURCE_LABEL: Record<ProjectMemorySourceKind, string> = { conversation: '讨论', coding_run: '编码记录', artifact: '流程文档', legacy: '旧版记忆', commit: '提交记录' }
 const STATUS_LABEL: Record<ProjectMemoryDocumentStatus, string> = {
   queued: '等待写入', submitted: '写入中', retained: '已写入', failed: '写入失败', delete_pending: '正在忘记', deleted: '已忘记',
@@ -292,7 +300,10 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       <ul className="project-memory-list" aria-label="最近的记忆来源">
         {status.recent.map((document) => <li key={document.id} className="project-memory-actions">
           <span>{SOURCE_LABEL[document.sourceKind]}：{document.title} · {STATUS_LABEL[document.status]}</span>
-          {document.lastError && <small className="project-memory-meta">{document.lastError}</small>}
+          {document.lastError && document.lastError !== document.lastRelayFailure?.marker && <small className="project-memory-meta">{document.lastError}</small>}
+          {document.lastRelayFailure && <small className="project-memory-meta">
+            {document.status === 'retained' ? '重试已成功。' : ''}上次中继失败 · {relayDescription(document.lastRelayFailure.marker)} · 入库操作 {document.lastRelayFailure.operationId}
+          </small>}
           {document.status !== 'deleted' && document.status !== 'delete_pending' && <button type="button" className="ghost-button" disabled={busy}
             onClick={() => void act(() => api.forgetProjectMemorySource!({ projectId, documentId: document.id }))}>忘记此来源</button>}
         </li>)}

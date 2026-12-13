@@ -639,7 +639,7 @@ function startMemoryRelay(): Promise<void> {
         resolveBank: resolveMemoryRelayBank,
         governance: async () => modelCallGovernance(await getStore()),
         onCall: (call) => {
-          if (call.status !== 'succeeded') console.warn('[project-memory] Memory model call not completed', { status: call.status, reason: call.reason })
+          if (call.status !== 'succeeded') console.warn('[project-memory] Memory model call not completed', { status: call.status, reason: call.reason, marker: call.marker })
         },
       })
       memoryRelayFailure = undefined
@@ -783,7 +783,7 @@ function recentProjectMemorySources(documents: readonly ProjectMemoryDocument[])
         ? documents.find((item) => item.documentId === conversationMemoryDocumentId(document.sourceId, 1))?.title ?? document.title
         : document.title
       return { id: document.id, sourceKind: document.sourceKind, title, status: document.status,
-        updatedAt: document.updatedAt, ...(document.lastError ? { lastError: document.lastError } : {}) }
+        updatedAt: document.updatedAt, ...(document.lastRelayFailure ? { lastRelayFailure: document.lastRelayFailure } : {}), ...(document.lastError ? { lastError: document.lastError } : {}) }
     })
 }
 async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStatus> {

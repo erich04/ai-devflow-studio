@@ -1,3 +1,4 @@
+import { failedRelayMarker } from './memory-relay-diagnostic.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Database } from 'sql.js'
 import {
@@ -164,6 +165,9 @@ export function settleProjectMemoryDocument(db: Database, id: string, leaseToken
   if (!row || row.leaseToken !== leaseToken) return
   const { leaseToken: _lease, leaseUntil: _until, ...next } = row
   next.updatedAt = now
+  if (result==='retry' && error && !forgotten(row) && failedRelayMarker({status:'failed',error_message:error})===error) {
+    next.lastRelayFailure={operationId:row.operationId,marker:error,at:now}
+  }
   if (error) next.lastError = error.slice(0, 200)
   else delete next.lastError
   const later = (ms: number) => new Date(Date.parse(now) + ms).toISOString()
@@ -198,7 +202,7 @@ export function forgetProjectMemoryDocument(db: Database, projectId: string, id:
   let chosen = row
   for (const item of sourceDocuments(db, row).filter((document) => document.projectId === projectId)) {
     if (forgotten(item)) continue
-    const { leaseToken: _lease, leaseUntil: _until, ...rest } = item
+    const { leaseToken: _lease, leaseUntil: _until, lastRelayFailure: _failure, lastError: _error, ...rest } = item
     const next: ProjectMemoryDocument = { ...rest, status: 'delete_pending', payload: '', notBefore: now, updatedAt: now }
     writeDocument(db, next)
     if (item.id === row.id) chosen = next
@@ -231,7 +235,7 @@ export function clearProjectMemory(db: Database, projectId: string, now: string)
   const generation = (config.generation ?? 0) + 1
   const bankId = projectMemoryBankId(projectId, config.ownerUserId, generation)
   for (const row of listProjectMemoryDocuments(db, projectId).filter((item) => item.bankId === config.bankId)) {
-    const { leaseToken: _lease, leaseUntil: _until, lastError: _error, retainedAt: _retained, ...rest } = row
+    const { leaseToken: _lease, leaseUntil: _until, lastError: _error, lastRelayFailure: _failure, retainedAt: _retained, ...rest } = row
     writeDocument(db, { ...rest, status: 'deleted', payload: '', updatedAt: now })
     writeDocument(db, { ...rest, id: randomUUID(), bankId, status: 'deleted', payload: '', operationId: randomUUID(),
       attempts: 0, notBefore: now, createdAt: now, updatedAt: now })

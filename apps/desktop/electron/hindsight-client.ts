@@ -1,3 +1,4 @@
+import { failedRelayMarker } from './memory-relay-diagnostic.js'
 import { isDeepStrictEqual } from 'node:util'
 
 /** HTTP contract pinned to vectorize-io/hindsight v1.0.0, commit below.
@@ -158,7 +159,7 @@ export function createHindsightClient(input: {
         throw new HindsightError('protocol')
       }
     },
-    async operation(bank: string, operationId: string): Promise<HindsightOperation> {
+    async operation(bank: string, operationId: string, report?: (marker:string)=>void): Promise<HindsightOperation> {
       let response: Record<string, unknown>
       try { response = await request('GET', `${bankPath(bank)}/operations/${encodeURIComponent(operationId)}`) }
       catch (error) { if (error instanceof HindsightError && error.status === 404) return 'not_found'; throw error }
@@ -169,6 +170,10 @@ export function createHindsightClient(input: {
       // A non-completed retry or live child can still write, so cannot settle deletion.
       if ((response.status !== 'completed' && response.next_retry_at) || (Array.isArray(response.child_operations) &&
           response.child_operations.some((child) => !['completed', 'failed'].includes(String(object(child).status))))) return 'processing'
+      if(response.status==='failed' && report) {
+        const marker=failedRelayMarker(response)
+        if(marker)report(marker)
+      }
       return response.status as HindsightOperation
     },
     async deleteDocument(bank: string, documentId: string): Promise<void> {
