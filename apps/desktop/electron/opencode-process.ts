@@ -488,10 +488,13 @@ async function taskEnvironment(input: EnsureManagedOpencodeServerInput, runtimeR
   if (!config.provider || typeof config.provider !== 'object' || !(policy.providerID in config.provider)) {
     throw new Error('Bounded tasks require a saved, governed Provider binding')
   }
-  // The guard only imports built-ins and DevFlow's prebuilt document schema.
-  const pluginDirectory = join(runtimeRoot, 'config', 'opencode')
-  await mkdir(pluginDirectory, { recursive: true, mode: 0o700 })
-  const pluginPath = join(pluginDirectory, 'devflow-task-guard.mjs')
+  // OpenCode 1.18.15 waits for an SDK install in each writable profile
+  // before it loads local plugins. Keep the disposable profile empty and
+  // read-only. Our self-contained guard lives beside it in the private root.
+  const configHome = join(runtimeRoot, 'config')
+  await mkdir(configHome, { mode: 0o700 })
+  await mkdir(join(configHome, 'opencode'), { mode: 0o500 })
+  const pluginPath = join(runtimeRoot, 'devflow-task-guard.mjs')
   await writeFile(pluginPath, opencodeTaskPluginSource(policy), { mode: 0o600, flag: 'wx' })
   const model = `${policy.providerID}/${policy.modelID}`
   const toolDiscipline = [
@@ -502,8 +505,7 @@ async function taskEnvironment(input: EnsureManagedOpencodeServerInput, runtimeR
     'DevFlow independently runs the configured final test after your edits. Report the changes and any uncompleted work accurately; do not claim tests passed without evidence or spend the remaining budget repeating the same check.',
   ].join('\n')
   const env: NodeJS.ProcessEnv = { ...effectiveEnvironment(input), ...isolatedOpencodeProfileEnv(runtimeRoot, { isolateHome: true }),
-    // 1.18.15 waits for a background SDK install before loading local plugins.
-    // The private profile never needs to fetch packages. Host tests run separately.
+    // Keep npm offline as a fallback. Host tests run separately.
     npm_config_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false',
     // The governed binding supplies every allowed model. A cold CLI must
     // not wait for a remote catalog before serving local permission checks.
@@ -681,6 +683,15 @@ async function waitForOpencodeReady(baseUrl: string, timeoutMs: number, fetcher:
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     try {
+      // A socket can accept a connection before OpenCode has finished
+      // installing its routes. Probe the instance-free endpoint first. A
+      // legacy server may lack that route and still support permission checks.
+      const health = await fetcher(baseUrl + '/global/health', {
+        signal: AbortSignal.timeout(Math.max(1, Math.min(1_000, deadline - Date.now()))),
+      })
+      await health.body?.cancel()
+      if (!health.ok && health.status !== 404) throw new Error('OpenCode is starting')
+      if (Date.now() >= deadline) break
       // A connected request may initialize OpenCode's isolated profile/plugins.
       // Give it the remaining startup window; a one-second per-poll timeout
       // repeatedly cancels that initialization and can prevent readiness forever.
