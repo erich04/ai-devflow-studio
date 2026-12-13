@@ -225,3 +225,82 @@ it.each([
   expect(details).toHaveTextContent(measured)
   if(reportedTokens===0) expect(details.textContent).not.toMatch(/%|Infinity|NaN/)
 })
+
+it('requests a review of exactly the displayed revision, resets sign-off and requires an explained override', async () => {
+  let current: CodingHarnessSnapshot = {
+    ...review('first'),
+    reviewOffer: { maxCostUsd: 0.25, maxTokens: 12000, maxSteps: 8 },
+  }
+  let change!: (id: string) => void
+  const api = vi.fn(async (command: CodingHarnessCommand) => {
+    if (command.type === 'request_review') {
+      current = {
+        ...review('first'),
+        version: 2,
+        peerReview: {
+          codingRunId: 'child',
+          revisionDigest: 'b'.repeat(64),
+          verdict: 'pending',
+          sources: [],
+          summary: '审查进行中',
+        },
+      }
+    }
+    return current
+  })
+  render(
+    <NativeCodingHarnessPanel
+      codingRunId="first"
+      api={{
+        codingHarness: api,
+        onCodingHarnessUpdated: (cb) => {
+          change = cb
+          return () => {}
+        },
+      }}
+    />,
+  )
+  const approve = () => screen.getByRole('button', { name: '批准最终改动' }) as HTMLButtonElement
+  fireEvent.click(await screen.findByRole('checkbox'))
+  expect(approve().disabled).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: '请求独立审查' }))
+  await screen.findByText('审查进行中')
+  expect(api).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'request_review',
+      codingRunId: 'first',
+      revisionDigest: 'b'.repeat(64),
+      objectiveVersion: 1,
+      expectedVersion: 1,
+    }),
+  )
+  expect(approve().disabled).toBe(true)
+  expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
+  expect((screen.getByRole('button', { name: '退回继续改进' }) as HTMLButtonElement).disabled).toBe(true)
+  current = {
+    ...current,
+    version: 3,
+    peerReview: {
+      ...current.peerReview!,
+      verdict: 'changes_requested',
+      sources: ['value.ts'],
+      summary: '请检查边界值',
+    },
+  }
+  await act(async () => change('first'))
+  expect(await screen.findByText('请检查边界值')).toBeTruthy()
+  fireEvent.click(screen.getByRole('checkbox'))
+  expect(approve().disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('保留当前修改的依据'), { target: { value: '我已核对边界值' } })
+  fireEvent.click(approve())
+  await waitFor(() =>
+    expect(api).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'approve',
+        expectedVersion: 3,
+        confirmedCriteria: ['C'],
+        reviewOverride: '我已核对边界值',
+      }),
+    ),
+  )
+})

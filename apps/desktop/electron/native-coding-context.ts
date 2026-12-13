@@ -6,6 +6,7 @@ import { codingOmissions, prepareCodingSummary, type SummaryPrefix } from './nat
 import { codingDigest } from './coding-candidate-workspace'
 import { deferCodingSummary, preserveCodingResults } from './native-coding-context-priority'
 import { discoveryGuidance } from './native-coding-progress'
+import { delegatedTestGuidance } from './native-coding-delegation'
 import type { NativeCodingSession } from './native-coding-session'
 
 export type CodingCompaction = SummaryPrefix & { summary: string; projection?: ContextProjection; attemptId: string; createdAt: string }
@@ -176,12 +177,13 @@ export function codingContext(session: NativeCodingSession, provider: AgentProvi
     const projected = transportView(session, provider, request, active, runtimeState, budget)
     const visible = projected.local?.messages ?? active
     // Advisory counters never trigger compaction or make a fitting body fail.
-    const discovery = runtimeState && discoveryGuidance(session, visible)
+    const discovery = runtimeState && session.parent?.role!=='reviewer' && discoveryGuidance(session, visible)
     const dispatchRemaining = runtimeState ? dispatchGuidance(provider, projected.request) : undefined
-    if (runtimeState && (discovery || dispatchRemaining || delivery)) {
+    const delegatedTests = runtimeState ? delegatedTestGuidance(session) : undefined
+    if (runtimeState && (discovery || dispatchRemaining || delivery || delegatedTests)) {
       const state = jsonObject(runtimeState)
       if (!state) return projected
-      const advised = { ...request, messages: withRuntimeState(visible, JSON.stringify({ ...state, discovery, dispatchRemaining, delivery })) }
+      const advised = { ...request, messages: withRuntimeState(visible, JSON.stringify({ ...state, discovery, dispatchRemaining, delivery, delegatedTests })) }
       if (belowCodingThreshold(codingRequestBudget(provider, advised))) return { ...projected, request: advised }
     }
     return projected

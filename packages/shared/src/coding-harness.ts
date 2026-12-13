@@ -14,7 +14,8 @@ export type CodingHarnessCommand =
   | (Mutation & { type: 'cleanup_scratch' })
   | (Mutation & { type: 'steer'; text: string })
   | (Mutation & { type: 'reply'; questionId: string; objectiveVersion: number; text: string })
-  | (Mutation & { type: 'approve'; revisionDigest: string; objectiveVersion: number; confirmedCriteria?: string[]; manualValidationEvidence?: string })
+  | (Mutation & { type: 'request_review'; revisionDigest: string; objectiveVersion: number })
+  | (Mutation & { type: 'approve'; reviewOverride?: string; revisionDigest: string; objectiveVersion: number; confirmedCriteria?: string[]; manualValidationEvidence?: string })
   | (Mutation & { type: 'reject'; revisionDigest: string; objectiveVersion: number })
   | (Mutation & { type: 'extend_limits'; maxSteps: number; maxActiveMilliseconds: number })
   | (Mutation & { type: 'permission'; permissionId: string; decision: 'approved' | 'rejected'; scope?: 'once' | 'task' })
@@ -34,6 +35,38 @@ export type CodingPlanNode = {
   dropReason?: string
 }
 export type CodingPlanRevision = { version: number; objectiveVersion: number; nodes: CodingPlanNode[] }
+/** A task role constrains a Native child. It grants no project membership or delivery authority. */
+export const codingDelegateRoles = ['planner', 'explorer', 'developer', 'test_author', 'verifier', 'memory_curator'] as const
+export type CodingChildRole = (typeof codingDelegateRoles)[number] | 'reviewer'
+export const codingReviewVerdicts = ['ready', 'changes_requested', 'inconclusive'] as const
+export type CodingReviewVerdict = (typeof codingReviewVerdicts)[number]
+export type CodingPeerDecision = { decision: 'accepted' | 'overridden' | 'returned'; reason?: string; actorId: string; at: string }
+export type CodingPeerReview = {
+  codingRunId: string
+  revisionDigest: string
+  verdict: CodingReviewVerdict | 'pending' | 'unavailable'
+  summary: string
+  sources: string[]
+} & Partial<CodingPeerDecision>
+export type CodingChildView = {
+  id: string
+  title: string
+  status: string
+  role?: CodingChildRole
+  state?: 'active' | 'included' | 'excluded'
+  sourceDigest?: string
+  stale?: boolean
+  mergedChangeSetId?: string
+  attempts?: number
+  inputTokens?: number | null
+  outputTokens?: number | null
+  costUsd?: number | null
+  maxTokens?: number
+  maxCostUsd?: number
+  findings?: { summary: string; sources: string[] }
+  reviewRevision?: string
+  reviewDecision?: CodingPeerDecision
+}
 export type NativeCodingMode = 'auto' | 'fast' | 'agent'
 export function isNativeCodingMode(value: unknown): value is NativeCodingMode {
   return value === 'auto' || value === 'fast' || value === 'agent'
@@ -102,8 +135,10 @@ export type CodingHarnessSnapshot = CodingHarnessSummary & {
   }
   evidence: Array<{ id: string; status: string; summary: string }>
   cost: { inputTokens: number | null; outputTokens: number | null; costUsd: number | null; unknownAttempts: number; pendingSettlements: number; knownCostUsd?: number; unknownCostCount?: number }
-  children: Array<{ id: string; title: string; status: string }>
-  parent?: { codingRunId: string; mode: 'read_only' | 'isolated_coding' }
+  children: CodingChildView[]
+  peerReview?: CodingPeerReview
+  reviewOffer?: { maxTokens: number; maxCostUsd: number; maxSteps:number; reservedSteps?:number }
+  parent?: { codingRunId: string; role?: CodingChildRole; mode: 'read_only' | 'isolated_coding' }
   acceptance?: Array<{ id: string; text: string; sourceRef: string; resolution: 'unresolved' | 'human_confirmed' }>
   historyPage?: { offset: number; total: number; previous: number | null; next: number | null }
   revisionPage?: { offset: number; total: number; previous: number | null; next: number | null }
@@ -121,16 +156,17 @@ export function parseCodingHarnessCommand(value: unknown): CodingHarnessCommand 
   const input = value as Record<string, unknown>, type = input.type
   const fields: Record<string, string[]> = {
     get: [], authorize: ['profile'], pause: [], resume: [], cancel: [], retry_unknown: [], renew_authorization: [], cleanup_scratch: [], steer: ['text'],
-    reply: ['questionId', 'objectiveVersion', 'text'], approve: ['revisionDigest', 'objectiveVersion'], reject: ['revisionDigest', 'objectiveVersion'], permission: ['permissionId', 'decision'], extend_limits: ['maxSteps', 'maxActiveMilliseconds'],
+    request_review: ['revisionDigest', 'objectiveVersion'], reply: ['questionId', 'objectiveVersion', 'text'], approve: ['revisionDigest', 'objectiveVersion'], reject: ['revisionDigest', 'objectiveVersion'], permission: ['permissionId', 'decision'], extend_limits: ['maxSteps', 'maxActiveMilliseconds'],
   }
   if (typeof type !== 'string' || !Object.hasOwn(fields, type) || input.protocolVersion !== 2) throw new Error('Unsupported coding harness protocol')
-  const optional = type === 'get' ? ['historyOffset', 'revisionOffset', 'detail'] : type === 'approve' ? ['confirmedCriteria', 'manualValidationEvidence'] : type === 'authorize' ? ['manualValidationPlan', 'permissionMode', 'network'] : type === 'permission' ? ['scope'] : []
+  const optional = type === 'get' ? ['historyOffset', 'revisionOffset', 'detail'] : type === 'approve' ? ['confirmedCriteria', 'manualValidationEvidence', 'reviewOverride'] : type === 'authorize' ? ['manualValidationPlan', 'permissionMode', 'network'] : type === 'permission' ? ['scope'] : []
   const expected = ['protocolVersion', 'type', 'codingRunId', ...(type === 'get' ? [] : ['commandId', 'expectedVersion']), ...fields[type]!, ...optional.filter(key => Object.hasOwn(input, key))]
   if (Object.keys(input).length !== expected.length || expected.some(key => !Object.hasOwn(input, key))) throw new Error('Unexpected coding command fields')
   for (const field of ['codingRunId', 'commandId', 'questionId', 'permissionId']) if (field in input && (typeof input[field] !== 'string' || !/^[A-Za-z0-9_.:-]{1,200}$/u.test(input[field]))) throw new Error('Invalid coding command identity')
   for (const field of ['expectedVersion', 'objectiveVersion']) if (field in input && (!Number.isSafeInteger(input[field]) || Number(input[field]) < 1)) throw new Error('Invalid coding command version')
   if ('text' in input && (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 32000)) throw new Error('Invalid coding input')
   for (const field of ['manualValidationPlan', 'manualValidationEvidence']) if (field in input && (typeof input[field] !== 'string' || !input[field].trim() || input[field].length > 8000)) throw new Error('Invalid manual validation input')
+  if ('reviewOverride' in input && (typeof input.reviewOverride !== 'string' || !input.reviewOverride.trim() || input.reviewOverride.length > 2000)) throw new Error('Invalid peer review override')
   if ('revisionDigest' in input && (typeof input.revisionDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(input.revisionDigest))) throw new Error('Invalid revision digest')
   if ('profile' in input && !['os_sandbox', 'trusted_local', 'container'].includes(String(input.profile))) throw new Error('Invalid coding execution profile')
   if ('network' in input && (input.type !== 'authorize' || input.profile !== 'os_sandbox' || !['none', 'enabled'].includes(String(input.network)))) throw new Error('Invalid sandbox network authorization')

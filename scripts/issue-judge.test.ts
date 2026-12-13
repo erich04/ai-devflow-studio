@@ -193,6 +193,23 @@ it('measures the exact restricted trial request, including the tool projection a
       function: { name, description: 'Check', parameters: { type: 'object' } },
     })),
   }
+  const projectActions = {
+    ...input,
+    tools: ['read_command', 'run_test_plan', 'run_command', 'call_mcp', 'delegate_task'].map((name) => ({
+      type: 'function' as const,
+      function: { name, description: 'Review', parameters: { type: 'object' } },
+    })),
+  }
+  const handoff = trialNativeProvider(raw, () => totals, 'handoff')
+  const selectable = (value: string) =>
+    (JSON.parse(value).tools ?? []).map((t: { function: { name: string } }) => t.function.name)
+  expect(selectable(handoff.serializeNativeRequest!(projectActions))).toEqual(['read_command', 'run_test_plan'])
+  expect(
+    selectable(trialNativeProvider(raw, () => totals, 'collaboration').serializeNativeRequest!(projectActions)),
+  ).toEqual([])
+  expect(
+    selectable(handoff.serializeNativeRequest!({ ...projectActions, tools: projectActions.tools.slice(2) })),
+  ).toEqual([])
   const measured = provider.serializeNativeRequest!(input)
   expect(measured).not.toContain('run_command')
   expect(measured).toContain('glob_files')

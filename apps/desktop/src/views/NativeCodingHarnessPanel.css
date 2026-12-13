@@ -88,3 +88,20 @@
   background: var(--surface-3);
   border-color: var(--text-muted);
 }
+
+.native-coding-harness :is(.native-peer-review, .native-child-facts) {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  background: var(--surface);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 4px;
+}
+.native-coding-harness .native-peer-review[data-verdict='ready'] { border-inline-start-color: var(--green); }
+.native-coding-harness .native-peer-review:is([data-verdict='changes_requested'], [data-verdict='unavailable'], [data-verdict='inconclusive']) {
+  border-inline-start-color: var(--warning, #b1741b);
+}
+.native-coding-harness .native-peer-review button { justify-self: start; }
+.native-coding-harness :is(.native-peer-review, .native-child-facts) code { white-space: normal; }
+.native-coding-harness .native-peer-review p { white-space: pre-wrap; }

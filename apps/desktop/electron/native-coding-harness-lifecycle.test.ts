@@ -104,7 +104,7 @@ it('accounts parent and child model attempts against a single root step allowanc
   } finally { await fixture.executor.shutdown(); await fixture.store.close(); await rm(fixture.root, { recursive: true, force: true }) }
 })
 
-it('checks the current grant and parent delegation before compacting an already loaded session', async () => {
+it.each(['excluded', 'superseded'])('checks the current grant and %s delegation before compacting an already loaded session', async reason => {
   const fixture = await codingHarnessFixture(async request => {
     if (request.messages[0]?.content?.includes('rootObjective')) return codingToolReply('question', 'request_user_input', { text: 'Continue?' })
     const delegation = request.messages.find(message => message.role === 'tool')
@@ -128,12 +128,12 @@ it('checks the current grant and parent delegation before compacting an already 
 
     await mutateNativeCodingSession(fixture.store, root.id, draft => {
       draft.binding!.authorizationExpiresAt = root.binding!.authorizationExpiresAt!
-      draft.children[0]!.state = 'excluded'
+      if (reason === 'excluded') draft.children[0]!.state = 'excluded'
+      else draft.objectiveVersion++
     })
     await expect(compact(child.codingRunId, authority)).rejects.toThrow('Delegated authority is no longer current')
-    await mutateNativeCodingSession(fixture.store, root.id, draft => { draft.children[0]!.state = 'active'; draft.objectiveVersion++ })
-    await expect(compact(child.codingRunId, authority)).rejects.toThrow('Delegated authority is no longer current')
-    expect(authority).toHaveBeenCalledTimes(3)
+    if (reason === 'excluded') await expect(mutateNativeCodingSession(fixture.store, root.id, draft => { draft.children[0]!.state = 'active' })).rejects.toThrow('Child task history cannot be rebound')
+    expect(authority).toHaveBeenCalledTimes(2)
     expect(await fixture.store.getNativeCodingSession(child.sessionId)).toEqual(originalChild)
   } finally { await fixture.executor.shutdown(); await fixture.store.close(); await rm(fixture.root, { recursive: true, force: true }) }
 })
@@ -216,6 +216,7 @@ it('routes a delegated question through restart to a human and collects its sour
     if (isChild) {
       if (!results.length) return reply('request_user_input', { text: 'Should value remain one?' })
       expect(results[0]).toMatchObject({ answer: 'Yes', source: 'human' })
+      if (results.length === 1) return reply('read_file', { path: 'value.ts' })
       return reply('report_findings', { summary: 'Confirmed by the human; value is one.', sources: ['value.ts'] })
     }
     if (!results.length) return reply('delegate_task', { title: 'Inspect value', prompt: 'Check value with the user', mode: 'read_only', paths: [], maxTokens: 1000, maxCostUsd: 0.1 })

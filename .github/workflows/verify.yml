@@ -290,6 +290,7 @@ jobs:
           corepack pnpm test:harness-delivery
           corepack pnpm test:harness-trial --fixture
           corepack pnpm test:harness-trial --fixture --errors
+          corepack pnpm test:trace-handoff --fixture-repair
           corepack pnpm exec vitest run scripts/issue-judge.test.ts
           corepack pnpm test:harness-trial --fixture --issue=filter --kit
           corepack pnpm test:recall-coding --top-one
