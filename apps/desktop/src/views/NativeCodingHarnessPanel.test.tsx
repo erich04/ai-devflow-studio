@@ -187,9 +187,35 @@ it('distinguishes the last input estimate and provider usage from the whole task
   }
   render(<NativeCodingHarnessPanel codingRunId="root" api={{ codingHarness: async () => snapshot }} />)
   expect(await screen.findByText(/请求体超过单次上限.*没有发送/)).toBeVisible()
+  expect(screen.queryByText(/回执比估算|回执与估算一致/)).not.toBeInTheDocument()
   expect(screen.getByText(/估算输入 142.*未发送/)).toBeInTheDocument()
   expect(screen.getByText(/窗口未经核实/)).toBeInTheDocument()
   expect(screen.getByText(/620.*600.*字节/)).toBeInTheDocument()
   expect(screen.getByText(/任务还可发送 5 次/)).toBeInTheDocument()
   expect(screen.getByText(/输入 220/)).toBeInTheDocument()
+})
+
+it.each([
+  [112, '回执比估算多 33 个 token，占回执输入的 29.5%', '超出预留后的输入预算', true],
+  [80, '回执比估算多 1 个 token，占回执输入的 1.3%', '达到压缩参考线', true],
+  [79, '回执与估算一致', '低于压缩参考线', false],
+  [0, '回执比估算少 79 个 token', '低于压缩参考线', false],
+] as const)('compares only the matching provider receipt %i', async (reportedTokens,delta,measured,expanded) => {
+  const snapshot: CodingHarnessSnapshot = {
+    protocolVersion: 2, codingRunId: 'root', sessionId: 's', status: 'paused', version: 5, objectiveVersion: 1,
+    steps: 3, activeMilliseconds: 2000, messages: [], evidence: [], children: [],
+    cost: { inputTokens: 522, outputTokens: 2, costUsd: null, unknownAttempts: 1, pendingSettlements: 0 },
+    requestBudget: {
+      tokens: 79, measurement: 'deepseek-v4.1-bpe-estimate', reportedTokens, blockedBy: null,
+      inputBudget: 100, windowTokens: 220, safetyTokens: 20, outputTokens: 100, softThreshold: 80,
+      windowSource: 'deepseek-2026-10-10', bytes: 620, payloadLimit: 700, payloadSource: 'configured',
+      remainingBytes: 4000, remainingCalls: 5, pressure: 'normal',
+    },
+  }
+  render(<NativeCodingHarnessPanel codingRunId="root" api={{ codingHarness: async () => snapshot }} />)
+  const details = (await screen.findByText(/主任务最近一次请求/)).closest('details')!
+  expect(details.open).toBe(expanded)
+  expect(details).toHaveTextContent(delta)
+  expect(details).toHaveTextContent(measured)
+  if(reportedTokens===0) expect(details.textContent).not.toMatch(/%|Infinity|NaN/)
 })

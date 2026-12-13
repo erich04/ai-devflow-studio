@@ -3,6 +3,7 @@ import { nativePolicyLabel } from '@ai-devflow/shared'
 import type { NativeCodingEscalation, CodingHarnessCommand, CodingHarnessSnapshot, CodingHarnessStatus, CodingHarnessDetail, CodingModelRetryReason, CodingPermissionMode } from '@ai-devflow/shared'
 import { ipcErrorMessage } from '../app/ipc-error'
 import type { DevFlowDesktopApi } from '../desktop-api'
+import { requestCalibration } from './request-calibration'
 import './NativeCodingHarnessPanel.css'
 
 type Action<T> = T extends CodingHarnessCommand ? Omit<T, 'protocolVersion' | 'codingRunId' | 'commandId' | 'expectedVersion'> : never
@@ -53,8 +54,16 @@ function RequestBudget({ data }: { data: NonNullable<CodingHarnessSnapshot['requ
     : data.measurement === 'deepseek-v4-bpe-estimate' ? 'DeepSeek V4 离线分词'
     : data.fallbackReason === 'meter-unavailable' ? '分词不可用，采用通用估算' : '通用估算'
   const observed = data.blockedBy ? '未发送' : data.reportedTokens === null ? '回执未知' : '回执输入 ' + data.reportedTokens
-  return <details open={Boolean(data.blockedBy)}>
+  const calibration = requestCalibration(data)
+  return <details open={Boolean(data.blockedBy || calibration?.underestimatedPressure)}>
     <summary>主任务最近一次请求 · 估算输入 {data.tokens} tokens · {observed}</summary>
+    {calibration && <p>
+      {calibration.delta === 0 ? '回执与估算一致'
+        : '回执比估算' + (calibration.delta > 0 ? '多 ' : '少 ') + Math.abs(calibration.delta) + ' 个 token' +
+          (calibration.relativePct === null ? '' : '，占回执输入的 ' + Math.abs(calibration.relativePct) + '%')}。
+      {calibration.measured === 'hard' ? '实际用量超出预留后的输入预算，下一次请求应先缩短上下文。'
+        : calibration.measured === 'soft' ? '实际用量达到压缩参考线。' : '实际用量低于压缩参考线。'}
+    </p>}
     <p>{method} · {data.windowSource === 'deepseek-2026-10-10' ? '模型能力配置' : '窗口未经核实，使用回退配置'}</p>
     <p>模型窗口 {data.windowTokens}，输出预留 {data.outputTokens}，安全余量 {data.safetyTokens}。可用输入 {data.inputBudget}，达到 {data.softThreshold} tokens 时考虑压缩。</p>
     {data.breakdown ? <p>消息正文 {data.breakdown.content} · 工具定义 {data.breakdown.schema} · 协议及工具调用 {data.breakdown.protocol} tokens</p> : null}
