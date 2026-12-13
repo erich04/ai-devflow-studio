@@ -12,7 +12,7 @@ import { measurePrivateSnapshots } from './evidence.ts'
 import { digestExecutionJson } from '../../packages/shared/src/execution-job.ts'
 
 const wave = process.argv[2]
-assert(wave === 'original' || wave === 'preflight')
+assert(wave === 'original' || wave === 'preflight' || wave === 'compact')
 const seen = new Set<number>()
 const digest = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
 function count(n: unknown) {
@@ -59,7 +59,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   const rounds = []
   let before = baseline
   assert(
-    [1, 2].includes(raw.assessments.length) &&
+    [0, 1, 2].includes(raw.assessments.length) &&
       raw.assessments.length === raw.reviewCopies.length &&
       raw.assessments.length === raw.privateChecks.length,
   )
@@ -93,7 +93,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue
     }
     const plan = validateFrozenIndependentChecks(JSON.parse(await local(id, 'checks.txt')))
-    assert(check.digest === plan.digest && !plan.adapter && !!plan.nodeBaseline === (wave === 'preflight'))
+    assert(check.digest === plan.digest && !plan.adapter && !!plan.nodeBaseline === (wave !== 'original'))
     const [original, result, reference, ...probes] = await measurePrivateSnapshots(
       plan,
       [before, after, reviewed, ...mutants.map((m) => m.files)],
@@ -126,8 +126,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   })
   assert(
     typeof ok === 'boolean' &&
-      ok === (rounds.at(-1)!.failed.length === 0) &&
-      !!preflight.length === (wave === 'preflight'),
+      ok === (rounds.at(-1)?.failed.length === 0 && raw.reported === raw.calls) &&
+      (rounds.length ? !!preflight.length === (wave !== 'original') : stage !== 'judge'),
   )
   const { estimatedUsd } = raw
   assert(
@@ -147,6 +147,14 @@ for await (const line of createInterface({ input: process.stdin })) {
       baseline: raw.baseline,
       baselineFailures: safeList(raw.baselineFailures),
       preflight,
+      ...(wave === 'compact' && {
+        invalidCoverage: count(
+          raw.planCoverage.filter(
+            (r: { required: number; submitted: number; unknown: number; extraFields: boolean }) =>
+              r.required !== r.submitted || r.unknown > 0 || r.extraFields,
+          ).length,
+        ),
+      }),
       rounds,
       ...Object.fromEntries(
         [
