@@ -383,7 +383,8 @@ corepack pnpm verify
 | `corepack pnpm test:delivery-docker --compose --browser` | Chromium、Web、TLS、API、独立 Postgres 和真实 Docker Worker，通过模拟模型验证派发、有限修复与产物。 |
 | `corepack pnpm test:e2e` | 使用隔离演示服务验证浏览器工作台与 Web 交互。 |
 | `corepack pnpm test:electron-smoke` | 真实 Electron 主进程/preload、本地 SQLite 与流程操作。 |
-| `corepack pnpm test:native-coding-electron-smoke` | 通过受控本地模型服务验证 Native Coding 批准、工作树修改、测试与证据。 |
+| `corepack pnpm test:native-coding-electron-smoke` | 默认验证 Auto 升级、批准、工作树修改、测试与证据。追加 `--fast` 单独验证 Fast。两者均使用受控本地模型。 |
+| `node scripts/native-coding-electron-smoke.mjs --legacy-approval` | 在临时应用生成待审批的 V2 改动，关闭后用当前桌面端恢复。核对原始差异、审批次数和模型请求次数。 |
 | `node scripts/native-coding-electron-smoke.mjs --harness-v3` | 通过兼容参数选择 Native Agent，在真实 Electron 窗口用本地模拟模型验证问答、修订审批、独立验证与工作流。另加 `--manual-acceptance` 检查无自动测试的人工验收。实现与发布验收分开，见 [Native 使用指南](docs/guides/native-coding-harness-v3.md)。 |
 | `corepack pnpm test:build-test-electron-smoke` | 通过本机模型替身与真实 Electron 验证开发/测试决定页、修订清单、自动修复、证据失效与显式确认。 |
 | `corepack pnpm test:workbench-conversation-electron-smoke` | 真实 Electron 中验证答疑对话、逐步骤恢复、预算继续、原生工具、候选人工确认保存与重启历史；模型端点为本地模拟。 |

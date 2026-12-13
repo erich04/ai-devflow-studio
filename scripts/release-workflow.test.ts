@@ -197,6 +197,17 @@ describe('GitHub release workflow', () => {
 })
 
 describe('GitHub verify workflow', () => {
+  it('exercises Auto, Fast, Agent and saved V2 approvals separately in macOS Electron', () => {
+    const job = jobBlock(readWorkflow(verifyWorkflowPath), 'macos-verify')
+    const commands = job.split('\n').map((line) => line.trim().replace(/^- /u, ''))
+    const smoke = 'run: node scripts/native-coding-electron-smoke.mjs --built-desktop'
+    const build = commands.indexOf('run: corepack pnpm build')
+    expect(build).toBeGreaterThanOrEqual(0)
+    for (const args of ['', ' --fast', ' --harness-v3', ' --harness-v3 --manual-acceptance', ' --legacy-approval']) {
+      expect(commands.indexOf(smoke + args), smoke + args).toBeGreaterThan(build)
+    }
+  })
+
   it('runs Windows only when explicitly selected on a manual Verify dispatch', () => {
     const workflow = readWorkflow(verifyWorkflowPath)
     const windows = jobBlock(workflow, 'windows-compatibility')

@@ -192,6 +192,10 @@ corepack pnpm test:budget-postgres
 DEVFLOW_NATIVE_CONTAINER_TEST_IMAGE='镜像@sha256:真实摘要' corepack pnpm exec vitest run scripts/native-coding-container.test.ts
 ```
 
-以上 Electron 演练使用受控模型回复，检查真实界面、IPC、文件、进程、证据和工作流。设置 `DEVFLOW_NATIVE_SMOKE_OUTPUT` 可为新任务保存审查界面截图。Postgres 需要专用 `DEVFLOW_BUDGET_TEST_DATABASE_URL`。容器检查需 Docker 和已存在的固定镜像；没有配置时跳过，跳过不等于通过。真实模型与三执行器对照是独立验收。
+默认场景检查 Auto 从 Fast 升级到 Agent。`--fast` 单独检查 Fast，`--harness-v3` 选择 Agent。每次默认先构建桌面端。如果刚在同一份源码上运行过 `corepack pnpm build`，可追加 `--built-desktop` 复用构建结果。
+
+`--legacy-approval` 用临时应用构造历史 V2 待审批任务，退出进程，再用当前桌面端打开同一份临时数据。恢复后，原审批请求和差异必须保持不变，模型请求不能被重放。批准一次后，只有原受管理工作树中的文件可以改变，测试和差异证据必须归档。正式应用仍不能新建 V2 任务。
+
+这些演练使用受控模型回复和临时凭据，检查真实 Electron 进程、IPC、界面、文件与工作流。系统钥匙串和签名安装包需要单独验收。设置 `DEVFLOW_NATIVE_SMOKE_OUTPUT` 可为新任务保存审查界面截图。Postgres 需要专用 `DEVFLOW_BUDGET_TEST_DATABASE_URL`。容器检查需 Docker 和已存在的固定镜像；没有配置时跳过，跳过不等于通过。真实模型与三执行器对照是独立验收。
 
 对照任务、资格检查、评分及费用统计见[评估说明](../evaluation/README.md)。不把本地模拟模型、历史参考补丁或题目资格检查当作 Native 的真实模型成功率。
