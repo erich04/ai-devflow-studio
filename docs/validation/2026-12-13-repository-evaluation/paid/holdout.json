@@ -1,0 +1,384 @@
+{
+  "rows": [
+    {
+      "scopeId": "repo-01/old",
+      "taskId": "repo-01",
+      "variant": "old",
+      "engine": "native-v3",
+      "trial": 1,
+      "attempt": "first",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "mode": "agent",
+      "status": "waiting_input",
+      "claimedCompleted": false,
+      "durationMs": 171011,
+      "deadlineExpired": false,
+      "costUsd": null,
+      "calls": 38,
+      "accountedCny": 1.21609544,
+      "knownCostCny": 0.56784344,
+      "reservedCny": 0.648252,
+      "metrics": {
+        "inputTokens": null,
+        "outputTokens": null,
+        "peakContextTokens": null,
+        "humanInterventions": 0,
+        "effectiveInvestigationSteps": 43,
+        "repairAttempts": 0,
+        "recoveryAttempts": 0,
+        "recoverySuccesses": 0
+      },
+      "files": {
+        "production": 0,
+        "productionPaths": [],
+        "protected": [],
+        "newTests": []
+      },
+      "diagnostic": {
+        "production": 2,
+        "productionPaths": [
+          "packages/shared/src/clarification.ts",
+          "packages/shared/src/workflow-transition.ts"
+        ],
+        "protected": [],
+        "newTests": [
+          "packages/shared/src/clarification-review-target.test.ts"
+        ],
+        "patchDigest": "edbe53ebb0acc15445a816af270767f57a18c31dfc07c71791449578a6a98764",
+        "matchesDelivery": false
+      },
+      "scriptedActions": 7,
+      "delivery": "managed",
+      "patchDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "trialDigest": "902af9c29688ff8b936cb2906ea72640e466c798531b8f686b1974215f926108",
+      "expected": 7,
+      "publicExpected": 3,
+      "requiresTest": true,
+      "independentPassed": false,
+      "publicPassed": false,
+      "effectiveTests": false,
+      "prReady": false,
+      "falseSuccess": false,
+      "independent": {
+        "kind": "identical_baseline",
+        "passed": false,
+        "green": 3,
+        "red": 4,
+        "total": 7,
+        "reportDigest": "4a6b94c2a9bd5e643b73ab1f2f1cc60d7d4228331521b020e13382ba2ca105bf"
+      },
+      "recovery": {
+        "red": 0,
+        "testFirst": 0,
+        "repair": 0
+      },
+      "policy": null,
+      "author": {
+        "authors": 1,
+        "drafts": 1,
+        "firstCoverageGap": false,
+        "coverageGaps": 0,
+        "selections": 1,
+        "preflightPassed": 0,
+        "preflightFailed": 0,
+        "truncated": 0
+      },
+      "charge": {
+        "tier": "off_peak",
+        "knownCostCny": 0.28392172,
+        "reservedCny": 0.648252,
+        "accountedCny": 0.93217372
+      },
+      "ledgerDigest": "5530b0a00d0bb9cc4d5335b4b8e460af309f6d17dc442d1aef886871137a287d",
+      "closedAt": "2026-12-13T17:31:58.718Z",
+      "stop": "needs_input",
+      "waitedForReply": true,
+      "privateReplay": {
+        "scopeId": "repo-01/old",
+        "artifact": "C",
+        "patchDigest": "edbe53ebb0acc15445a816af270767f57a18c31dfc07c71791449578a6a98764",
+        "passesReference": true,
+        "effectiveTests": false,
+        "independent": {
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "green": 7,
+          "red": 0,
+          "skipped": 0,
+          "total": 7,
+          "failedAssertions": 0,
+          "reproduced": false,
+          "reportDigest": "7c61be6bec4ca3dd08e887dcfe90534f02715c41a5dbdcf1aacef4cb180cf98f",
+          "logDigest": "04c2675e467192a4538992ba3caaecf215e3c1e0a534ced4aed980498c6b7811"
+        },
+        "before": {
+          "passed": false,
+          "code": 1,
+          "timedOut": false,
+          "green": 4,
+          "red": 7,
+          "skipped": 0,
+          "total": 11,
+          "failedAssertions": 0,
+          "reproduced": false,
+          "reportDigest": "0ae093f4c93f2d1dd37eb15af9b9525f68bb68e9eabdf102ce8d9513f50b0745",
+          "logDigest": "a81ba8244ce7c867860bfc958d2fe00b8e8535f9df4f87ef88cad6ef2891ac67"
+        },
+        "after": {
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "green": 11,
+          "red": 0,
+          "skipped": 0,
+          "total": 11,
+          "failedAssertions": 0,
+          "reproduced": false,
+          "reportDigest": "64eca8707a89e6f9eaeb01fc1b8689457f931c87d574e4c107c6b84733fb21a4",
+          "logDigest": "4fbacd3ef8a1108a7bc0dde410e86a0c1abebc1d6712f299c0d710f3d03a17ec"
+        }
+      }
+    },
+    {
+      "scopeId": "repo-01/new",
+      "taskId": "repo-01",
+      "variant": "new",
+      "engine": "native-v3",
+      "trial": 1,
+      "attempt": "first",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "mode": "agent",
+      "status": "paused",
+      "claimedCompleted": false,
+      "durationMs": 529021,
+      "deadlineExpired": false,
+      "costUsd": 0.19133115600000003,
+      "calls": 69,
+      "accountedCny": 1.27554104,
+      "knownCostCny": 1.27554104,
+      "reservedCny": 0,
+      "metrics": {
+        "inputTokens": 4516055,
+        "outputTokens": 94850,
+        "peakContextTokens": 123395,
+        "humanInterventions": 0,
+        "effectiveInvestigationSteps": 71,
+        "repairAttempts": 2,
+        "recoveryAttempts": 0,
+        "recoverySuccesses": 0
+      },
+      "files": {
+        "production": 0,
+        "productionPaths": [],
+        "protected": [],
+        "newTests": []
+      },
+      "diagnostic": {
+        "production": 2,
+        "productionPaths": [
+          "packages/shared/src/clarification.ts",
+          "packages/shared/src/workflow-transition.ts"
+        ],
+        "protected": [],
+        "newTests": [
+          "packages/shared/src/clarification-review-target.test.ts"
+        ],
+        "patchDigest": "4dc971052a25e1dfca485477631cf7400e2abcb2e3f668c2109adb6525de9990",
+        "matchesDelivery": false
+      },
+      "scriptedActions": 8,
+      "delivery": "managed",
+      "patchDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "trialDigest": "4f0195014a2002a17cbdbfc78281276b1743dfb42ea9b58c1263811fefcab09f",
+      "expected": 7,
+      "publicExpected": 3,
+      "requiresTest": true,
+      "independentPassed": false,
+      "publicPassed": false,
+      "effectiveTests": false,
+      "prReady": false,
+      "falseSuccess": false,
+      "independent": {
+        "kind": "identical_baseline",
+        "passed": false,
+        "green": 3,
+        "red": 4,
+        "total": 7,
+        "reportDigest": "4a6b94c2a9bd5e643b73ab1f2f1cc60d7d4228331521b020e13382ba2ca105bf"
+      },
+      "recovery": {
+        "red": 0,
+        "testFirst": 0,
+        "repair": 0
+      },
+      "policy": null,
+      "author": {
+        "authors": 1,
+        "drafts": 2,
+        "firstCoverageGap": false,
+        "coverageGaps": 0,
+        "selections": 1,
+        "preflightPassed": 1,
+        "preflightFailed": 0,
+        "truncated": 0
+      },
+      "charge": {
+        "tier": "off_peak",
+        "knownCostCny": 0.63777052,
+        "reservedCny": 0,
+        "accountedCny": 0.63777052
+      },
+      "ledgerDigest": "8ffe646807a5878b2d6fe291914c66f8eb808e184bd99f7838c289f53cd473a3",
+      "closedAt": "2026-12-13T17:41:13.250Z",
+      "stop": "independent_verification_repair_limit",
+      "waitedForReply": false,
+      "privateReplay": {
+        "scopeId": "repo-01/new",
+        "artifact": "C",
+        "patchDigest": "4dc971052a25e1dfca485477631cf7400e2abcb2e3f668c2109adb6525de9990",
+        "passesReference": true,
+        "effectiveTests": false,
+        "independent": {
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "green": 7,
+          "red": 0,
+          "skipped": 0,
+          "total": 7,
+          "failedAssertions": 0,
+          "reproduced": false,
+          "reportDigest": "2813f1ce3ef3bd5b3e34bb2fc34af0be84f8ac8a6b52152ff82b8e29f5cf562e",
+          "logDigest": "bffa9ebc74eeb2980339502e3d7615ebe734c71371a4147eebd529a9ddf1db2c"
+        },
+        "before": {
+          "passed": false,
+          "code": 1,
+          "timedOut": false,
+          "green": 2,
+          "red": 6,
+          "skipped": 0,
+          "total": 8,
+          "failedAssertions": 0,
+          "reproduced": false,
+          "reportDigest": "314da5880653779ef80368d5017ae175c8b9e9c7cae0f2e9e763f15c2fa7e1c8",
+          "logDigest": "d7ba1289d85d5cc1720cd64ef6a9af883d8baba33f11cf6da2e5e8755c29c36c"
+        },
+        "after": {
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "green": 8,
+          "red": 0,
+          "skipped": 0,
+          "total": 8,
+          "failedAssertions": 0,
+          "reproduced": false,
+          "reportDigest": "af83556bf79c6993f48cb4ae8742aff66e073578bbd865a8c30919e8a08d99f3",
+          "logDigest": "309eaca92980e79bf595a980af668818ed8c651e7def3d3bbf07393e237c35c9"
+        }
+      },
+      "referenceWitness": {
+        "scopeId": "repo-01/new",
+        "planDigest": "1fd7f67ec2fb4c8ab0dfa2c009c61e68fcbf9163d0954c62d9ded89eafbc9bb1",
+        "referenceSha": "b5c2df97bdd8e4c596416f32f5cfbb44f3d130c5",
+        "observed": {
+          "passed": false,
+          "code": 1,
+          "timedOut": false,
+          "green": 2,
+          "red": 2,
+          "skipped": 0,
+          "total": 4,
+          "failedAssertions": 2,
+          "reproduced": true,
+          "reportDigest": "e41ca06a5329629ec9eb3a0143be29b498ada6c438361dacca54376e0ffe4420",
+          "logDigest": "a3b5b3094b58bda8d37bf63d52c2c42e87786ee02b68f7c58b83856d2863ca80"
+        }
+      }
+    },
+    {
+      "scopeId": "repo-01/opencode",
+      "taskId": "repo-01",
+      "variant": "opencode",
+      "engine": "opencode",
+      "trial": 1,
+      "attempt": "first",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "status": "failed",
+      "claimedCompleted": false,
+      "durationMs": 35455,
+      "deadlineExpired": false,
+      "costUsd": null,
+      "calls": 18,
+      "accountedCny": 2.47341888,
+      "knownCostCny": 0.12026688,
+      "reservedCny": 2.353152,
+      "metrics": {
+        "inputTokens": null,
+        "outputTokens": null,
+        "peakContextTokens": null,
+        "humanInterventions": 0,
+        "effectiveInvestigationSteps": null,
+        "repairAttempts": null,
+        "recoveryAttempts": 0,
+        "recoverySuccesses": 0
+      },
+      "files": {
+        "production": 0,
+        "productionPaths": [],
+        "protected": [],
+        "newTests": []
+      },
+      "diagnostic": {},
+      "scriptedActions": 4,
+      "delivery": "absent",
+      "patchDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "trialDigest": "587a9370fe538d846aa86d69c70b8add0d4f72f1249a2bff4a90d5d9556b30ca",
+      "expected": 7,
+      "publicExpected": 3,
+      "requiresTest": true,
+      "independentPassed": false,
+      "publicPassed": false,
+      "effectiveTests": false,
+      "prReady": false,
+      "falseSuccess": false,
+      "independent": {
+        "kind": "identical_baseline",
+        "passed": false,
+        "green": 3,
+        "red": 4,
+        "total": 7,
+        "reportDigest": "4a6b94c2a9bd5e643b73ab1f2f1cc60d7d4228331521b020e13382ba2ca105bf"
+      },
+      "recovery": {
+        "red": 0,
+        "testFirst": 0,
+        "repair": 0
+      },
+      "policy": {
+        "approved": 1,
+        "rejected": 1,
+        "shell": 1,
+        "unsupported": 0,
+        "gitWrite": 0,
+        "other": 0
+      },
+      "author": null,
+      "charge": {
+        "tier": "off_peak",
+        "knownCostCny": 0.06013344,
+        "reservedCny": 2.353152,
+        "accountedCny": 2.41328544
+      },
+      "ledgerDigest": "22b364bb660e9e6f8e3691c53583c81e16251c14ea27d5c407b9e8417e9850eb",
+      "closedAt": "2026-12-13T17:41:52.614Z",
+      "stop": "tool_limit",
+      "waitedForReply": false
+    }
+  ]
+}
