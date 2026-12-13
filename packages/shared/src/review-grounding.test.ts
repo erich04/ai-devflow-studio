@@ -92,3 +92,24 @@ describe('Gate review evidence grounding', () => {
     expect(report).toContain(quote)
   })
 })
+
+describe('conflicts within the current clarification (#322)',()=>{
+  it('requires separately located decisions, even in one artifact, without silently dismissing an unverified warning', async()=>{
+    const run=runs[0]!
+    const node=run.nodes.find(n=>n.id==='n-clarify-gate')!
+    const left='离开编辑后恢复到先前控件'
+    const right='离开编辑后立即删除先前控件'
+    const context=await buildAgentReviewContext({run,node,artifacts:artifacts.map(a=>a.id==='art-clarify'?{...a,content:left+'。'+right+'。'}:a),testEvidence:[],knowledgeDocuments:[],knowledgeChunks:[]})
+    const cite=(quote:string)=>({sourceId:'art-clarify',quote})
+    const groups=[[cite(left),cite(right)],[cite(left),cite(left)],[cite(left),cite(left.slice(2))],[cite(left)]]
+    const findings=locateReviewMissingEvidence(context,groups.map(()=> '交互条件'),groups.map((citations,index)=>({index,assessment:'conflicting_decision',citations})))
+    expect(findings.map(f=>f.assessment)).toEqual(['conflicting_decision','unverified','unverified','unverified'])
+    expect(findings.every(f=>f.requiresReview)).toBe(true)
+    expect(findings[0]?.citations.map(c=>c.start)).toEqual([0,left.length+1])
+    const {createKnowledgeReviewPrompt}=await import('./agent-review')
+    const prompt=createKnowledgeReviewPrompt(context)
+    expect(prompt).toContain('Cross-check acceptance criteria in pairs')
+    expect(prompt).toContain('exactly two disjoint')
+    expect(createKnowledgeReviewPrompt({...context,node:{...context.node,stage:'design'}})).not.toContain('Cross-check acceptance criteria in pairs')
+  })
+})

@@ -1,3 +1,4 @@
+import { independentDecisions } from './clarification-conflict'
 import type { AgentReviewContext, AgentReviewEvidenceCitation, AgentReviewMissingEvidenceDetail } from './domain'
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -53,6 +54,10 @@ export function locateReviewMissingEvidence(context: AgentReviewContext, missing
       })
     }
     const reported = detail?.assessment
+    // A clarification can contradict itself. Require two independently
+    // locatable clauses but leave interpretation and precedence to the reviewer.
+    if (reported === 'conflicting_decision' && context.node.stage === 'clarify' &&
+        !independentDecisions(citations, context.subjectArtifacts.map(a => a.id))) invalidCitation = true
     // Repeating one design quote cannot establish a cross-document conflict.
     if (reported === 'conflicting_decision' && context.approvedDesign &&
         citations.some(c => c.sourceId === context.approvedDesign!.id) &&

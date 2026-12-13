@@ -335,3 +335,21 @@ describe('GateWorkspace layout', () => {
     await waitFor(() => expect(document.activeElement).not.toHaveAttribute('data-card-id', 'finding-4'))
   })
 })
+
+it('shows a locally generated cross-check for two interacting clauses even with no model findings (#322)',async()=>{
+ const f=await buildF1()
+ const first='结束编辑后焦点回到原行按钮'
+ const other='保存后立即应用被拦截的筛选'
+ const content='## 验收标准\n'+first+'。\n'+other+'。'
+ const current={...f.current,content}
+ const fixture={...f,current,artifacts:f.artifacts.map(a=>a.id===current.id?current:a),reviews:[]}
+ render(<GateHarness fixture={fixture} spies={gateActionSpies()} facts={gateFacts()} />)
+ await settled()
+ const details=screen.getByText(/验收条件交叉检查/).closest('details')!
+ fireEvent.click(within(details).getByText(/验收条件交叉检查/))
+ expect(details.textContent).toContain(first)
+ expect(details.textContent).toContain(other)
+ expect(details.textContent).toContain('原目标')
+ expect(details.textContent).toContain('由需求负责人')
+ expect(details.textContent).not.toContain('已批准')
+})
