@@ -410,7 +410,7 @@
               "startLine": 50,
               "endLine": 53
             },
-            "anchorSha256": "6236ba29ca977c95b7d870a4f5cbb7090a123b6cd75ac1cb86227f7bdd991e35",
+            "anchorSha256": "55354ecf746dae6adfbddc302b7c9abc33e0b85ce39ef8b452a83b412fbfbbc3",
             "expectedSymbols": [
               "applyTtlMicrocompact",
               "elapsedMs"
@@ -440,9 +440,9 @@
             "targetPath": "packages/shared/src/node/context-collapse.ts",
             "lineRange": {
               "startLine": 148,
-              "endLine": 155
+              "endLine": 156
             },
-            "anchorSha256": "e4095d94e48a9b801fa11c9cf18d0f9039933bea742966fa7ba20d4785f1ad97",
+            "anchorSha256": "089af89c1570371f274a1a4ae712c6709cd7fb155c223a506fd9e355b172c2aa",
             "expectedSymbols": [
               "sourceDigest",
               "skippedStaleSpans"
