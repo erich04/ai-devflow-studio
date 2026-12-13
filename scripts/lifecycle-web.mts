@@ -154,7 +154,8 @@ export async function openLifecycleWeb(input: {
         const trace = queue.getByText(/执行追踪 · 第/)
         await trace.click()
         await expect(queue.getByRole('heading', { name: '模型路由记录' })).toBeVisible()
-        await expect(queue.getByText('容器验证', { exact: true }).first()).toBeVisible()
+        for (const operation of ['获取容器', '检索记忆', '模型请求', '容器验证', '业务验收', '释放容器'])
+          await expect(queue.getByText(operation, { exact: true }).first()).toBeVisible()
         await trace.click()
         const n = stage === 'incident' ? 7 : 5
         await expect(queue.getByRole('heading', { name: '独立验收通过 · ' + n + ' 项' })).toBeVisible()

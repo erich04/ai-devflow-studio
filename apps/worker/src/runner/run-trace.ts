@@ -73,7 +73,20 @@ export class RunTrace {
   // phase clock above is authoritative for elapsed totals. No arguments,
   // outputs, paths, provider responses or exception text enter this stream.
   private record(operation: Operation, start: number, end: number, status: 'ok' | 'error') {
-    if (this.operations.length === maxOperations) this.operations.splice(8, 1)
+    if (this.operations.length === maxOperations) {
+      // Keep the lease opening, the first example of every observed operation
+      // and outcome, then the latest tail. A noisy setup can put recall or
+      // the first failed check well after the opening eight spans.
+      const seen = new Set<string>()
+      const evict = this.operations.findIndex((item, i) => {
+        const key = item.operation + '/' + item.status
+        if (i >= 8 && seen.has(key)) return true
+        seen.add(key)
+        return false
+      })
+      // The vocabulary fits today. Even if it grows, never overrun the bound.
+      this.operations.splice(evict < 0 ? 8 : evict, 1)
+    }
     this.operations.push({
       traceId: this.traceId,
       leaseEpoch: this.epoch,

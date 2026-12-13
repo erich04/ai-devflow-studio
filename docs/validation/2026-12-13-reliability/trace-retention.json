@@ -1,0 +1,195 @@
+[
+  {
+    "stage": "first",
+    "backend": "deepseek",
+    "model": "deepseek-flash",
+    "turns": 15,
+    "tools": 22,
+    "elapsedMs": 61967,
+    "trace": {
+      "retained": 64,
+      "omitted": 5,
+      "kinds": [
+        "container_acquire",
+        "verify_container",
+        "prepare_delivery",
+        "recall",
+        "model_route",
+        "model_request",
+        "set_plan",
+        "list_files",
+        "read_file",
+        "write_file",
+        "run_command",
+        "read_history",
+        "acceptance",
+        "container_release"
+      ]
+    },
+    "context": {
+      "boundaries": 4,
+      "bytesSaved": 32251,
+      "cacheDeferrals": 3,
+      "collapsedSpans": 13,
+      "evictions": 0,
+      "inputLimit": 6144,
+      "misses": 0,
+      "peakInputEstimate": 5642,
+      "reactiveRetries": 0,
+      "restoredPages": 2,
+      "usageCalibrations": 15,
+      "windowTokens": 14336
+    },
+    "usage": {
+      "cacheHitTokens": 43008,
+      "calls": 15,
+      "completionTokens": 6674,
+      "missingCacheCalls": 0,
+      "missingCalls": 0,
+      "partialCalls": 0,
+      "promptTokens": 56450,
+      "reported": {
+        "cacheHitTokens": 43008,
+        "completionTokens": 6674,
+        "promptTokens": 56450
+      }
+    },
+    "lessons": 0,
+    "quarantined": 0,
+    "checks": 5,
+    "passed": 5,
+    "repairRounds": 0
+  },
+  {
+    "stage": "repeat",
+    "backend": "deepseek",
+    "model": "deepseek-flash",
+    "turns": 9,
+    "tools": 16,
+    "elapsedMs": 41930,
+    "trace": {
+      "retained": 51,
+      "omitted": 0,
+      "kinds": [
+        "container_acquire",
+        "verify_container",
+        "prepare_delivery",
+        "recall",
+        "model_route",
+        "model_request",
+        "set_plan",
+        "list_files",
+        "read_file",
+        "run_command",
+        "read_history",
+        "write_file",
+        "acceptance",
+        "container_release"
+      ]
+    },
+    "context": {
+      "boundaries": 4,
+      "bytesSaved": 28988,
+      "cacheDeferrals": 0,
+      "collapsedSpans": 6,
+      "evictions": 0,
+      "inputLimit": 6144,
+      "misses": 0,
+      "peakInputEstimate": 5427,
+      "reactiveRetries": 0,
+      "restoredPages": 2,
+      "usageCalibrations": 9,
+      "windowTokens": 14336
+    },
+    "usage": {
+      "cacheHitTokens": 14848,
+      "calls": 9,
+      "completionTokens": 5932,
+      "missingCacheCalls": 0,
+      "missingCalls": 0,
+      "partialCalls": 0,
+      "promptTokens": 26806,
+      "reported": {
+        "cacheHitTokens": 14848,
+        "completionTokens": 5932,
+        "promptTokens": 26806
+      }
+    },
+    "lessons": 2,
+    "quarantined": 0,
+    "checks": 5,
+    "passed": 5,
+    "repairRounds": 0
+  },
+  {
+    "stage": "incident",
+    "backend": "deepseek",
+    "model": "deepseek-flash",
+    "turns": 13,
+    "tools": 20,
+    "elapsedMs": 38766,
+    "trace": {
+      "retained": 64,
+      "omitted": 3,
+      "kinds": [
+        "container_acquire",
+        "verify_container",
+        "prepare_delivery",
+        "recall",
+        "model_route",
+        "model_request",
+        "set_plan",
+        "list_files",
+        "read_file",
+        "write_file",
+        "read_history",
+        "run_command",
+        "acceptance",
+        "container_release"
+      ]
+    },
+    "context": {
+      "boundaries": 4,
+      "bytesSaved": 23984,
+      "cacheDeferrals": 0,
+      "collapsedSpans": 10,
+      "evictions": 0,
+      "inputLimit": 6144,
+      "misses": 1,
+      "peakInputEstimate": 4598,
+      "reactiveRetries": 0,
+      "restoredPages": 0,
+      "usageCalibrations": 13,
+      "windowTokens": 14336
+    },
+    "usage": {
+      "cacheHitTokens": 30336,
+      "calls": 13,
+      "completionTokens": 5037,
+      "missingCacheCalls": 0,
+      "missingCalls": 0,
+      "partialCalls": 0,
+      "promptTokens": 41447,
+      "reported": {
+        "cacheHitTokens": 30336,
+        "completionTokens": 5037,
+        "promptTokens": 41447
+      }
+    },
+    "lessons": 2,
+    "quarantined": 1,
+    "checks": 7,
+    "passed": 7,
+    "repairRounds": 0
+  },
+  {
+    "stage": "ledger",
+    "backend": "deepseek",
+    "image": "python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5",
+    "attempts": 3,
+    "calls": 37,
+    "incomplete": 0,
+    "unpriced": 0,
+    "projectCostUsd": 0.032654051999999996
+  }
+]
