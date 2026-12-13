@@ -34,7 +34,7 @@ function Preview({ execution, plan }: TestEnvironmentPreview) {
       <p><strong>{plan.criteria} 项验收标准</strong> · {plan.changes} 条变更 · {plan.regressions} 条回归</p>
       <p className="meta">当前提交 {hash(plan.baseCommitSha)} · 计划 {hash(plan.planDigest)}</p>
       {execution.mode !== 'container' && <p role="alert">独立验收需要离线容器。请在宿主 native-coding-profile.json 设置 testExecution 为 container，并指定固定摘要的断网镜像。</p>}
-      <p className="meta">这里只预览当前提交。运行时以托管工作区的基线为准，Native v3 还需授权离线容器和自动测试。</p>
+      <p className="meta">这里只预览当前提交。运行时以托管工作区的基线为准，DevFlow Native 还需授权离线容器和自动测试。</p>
     </> : <p className="meta">{planNotes[plan.status]}</p>}
   </>
 }

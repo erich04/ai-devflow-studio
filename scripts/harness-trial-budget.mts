@@ -21,7 +21,7 @@ type Consumption = { calls: number; requestBytes: number; previousBytes: number 
 
 // The loop preflights, hashes and validates a request before it calls complete.
 // Use exactly the same restricted tool set and output policy at all four sites.
-export function trialNativeProvider(raw: AgentProvider, consumed?: () => Consumption): AgentProvider {
+export function trialNativeProvider(raw: AgentProvider, consumed?: () => Consumption, profile: 'historic' | 'product' = 'historic'): AgentProvider {
   const limits = consumed ? issueLimits : fixtureLimits
   const allowed = new Set([
     'read_file',
@@ -45,7 +45,8 @@ export function trialNativeProvider(raw: AgentProvider, consumed?: () => Consump
   const output = (input: { maxOutputTokens?: number | undefined }) =>
     Math.min(input.maxOutputTokens ?? limits.output, limits.output)
   function project(input: NativeConversationRequest): NativeConversationRequest {
-    return { ...input, tools: input.tools.filter((t) => allowed.has(t.function.name)), maxOutputTokens: output(input) }
+    return { ...input, tools: profile === 'product' && !consumed ? input.tools
+        : input.tools.filter((t) => allowed.has(t.function.name) || (profile === 'product' && t.function.name === 'request_agent')), maxOutputTokens: output(input) }
   }
   return {
     ...raw,

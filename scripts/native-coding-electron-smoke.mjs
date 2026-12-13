@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,7 +17,13 @@ const desktopDir = path.join(rootDir, 'apps/desktop')
 const manualAcceptance = process.argv.includes('--manual-acceptance')
 const liveRoot = process.env.DEVFLOW_CODING_CLOSURE_ROUND
 let liveRelay, liveEvidence, livePage, liveCodingRunId, livePassed = false
-const nativeV3 = Boolean(liveRoot) || process.argv.includes('--harness-v3') || manualAcceptance
+const legacyFixture = buildTestSmoke || process.argv.includes('--legacy-approval')
+const nativeMode = (liveRoot || process.argv.includes('--harness-v3') || manualAcceptance) ? 'agent'
+  : process.argv.includes('--fast') ? 'fast' : 'auto'
+if (liveRoot && legacyFixture) throw new Error('A compatibility fixture cannot use a live provider')
+let legacyDir
+const fast = nativeMode === 'fast'
+const auto = nativeMode === 'auto'
 const corepack = process.platform === 'win32' ? 'corepack.cmd' : 'corepack'
 const {
   apiPort,
@@ -168,20 +174,21 @@ const modelServer = createServer(async (request, response) => {
       response.writeHead(real.status, { 'content-type': real.type }).end(real.body)
       return
     }
-    if (nativeV3 && body.tools?.some(tool => tool.function.name === 'submit_independent_checks')) {
+    if (!legacyFixture && body.tools?.some(tool => tool.function.name === 'submit_independent_checks')) {
       const input = JSON.parse(body.messages.find(message => message.role === 'user').content)
       const tool_calls = [{ id: `acceptance-${modelRequests.length}`, type: 'function', function: { name: 'submit_independent_checks', arguments: JSON.stringify({ checks: input.source.criteria.map(criterion => ({ criterionId: criterion.id, body: 'const { message } = await import("./src/message.js"); check(message === "new");' })) }) } }]
       response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: null, reasoning_content: 'Freeze behavioral acceptance before implementation.', tool_calls }, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 120, completion_tokens: 30, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 120 } }))
       return
     }
-    if (nativeV3 && body.tools?.some(tool => tool.function.name === 'propose_changeset')) {
+    if (!legacyFixture && body.tools?.some(tool => tool.function.name === 'read_file')) {
       const results = body.messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content))
-      const operations = [
-        ['glob_files', { pattern: 'src/**' }],
-        ['read_file', { path: 'src/message.js' }],
+      const read = ['read_file', { path: 'src/message.js' }]
+      const write = ['write_file', { path: 'src/message.js', expectedHash: results[auto || fast ? 0 : 1]?.hash, content: 'export const message = "new"\n' }]
+      const operations = fast ? [read, write] : [
+        ...(auto ? [read, ['request_agent', { reason: 'more_context' }]] : [['glob_files', { pattern: 'src/**' }], read]),
         ['update_plan', { objectiveVersion: 1, expectedVersion: 0, id: 'edit-message', kind: 'implement', title: '更新消息导出', status: 'in_progress', writeScope: ['src/message.js'] }],
         ['request_user_input', { text: 'Should the message become new?', options: ['Yes'] }],
-        ['write_file', { path: 'src/message.js', expectedHash: results[1]?.hash, content: 'export const message = "new"\n' }],
+        write,
         ['update_plan', { objectiveVersion: 1, expectedVersion: 1, id: 'edit-message', status: 'done', evidenceRefs: ['native-tool-4'] }],
         ['propose_changeset', { summary: 'Updated the human-confirmed message using source evidence.' }],
       ]
@@ -395,6 +402,28 @@ try {
   await runCommand('git', ['commit', '-m', 'baseline'], { cwd: repositoryPath })
 
   await runCommand(corepack, ['pnpm', '--filter', '@ai-devflow/desktop', 'build'])
+  // Check the actual distribution before creating any legacy test build.
+  const dist = path.join(desktopDir, 'dist-electron')
+  let continuationIncluded = false
+  for (const filename of await readdir(dist)) {
+    if (!filename.endsWith('.js')) continue
+    const chunk = await readFile(path.join(dist, filename), 'utf8')
+    if (chunk.includes('DevFlow Native v2 repository manifest is empty')) throw new Error('Legacy V2 startup bundled in ' + filename)
+    if (chunk.includes('Legacy Native tasks can only be continued')) continuationIncluded = true
+  }
+  expect(continuationIncluded).toBe(true)
+  if (legacyFixture) {
+    // The shipping app has no V2-start switch. Only this temporary test app
+    // can create a historical approval, using a fixture for its initial turn.
+    const { build } = await import('vite')
+    await mkdir(path.join(desktopDir, 'out'), { recursive: true })
+    legacyDir = await mkdtemp(path.join(desktopDir, 'out', 'legacy-approval-'))
+    await build({ root: desktopDir, configFile: path.join(desktopDir, 'vite.electron.config.ts'),
+      resolve: { alias: [{ find: /^\.\/native-coding-harness\.js$/, replacement: path.join(rootDir, 'scripts/native-coding-legacy-start.fixture.ts') }] },
+      build: { outDir: legacyDir } })
+    await copyFile(path.join(desktopDir, 'dist-electron/preload.cjs'), path.join(legacyDir, 'preload.cjs'))
+    await writeFile(path.join(legacyDir, 'package.json'), JSON.stringify({ main: 'main.js', type: 'module', name: 'devflow-legacy-approval-test' }))
+  }
   await listenModelServer()
   apiProcess = spawnQuiet(corepack, ['pnpm', '--filter', '@ai-devflow/api', 'dev'], {
     DATABASE_URL: '',
@@ -414,7 +443,7 @@ try {
   const pairingCode = await createPairingCode(teamProject.id)
 
   app = await electron.launch({
-    args: ['.', ...(process.platform === 'linux' && process.env.CI === 'true' && process.env.DEVFLOW_CODING_SMOKE_NO_SANDBOX === 'true' ? ['--no-sandbox'] : [])],
+    args: [legacyDir ?? '.', ...(process.platform === 'linux' && process.env.CI === 'true' && process.env.DEVFLOW_CODING_SMOKE_NO_SANDBOX === 'true' ? ['--no-sandbox'] : [])],
     cwd: desktopDir,
     env: {
       ...process.env,
@@ -476,9 +505,10 @@ try {
     projectId: project.id,
     executor: 'native-model',
     providerId: 'deepseek-native-smoke',
-    ...(nativeV3 ? { nativeVersion: 3 } : {}),
+    ...(legacyFixture ? {} : process.argv.includes('--harness-v3') ? { nativeVersion: 3 } : { nativeMode }),
   })
-  expect(configuration).toMatchObject({ version: 1, executor: 'native-model' })
+  expect(configuration).toMatchObject({ version: 1, executor: 'native-model', nativeMode: legacyFixture ? 'fast' : nativeMode })
+  expect(configuration.nativeVersion).toBeUndefined()
   const policy = await page.evaluate(async (projectId) => {
     return window.aiDevFlowDesktop.saveCodingRuntimeBudgetPolicy({
       projectId,
@@ -540,11 +570,12 @@ try {
     userInstruction: livePrompt ?? 'Change the message from old to new.',
   })
   liveCodingRunId = started.codingRun.id
-  if (nativeV3) {
+  if (!legacyFixture) {
     const command = input => page.evaluate(input => window.aiDevFlowDesktop.codingHarness(input), { protocolVersion: 2, codingRunId: started.codingRun.id, ...input })
     const get = () => command({ type: 'get' })
     const initial = await get()
     expect(initial.status).toBe('waiting_permission')
+    expect(initial.policy).toEqual({ mode: nativeMode, strategy: auto || fast ? 'fast' : 'agent' })
     await page.reload()
     // Windows has no OS backend in this phase. Exercise its explicitly selected
     // legacy profile, never an automatic fallback from a failed sandbox.
@@ -554,37 +585,54 @@ try {
       await page.getByRole('textbox', { name: '人工验收计划', exact: true }).fill('Inspect src/message.js in the frozen diff and confirm the export changed from old to new.')
     }
     await page.getByRole('button', { name: '授权并开始', exact: true }).click({ timeout: 15000 })
-    await expect.poll(async () => (await get()).status, { timeout: liveRoot ? 180000 : 30000 }).toBe('waiting_input')
-    const question = await get()
-    if (liveRoot) {
-      expect(question.question.text.length).toBeGreaterThan(0)
-      await page.screenshot({ path: path.join(liveRelay.directory, 'question.png'), fullPage: true })
-    } else {
-      expect(question.question.text).toBe('Should the message become new?')
-      expect(question.plan.nodes[0]).toMatchObject({ id: 'edit-message', status: 'in_progress' })
-      await page.reload()
-      await expect.poll(() => page.getByRole('region', { name: '任务计划' }).innerText()).toContain('更新消息导出')
-      expect((await get()).plan).toEqual(question.plan)
+    if (!fast) {
+      await expect.poll(async () => (await get()).status, { timeout: liveRoot ? 180000 : 30000 }).toBe('waiting_input')
+      const question = await get()
+      if (liveRoot) {
+        expect(question.question.text.length).toBeGreaterThan(0)
+        await page.screenshot({ path: path.join(liveRelay.directory, 'question.png'), fullPage: true })
+      } else {
+        expect(question.question.text).toBe('Should the message become new?')
+        expect(question.plan.nodes[0]).toMatchObject({ id: 'edit-message', status: 'in_progress' })
+        await page.reload()
+        await expect.poll(() => page.getByRole('region', { name: '任务计划' }).innerText()).toContain('更新消息导出')
+        expect((await get()).plan).toEqual(question.plan)
+      }
+      await page.getByRole('textbox', { name: '补充说明或回答', exact: true }).fill(liveRoot ? 'Yes. The target is new; preserve double quotes and the trailing newline. Continue with the saved tests.' : 'Yes')
+      await page.getByRole('button', { name: '回答并继续', exact: true }).click()
     }
-    await page.getByRole('textbox', { name: '补充说明或回答', exact: true }).fill(liveRoot ? 'Yes. The target is new; preserve double quotes and the trailing newline. Continue with the saved tests.' : 'Yes')
-    await page.getByRole('button', { name: '回答并继续', exact: true }).click()
     await expect.poll(async () => (await get()).status, { timeout: liveRoot ? 180000 : 30000 }).toBe('review')
     const review = await get()
     if (liveRoot) await page.screenshot({ path: path.join(liveRelay.directory, 'review.png'), fullPage: true })
-    if (!liveRoot) {
+    if (auto) {
+      expect(review.policy).toMatchObject({ mode: 'auto', strategy: 'agent', escalation: { reason: 'more_context' } })
+      await expect(page.getByText(/从 Fast 转入 Agent/)).toBeVisible()
+    } else expect(review.policy).toEqual(initial.policy)
+    if (!liveRoot && !fast) {
       expect(review.plan.nodes[0]).toMatchObject({ status: 'done', evidenceRefs: ['native-tool-4'] })
       expect(review.plan.nodes[1]).toMatchObject({ owner: 'host', status: 'pending' })
     }
     expect(review.revision.files.map(file => file.path)).toEqual(['src/message.js'])
     expect(await readFile(path.join(repositoryPath, 'src/message.js'), 'utf8')).toBe('export const message = "old"\n')
-    const panel = page.getByRole('region', { name: 'Native 多轮任务', exact: true })
+    const panel = page.getByRole('region', { name: 'Native 编码任务', exact: true })
+    const reviewHeading = panel.getByText(/等待最终改动审查/)
+    await expect(reviewHeading).toBeVisible()
+    await expect(page.getByText('等待你审查改动', { exact: true })).toBeVisible()
+    if (fast && !manualAcceptance) await expect(panel.getByText(/自动返修 0\/1 轮/)).toBeVisible()
+    if (!liveRoot && process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT) {
+      const output = path.resolve(process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT)
+      await mkdir(output, { recursive: true })
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await reviewHeading.evaluate(element => element.scrollIntoView({ block: 'start' }))
+      await page.screenshot({ path: path.join(output, (manualAcceptance ? 'manual' : nativeMode) + '-review.png'), fullPage: true })
+    }
     for (const checkbox of await panel.getByRole('checkbox').all()) await checkbox.check()
     if (manualAcceptance) await panel.getByRole('textbox', { name: '实际人工检查依据', exact: true }).fill('Checked the exact frozen diff: message is exported as new. No automated test was performed.')
     await panel.getByRole('button', { name: manualAcceptance ? '确认人工验收并批准' : '批准最终改动', exact: true }).click()
     await expect.poll(async () => (await get()).status, { timeout: 30000 }).toBe('completed')
     const approved = await get()
     expect(approved.status).toBe('completed')
-    if (!liveRoot) expect(approved.plan.nodes[1]).toMatchObject({ kind: 'verify', status: 'done', evidenceRefs: [approved.evidence.at(-1).id] })
+    if (!liveRoot && !fast) expect(approved.plan.nodes[1]).toMatchObject({ kind: 'verify', status: 'done', evidenceRefs: [approved.evidence.at(-1).id] })
     await expect.poll(async () => {
       const state = await page.evaluate(() => window.aiDevFlowDesktop.loadState())
       return { coding: state.codingRuns.find(item => item.id === started.codingRun.id)?.status, build: state.runs.find(item => item.id === run.id)?.nodes.find(item => item.id === buildNode.id)?.status }
@@ -609,12 +657,15 @@ try {
     if (liveRoot) {
       await page.screenshot({ path: path.join(liveRelay.directory, 'completed.png'), fullPage: true })
       liveEvidence = { model: 'deepseek-flash', realElectron: true, backend: 'isolated demo team; real SQLite and Git; no claim of PostgreSQL end-to-end coverage', review, approved, codingRun: saved, testEvidence: state.testEvidence.find(item => item.id === saved.testEvidenceId), deliveredContent: await readFile(path.join(workspace.worktreePath, 'src/message.js'), 'utf8') }
-    } else expect(modelRequests.filter(request => request.tools?.some(tool => tool.function.name === 'propose_changeset'))).toHaveLength(7)
-    await page.evaluate(input => window.aiDevFlowDesktop.saveCodingRuntimeConfiguration(input), { projectId: project.id, executor: 'native-model', providerId: 'deepseek-native-smoke', nativeVersion: 2 })
+    } else expect(modelRequests.filter(request => request.tools?.some(tool => tool.function.name === 'read_file'))).toHaveLength(fast ? 2 : 7)
+    const migrated = await page.evaluate(input => window.aiDevFlowDesktop.saveCodingRuntimeConfiguration(input), { projectId: project.id, executor: 'native-model', providerId: 'deepseek-native-smoke', nativeVersion: 2 })
+    expect(migrated.nativeMode).toBe('fast')
+    expect(migrated.nativeVersion).toBeUndefined()
     expect((await get()).revision.digest).toBe(review.revision.digest)
+    expect((await get()).policy).toEqual(review.policy)
     if (manualAcceptance) console.log('Native v3 manual acceptance smoke passed: preselected plan, exact revision, human notes, archived acceptance; no automated test evidence or workflow test exemption.')
     else if (liveRoot) console.log('Native v3 Electron real-model acceptance passed: UI authorization, question/answer, frozen approval, independent test and delivery.')
-    else console.log('Native v3 Electron smoke passed: streamed tool arguments, multi-round discovery/editing, human question, frozen approval, independent real test, atomic archived proof and workflow advancement; no external model requests.')
+    else console.log('Native ' + nativeMode + ' Electron smoke passed with isolated model replies, exact approval, independent real tests, archived evidence and workflow advancement.')
   } else {
   expect(started.codingRun).toMatchObject({
     status: 'waiting_permission',
@@ -704,5 +755,6 @@ try {
     closeModelServer(),
   ])
   await rm(tempRoot, { recursive: true, force: true })
+  if (legacyDir) await rm(legacyDir, { recursive: true, force: true })
   console.log('Native smoke cleanup completed: isolated API and Vite process trees closed.')
 }

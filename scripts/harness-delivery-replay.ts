@@ -8,7 +8,7 @@ export type ChatRequest = {
 }
 export type Call = { name: string; input: Record<string, unknown> }
 
-function nextStep(arm: string, stage: string, body: ChatRequest, fixed: string, original?: string): string | Call {
+function nextStep(arm: string, stage: string, body: ChatRequest, fixed: string, original?: string, linkedPalette?: string, repairTargets?: string[]): string | Call {
   const file = 'color.cjs'
   const oldText = original ?? "desktop = 'Blue'"
   const newText = original ? fixed : "desktop = 'Green'"
@@ -26,14 +26,37 @@ function nextStep(arm: string, stage: string, body: ChatRequest, fixed: string, 
     if (!used('read')) return { name: 'read', input: { filePath: file } }
     return { name: 'edit', input: { filePath: file, oldString: oldText, newString: newText } }
   }
-  assert(arm === 'v3')
+  assert(['v3', 'fast', 'agent', 'auto'].includes(arm))
   if (stage === 'independent-author') {
     return { name: 'submit_independent_checks', input: { checks: [{
       criterionId: 'objective',
-      body: "const fs = await import('node:fs/promises'); check((await fs.readFile('color.cjs','utf8')).includes(\"desktop = 'Green'\"));",
+      body: linkedPalette
+        ? "const fs = await import('node:fs/promises'); check((await fs.readFile('palette.cjs','utf8')).includes(\"desktop: 'Green'\")); check((await fs.readFile('color.cjs','utf8')).includes(\"require('./palette.cjs').desktop\"));"
+        : "const fs = await import('node:fs/promises'); check((await fs.readFile('color.cjs','utf8')).includes(\"desktop = 'Green'\"));",
     }] } }
   }
+  if (repairTargets) {
+    const calls = body.messages.flatMap(item => item.role === 'assistant' ? item.tool_calls ?? [] : [])
+    const writes = calls.filter(call => call.function.name === 'write_file').length
+    if (writes === repairTargets.length) return { name:'propose_changeset', input:{ summary } }
+    const failed = body.messages.filter(m => m.role === 'user' && m.content?.includes('"status":"test_failed"') && m.content.includes('"deliveryRestored":true'))
+    assert.equal(failed.length, writes)
+    if (calls.filter(call => call.function.name === 'read_file').length <= writes)
+      return { name:'read_file', input:{ path:file } }
+    const source = JSON.parse(body.messages.filter(m => m.role === 'tool').at(-1)?.content ?? '{}')
+    assert.equal(source.path, file)
+    if (writes > 0) assert.equal(source.content, repairTargets[writes - 1])
+    return { name:'write_file', input:{ path:file, content:repairTargets[writes], expectedHash:source.hash } }
+  }
   if (!used('read_file')) return { name: 'read_file', input: { path: file } }
+  if (linkedPalette) {
+    if (arm === 'auto' && !used('request_agent')) return { name:'request_agent', input:{ reason:'multi_file' } }
+    const results = body.messages.filter(m => m.role === 'tool').map(m => JSON.parse(m.content ?? '{}'))
+    const hashFor = (name: string) => results.find(r => r.path === name)?.hash
+    if (!hashFor('palette.cjs')) return { name:'read_file', input:{ path:'palette.cjs' } }
+    if (!used('write_file')) return { name:'write_file', input:{ path:'palette.cjs', expectedHash:hashFor('palette.cjs'), content:linkedPalette } }
+    if (!results.some(r => r.changedPaths?.includes(file))) return { name:'write_file', input:{ path:file, expectedHash:hashFor(file), content:fixed } }
+  }
   if (used('write_file')) return { name: 'propose_changeset', input: { summary } }
   const previous = body.messages.filter(m => m.role === 'tool').at(-1)
   const { hash } = JSON.parse(previous?.content ?? '{}')
@@ -44,8 +67,8 @@ function nextStep(arm: string, stage: string, body: ChatRequest, fixed: string, 
 /** Reply at the provider HTTP boundary. No network, credentials or model billing.
  * Synthetic usage drives the real accounting code and must never be compared as cost.
  */
-export function deliveryFixtureResponse(arm: string, stage: string, body: ChatRequest, fixed: string, original?: string): Response {
-  return replayResponse(body, nextStep(arm, stage, body, fixed, original))
+export function deliveryFixtureResponse(arm: string, stage: string, body: ChatRequest, fixed: string, original?: string, linkedPalette?: string, repairTargets?: string[]): Response {
+  return replayResponse(body, nextStep(arm, stage, body, fixed, original, linkedPalette, repairTargets))
 }
 
 export function replayResponse(body: ChatRequest, step: string | Call): Response {

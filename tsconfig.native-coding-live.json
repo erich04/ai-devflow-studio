@@ -26,6 +26,7 @@
     "scripts/service-delivery.test.ts",
     "scripts/delivery-catalog.mts",
     "scripts/delivery-docker-smoke.mts",
+    "scripts/native-coding-legacy-start.fixture.ts",
     "scripts/native-coding-focused-live.mts",
     "scripts/native-coding-closure-live.mts",
     "scripts/native-coding-cache-probe.ts",

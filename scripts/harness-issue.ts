@@ -72,7 +72,7 @@ export function issueReplay(
       if (names.at(-1) !== 'read') return { name: 'read', input: { filePath: edit.path } }
       return { name: 'edit', input: { filePath: edit.path, oldString: edit.before, newString: edit.after } }
     }
-    assert(arm === 'v3')
+    assert(['v3','auto','fast','agent'].includes(arm))
     if (body.tools?.some((t) => t.function.name === 'compact_context'))
       return {
         name: 'compact_context',
@@ -95,6 +95,8 @@ export function issueReplay(
           ],
         },
       }
+    if (arm === 'auto' && paths.length > 1 && body.tools?.some((tool) => tool.function.name === 'request_agent'))
+      return { name:'request_agent', input:{ reason:'multi_file' } }
     const path = paths[names.filter((n) => n === 'apply_patch' || n === 'write_file').length]
     if (!path) return { name: 'propose_changeset', input: { summary } }
     if (names.at(-1) !== 'read_file') return { name: 'read_file', input: { path } }

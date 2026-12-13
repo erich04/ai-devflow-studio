@@ -5,6 +5,7 @@ import {
   isActiveCodingAgentRunStatus,
   type CodingAgentEvent,
   type CodingAgentRun,
+  type CodingHarnessStatus,
   type CodingChangeSetPreview,
   type CodingDiffArtifact,
   type CodingPermissionRequest,
@@ -98,6 +99,8 @@ export type CodingRuntimeActionProjection = {
   history: CodingAgentRun[]
   latestRun?: CodingAgentRun
   activeRun?: CodingAgentRun
+  /** Panel state is for display only. It never grants approval or changes the stored run. */
+  liveHarnessStatus?: CodingHarnessStatus
   conflictingActiveRun?: CodingAgentRun
   permission?: CodingPermissionProjection
   terminal?: CodingRuntimeTerminalSummary

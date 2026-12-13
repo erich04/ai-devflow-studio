@@ -427,6 +427,7 @@ export type DevFlowDesktopApi = Partial<ContextEngineeringApi> & Partial<BuildTe
   saveCodingRuntimeConfiguration: (input: {
     projectId: string
     executor: 'native-model' | 'opencode-http'
+    nativeMode?: import('@ai-devflow/shared').NativeCodingMode
     nativeVersion?: 2 | 3
     providerId: string
     binaryPath?: string

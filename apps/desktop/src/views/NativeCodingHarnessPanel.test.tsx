@@ -32,9 +32,9 @@ it('selects the system sandbox by default without implicitly enabling networking
 it('shows an unavailable executor reason with readable history and no actionable approval controls', async () => {
   const snapshot: CodingHarnessSnapshot = { protocolVersion: 2, codingRunId: 'coding', sessionId: 'session', status: 'waiting_permission', version: 1, objectiveVersion: 1,
     steps: 0, activeMilliseconds: 0, messages: [{ id: 'm', role: 'user', text: 'Keep my task', truncated: false }], evidence: [], children: [],
-    controlUnavailableReason: '请切回 Native v3 继续恢复。', cost: { inputTokens: 0, outputTokens: 0, costUsd: 0, unknownAttempts: 0, pendingSettlements: 0 } }
+    controlUnavailableReason: '请切回 DevFlow Native 继续恢复。', cost: { inputTokens: 0, outputTokens: 0, costUsd: 0, unknownAttempts: 0, pendingSettlements: 0 } }
   render(<NativeCodingHarnessPanel codingRunId="coding" api={{ codingHarness: async () => snapshot }} />)
-  await screen.findByText('请切回 Native v3 继续恢复。')
+  await screen.findByText('请切回 DevFlow Native 继续恢复。')
   expect(screen.getByText('Keep my task')).toBeTruthy()
   expect(screen.queryByRole('button', { name: '授权并开始' })).toBeNull()
   expect(screen.queryByRole('button', { name: '取消任务' })).toBeNull()
@@ -147,4 +147,28 @@ it('does not render a late review from a previously selected coding task', async
   await act(async () => finish(review('first')))
   expect(screen.queryByText(/target first/u)).toBeNull()
   expect(screen.getByText(/target second/u)).toBeTruthy()
+})
+
+it('shows when Auto switched to Agent and why, including after reloading a paused task', async () => {
+  const snapshot: CodingHarnessSnapshot = { protocolVersion: 2, codingRunId: 'root', sessionId: 'session', status: 'paused',
+    version: 9, objectiveVersion: 1, steps: 6, activeMilliseconds: 3000, messages: [], evidence: [], children: [],
+    policy: { mode: 'auto', strategy: 'agent', escalation: { reason: 'repair_limit', step: 4 } },
+    cost: { inputTokens: 100, outputTokens: 20, costUsd: 0.001, unknownAttempts: 0, pendingSettlements: 0 } }
+  render(<NativeCodingHarnessPanel codingRunId="root" api={{ codingHarness: async () => snapshot }} />)
+  expect(await screen.findByText(/Auto · Agent/)).toBeInTheDocument()
+  expect(screen.getByRole('region', { name: 'Native 编码任务' })).toBeInTheDocument()
+  expect(screen.getByText(/第 4 步.*Fast.*Agent.*返修/)).toBeInTheDocument()
+})
+
+it('reports the active Native status to the task header and shows the fixed Fast repair limit', async () => {
+  const snapshot: CodingHarnessSnapshot = {
+    protocolVersion: 2, codingRunId: 'root', sessionId: 's', status: 'review', version: 5, objectiveVersion: 1,
+    steps: 3, activeMilliseconds: 2000, messages: [], evidence: [], children: [], policy: { mode: 'fast', strategy: 'fast' },
+    independentVerification: { status: 'frozen', criteriaCount: 1, repairRounds: 0, repairLimit: 1 },
+    cost: { inputTokens: 10, outputTokens: 2, costUsd: 0, unknownAttempts: 0, pendingSettlements: 0 },
+  }
+  const onStatus = vi.fn()
+  render(<NativeCodingHarnessPanel codingRunId="root" api={{ codingHarness: async () => snapshot }} onStatus={onStatus} />)
+  expect(await screen.findByText(/自动返修 0\/1 轮/)).toBeInTheDocument()
+  await waitFor(() => expect(onStatus).toHaveBeenCalledWith({ codingRunId: 'root', status: 'review' }))
 })

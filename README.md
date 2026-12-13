@@ -14,7 +14,7 @@ _系统与进程边界动态拓扑图：动态箭头与脉冲光点表示运行�
 
 > **发布与路线图状态**
 >
-> 最新已发布版本是 [`v2.3.0`](https://github.com/erich04/ai-devflow-studio/releases/tag/v2.3.0)。当前 `main` 源码已包含[多轮 Native Coding v3](docs/guides/native-coding-harness-v3.md)、项目记忆和云端执行。本文按当前检出的源码描述，已发布安装包不会自动包含后续源码变化。候选版本验证、正式验收和已发布安装包分别记录，见 [V2.3 发布说明](docs/releases/v2.3.0/notes.md)与[路线图](docs/roadmap.md)。
+> 最新已发布版本是 [`v2.3.0`](https://github.com/erich04/ai-devflow-studio/releases/tag/v2.3.0)。当前源码包含[统一的 Native 运行时](docs/adr/0032-native-coding-strategies.md)、项目记忆和云端执行。Native 可选 Fast 和 Agent，默认 Auto 在同一会话内按需升级。本文按当前检出的源码描述，已发布安装包不会自动包含后续源码变化。候选版本验证、正式验收和已发布安装包分别记录，见 [V2.3 发布说明](docs/releases/v2.3.0/notes.md)与[路线图](docs/roadmap.md)。
 
 <a id="from-request-to-acceptance"></a>
 

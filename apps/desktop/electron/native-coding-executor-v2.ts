@@ -1144,7 +1144,7 @@ function invalidProviderUsageError(
   })
 }
 
-export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2Input): CodingExecutor {
+function legacyApprovalServices(input: CreateNativeCodingExecutorV2Input) {
   const clock = input.clock ?? (() => new Date().toISOString())
   const createId = input.createId ?? ((prefix) => `${prefix}-${randomUUID()}`)
   const runSavedTest = input.runSavedTest ?? runLocalTestCommand
@@ -1362,21 +1362,16 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
     }
   }
 
+  return { clock, createId, descriptor, activeRequests, runProviderCall, findChangeSetForPermission, runTests }
+}
+
+/** Historical benchmark and compatibility fixture only. Production imports the
+ * continuation below, so the old discovery and initial proposal are tree-shaken. */
+export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2Input): CodingExecutor {
+  const services = legacyApprovalServices(input)
+  const { clock, createId, descriptor, runProviderCall } = services
   return {
-    descriptor,
-    engine: 'native',
-    providerId: input.decisionProvider.id,
-    modelId: input.decisionProvider.modelId,
-    billing: 'metered',
-    ...(input.decisionProvider.billingProvider
-      ? { billingProvider: input.decisionProvider.billingProvider }
-      : {}),
-    async ensure({ project }) {
-      if (!project.id || !project.path || !project.testCommand.trim()) {
-        throw new Error('DevFlow Native v2 requires a project and saved test command')
-      }
-      return { projectId: project.id, engine: 'native', status: 'ready' }
-    },
+    ...legacyContinuation(input, services),
     async start(startInput) {
       const request = parseCodingExecutorRequest(startInput.request)
       selectCodingExecutor({
@@ -1570,6 +1565,31 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
       if (turn.status !== 'waiting_permission') throw new Error('DevFlow Native v2 did not stop for approval')
       return { kind: 'waiting_permission', codingRun, events, permissionRequest, turn }
     },
+  }
+}
+
+export function createLegacyNativeContinuation(input: CreateNativeCodingExecutorV2Input): CodingExecutor {
+  return legacyContinuation(input, legacyApprovalServices(input))
+}
+
+function legacyContinuation(input: CreateNativeCodingExecutorV2Input, services: ReturnType<typeof legacyApprovalServices>): CodingExecutor {
+  const { clock, createId, descriptor, activeRequests, runProviderCall, findChangeSetForPermission, runTests } = services
+  return {
+    descriptor,
+    engine: 'native',
+    providerId: input.decisionProvider.id,
+    modelId: input.decisionProvider.modelId,
+    billing: 'metered',
+    ...(input.decisionProvider.billingProvider
+      ? { billingProvider: input.decisionProvider.billingProvider }
+      : {}),
+    async ensure({ project }) {
+      if (!project.id || !project.path || !project.testCommand.trim()) {
+        throw new Error('DevFlow Native v2 requires a project and saved test command')
+      }
+      return { projectId: project.id, engine: 'native', status: 'ready' }
+    },
+    async start() { throw new Error('Legacy Native tasks can only be continued') },
     async cancelAuxiliary(codingRunId) { activeRequests.get(codingRunId)?.abort() },
     async reviewChangeSet(context) {
       verifyCodingChangeSetDigest(context.changeSet)

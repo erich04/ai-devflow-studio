@@ -1,3 +1,5 @@
+import { pendingCodingPermission } from './native-coding-permissions'
+import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './native-coding-policy'
 import { isObservation, recordCodingProgress } from './native-coding-progress'
 import { contextEngineeringState, liveCollapseConfig, NothingToCompact, summaryReceipt } from './context-engineering-state'
 import { DEFAULT_CACHE_TTL_MS, type ContextCollapseConfig, type TtlMicrocompactConfig, type ToolResultOffloadConfig } from '@ai-devflow/shared'
@@ -113,6 +115,19 @@ function waitFor(milliseconds: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+function applySteering(draft: NativeCodingSession) {
+  for (const item of draft.pendingInput) {
+    draft.transcript.push({ role: 'user', content: item.text })
+    if (draft.binding?.independentVerificationRequired && !draft.parent) {
+      draft.independentVerification ??= { plans: [], humanInputs: [] }
+      draft.independentVerification.humanInputs.push({ ...item, objectiveVersion: draft.objectiveVersion + 1 })
+    }
+  }
+  draft.objectiveVersion++; draft.pendingInput = []
+  draft.progressFingerprints = []; delete draft.progressReads
+  delete draft.progressNudge // Human input replaces the host's warning.
+}
+
 /** Durable scheduling unit. The host requeues `ready`; waiting is never reported as success. */
 export class NativeCodingLoop {
   private readonly owner = `worker-${randomUUID()}`
@@ -211,6 +226,14 @@ export class NativeCodingLoop {
         session.transcript.push({ role: 'tool', tool_call_id: session.question.toolCallId, content: '{"supersededByHumanSteering":true}' }); delete session.question; session.status = 'ready'
       }
       if (session.status === 'waiting_permission' && session.binding?.executionGranted) {
+        // The permission is requested before the tool grant is issued. Close
+        // only that proven unexecuted action, never an unknown side effect.
+        const permission = pendingCodingPermission(session)
+        const waiting = permission && session.toolReceipts.find(item => item.id === permission.operationId && item.status === 'started')
+        if (waiting) {
+          waiting.status = 'completed'
+          waiting.result = { supersededByHumanSteering: true, executed: false }
+        }
         const closed = new Set(session.transcript.flatMap(message => message.role === 'tool' ? [message.tool_call_id] : []))
         for (const call of session.transcript.flatMap(message => message.role === 'assistant' ? message.tool_calls ?? [] : []).filter(call => !closed.has(call.id))) session.transcript.push({ role: 'tool', tool_call_id: call.id, content: '{"supersededByHumanSteering":true,"executed":false}' })
         session.status = 'ready'
@@ -313,16 +336,7 @@ export class NativeCodingLoop {
         if (session.status !== 'running' || session.writer?.owner !== this.owner || controller.signal.aborted) return session
         if (session.pendingInput.length || session.progressNudge?.delivered === false) session = await this.change(id, draft => {
           if (draft.pendingInput.length) {
-            for (const item of draft.pendingInput) {
-              draft.transcript.push({ role: 'user', content: item.text })
-              if (draft.binding?.independentVerificationRequired && !draft.parent) {
-                draft.independentVerification ??= { plans: [], humanInputs: [] }
-                draft.independentVerification.humanInputs.push({ ...item, objectiveVersion: draft.objectiveVersion + 1 })
-              }
-            }
-            draft.objectiveVersion++; draft.pendingInput = []
-            draft.progressFingerprints = []; delete draft.progressReads
-            delete draft.progressNudge // Human input replaces the host's warning.
+            applySteering(draft)
           } else if (draft.progressNudge && !draft.progressNudge.delivered) {
             // Tool results close the repeated calls first; the warning follows them.
             draft.transcript.push({ role: 'user', content: noProgressNotice(draft.limits.noProgressLimit) }); draft.progressNudge.delivered = true
@@ -359,6 +373,21 @@ export class NativeCodingLoop {
           }
         }
         const operationKey = `${session.id}:objective-${session.objectiveVersion}:step-${retryOf?.step ?? session.steps + 1}`
+        if (!retryOf && fastBoundary(session)) {
+          session = await this.change(id, draft => {
+            const reason = fastBoundary(draft)
+            if (!reason || draft.status !== 'running' || draft.writer?.owner !== this.owner || controller.signal.aborted) return
+            if (draft.mode === 'auto') {
+              draft.escalation = { reason, step: draft.steps }
+              draft.transcript.push({ role: 'user', content: hostNotice + JSON.stringify({ strategy: 'agent', reason, permissionsChanged: false }) })
+            } else {
+              draft.status = 'paused'
+              draft.pauseReason = 'fast_' + reason
+            }
+          })
+          if (session.status !== 'running' || session.writer?.owner !== this.owner || controller.signal.aborted) return session
+          if (session.pendingInput.length) continue
+        }
         const attemptId = `model-call-${randomUUID()}`
         const currentRevisions = new Set(session.revisions.filter(revision => revision.objectiveVersion === session.objectiveVersion).map(revision => revision.digest))
         const evidence = session.deliveryEvidence.filter(item => currentRevisions.has(item.revisionDigest))
@@ -398,8 +427,9 @@ export class NativeCodingLoop {
           ...(session.taskBudget ? { taskBudget: session.taskBudget } : {}),
           onUsage: async (usage: AgentProviderUsage) => { await this.change(id, draft => { const attempt = draft.attempts.find(item => item.id === attemptId); if (attempt) attempt.usage = usage }) },
           maxOutputTokens: provider.resolveRequestPolicy?.({}).maxOutputTokens ?? provider.defaultReviewOutputTokens ?? 8192, signal: controller.signal }
-        const normalInput = { systemPrompt: session.parent?.mode === 'read_only' ? readOnlySystemPrompt : systemPrompt, messages: session.transcript,
-          tools: [...this.host.tools.definitions, ...sessionControlTools(session)], ...requestOptions }
+        const turn = codingTurn(session, [...this.host.tools.definitions, ...sessionControlTools(session)],
+          session.parent?.mode === 'read_only' ? readOnlySystemPrompt : systemPrompt)
+        const normalInput = { ...turn, messages: session.transcript, ...requestOptions }
         const previousAttempt = session.attempts.at(-1)
         const idleMs = previousAttempt ? Date.parse(this.now()) - Date.parse(previousAttempt.completedAt ?? previousAttempt.createdAt) : 0
         const cold = idleMs >= (this.host.ttl?.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS)
@@ -557,6 +587,7 @@ export class NativeCodingLoop {
             const attempt = draft.attempts.find(item => item.id === attemptId)!
             attempt.status = 'completed'; attempt.completedAt = this.now(); if (response.usage) attempt.usage = response.usage
             if (draft.status !== 'running' || draft.writer?.owner !== this.owner || draft.writer.epoch !== epoch || controller.signal.aborted) { attempt.error = 'Late response received after interruption'; return }
+            if (codingPolicy(draft).strategy === 'fast') attempt.fastTurn = fastRound(draft)
             draft.transcript.push(response.assistantMessage)
             if (response.kind === 'text') delete draft.invalidToolBatches
             if (response.kind === 'tools' && isObservation(response.toolCalls, this.host.tools.effects)) return
@@ -648,10 +679,18 @@ export class NativeCodingLoop {
     if (session.status !== 'running') return session
     const completed = new Set(session.transcript.flatMap(message => message.role === 'tool' ? [message.tool_call_id] : []))
     const pending = session.transcript.flatMap(message => message.role === 'assistant' ? message.tool_calls ?? [] : []).filter(call => !completed.has(call.id))
-    const controls = ['request_user_input', 'report_blocked', 'update_plan', 'propose_changeset', 'report_findings', 'await_task']
+    if (pending.length) session = await this.executeBatch(session, pending, signal)
+    const submission = fastSubmission(session)
+    if (!submission || signal.aborted || session.writer?.owner !== this.owner) return session
+    return this.executeBatch(session, [submission], signal, true)
+  }
+  private async executeBatch(session: NativeCodingSession, pending: NativeToolCall[], signal: AbortSignal, hostSubmission = false): Promise<NativeCodingSession> {
+    const controls = ['request_agent', 'request_user_input', 'report_blocked', 'update_plan', 'propose_changeset', 'report_findings', 'await_task']
     try {
+      const definitions = [...this.host.tools.definitions, ...sessionControlTools(session)]
+      const allowed = hostSubmission ? definitions : codingTurn(session, definitions, systemPrompt).tools
       for (const call of pending) {
-        const definition = [...this.host.tools.definitions, ...sessionControlTools(session)].find(item => item.function.name === call.function.name)
+        const definition = allowed.find(item => item.function.name === call.function.name)
         if (!definition) throw new Error('Invalid tool batch: use only declared tools')
         let args: unknown
         try { args = JSON.parse(call.function.arguments) } catch { throw new Error(`Invalid tool batch: ${call.function.name} arguments must be valid JSON`) }
@@ -664,7 +703,9 @@ export class NativeCodingLoop {
         }
         if (controls.includes(call.function.name) && pending.length !== 1) throw new Error(`Invalid tool batch: ${call.function.name} must be called alone`)
       }
+      if (!hostSubmission) checkFastBatch(session, pending)
     } catch (error) {
+      if (hostSubmission) throw error
       return this.change(session.id, draft => {
         for (const call of pending) draft.transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid tool batch', executed: false }) })
         // These error results are the explanation; a second invalid batch in a row pauses.
@@ -675,7 +716,7 @@ export class NativeCodingLoop {
     if (pending.length && session.invalidToolBatches) session = await this.change(session.id, draft => { delete draft.invalidToolBatches })
     const results = new Map<string, unknown>()
     const finalReceipts = new Set<string>()
-    const flushResults = async () => {
+    const flushResults = async (review = false) => {
       const batch = pending.filter(call => results.has(call.id)).map(call => ({
         name: call.function.name, toolCallId: call.id, content: JSON.stringify(results.get(call.id)),
       }))
@@ -688,7 +729,16 @@ export class NativeCodingLoop {
             const receipt = draft.toolReceipts.find(item => item.id === output.toolCallId)!
             receipt.status = 'completed'; receipt.result = results.get(output.toolCallId)
           }
-          draft.transcript.push({ role: 'tool', tool_call_id: output.toolCallId, content: output.content })
+          if (hostSubmission) {
+            draft.transcript.push({ role: 'user', content: hostNotice + 'Fast 自动提交审查结果 ' + output.content })
+          } else draft.transcript.push({ role: 'tool', tool_call_id: output.toolCallId, content: output.content })
+        }
+        // Publish the tool result and its review boundary in one checkpoint.
+        if (review) {
+          if (draft.pendingInput.length) {
+            applySteering(draft)
+            draft.status = 'ready'
+          } else draft.status = 'review'
         }
         if (!draft.pendingInput.length && batch.length === pending.length && isObservation(pending, this.host.tools.effects)) {
           // Use the result before offload adds a call-specific path. Ignore
@@ -738,6 +788,18 @@ export class NativeCodingLoop {
         results.set(call.id, { error: error instanceof Error ? error.message : 'Invalid arguments' })
         continue
       }
+      if (name === 'request_agent') {
+        return this.change(session.id, draft => {
+          if (signal.aborted || draft.status !== 'running' || draft.writer?.owner !== this.owner || draft.writer.epoch !== latest.writer?.epoch ||
+              draft.transcript.some(message => message.role === 'tool' && message.tool_call_id === call.id)) return
+          if (draft.pendingInput.length || draft.mode !== 'auto' || draft.escalation) {
+            draft.transcript.push({ role: 'tool', tool_call_id: call.id, content: '{"executed":false}' })
+            return
+          }
+          draft.escalation = { step: draft.steps, reason: args.reason as 'multi_file' | 'needs_tools' | 'more_context' }
+          draft.transcript.push({ role: 'tool', tool_call_id: call.id, content: '{"strategy":"agent","permissionsChanged":false}' })
+        })
+      }
       // Preflight requires this control to be the only call. Save the plan and its result atomically.
       if (pending.length === 1 && name === 'update_plan') {
         return this.change(session.id, draft => {
@@ -776,7 +838,7 @@ export class NativeCodingLoop {
           batchFailed = true
           continue
         }
-        if (name === 'propose_changeset' || name === 'report_findings') { await flushResults(); return this.enterReview(session.id, signal) }
+        if (name === 'propose_changeset' || name === 'report_findings') return flushResults(true)
         continue
       }
       if (receipt && receipt.effect !== 'read') {
@@ -784,7 +846,7 @@ export class NativeCodingLoop {
         if (!reconciled || reconciled.state === 'unknown') return this.change(session.id, draft => { draft.status = 'reconciling'; draft.pauseReason = 'tool_effect_unknown' })
         if (reconciled.state === 'completed') {
           session = await record(call.id, reconciled.result)
-          if (name === 'propose_changeset' || name === 'report_findings') { await flushResults(); return this.enterReview(session.id, signal) }
+          if (name === 'propose_changeset' || name === 'report_findings') return flushResults(true)
           continue
         }
       }
@@ -802,7 +864,7 @@ export class NativeCodingLoop {
           if (current.status !== 'running' || current.writer?.owner !== this.owner || signal.aborted) return current
           session = await record(call.id, result)
           if (name === 'await_task' && result && typeof result === 'object' && 'pendingChild' in result && typeof result.pendingChild === 'string') { await flushResults(); return this.change(session.id, draft => { draft.status = 'waiting_task'; draft.pauseReason = `child:${result.pendingChild}` }) }
-          if (name === 'propose_changeset' || name === 'report_findings') { await flushResults(); return this.enterReview(session.id, signal) }
+          if (name === 'propose_changeset' || name === 'report_findings') return flushResults(true)
           break
         } catch (error) {
           if (signal.aborted) return this.read(session.id)
@@ -821,7 +883,7 @@ export class NativeCodingLoop {
             if (!resolution || resolution.state === 'unknown') return this.change(session.id, draft => { draft.status = 'reconciling'; draft.pauseReason = 'tool_effect_unknown' })
             if (resolution.state === 'completed') {
               session = await record(call.id, resolution.result)
-              if (name === 'propose_changeset' || name === 'report_findings') { await flushResults(); return this.enterReview(session.id, signal) }
+              if (name === 'propose_changeset' || name === 'report_findings') return flushResults(true)
               break
             }
           }
@@ -913,14 +975,5 @@ export class NativeCodingLoop {
       for (const [index, call] of calls.entries()) results.set(call.id, outcomes[index]!.result)
     })
     return { session, failed: outcomes.some(outcome => outcome?.failed) }
-  }
-  private enterReview(id: string, signal: AbortSignal): Promise<NativeCodingSession> {
-    return this.change(id, draft => {
-      if (draft.status !== 'running' || draft.writer?.owner !== this.owner || signal.aborted) return
-      if (draft.pendingInput.length) {
-        for (const input of draft.pendingInput) draft.transcript.push({ role: 'user', content: input.text })
-        draft.objectiveVersion++; draft.pendingInput = []; draft.status = 'ready'
-      } else draft.status = 'review'
-    })
   }
 }

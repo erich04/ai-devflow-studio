@@ -1,4 +1,4 @@
-import type { CodingChangeReview } from '@ai-devflow/shared'
+import { isNativeCodingMode, type CodingChangeReview } from '@ai-devflow/shared'
 import { ConversationContentStore } from './conversation-content-store.js'
 import { parseNativeCodingSession, type NativeCodingSession } from './native-coding-session.js'
 import type { ModelCallSettlement, ModelCallAccountingScope, ModelCallSettlementReceipt, StoredModelCallSettlement } from '@ai-devflow/shared'
@@ -13251,7 +13251,9 @@ class SqlJsLocalStore implements LocalStore {
     const providerValid =
       Boolean(configuration.providerId.trim()) &&
       configuration.providerId === configuration.providerId.trim()
-    const executorValid = (configuration.executor === 'native-model' && [undefined, 2, 3].includes(configuration.nativeVersion)) || (
+    const executorValid = (configuration.executor === 'native-model' &&
+      (configuration.nativeMode === undefined ? [undefined, 2, 3].includes(configuration.nativeVersion)
+        : isNativeCodingMode(configuration.nativeMode) && configuration.nativeVersion === undefined)) || (
       configuration.executor === 'opencode-http' &&
       path.isAbsolute(configuration.binaryPath) &&
       configuration.binaryPath === configuration.binaryPath.trim() &&
