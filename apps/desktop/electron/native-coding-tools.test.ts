@@ -47,6 +47,8 @@ it('pages beyond the initial files and applies a digest-bound edit through the e
     message: 'File unavailable. Check the exact name and spelling relative to the repository root before retrying.',
   })
   await expect(tools.execute('read_file', { path: '.env' }, context('sensitive'))).rejects.toThrow('Native Tool execution failed: handler_failed')
+  await expect(tools.execute('write_file', { path: '.env.local', content: 'hidden', expectedHash: '' }, context('private-create'))).rejects.toThrow('handler_failed')
+  await expect(tools.execute('rename_file', { path: '14.txt', destination: 'sub/.aws/config', expectedHash: codingDigest('repaired') }, context('private-move'))).rejects.toThrow('handler_failed')
   expect(await tools.execute('read_file', { path:'14.txt' }, context('fixed-path'))).toMatchObject({ content:'repaired' })
   const authorized = await tools.authorize!('write_file', { path: '14.txt', content: 'late', expectedHash: codingDigest('repaired') }, context('late'))
   await mutateNativeCodingSession(store, session.id, draft => { draft.status = 'paused' })

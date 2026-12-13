@@ -1,0 +1,357 @@
+{
+  "schemaVersion": 1,
+  "sourceRepository": "erich04/ai-devflow-studio",
+  "candidateBaseline": "678580203cabcf7cafc90fe80de80ded165914a6",
+  "samplingHistory": "0670d0e97062a2dfad5ee6d12c0fb5594a8816ec",
+  "taskCount": 24,
+  "tasks": [
+    {
+      "id": "repo-01",
+      "baseSha": "2fbb0377ffcffac47b810fa8cf82a42f9eff1b99",
+      "referenceSha": "b5c2df97bdd8e4c596416f32f5cfbb44f3d130c5",
+      "acceptanceTests": [
+        "packages/shared/src/clarification.test.ts"
+      ],
+      "publicTestFiles": [
+        "packages/shared/src/clarification.test.ts"
+      ],
+      "scope": 2,
+      "changedLines": 60
+    },
+    {
+      "id": "repo-02",
+      "baseSha": "45ff21083411d2c583abc8ef3caa2ecc4ce072e7",
+      "referenceSha": "b643e94ab5b34f761b42e268eaa91b406f87689e",
+      "acceptanceTests": [
+        "apps/desktop/electron/github-delivery-runtime.test.ts",
+        "packages/shared/src/github-delivery.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/electron/github-delivery-runtime.test.ts",
+        "packages/shared/src/github-delivery.test.ts"
+      ],
+      "scope": 3,
+      "changedLines": 60
+    },
+    {
+      "id": "repo-03",
+      "baseSha": "c843093245fd7a03fdd5defb7627df615bd56440",
+      "referenceSha": "1979fed1407c5052d0ee9678bd8db91fbcab099d",
+      "acceptanceTests": [
+        "apps/web/app/legacy-shell/page.test.tsx",
+        "apps/web/app/page.test.tsx"
+      ],
+      "publicTestFiles": [
+        "apps/web/app/page.test.tsx"
+      ],
+      "scope": 2,
+      "changedLines": 17
+    },
+    {
+      "id": "repo-04",
+      "baseSha": "085cdb995c04663a984600ed7ec2298b34ee0f9a",
+      "referenceSha": "c45d14e84cb002d7fa49c1a98ece38e13f39e6a4",
+      "acceptanceTests": [
+        "apps/desktop/src/app/gate-decision/projection.test.ts",
+        "apps/desktop/src/app/gate-decision/revision-list.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/src/app/gate-decision/projection.test.ts",
+        "apps/desktop/src/app/gate-decision/revision-list.test.ts"
+      ],
+      "scope": 2,
+      "changedLines": 8
+    },
+    {
+      "id": "repo-05",
+      "baseSha": "52b3cf498a4cc3f1110aa32a4dfc409a02dbda94",
+      "referenceSha": "36be688805f8c734df1e18c2abb6a9cf0c7ff6e5",
+      "acceptanceTests": [
+        "apps/desktop/electron/design-revision-completion.test.ts",
+        "apps/desktop/electron/ipc-contract.test.ts",
+        "packages/shared/src/design-revision-generation.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/electron/design-revision-completion.test.ts",
+        "apps/desktop/electron/ipc-contract.test.ts",
+        "packages/shared/src/design-revision-generation.test.ts"
+      ],
+      "scope": 4,
+      "changedLines": 86
+    },
+    {
+      "id": "repo-06",
+      "baseSha": "f5edb109a056a576d77c4dfbd2090c2fea99277c",
+      "referenceSha": "54220dd8b313ba1a1b9e97bc0593d77b3c4831cd",
+      "acceptanceTests": [
+        "apps/desktop/electron/specialist-task-authority.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/electron/specialist-task-authority.test.ts"
+      ],
+      "scope": 2,
+      "changedLines": 185
+    },
+    {
+      "id": "repo-07",
+      "baseSha": "2db68ea48f57fff47086149eb617d7e20bdb0e24",
+      "referenceSha": "4ba54964d8fcbd361cafc597b89eba5f54d3a375",
+      "acceptanceTests": [
+        "apps/desktop/src/version-spacing.test.tsx",
+        "apps/desktop/src/views/TaskWorkPanel.test.tsx"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/src/views/TaskWorkPanel.test.tsx"
+      ],
+      "scope": 3,
+      "changedLines": 11
+    },
+    {
+      "id": "repo-08",
+      "baseSha": "cd4bb35661f52ee204014db82da30971b0adb472",
+      "referenceSha": "8eccf01ebdc9bdbd301b48a1e2d323b025218f13",
+      "acceptanceTests": [
+        "apps/desktop/src/components/ReviewEvidenceDetails.test.tsx",
+        "packages/shared/src/review-grounding.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/src/components/ReviewEvidenceDetails.test.tsx",
+        "packages/shared/src/review-grounding.test.ts"
+      ],
+      "scope": 2,
+      "changedLines": 10
+    },
+    {
+      "id": "repo-09",
+      "baseSha": "cae15a1ac82ccd2e5ce5d94f9f29b51ba2bad1e2",
+      "referenceSha": "1cb24efbd6530037e44feaf789ed7e440a7d7cb8",
+      "acceptanceTests": [
+        "apps/api/src/server-request.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/api/src/server-request.test.ts"
+      ],
+      "scope": 2,
+      "changedLines": 22
+    },
+    {
+      "id": "repo-10",
+      "baseSha": "82d401c0986a67557988ddc7268d11547b0168a9",
+      "referenceSha": "78317058ec0e7815b42356f558517b0527228ce2",
+      "acceptanceTests": [
+        "apps/desktop/electron/runtime-budget-guard.test.ts",
+        "packages/shared/src/cost.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/electron/runtime-budget-guard.test.ts",
+        "packages/shared/src/cost.test.ts"
+      ],
+      "scope": 3,
+      "changedLines": 10
+    },
+    {
+      "id": "repo-11",
+      "baseSha": "5f1e2b946fa0c56b56596abb3b68c0fb3314b6f5",
+      "referenceSha": "1af940410d44fa0171c165ed2b8ddbb93de189c2",
+      "acceptanceTests": [
+        "apps/desktop/src/AgentRuntimePanel.test.tsx"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/src/AgentRuntimePanel.test.tsx"
+      ],
+      "scope": 2,
+      "changedLines": 28
+    },
+    {
+      "id": "repo-12",
+      "baseSha": "1d864fb99e4a4d6d9591340a1c0067101b9a0396",
+      "referenceSha": "a2544d93d78e46c3f0e54a4e2424d2e9c2e917f2",
+      "acceptanceTests": [
+        "apps/api/src/auth/session.test.ts",
+        "apps/api/src/routes/team-routes.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/api/src/routes/team-routes.test.ts"
+      ],
+      "scope": 5,
+      "changedLines": 265
+    },
+    {
+      "id": "repo-13",
+      "baseSha": "8e38fc73b9968940dfc2e3fd087ac88e41671b30",
+      "referenceSha": "524398fba516e3124e9fe3e4005f7cf0d9a00658",
+      "acceptanceTests": [
+        "apps/desktop/electron/test-runner.test.ts",
+        "packages/shared/src/local-execution.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/electron/test-runner.test.ts",
+        "packages/shared/src/local-execution.test.ts"
+      ],
+      "scope": 2,
+      "changedLines": 51
+    },
+    {
+      "id": "repo-14",
+      "baseSha": "f331269a24d5c2462685931ce4cfcc41c34d87e7",
+      "referenceSha": "429fe934e8c310a7d5b07b07b544fae6acf2fdc4",
+      "acceptanceTests": [
+        "packages/shared/src/coding-change-versions.test.ts",
+        "packages/shared/src/line-diff.test.ts",
+        "packages/shared/src/test-output.test.ts"
+      ],
+      "publicTestFiles": [
+        "packages/shared/src/coding-change-versions.test.ts",
+        "packages/shared/src/line-diff.test.ts",
+        "packages/shared/src/test-output.test.ts"
+      ],
+      "scope": 4,
+      "changedLines": 45
+    },
+    {
+      "id": "repo-15",
+      "baseSha": "f3cb6df849a374ee726b80d33402d4ebcd99f0c7",
+      "referenceSha": "879d7c5383956448ecd855c5635e1c0100f7dc92",
+      "acceptanceTests": [
+        "apps/desktop/electron/local-store.test.ts",
+        "apps/desktop/electron/specialist-runtime-registry.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/electron/local-store.test.ts"
+      ],
+      "scope": 2,
+      "changedLines": 78
+    },
+    {
+      "id": "repo-16",
+      "baseSha": "dad1cae7bb05326b47ff828875b8e5c32e0d739e",
+      "referenceSha": "c01be0c661da72f2cca219cb51dc50432f41fa2b",
+      "acceptanceTests": [
+        "apps/desktop/electron/project-bound-remote-sync.test.ts",
+        "apps/desktop/electron/remote-sync.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/electron/project-bound-remote-sync.test.ts",
+        "apps/desktop/electron/remote-sync.test.ts"
+      ],
+      "scope": 2,
+      "changedLines": 212
+    },
+    {
+      "id": "repo-17",
+      "baseSha": "d294b74e3eef7eb29da22521c1009f41da277190",
+      "referenceSha": "197ba7164204b1cf485a428cc2656897c9442890",
+      "acceptanceTests": [
+        "apps/api/src/repositories/postgres-team-repository.test.ts",
+        "apps/api/src/repositories/repository-runtime.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/api/src/repositories/postgres-team-repository.test.ts",
+        "apps/api/src/repositories/repository-runtime.test.ts"
+      ],
+      "scope": 3,
+      "changedLines": 297
+    },
+    {
+      "id": "repo-18",
+      "baseSha": "582976a0b4c438d360655e81577aa62dd29fcca1",
+      "referenceSha": "cab6d07374ca9e73ea7bee38fbb09d15530f19be",
+      "acceptanceTests": [
+        "apps/desktop/electron/coding-runner.test.ts",
+        "apps/desktop/electron/native-coding-provider-trace.test.ts",
+        "apps/desktop/electron/stage-agent-executor.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/electron/coding-runner.test.ts",
+        "apps/desktop/electron/native-coding-provider-trace.test.ts",
+        "apps/desktop/electron/stage-agent-executor.test.ts"
+      ],
+      "scope": 4,
+      "changedLines": 49
+    },
+    {
+      "id": "repo-19",
+      "baseSha": "7a5f2e2bff8ad7c43f57a2f5efe89f7e45097fb8",
+      "referenceSha": "c94f20c8b5f0eea6f5ca54002a25c2ae5063c631",
+      "acceptanceTests": [
+        "apps/api/src/db/migrate.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/api/src/db/migrate.test.ts"
+      ],
+      "scope": 3,
+      "changedLines": 275
+    },
+    {
+      "id": "repo-20",
+      "baseSha": "f79a970ac637b636866a1fc59a3206b89ed2fd5b",
+      "referenceSha": "efe80fe61bbe3aa7179d0d585afe919b0026384e",
+      "acceptanceTests": [
+        "apps/desktop/electron/knowledge-review-runtime.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/electron/knowledge-review-runtime.test.ts"
+      ],
+      "scope": 2,
+      "changedLines": 254
+    },
+    {
+      "id": "repo-21",
+      "baseSha": "b6ca57f4a1d2926c5e0fa9ec993e8cfde69df33c",
+      "referenceSha": "96197a47407b965a1eabcab1642eb0a6d12896c1",
+      "acceptanceTests": [
+        "apps/desktop/electron/coding-runtime.test.ts",
+        "packages/shared/src/coding-agent.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/electron/coding-runtime.test.ts",
+        "packages/shared/src/coding-agent.test.ts"
+      ],
+      "scope": 4,
+      "changedLines": 135
+    },
+    {
+      "id": "repo-22",
+      "baseSha": "36be688805f8c734df1e18c2abb6a9cf0c7ff6e5",
+      "referenceSha": "7cb2abf81df2811351bbbeb46449d21900a243ba",
+      "acceptanceTests": [
+        "apps/desktop/src/app/node-inspector-view-model.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/src/app/node-inspector-view-model.test.ts"
+      ],
+      "scope": 3,
+      "changedLines": 137
+    },
+    {
+      "id": "repo-23",
+      "baseSha": "90fe23a3b6984b89f3b061938786e1fa6eaabf69",
+      "referenceSha": "dbe1271d0b291caa975ee30ef4f21d29901bd9e4",
+      "acceptanceTests": [
+        "apps/desktop/electron/workflow-runtime.test.ts",
+        "packages/shared/src/workflow-transition.test.ts"
+      ],
+      "publicTestFiles": [
+        "apps/desktop/electron/workflow-runtime.test.ts",
+        "packages/shared/src/workflow-transition.test.ts"
+      ],
+      "scope": 2,
+      "changedLines": 66
+    },
+    {
+      "id": "repo-24",
+      "baseSha": "94bd9920aebcf2442e1276d7f62c66f8044e6c10",
+      "referenceSha": "f03152b5c2d32e90bbd637d7e31db64092887c02",
+      "acceptanceTests": [
+        "packages/shared/src/agent-review.test.ts",
+        "packages/shared/src/workflow-agent.test.ts"
+      ],
+      "publicTestFiles": [
+        "packages/shared/src/agent-review.test.ts",
+        "packages/shared/src/workflow-agent.test.ts"
+      ],
+      "scope": 2,
+      "changedLines": 33
+    }
+  ]
+}

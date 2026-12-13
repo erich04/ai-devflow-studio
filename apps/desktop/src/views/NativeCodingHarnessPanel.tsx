@@ -2,7 +2,7 @@ import { RegressionOffer, RegressionResult } from './NativeCodingRegression'
 import { DelegateSummary, DelegateDetails, IndependentReview } from './NativeCodingCollaboration'
 import { useCallback, useEffect, useState } from 'react'
 import { nativePolicyLabel } from '@ai-devflow/shared'
-import type { NativeCodingEscalation, CodingHarnessCommand, CodingHarnessSnapshot, CodingHarnessStatus, CodingHarnessDetail, CodingModelRetryReason, CodingPermissionMode } from '@ai-devflow/shared'
+import type { CodingSandboxNetwork, NativeCodingEscalation, CodingHarnessCommand, CodingHarnessSnapshot, CodingHarnessStatus, CodingHarnessDetail, CodingModelRetryReason, CodingPermissionMode } from '@ai-devflow/shared'
 import { ipcErrorMessage } from '../app/ipc-error'
 import type { DevFlowDesktopApi } from '../desktop-api'
 import { requestCalibration } from './request-calibration'
@@ -91,7 +91,7 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
     if (status) onStatus?.({ codingRunId, status })
   }, [codingRunId, status, onStatus])
   const [permissionMode, setPermissionMode] = useState<CodingPermissionMode>('ask')
-  const [profile, setProfile] = useState<'os_sandbox' | 'trusted_local' | 'container'>('os_sandbox'), [network, setNetwork] = useState<'none' | 'npm_registry' | 'enabled'>('none')
+  const [profile, setProfile] = useState<'os_sandbox' | 'trusted_local' | 'container'>('os_sandbox'), [network, setNetwork] = useState<CodingSandboxNetwork>('none')
   const accept = useCallback((next: CodingHarnessSnapshot) => setSnapshot(previous => previous?.codingRunId === next.codingRunId && previous.version > next.version ? previous : next), [])
   const refresh = useCallback(async () => {
     if (!api.codingHarness) return

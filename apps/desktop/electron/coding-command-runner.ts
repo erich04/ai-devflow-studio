@@ -8,7 +8,7 @@ import path from 'node:path'
 import { atomicCodingFile, codingDigest, codingFilePath } from './coding-candidate-workspace'
 import { terminateProcessGroup, terminateProcessTree } from './opencode-process'
 import { publicCommandPage, testOutputTail } from './command-log'
-import type { CodingSandboxNetwork } from '@ai-devflow/shared'
+import { isCodingSandboxNetwork, type CodingSandboxNetwork } from '@ai-devflow/shared'
 import { prepareCodingSandbox } from './coding-os-sandbox'
 import { createNpmMirror } from './harness/npm-mirror'
 
@@ -231,7 +231,7 @@ export class CodingCommandRunner {
     }
     signal?.throwIfAborted()
     if (!['trusted_local', 'container', 'os_sandbox'].includes(plan.profile?.kind) ||
-      (plan.profile.kind === 'os_sandbox' && !['none', 'npm_registry', 'enabled'].includes(plan.profile.network)) ||
+      (plan.profile.kind === 'os_sandbox' && !isCodingSandboxNetwork(plan.profile.network)) ||
       (plan.profile.kind === 'container' && !['none', 'bridge'].includes(plan.profile.network))) throw new Error('Invalid command execution profile')
     if (plan.readOnlyCheck && (plan.profile.kind !== 'container' || plan.profile.network !== 'none' || plan.preparation || plan.corepackHome))
       throw new Error('Read-only checks require an offline container and no preparation')
@@ -285,6 +285,7 @@ export class CodingCommandRunner {
       if (corepackDirectory) Object.assign(environment, { COREPACK_HOME: corepackDirectory, COREPACK_DEFAULT_TO_LATEST: '0' })
       const workerFile = path.join(this.root, 'command-worker.cjs'); await atomicCodingFile(workerFile, Buffer.from(workerSource))
       if (mirror) Object.assign(environment, {
+        COREPACK_NPM_REGISTRY: mirror.url.slice(0, -1),
         npm_config_registry: mirror.url,
         npm_config_replace_registry_host: 'npmjs',
         npm_config_audit: 'false',

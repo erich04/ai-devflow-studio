@@ -15,7 +15,7 @@ it('keeps private project settings outside the approved baseline, candidate and 
     await mkdir(path.join(delivery, '.aws'))
     const git = (...args: string[]) => promisify(execFile)('git', args, { cwd: delivery })
     await git('init', '-q')
-    const settings = ['.env', 'app/.Env.production.local', '.aws/config']
+    const settings = ['.env', 'app/.Env.production.local', '.aws/config', 'app/.ENV.private\nlocal']
     await writeFile(path.join(delivery, 'app/source.ts'), 'export const n = 1')
     await writeFile(path.join(delivery, '.env'), 'old fixture')
     await git('add', '.')

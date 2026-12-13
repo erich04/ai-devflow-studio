@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-const root = fileURLToPath(new URL('..', import.meta.url))
+const root = fileURLToPath(new URL('../..', import.meta.url))
 const directory = path.resolve(process.env.DEVFLOW_B_ENVIRONMENT ?? path.join(root, '.tmp/devflow-b-20261023'))
 const config = path.join(directory, 'postgres.json')
 const name = 'devflow-b-20261023'

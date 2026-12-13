@@ -7,7 +7,11 @@ type CommandBase = { protocolVersion: 2; codingRunId: string }
 type Mutation = CommandBase & { commandId: string; expectedVersion: number }
 export type CodingHarnessDetail = { kind: 'message' | 'diff'; id: string; offset: number; revisionDigest?: string }
 export type CodingHarnessPage = { historyOffset?: number; revisionOffset?: number; detail?: CodingHarnessDetail }
-export type CodingSandboxNetwork = 'none' | 'npm_registry' | 'enabled'
+const sandboxNetworks = ['none', 'npm_registry', 'enabled'] as const
+export type CodingSandboxNetwork = typeof sandboxNetworks[number]
+export function isCodingSandboxNetwork(value: unknown): value is CodingSandboxNetwork {
+  return sandboxNetworks.some(network => network === value)
+}
 export type CodingHarnessCommand =
   | (CommandBase & CodingHarnessPage & { type: 'get' })
   | (Mutation & { type: 'authorize'; profile: 'os_sandbox' | 'trusted_local' | 'container'; network?: CodingSandboxNetwork; permissionMode?: CodingPermissionMode; manualValidationPlan?: string })
@@ -190,7 +194,7 @@ export function parseCodingHarnessCommand(value: unknown): CodingHarnessCommand 
   if ('reviewOverride' in input && (typeof input.reviewOverride !== 'string' || !input.reviewOverride.trim() || input.reviewOverride.length > 2000)) throw new Error('Invalid peer review override')
   if ('revisionDigest' in input && (typeof input.revisionDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(input.revisionDigest))) throw new Error('Invalid revision digest')
   if ('profile' in input && !['os_sandbox', 'trusted_local', 'container'].includes(String(input.profile))) throw new Error('Invalid coding execution profile')
-  if ('network' in input && (input.type !== 'authorize' || input.profile !== 'os_sandbox' || !['none', 'npm_registry', 'enabled'].includes(String(input.network)))) throw new Error('Invalid sandbox network authorization')
+  if ('network' in input && (input.type !== 'authorize' || input.profile !== 'os_sandbox' || !isCodingSandboxNetwork(input.network))) throw new Error('Invalid sandbox network authorization')
   if ('decision' in input && !['approved', 'rejected'].includes(String(input.decision))) throw new Error('Invalid coding permission decision')
   if ('permissionMode' in input && !['ask', 'sandbox_rules', 'unattended'].includes(String(input.permissionMode))) throw new Error('Invalid coding permission mode')
   if ('scope' in input && (input.decision !== 'approved' || !['once', 'task'].includes(String(input.scope)))) throw new Error('Invalid coding permission scope')

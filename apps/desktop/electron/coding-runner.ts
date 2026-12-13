@@ -4,6 +4,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { privateCodingInput } from './harness/input-policy'
 import { isGitWorkingTreeRoot } from './git-repository-boundary.js'
 import {
   buildCodingBrief,
@@ -180,6 +181,7 @@ export async function commitManagedCodingWorkspace(
   const currentHead = await currentCommit(input.workspace.worktreePath)
   const baseCommitSha = input.workspace.baseCommitSha
   const expectedPaths = sortedUnique(input.expectedDiffArtifact.changedPaths)
+  if (expectedPaths.some(file => privateCodingInput(file))) throw new Error('Private files cannot be submitted for delivery')
 
   if (input.workspace.headCommitSha) {
     if (currentHead !== input.workspace.headCommitSha) {
@@ -253,6 +255,9 @@ export async function commitManagedCodingWorkspace(
       expectedCommitSha: currentHead,
     }
   }
+  if ((await worktreeStatus(input.workspace.worktreePath)).some(entry => privateCodingInput(entry.path))) {
+    throw new Error('Managed workspace contains private changes. Keep them outside the delivery worktree before committing.')
+  }
   const reviewedDiff = await captureWorktreeDiff({
     worktreePath: input.workspace.worktreePath,
   })
@@ -266,7 +271,7 @@ export async function commitManagedCodingWorkspace(
   }
   assertReviewedDiff(input.expectedDiffArtifact, actualPaths, reviewedDiff.patch)
 
-  await execGit(input.workspace.worktreePath, ['add', '--', ...expectedPaths])
+  await execGit(input.workspace.worktreePath, ['--literal-pathspecs', 'add', '--', ...expectedPaths])
   const commitMessage = deliveryCommitMessage(input.runId)
   await execGit(input.workspace.worktreePath, [
     '-c',
@@ -314,8 +319,10 @@ async function committedPatch(
   changedPaths: string[],
 ): Promise<string> {
   const { stdout } = await execGit(worktreePath, [
+    '--literal-pathspecs',
     'diff',
     '--no-ext-diff',
+    '--no-textconv',
     `${baseCommitSha}..${headCommitSha}`,
     '--',
     ...changedPaths,
@@ -387,14 +394,7 @@ function cleanupErrorMessage(error: unknown, cause?: unknown): string {
 export async function captureWorktreeDiff(input: {
   worktreePath: string
 }): Promise<CapturedWorktreeDiff> {
-  const { stdout: statusOutput } = await execGit(input.worktreePath, [
-    '-c',
-    'core.quotePath=false',
-    'status',
-    '--porcelain=v1',
-    '--untracked-files=all',
-  ])
-  const entries = parsePorcelainStatus(statusOutput)
+  const entries = (await worktreeStatus(input.worktreePath)).filter(entry => !privateCodingInput(entry.path))
   if (!entries.length) {
     return { changedPaths: [], patch: '' }
   }
@@ -403,13 +403,15 @@ export async function captureWorktreeDiff(input: {
     .filter((entry) => entry.status === '??')
     .map((entry) => entry.path)
   if (untrackedPaths.length) {
-    await execGit(input.worktreePath, ['add', '-N', '--', ...untrackedPaths])
+    await execGit(input.worktreePath, ['--literal-pathspecs', 'add', '-N', '--', ...untrackedPaths])
   }
 
   const changedPaths = Array.from(new Set(entries.map((entry) => entry.path)))
   const { stdout: patch } = await execGit(input.worktreePath, [
+    '--literal-pathspecs',
     'diff',
     '--no-ext-diff',
+    '--no-textconv',
     'HEAD',
     '--',
     ...changedPaths,
@@ -601,13 +603,9 @@ async function currentCommit(repositoryPath: string): Promise<string> {
 
 async function worktreeStatus(repositoryPath: string): Promise<Array<{ status: string; path: string }>> {
   const { stdout } = await execGit(repositoryPath, [
-    '-c',
-    'core.quotePath=false',
-    'status',
-    '--porcelain=v1',
-    '--untracked-files=all',
+    'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all',
   ])
-  return parsePorcelainStatus(stdout)
+  return stdout.split('\0').filter(Boolean).map(line => ({ status: line.slice(0, 2), path: line.slice(3) }))
 }
 
 function sortedUnique(values: string[]): string[] {
@@ -631,20 +629,6 @@ function safeBranchName(value: string): string {
 
 function safePathSegment(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, '-')
-}
-
-function parsePorcelainStatus(output: string): Array<{ status: string; path: string }> {
-  return output
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .filter(Boolean)
-    .map((line) => {
-      const status = line.slice(0, 2)
-      const rawPath = line.slice(3)
-      const renamedPath = rawPath.includes(' -> ') ? rawPath.split(' -> ').at(-1) : rawPath
-      return { status, path: renamedPath ?? rawPath }
-    })
-    .filter((entry) => entry.path.length > 0)
 }
 
 function fakeRun(runId: string, projectId: string, nodeId: string): WorkflowRun {

@@ -749,7 +749,20 @@ function createHarnessService(host: HarnessHost): Harness {
       await baseAcceptanceFor(session, profile, !!command.manualValidationPlan)
       if (profile.kind === 'os_sandbox' && !(await codingSandboxAvailability()).available) throw new Error('系统沙箱不可用，任务未启动；不会自动回退为本机可信执行。')
       const input = await inspectCodingInput(session.binding!.context.workspace.worktreePath, session.binding!.context.workspace.baseCommitSha!)
-      if (input.digest !== session.binding!.input?.digest) throw new Error('Input files changed after the authorization was presented; start a fresh run with the new baseline')
+      const previousInput = session.binding!.input
+      if (previousInput && JSON.stringify(previousInput.excludedPaths) === JSON.stringify(['node_modules', '.cache', 'coverage'])) {
+        if (session.binding!.approvedVerification) {
+          throw new Error('输入排除规则已更新。旧版验收绑定不可替换，请取消此任务并重新核对验收与输入快照。')
+        }
+        await mutate(id, draft => {
+          if (draft.version !== command.expectedVersion || draft.binding!.executionGranted) throw new Error('Execution authorization is stale')
+          draft.binding!.input = input
+          draft.commands.push({ id: command.commandId, digest: fingerprint })
+        })
+        await publish(await read(id))
+        throw new Error('输入排除规则已更新，未启动任务。请重新核对快照和现有改动，再授权执行。')
+      }
+      if (input.digest !== previousInput?.digest) throw new Error('Input files changed after the authorization was presented; start a fresh run with the new baseline')
       const dependencyPlan = await codingDependencyPlan(session.binding!.context.workspace.worktreePath, profile, input.excludedPaths, codingDependencyCacheOptions(session.binding!.dependencyCacheVersion))
       if (dependencyPlan.inputDigest !== session.binding!.dependencyPlan?.inputDigest || dependencyPlan.command !== session.binding!.dependencyPlan?.command) throw new Error('Dependency plan changed since execution was presented')
       const fixedTests = session.binding!.approvedVerification?.tests

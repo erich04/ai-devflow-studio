@@ -36,10 +36,10 @@ globalThis.fetch = async (input, options) => {
     const profile = path.resolve(process.env.DEVFLOW_USER_DATA_DIR)
     const output = path.dirname(profile)
     assert(path.basename(profile) === 'profile' && /^no-opencode-\d+$/.test(path.basename(output)))
-    assert(output.startsWith(path.resolve(__dirname, '../.tmp/devflow-b-20261023') + path.sep))
+    assert(output.startsWith(path.resolve(__dirname, '../../.tmp/devflow-b-20261023') + path.sep))
     void require('./devflow-b-response-diagnostics.cjs').diagnoseResponse(response.clone(), path.join(output, 'response-shapes.jsonl'))
   }
   return response
 }
-app.setName(require('../apps/desktop/package.json').name)
-import(pathToFileURL(path.resolve(__dirname, '../apps/desktop/dist-electron/main.js')).href)
+app.setName(require('../../apps/desktop/package.json').name)
+import(pathToFileURL(path.resolve(__dirname, '../../apps/desktop/dist-electron/main.js')).href)
