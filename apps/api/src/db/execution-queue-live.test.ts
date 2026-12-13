@@ -30,8 +30,8 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
     finally { await admin?.close() }
   })
 
-  async function tenant(id: string) {
-    const team = createPostgresTeamRepository(db, { multiOrganizationEnabled: true })
+  async function tenant(id: string, pool = db) {
+    const team = createPostgresTeamRepository(pool, { multiOrganizationEnabled: true })
     const identity = await team.resolveOrBootstrapGitHubIdentity({ providerAccountId: id, name: 'Queue member ' + id })
     if (identity.status !== 'created') throw new Error('Expected a new team')
     const session = await team.resolveBrowserSession(identity.identity.authAccount.id)
@@ -46,6 +46,48 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
       })
     return { orgId, submit, session, projectId: project.id }
   }
+
+  it('upgrades v35 with a live lease and queued job, preserving replays and append-only events', async () => {
+    // Separate from the empty-install schema so both paths run on every integration build.
+    const legacy = schema + '_legacy'
+    await admin.query('CREATE SCHEMA ' + legacy)
+    const scoped = new URL(url!)
+    scoped.searchParams.set('options', '-c search_path=' + legacy + ',pg_catalog')
+    const pool = connect(scoped.href)
+    try {
+      const catalog = await readTeamMigrationCatalog()
+      const before = await runTeamMigrations(pool, catalog.filter(migration => migration.version <= 35))
+      expect(before.schemaVersion).toBe(35)
+      const org = await tenant('5001', pool)
+      const { orgId, projectId } = org
+      const payload = { task: 'demo' }
+      const inputDigest = await digestExecutionJson(payload)
+      // Use the v35 storage format. The new admission code requires the v36 limits table.
+      await pool.query(`INSERT INTO execution_jobs
+        (id,org_id,project_id,idempotency_key,executor_kind,sandbox_mode,input_digest,payload_json,
+          status,lease_epoch,attempt_count,lease_owner,lease_expires_at)
+        VALUES ('running',$1,$2,'active','native','docker',$3,$4,'leased',1,1,'worker-v35',clock_timestamp()+interval '1 minute'),
+          ('waiting',$1,$2,'pending','native','docker',$3,$4,'queued',0,0,NULL,NULL)`,
+        [orgId, projectId, inputDigest, JSON.stringify(payload)])
+      await pool.query(`INSERT INTO execution_job_events(job_id,org_id,event_type,lease_epoch,worker_id)
+        VALUES ('running',$1,'enqueued',0,NULL),('running',$1,'claimed',1,'worker-v35'),('waiting',$1,'enqueued',0,NULL)`, [orgId])
+      const upgraded = await runTeamMigrations(pool, catalog)
+      expect(upgraded.appliedVersions.slice(0, 2)).toEqual([36,37])
+      expect((await runTeamMigrations(pool, catalog)).appliedVersions).toEqual([])
+      const jobs = new PostgresExecutionJobRepository(pool)
+      expect(await jobs.claimableExecutionJobs({orgId})).toBe(1)
+      expect(await jobs.heartbeatExecutionJob('running','worker-v35',1,30000)).toMatchObject({leaseEpoch:1, inputDigest})
+      expect((await org.submit(pool, 'pending'))?.status).toBe(200)
+      expect(await pool.query('SELECT tokens::int AS tokens FROM execution_queue_limits WHERE org_id=$1', [orgId])).toEqual([{ tokens:32 }])
+      expect(await jobs.claimNextExecutionJob('worker-new',30000,{orgId})).toMatchObject({id:'waiting',leaseEpoch:1,inputDigest})
+      expect((await jobs.listExecutionJobEvents('running',orgId)).map(row => row.eventType)).toEqual(['enqueued','claimed','heartbeat'])
+      await expect(pool.query("DELETE FROM execution_job_events WHERE job_id='running'")).rejects.toThrow(/append-only/)
+      expect((await org.submit(pool, 'next'))?.status).toBe(201)
+    } finally {
+      await pool.close()
+      await admin.query('DROP SCHEMA IF EXISTS ' + legacy + ' CASCADE')
+    }
+  }, 30000)
 
   it('shares admission across replicas without billing replays, conflicts or another tenant', async () => {
     const a = await tenant('5011'), b = await tenant('5012')
