@@ -244,6 +244,11 @@ await withDatabase(async ({ db, connectionString }) => {
         workRequestBound: true,
         replayed: true,
         leaseEpoch: record.leaseEpoch,
+        trace: {
+          retained: operations.length,
+          omitted: summary.omittedOperations,
+          kinds: [...new Set(operations)],
+        },
         elapsedMs: Date.now() - start,
         turns: summary.turns,
         tools: summary.toolCalls,
