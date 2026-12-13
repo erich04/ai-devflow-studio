@@ -92,6 +92,10 @@ function filterFromBody(body: Record<string, unknown>, worker: WorkerPrincipal):
     if (!requested.every(org => worker.orgIds.includes(org))) forbidden()
     scoped.allowedOrgIds = requested
   }
+  if (filter.excludeDelivery !== undefined) {
+    if (filter.excludeDelivery !== true) throw new ExecutionJobError('INVALID_INPUT')
+    scoped.excludeDelivery = true
+  }
   const org = filter.orgId ?? body.orgId
   if (org !== undefined) {
     scoped.orgId = executionIdentifier(org, 'orgId')
@@ -206,7 +210,7 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
       const filter = filterFromBody(body, worker)
       if (globalAction === 'demand') {
         if (!repo.claimableExecutionJobs) return { status: 503, body: { error: 'queue_unavailable' } }
-        return { status: 200, body: { claimable: await repo.claimableExecutionJobs(filter) } }
+        return { status: 200, body: { claimable: await repo.claimableExecutionJobs(filter, worker.workerId) } }
       }
       if (globalAction === 'reconcile') {
         return { status: 200, body: await repo.reconcileExpiredLeases(new Date(), filter.orgId ? [filter.orgId] : filter.allowedOrgIds!) }

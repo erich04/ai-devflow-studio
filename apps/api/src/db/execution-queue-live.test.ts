@@ -6,6 +6,7 @@ import { createPostgresPoolClient } from './postgres-client'
 import { readTeamMigrationCatalog, runTeamMigrations } from './migrate'
 import { createPostgresTeamRepository } from '../repositories/postgres-team-repository'
 import { PostgresExecutionJobRepository } from '../repositories/postgres-execution-job-repository'
+import { applyFleetPolicy, inspectFleet } from '../repositories/worker-fleet'
 import { resolveWorkerJobRoute } from '../routes/worker-job-routes'
 
 const url = process.env.TEST_DATABASE_URL
@@ -87,6 +88,113 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
       await pool.close()
       await admin.query('DROP SCHEMA IF EXISTS ' + legacy + ' CASCADE')
     }
+  }, 30000)
+
+  it('admits only fitting Docker jobs on signed nodes across API replicas, drains and releases capacity', async () => {
+    const a = await tenant('5071'),
+      b = await tenant('5072')
+    const left = new PostgresExecutionJobRepository(db),
+      right = new PostgresExecutionJobRepository(second)
+    const submitDelivery = async (org: typeof a) =>
+      left.enqueueExecutionJob({
+        orgId: org.orgId,
+        projectId: org.projectId,
+        idempotencyKey: 'heavy',
+        executorKind: 'native',
+        sandboxMode: 'docker',
+        payload: { deliveryDigest: 'a'.repeat(64), prompt: 'Two containers', cpu: 1 },
+      })
+    const heavy = await submitDelivery(a)
+    await a.submit(db, 'light')
+    await b.submit(second, 'other')
+    const both = { allowedOrgIds: [a.orgId, b.orgId] }
+    await db.query('UPDATE execution_queue_limits SET managed_workers_only=true WHERE org_id=ANY($1::text[])', [
+      both.allowedOrgIds,
+    ])
+    await db.query(`INSERT INTO execution_worker_nodes(worker_id,cpu_millis,memory_mib,scratch_mib,max_leases,allow_delivery)
+      VALUES ('node-light',4000,512,256,4,true), ('node-full',2000,1024,192,1,true)`)
+    expect(await left.claimNextExecutionJob('not-managed', 30000, both)).toBeNull()
+    const principal = {
+      kind: 'worker' as const,
+      workerId: 'node-light',
+      permissions: ['claim'] as const,
+      orgIds: both.allowedOrgIds,
+    }
+    const demand = () =>
+      resolveWorkerJobRoute('POST', '/api/worker/jobs/demand', left, {
+        principal,
+        body: {
+          filter: { executorKind: 'native', sandboxMode: 'docker', cpuMillis: 9000, allowedClasses: ['delivery'] },
+        },
+      })
+    expect((await demand())?.body).toMatchObject({ claimable: 1 })
+    const claims = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => (i % 2 ? left : right).claimNextExecutionJob('node-light', 30000, both)),
+    )
+    const leased = claims.filter((job) => job !== null)
+    expect(leased).toHaveLength(1)
+    const job = leased[0]!
+    expect(job.id).not.toBe(heavy.job.id)
+    expect((await demand())?.body).toMatchObject({ claimable: 0 })
+    await db.query('UPDATE execution_worker_nodes SET draining=true WHERE worker_id=$1', ['node-light'])
+    await left.heartbeatExecutionJob(job.id, 'node-light', job.leaseEpoch, 30000)
+    await right.completeExecutionJob({
+      jobId: job.id,
+      workerId: 'node-light',
+      leaseEpoch: job.leaseEpoch,
+      inputDigest: job.inputDigest,
+      resultDigest: await digestExecutionJson({}),
+      resultSummary: {},
+    })
+    expect(await right.claimNextExecutionJob('node-light', 30000, both)).toBeNull()
+    expect(await right.claimNextExecutionJob('node-full', 30000, { orgId: a.orgId, excludeDelivery: true })).toBeNull()
+    const other = await right.claimNextExecutionJob('node-full', 30000, { orgId: a.orgId })
+    expect(other?.id).toBe(heavy.job.id)
+    expect(await left.claimNextExecutionJob('node-full', 30000, both)).toBeNull()
+    await db.query('UPDATE execution_worker_nodes SET draining=false WHERE worker_id=$1', ['node-light'])
+    expect(await left.claimNextExecutionJob('node-light', 30000, both)).not.toBeNull()
+  }, 30000)
+
+  it('updates operator policies atomically and separates backlog from one tenant-limited wave', async () => {
+    const a = await tenant('5073')
+    const node = {
+      workerId: 'fleet-1',
+      cpuMillis: 1000,
+      memoryMiB: 512,
+      scratchMiB: 128,
+      maxLeases: 4,
+      allowCommand: true,
+      allowNative: true,
+      allowDelivery: false,
+      draining: false,
+    }
+    const policy = { nodes: [node], organizations: [{ orgId: a.orgId, managedWorkersOnly: true }] }
+    await expect(
+      applyFleetPolicy(db, {
+        nodes: [node],
+        organizations: [...policy.organizations, { orgId: 'missing-tenant', managedWorkersOnly: true }],
+      }),
+    ).rejects.toMatchObject({ code: '23503' })
+    expect((await inspectFleet(second)).nodes.find((n) => n.workerId === node.workerId)).toBeUndefined()
+    await applyFleetPolicy(db, policy)
+    await db.query('UPDATE execution_queue_limits SET max_active=2 WHERE org_id=$1', [a.orgId])
+    for (const key of ['a', 'b', 'c']) await a.submit(db, key)
+    const repo = new PostgresExecutionJobRepository(second)
+    const info = await inspectFleet(db)
+    expect(info.managedDockerQueue.find((row) => row.kind === 'native')).toMatchObject({ queued: 3, ready: 2 })
+    expect(info.nodes.find((n) => n.workerId === node.workerId)?.online).toBe(false)
+    expect(await repo.claimableExecutionJobs({ orgId: a.orgId }, node.workerId)).toBe(1)
+    expect(await repo.claimNextExecutionJob(node.workerId, 30000, { orgId: a.orgId })).not.toBeNull()
+    const result = await inspectFleet(db)
+    expect(result.nodes.find((n) => n.workerId === node.workerId)).toMatchObject({
+      online: true,
+      active: 1,
+      slots: { native: 0 },
+    })
+    expect(result.managedDockerQueue.find((row) => row.kind === 'native')).toMatchObject({ queued: 2, ready: 1 })
+    expect(JSON.stringify(result)).not.toContain('idempotencyKey')
+    await applyFleetPolicy(second, { nodes: [{ ...node, draining: true }], organizations: [] })
+    expect(await repo.claimableExecutionJobs({ orgId: a.orgId }, node.workerId)).toBe(0)
   }, 30000)
 
   it('shares admission across replicas without billing replays, conflicts or another tenant', async () => {

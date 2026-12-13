@@ -108,6 +108,7 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
       (filter.projectId === undefined || filter.projectId === job.projectId) &&
       (filter.sandboxMode === undefined || filter.sandboxMode === job.sandboxMode) &&
       (filter.executorKind === undefined || filter.executorKind === job.executorKind) &&
+      (!filter.excludeDelivery || job.payload.deliveryDigest === undefined) &&
       (!filter.allowedOrgIds || filter.allowedOrgIds.includes(job.orgId)))
   }
 

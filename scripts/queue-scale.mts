@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ChildProcess } from 'node:child_process'
+import {applyFleetPolicy, inspectFleet} from '../apps/api/src/repositories/worker-fleet.ts'
 import { mintWorkerToken } from '../apps/api/src/auth/worker-auth.ts'
 import { HttpExecutionJobQueue } from '../apps/worker/src/runner/http-execution-job-queue.ts'
 import { createTenant, secret, startFixtureChild, stopChild, withDatabase } from './disposable-team.mts'
@@ -9,6 +10,7 @@ import { createTenant, secret, startFixtureChild, stopChild, withDatabase } from
 const count = Number(process.argv[2] ?? 10000)
 const concurrency = Number(process.argv[3] ?? 24)
 const tenants = 20, slots = 4
+const managed = process.argv[4]==='--managed'
 assert(Number.isSafeInteger(count) && count >= 100 && count <= 100000 && count % tenants === 0)
 assert(Number.isSafeInteger(concurrency) && concurrency > 0 && concurrency <= 64)
 
@@ -100,9 +102,28 @@ const receipt = await withDatabase(async ({ db, connectionString }) => {
     assert.equal(stored?.n, count)
     const workers = replicas.map((origin, i) => new HttpExecutionJobQueue(origin, () => token('pool-' + i, orgIds)))
     const claims: number[] = [], ids = new Set<string>(), orgs = new Map<string, number>()
+    const fleet: Array<{nodes:number;leases:number[];queued:number;eligible:number;additional:number}>=[]
+    const provision=async (index:number,slots:number)=>{
+      await applyFleetPolicy(db,{nodes:[{workerId:'pool-'+index,cpuMillis:slots*1000,memoryMiB:slots*512,scratchMiB:slots*128,
+        maxLeases:slots,allowCommand:false,allowNative:true,allowDelivery:false,draining:false}],
+        organizations:index===0?orgIds.map(orgId=>({orgId,managedWorkersOnly:true})):[]})
+    }
+    async function measure(){
+      const result=await inspectFleet(db)
+      const lane=result.managedDockerQueue.find(row=>row.kind==='native')!
+      fleet.push({nodes:result.nodes.length,leases:result.nodes.map(n=>n.active),queued:lane.queued,
+        eligible:lane.ready,additional:result.suggestedAdditionalNodes})
+    }
+    if(managed){
+      await provision(0,24);await provision(1,24)
+      for(const worker of workers)assert.equal(await worker.claimableExecutionJobs({}),24)
+      await measure()
+      assert.equal(fleet[0]!.additional,8)
+    }
     async function claim(index: number) {
       const at = performance.now()
-      const job = await workers[index % 2]!.claimNextExecutionJob('pool-' + (index % 2), 120000)
+      const owner=index%workers.length
+      const job = await workers[owner]!.claimNextExecutionJob('pool-' + owner, 120000)
       if (!job) return
       claims.push(performance.now() - at)
       assert(!ids.has(job.id))
@@ -112,10 +133,24 @@ const receipt = await withDatabase(async ({ db, connectionString }) => {
     for (let i = 0; i < tenants; i++) await claim(i)
     assert.equal(orgs.size, tenants, 'First rotation should serve every tenant once')
     await parallel(tenants * slots * 2, 8, claim)
+    if(managed){
+      await measure()
+      assert.deepEqual(fleet[1]!.leases,[24,24])
+      assert.equal(fleet[1]!.eligible,32)
+      const third=new HttpExecutionJobQueue(replicas[0]!,()=>token('pool-2',orgIds))
+      assert.equal(await third.claimableExecutionJobs({}),0)
+      await provision(2,32)
+      workers.push(third)
+      await parallel(40,6,i=>claim(i*3+2))
+      await measure()
+      assert.deepEqual(fleet[2]!.leases,[24,24,32])
+      assert.equal(fleet[2]!.additional,0)
+      assert.equal(fleet[2]!.eligible,0)
+    }
     assert.equal(ids.size, slots * tenants)
     assert([...orgs.values()].every(n => n === slots))
     assert.equal(await workers[0]!.claimableExecutionJobs({}), 0)
-    return { apiProcesses:replicas.length, clients:concurrency, sharedBurst:{admitted, denied, replay:200},
+    return { apiProcesses:replicas.length, clients:concurrency, ...(managed&&{fleet}), sharedBurst:{admitted, denied, replay:200},
       takeover:{leaseMs:750, takeoverMs, requeues:recovered.length, epoch:2, staleHeartbeat:'FENCED'},
       tenants, queued:count, elapsedMs, acceptedPerSecond:Math.round(count*1000/elapsedMs),
       enqueue:latencies(enqueues), claim:latencies(claims), firstRotationOrgs:orgs.size, concurrentLeases:ids.size,

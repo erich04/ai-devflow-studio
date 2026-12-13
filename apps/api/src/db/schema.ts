@@ -1,4 +1,4 @@
-export const TEAM_SCHEMA_VERSION = 37
+export const TEAM_SCHEMA_VERSION = 38
 
 export const requiredTeamTableNames = [
   'team_schema_migrations',
@@ -63,6 +63,7 @@ export const requiredTeamTableNames = [
   'execution_job_events',
   'github_webhook_deliveries',
   'execution_queue_limits',
+  'execution_worker_nodes',
 ] as const
 
 export type TeamTableName = (typeof requiredTeamTableNames)[number]
@@ -1100,6 +1101,7 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('status', 'text'),
       column('lease_epoch', 'integer'),
       column('lease_owner', 'text', { nullable: true }),
+      column('trace_id', 'text', { nullable: true }),
       column('lease_expires_at', 'timestamptz', { nullable: true }),
       column('input_digest', 'text'),
       column('payload_json', 'jsonb'),
@@ -1151,6 +1153,23 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('max_outstanding', 'integer'),
       column('max_active', 'integer'),
       column('last_claimed_at', 'timestamptz', { nullable: true }),
+      column('managed_workers_only', 'boolean'),
+    ],
+  },
+  {
+    name: 'execution_worker_nodes',
+    columns: [
+      column('worker_id', 'text', { primaryKey: true }),
+      column('cpu_millis', 'integer'),
+      column('memory_mib', 'integer'),
+      column('scratch_mib', 'integer'),
+      column('max_leases', 'integer'),
+      column('allow_command', 'boolean'),
+      column('allow_native', 'boolean'),
+      column('allow_delivery', 'boolean'),
+      column('draining', 'boolean'),
+      column('last_seen_at', 'timestamptz', { nullable: true }),
+      column('updated_at', 'timestamptz'),
     ],
   },
 ]

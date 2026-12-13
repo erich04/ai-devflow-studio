@@ -28,6 +28,8 @@
     "scripts/check-native-token-meter.mts",
     "scripts/context-collapse-scheduling.mts",
     "scripts/queue-scale.mts",
+    "scripts/worker-capacity.mts",
+    "scripts/worker-capacity.test.ts",
     "scripts/worker-load.mts",
     "scripts/labels-lifecycle.mts",
     "scripts/sandbox-startup.mts",

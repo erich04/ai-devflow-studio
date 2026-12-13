@@ -158,6 +158,8 @@ export interface ExecutionJobEvent {
   createdAt: string
 }
 export interface ExecutionJobFilter {
+  /** A daemon without a delivery catalog can only narrow its assignment. */
+  excludeDelivery?: true
   orgId?: string
   projectId?: string
   executorKind?: ExecutionExecutorKind
@@ -189,7 +191,7 @@ export interface LeaseReconciliation {
 }
 export interface ExecutionJobQueue {
   /** Advisory demand for one worker poll, saturated at 32. Claims still enforce capacity. */
-  claimableExecutionJobs?(filter: ExecutionJobFilter): Promise<number>
+  claimableExecutionJobs?(filter: ExecutionJobFilter, workerId?: string): Promise<number>
   claimNextExecutionJob(workerId: string, leaseDurationMs: number, filter?: ExecutionJobFilter, traceId?: string): Promise<ExecutionJob | null>
   heartbeatExecutionJob(jobId: string, workerId: string, leaseEpoch: number, leaseDurationMs: number, now?: Date, traceId?: string): Promise<ExecutionJob>
   reconcileExpiredLeases(now: Date, allowedOrgIds?: readonly string[]): Promise<LeaseReconciliation>

@@ -59,6 +59,7 @@
     "test:harness-trial": "tsx scripts/harness-delivery-live.mts",
     "test:harness-delivery": "tsx scripts/opencode-task-contract.mts --delivery && vitest run scripts/harness-delivery.test.ts scripts/harness-continuity.test.ts apps/desktop/electron/acceptance-verification.test.ts",
     "worker:browser": "tsx scripts/worker-browser.mts",
+    "workers:capacity": "tsx scripts/worker-capacity.mts",
     "bench:queue": "tsx scripts/queue-scale.mts",
     "bench:workers": "tsx scripts/worker-load.mts",
     "bench:sandbox": "tsx scripts/sandbox-startup.mts",

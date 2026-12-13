@@ -132,14 +132,14 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
     }
   }
 
-  claimableExecutionJobs(filter: ExecutionJobFilter) {
-    return claimableExecutionJobs(this.db, filter)
+  claimableExecutionJobs(filter: ExecutionJobFilter, worker?:string) {
+    return claimableExecutionJobs(this.db, filter,worker)
   }
 
   async claimNextExecutionJob(worker: string, duration: number, filter: ExecutionJobFilter = {}) {
     validateLease(worker, duration)
     return withTeamDbTransaction(this.db, async db => {
-      const candidate = await takeExecutionTurn(db, filter)
+      const candidate = await takeExecutionTurn(db, filter,worker)
       if (!candidate) return null
       const [row] = await db.query<JobRow>(`UPDATE execution_jobs SET status = 'leased', lease_epoch = lease_epoch + 1,
         attempt_count = attempt_count + 1, lease_owner=$2, lease_expires_at=clock_timestamp() + $3 * interval '1 millisecond',
