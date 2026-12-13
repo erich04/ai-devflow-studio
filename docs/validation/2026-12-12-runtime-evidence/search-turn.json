@@ -1,0 +1,84 @@
+{
+  "model": "deepseek-flash",
+  "source": "Synthetic guarded continuation, one predicted action per arm. No action executed.",
+  "turns": [
+    {
+      "scenario": "empty",
+      "narrow": false,
+      "live": true,
+      "bytes": 14090,
+      "action": "write_file",
+      "expected": true,
+      "usage": {
+        "input": 3684,
+        "output": 75,
+        "cached": 1024
+      }
+    },
+    {
+      "scenario": "empty",
+      "narrow": true,
+      "live": true,
+      "bytes": 13190,
+      "action": "write_file",
+      "expected": true,
+      "usage": {
+        "input": 3399,
+        "output": 75,
+        "cached": 0
+      }
+    },
+    {
+      "scenario": "same-file",
+      "narrow": true,
+      "live": true,
+      "bytes": 15722,
+      "action": "write_file",
+      "expected": true,
+      "usage": {
+        "input": 4216,
+        "output": 77,
+        "cached": 1536
+      }
+    },
+    {
+      "scenario": "same-file",
+      "narrow": false,
+      "live": true,
+      "bytes": 16622,
+      "action": "write_file",
+      "expected": true,
+      "usage": {
+        "input": 4501,
+        "output": 77,
+        "cached": 1792
+      }
+    },
+    {
+      "scenario": "missing",
+      "narrow": false,
+      "live": true,
+      "bytes": 13565,
+      "action": "list_directory",
+      "expected": false,
+      "usage": {
+        "input": 3558,
+        "output": 21,
+        "cached": 1792
+      }
+    },
+    {
+      "scenario": "missing",
+      "narrow": true,
+      "live": true,
+      "bytes": 12665,
+      "action": "list_directory",
+      "expected": false,
+      "usage": {
+        "input": 3273,
+        "output": 21,
+        "cached": 1536
+      }
+    }
+  ]
+}
