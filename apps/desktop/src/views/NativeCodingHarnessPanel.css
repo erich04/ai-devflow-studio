@@ -105,3 +105,32 @@
 .native-coding-harness .native-peer-review button { justify-self: start; }
 .native-coding-harness :is(.native-peer-review, .native-child-facts) code { white-space: normal; }
 .native-coding-harness .native-peer-review p { white-space: pre-wrap; }
+
+.native-coding-harness .native-regression {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 4px;
+  background: var(--surface);
+}
+.native-coding-harness .native-regression[data-status='changed'] {
+  border-inline-start-color: var(--green);
+}
+.native-coding-harness .native-regression:is([data-status='unchanged'], [data-status='candidate_failed'], [data-status='inconclusive']) {
+  border-inline-start-color: var(--warning, #b1741b);
+}
+.native-coding-harness .native-regression button { justify-self: start; }
+.native-coding-harness .native-regression > code, .native-coding-harness .native-regression details code {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.native-coding-harness .regression-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-variant-numeric: tabular-nums;
+}

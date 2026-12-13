@@ -24,6 +24,21 @@ if (liveRoot && legacyFixture) throw new Error('A compatibility fixture cannot u
 let legacyDir
 const fast = nativeMode === 'fast'
 const auto = nativeMode === 'auto'
+const comparing = process.argv.includes('--compare-tests')
+const weak = process.argv.includes('--weak-regression')
+if (
+  (weak && !comparing) ||
+  (comparing &&
+    (!auto ||
+      liveRoot ||
+      legacyFixture ||
+      !/^node@sha256:[a-f0-9]{64}$/u.test(process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? '')))
+)
+  throw new Error('Test comparison smoke requires Auto, an isolated fixture and a pinned Node image')
+const addedTest = 'src/message.test.mjs'
+const testSource =
+  "import {test} from 'node:test'\nimport assert from 'node:assert/strict'\nimport {message} from './message.js'\n" +
+  (weak ? "test('message',()=>assert.ok(message.length > 0))" : "test('message',()=>assert.equal(message,'new'))")
 const corepack = process.platform === 'win32' ? 'corepack.cmd' : 'corepack'
 const {
   apiPort,
@@ -187,12 +202,14 @@ const modelServer = createServer(async (request, response) => {
       const write = ['write_file', { path: 'src/message.js', expectedHash: results[auto || fast ? 0 : 1]?.hash, content: 'export const message = "new"\n' }]
       const operations = peer ? [
         ['inspect_diff', { path: 'src/message.js' }],
-        ['report_findings', { summary: '已查看消息导出，修改与确认的目标一致。', verdict: 'ready', sources: ['src/message.js'] }],
+        ...(comparing ? [['inspect_diff', { path: addedTest }]] : []),
+        ['report_findings', { summary: '已查看消息导出，修改与确认的目标一致。', verdict: 'ready', sources: comparing ? ['src/message.js', addedTest] : ['src/message.js'] }],
       ] : fast ? [read, write] : [
         ...(auto ? [read, ['request_agent', { reason: 'more_context' }]] : [['glob_files', { pattern: 'src/**' }], read]),
         ['update_plan', { objectiveVersion: 1, expectedVersion: 0, id: 'edit-message', kind: 'implement', title: '更新消息导出', status: 'in_progress', writeScope: ['src/message.js'] }],
         ['request_user_input', { text: 'Should the message become new?', options: ['Yes'] }],
         write,
+        ...(comparing ? [['write_file', { path: addedTest, expectedHash: '', content: testSource }]] : []),
         ['update_plan', { objectiveVersion: 1, expectedVersion: 1, id: 'edit-message', status: 'done', evidenceRefs: ['native-tool-4'] }],
         ['propose_changeset', { summary: 'Updated the human-confirmed message using source evidence.' }],
       ]
@@ -395,7 +412,7 @@ try {
   await writeFile(path.join(repositoryPath, 'package.json'), JSON.stringify({
     name: 'native-coding-electron-smoke',
     version: '1.0.0',
-    scripts: { test: 'node test.js' },
+    scripts: { test: comparing ? 'node --test ' + addedTest : 'node test.js' },
   }, null, 2), 'utf8')
   await writeFile(path.join(repositoryPath, 'package-lock.json'), JSON.stringify({
     name: 'native-coding-electron-smoke',
@@ -451,6 +468,12 @@ try {
   const teamProject = await createTeamProject()
   const pairingCode = await createPairingCode(teamProject.id)
 
+  if (comparing) {
+    await mkdir(userDataDir, { recursive: true })
+    await writeFile(path.join(userDataDir, 'native-coding-profile.json'), JSON.stringify({
+      version: 1, container: { kind: 'container', image: process.env.DEVFLOW_ACCEPTANCE_IMAGE, network: 'none' },
+    }))
+  }
   app = await electron.launch({
     args: [legacyDir ?? '.', ...(process.platform === 'linux' && process.env.CI === 'true' && process.env.DEVFLOW_CODING_SMOKE_NO_SANDBOX === 'true' ? ['--no-sandbox'] : [])],
     cwd: desktopDir,
@@ -589,6 +612,7 @@ try {
     // Windows has no OS backend in this phase. Exercise its explicitly selected
     // legacy profile, never an automatic fallback from a failed sandbox.
     if (process.platform === 'win32') await page.getByLabel('命令执行方式').selectOption('trusted_local')
+    if (comparing) await page.getByLabel('命令执行方式').selectOption('container')
     if (manualAcceptance) {
       await page.getByRole('checkbox', { name: '本任务没有适用的自动测试，事先选择人工验收' }).check()
       await page.getByRole('textbox', { name: '人工验收计划', exact: true }).fill('Inspect src/message.js in the frozen diff and confirm the export changed from old to new.')
@@ -621,7 +645,7 @@ try {
       expect(review.plan.nodes[0]).toMatchObject({ status: 'done', evidenceRefs: ['native-tool-4'] })
       expect(review.plan.nodes[1]).toMatchObject({ owner: 'host', status: 'pending' })
     }
-    expect(review.revision.files.map(file => file.path)).toEqual(['src/message.js'])
+    expect(review.revision.files.map(file => file.path).sort()).toEqual(comparing ? ['src/message.js', addedTest] : ['src/message.js'])
     expect(await readFile(path.join(repositoryPath, 'src/message.js'), 'utf8')).toBe('export const message = "old"\n')
     const panel = page.getByRole('region', { name: 'Native 编码任务', exact: true }).first()
     const reviewHeading = panel.getByText(/等待最终改动审查/)
@@ -643,10 +667,10 @@ try {
       expect(audited.peerReview).toMatchObject({
         revisionDigest: review.revision.digest,
         verdict: 'ready',
-        sources: ['src/message.js'],
+        sources: comparing ? ['src/message.js', addedTest] : ['src/message.js'],
       })
       expect(audited.children).toHaveLength(1)
-      expect(audited.children[0]).toMatchObject({ role: 'reviewer', attempts: 2, inputTokens: 240, outputTokens: 60 })
+      expect(audited.children[0]).toMatchObject({role:'reviewer', attempts:comparing ? 3 : 2, inputTokens:comparing ? 360 : 240, outputTokens:comparing ? 90 : 60})
       const result = panel.getByRole('region', { name: '独立审查结论' })
       if (process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT) {
         await result.evaluate((el) => el.scrollIntoView({ block: 'center' }))
@@ -658,13 +682,40 @@ try {
         await page.setViewportSize({ width: 1440, height: 900 })
       }
     }
+    if (comparing) {
+      const before = modelRequests.length
+      const ask = panel.getByRole('button', { name: '对照运行新增测试' })
+      await ask.click()
+      await expect.poll(async () => (await get()).testComparison?.status, {timeout: 60000}).toBe(weak ? 'unchanged' : 'changed')
+      const card = panel.getByRole('region', {name:'新增测试对照'})
+      await expect(card).toContainText(weak ? '两版都通过了新增测试' : '原版触发断言，修改版通过')
+      expect((await get()).testComparison).toMatchObject({tests:1,failedBefore:weak?0:1,failedAfter:0,attempts:1,revisionDigest:review.revision.digest})
+      expect(modelRequests).toHaveLength(before)
+      if (process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT) {
+        for(const width of [1440,1000]){
+          await page.setViewportSize({width,height:850})
+          await card.evaluate(el=>el.scrollIntoView({block:'center'}))
+          expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
+          await card.screenshot({path:path.join(process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT, 'test-' + (weak?'weak-':'strong-') + width + '.png')})
+        }
+        await page.setViewportSize({width:1440,height:900})
+      }
+    }
     for (const checkbox of await panel.getByRole('checkbox').all()) await checkbox.check()
+    if(weak){
+      await expect(panel.getByRole('button',{name:'批准最终改动'})).toBeDisabled()
+      await panel.getByLabel('保留当前修改的依据').fill('新增测试仅检查已有行为，独立验收验证精确消息。')
+    }
     if (manualAcceptance) await panel.getByRole('textbox', { name: '实际人工检查依据', exact: true }).fill('Checked the exact frozen diff: message is exported as new. No automated test was performed.')
     await panel.getByRole('button', { name: manualAcceptance ? '确认人工验收并批准' : '批准最终改动', exact: true }).click()
     await expect.poll(async () => (await get()).status, { timeout: 30000 }).toBe('completed')
     const approved = await get()
     expect(approved.status).toBe('completed')
     if (auto && !liveRoot) expect(approved.peerReview.decision).toBe('accepted')
+    if (comparing) {
+      expect(approved.testComparison.decision.decision).toBe(weak?'overridden':'accepted')
+      expect(approved.independentVerification.lastResult).toBe('passed')
+    }
     if (!liveRoot && !fast) expect(approved.plan.nodes[1]).toMatchObject({ kind: 'verify', status: 'done', evidenceRefs: [approved.evidence.at(-1).id] })
     await expect.poll(async () => {
       const state = await page.evaluate(() => window.aiDevFlowDesktop.loadState())
@@ -690,7 +741,7 @@ try {
     if (liveRoot) {
       await page.screenshot({ path: path.join(liveRelay.directory, 'completed.png'), fullPage: true })
       liveEvidence = { model: 'deepseek-flash', realElectron: true, backend: 'isolated demo team; real SQLite and Git; no claim of PostgreSQL end-to-end coverage', review, approved, codingRun: saved, testEvidence: state.testEvidence.find(item => item.id === saved.testEvidenceId), deliveredContent: await readFile(path.join(workspace.worktreePath, 'src/message.js'), 'utf8') }
-    } else expect(modelRequests.filter(request => request.tools?.some(tool => tool.function.name === 'read_file') && !request.tools?.some(tool => tool.function.name === 'report_findings'))).toHaveLength(fast ? 2 : 7)
+    } else expect(modelRequests.filter(request => request.tools?.some(tool => tool.function.name === 'read_file') && !request.tools?.some(tool => tool.function.name === 'report_findings'))).toHaveLength(fast ? 2 : comparing ? 8 : 7)
     const migrated = await page.evaluate(input => window.aiDevFlowDesktop.saveCodingRuntimeConfiguration(input), { projectId: project.id, executor: 'native-model', providerId: 'deepseek-native-smoke', nativeVersion: 2 })
     expect(migrated.nativeMode).toBe('fast')
     expect(migrated.nativeVersion).toBeUndefined()

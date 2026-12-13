@@ -304,3 +304,97 @@ it('requests a review of exactly the displayed revision, resets sign-off and req
     ),
   )
 })
+
+it('compares only an operator-selected revision and clears earlier approval after an insensitive regression', async () => {
+  const comparison = {
+    revisionDigest: 'b'.repeat(64),
+    image: 'node@sha256:' + 'c'.repeat(64),
+    paths: ['test/value.test.mjs'],
+  }
+  let view: CodingHarnessSnapshot = { ...review('first'), comparisonOffer: comparison }
+  const api = vi.fn(async (cmd: CodingHarnessCommand) => {
+    if (cmd.type === 'compare_tests') {
+      view = {
+        ...review('first'),
+        version: 2,
+        testComparison: { ...comparison, status: 'unchanged', tests: 2, failedBefore: 0, failedAfter: 0, attempts: 1 },
+      }
+    }
+    return view
+  })
+  render(<NativeCodingHarnessPanel codingRunId="first" api={{ codingHarness: api }} />)
+  const compare = await screen.findByRole('button', { name: '对照运行新增测试' })
+  expect(screen.getByText('test/value.test.mjs')).toBeTruthy()
+  expect(api).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'compare_tests' }))
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(compare)
+  expect(await screen.findByText('两版都通过了新增测试')).toBeTruthy()
+  expect(api).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'compare_tests',
+      revisionDigest: comparison.revisionDigest,
+      objectiveVersion: 1,
+      expectedVersion: 1,
+    }),
+  )
+  expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
+  fireEvent.click(screen.getByRole('checkbox'))
+  const approve = screen.getByRole('button', { name: '批准最终改动' }) as HTMLButtonElement
+  expect(approve.disabled).toBe(true)
+  expect((screen.getByRole('button', { name: '退回继续改进' }) as HTMLButtonElement).disabled).toBe(false)
+  fireEvent.change(screen.getByLabelText('保留当前修改的依据'), { target: { value: '已单独确认原缺陷' } })
+  fireEvent.click(approve)
+  await waitFor(() =>
+    expect(api).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'approve', expectedVersion: 2, comparisonOverride: '已单独确认原缺陷' }),
+    ),
+  )
+  expect(api).not.toHaveBeenCalledWith(expect.objectContaining({ reviewOverride: expect.any(String) }))
+})
+
+it('keeps an ongoing comparison separate from cancelling the whole task', async () => {
+  const view: CodingHarnessSnapshot = {
+    ...review('first'),
+    testComparison: {
+      revisionDigest: 'b'.repeat(64),
+      image: 'node@sha256:' + 'c'.repeat(64),
+      paths: ['test/value.test.mjs'],
+      status: 'running',
+      attempts: 1,
+    },
+  }
+  const api = vi.fn(async (_c: CodingHarnessCommand) => view)
+  render(<NativeCodingHarnessPanel codingRunId="first" api={{ codingHarness: api }} />)
+  const stop = await screen.findByRole('button', { name: '停止对照' })
+  fireEvent.click(screen.getByRole('checkbox'))
+  expect((screen.getByRole('button', { name: '批准最终改动' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(stop)
+  await waitFor(() =>
+    expect(api).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'stop_comparison', revisionDigest: 'b'.repeat(64) }),
+    ),
+  )
+  expect(api).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'cancel' }))
+})
+
+it('shows both first attempts without turning an old setup error into a successful comparison', async () => {
+  const view: CodingHarnessSnapshot = {
+    ...review('first'),
+    testComparison: {
+      revisionDigest: 'b'.repeat(64),
+      image: 'node@sha256:' + 'c'.repeat(64),
+      paths: ['test/value.test.mjs'],
+      status: 'inconclusive',
+      reason: 'invalid',
+      attempts: 1,
+      firstPair: { base: 'invalid', target: 'passed' },
+    },
+  }
+  render(<NativeCodingHarnessPanel codingRunId="first" api={{ codingHarness: vi.fn(async () => view) }} />)
+  expect(await screen.findByText('这次对照无法判断')).toBeTruthy()
+  expect(screen.getByText('原版 未得到完整结果')).toBeTruthy()
+  expect(screen.getByText('修改版 通过')).toBeTruthy()
+  expect(screen.getByText('各运行 1 次')).toBeTruthy()
+  fireEvent.click(screen.getByRole('checkbox'))
+  expect((screen.getByRole('button', { name: '批准最终改动' }) as HTMLButtonElement).disabled).toBe(true)
+})

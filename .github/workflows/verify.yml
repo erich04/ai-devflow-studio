@@ -291,6 +291,10 @@ jobs:
           corepack pnpm test:harness-trial --fixture
           corepack pnpm test:harness-trial --fixture --errors
           corepack pnpm test:trace-handoff --fixture-repair
+          corepack pnpm test:trace-handoff --fixture-weak
+          corepack pnpm exec vitest run apps/desktop/electron/native-coding-regression-container.test.ts apps/desktop/electron/native-coding-regression-lifecycle.test.ts
+          corepack pnpm test:generated-suites --fixture --product --issue=315
+          corepack pnpm report:generated-suites
           corepack pnpm exec vitest run scripts/issue-judge.test.ts
           corepack pnpm test:harness-trial --fixture --issue=filter --kit
           corepack pnpm test:recall-coding --top-one

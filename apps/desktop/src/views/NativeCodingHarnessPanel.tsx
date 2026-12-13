@@ -1,3 +1,4 @@
+import { RegressionOffer, RegressionResult } from './NativeCodingRegression'
 import { DelegateSummary, DelegateDetails, IndependentReview } from './NativeCodingCollaboration'
 import { useCallback, useEffect, useState } from 'react'
 import { nativePolicyLabel } from '@ai-devflow/shared'
@@ -102,7 +103,7 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
     return () => unsubscribe?.()
   }, [api, codingRunId, refresh])
   const command = async (action: Action<CodingHarnessCommand>) => {
-    if (!snapshot || snapshot.controlUnavailableReason || !api.codingHarness || (busy && !['cancel', 'pause', 'steer'].includes(action.type))) return
+    if (!snapshot || snapshot.controlUnavailableReason || !api.codingHarness || (busy && !['cancel', 'pause', 'steer', 'stop_comparison'].includes(action.type))) return
     setPending(value => value + 1); setError('')
     try {
       const input = { protocolVersion: 2, codingRunId, commandId: crypto.randomUUID(), expectedVersion: snapshot.version, ...action } as CodingHarnessCommand
@@ -203,10 +204,14 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
     {snapshot.revision ? <div className="coding-changeset-review"><h4>候选修订 · {snapshot.revision.summary}</h4><p className="meta revision-digest">{snapshot.revision.digest}</p>
       {snapshot.revision.files.length ? snapshot.revision.files.map(file => <details key={file.path}><summary>{file.kind} · {file.sourcePath ? `${file.sourcePath} → ` : ''}{file.path}{file.binary ? ' · 二进制' : ''}</summary><pre>{file.diff}</pre>{file.truncated ? <button onClick={() => void detail({ kind: 'diff', id: file.path, revisionDigest: snapshot.revision!.digest, offset: 0 })}>改动较长，逐页查看全文</button> : null}</details>) : <p>无需代码变更，仍需批准并运行验证。</p>}
       {snapshot.peerReview && <IndependentReview review={snapshot.peerReview}/>}
+      {snapshot.testComparison && <RegressionResult result={snapshot.testComparison}
+        stop={snapshot.controlUnavailableReason ? undefined : () => void command({
+          type: 'stop_comparison', revisionDigest: snapshot.testComparison!.revisionDigest, objectiveVersion: snapshot.objectiveVersion,
+        })} />}
       {!snapshot.controlUnavailableReason && snapshot.status === 'review' && !snapshot.parent ?
         <RevisionApproval
           key={JSON.stringify([snapshot.sessionId, snapshot.objectiveVersion, snapshot.revision.digest,
-            snapshot.acceptance, snapshot.manualValidationPlan, snapshot.memoryChecks, snapshot.peerReview])}
+            snapshot.acceptance, snapshot.manualValidationPlan, snapshot.memoryChecks, snapshot.peerReview, snapshot.testComparison])}
           snapshot={snapshot} digest={snapshot.revision.digest} busy={busy} command={command} /> : null}
       {snapshot.revisionPage && snapshot.revisionPage.total > 30 ? <p>文件 {snapshot.revisionPage.offset + 1}–{snapshot.revisionPage.offset + snapshot.revision.files.length} / {snapshot.revisionPage.total} <button disabled={snapshot.revisionPage.previous === null} onClick={() => void page('revisionOffset', snapshot.revisionPage!.previous)}>上一页文件</button><button disabled={snapshot.revisionPage.next === null} onClick={() => void page('revisionOffset', snapshot.revisionPage!.next)}>下一页文件</button></p> : null}
     </div> : null}
@@ -249,9 +254,14 @@ function RevisionApproval({ snapshot, digest, busy, command }: {
   const [override, setOverride] = useState('')
   const offer = snapshot.reviewOffer
   const review = snapshot.peerReview
-  const waiting = review?.verdict === 'pending'
-  const needsReason = Boolean(review && !waiting && review.verdict !== 'ready')
+  const comparison = snapshot.testComparison
+  const waiting = review?.verdict === 'pending' || comparison?.status === 'running'
+  const reviewConcern = review && review.verdict !== 'ready'
+  const comparisonConcern = comparison && comparison.status !== 'changed'
+  const needsReason = !waiting && (reviewConcern || comparisonConcern)
   return <div className="revision-approval">
+    {snapshot.comparisonOffer && <RegressionOffer offer={snapshot.comparisonOffer} disabled={busy || waiting}
+      compare={() => void command({ type: 'compare_tests', ...identity })}/>}
     {offer && !review && <div className="native-peer-review">
       <h4>需要第二份意见？</h4>
       <p>让同一模型用独立会话只读核对任务、验收条目和这版代码。最多 {offer.maxSteps} 步、{offer.maxTokens} tokens、${offer.maxCostUsd}，共用剩余额度。</p>
@@ -260,7 +270,7 @@ function RevisionApproval({ snapshot, digest, busy, command }: {
     </div>}
     {needsReason&&<label>保留当前修改的依据
       <textarea aria-label="保留当前修改的依据" value={override} maxLength={2000} onChange={event=>setOverride(event.target.value)}/>
-      <small>可以直接退回修改。若决定批准，请说明如何核对审查意见或弥补缺失的证据。</small>
+      <small>可以直接退回修改。若决定批准，请说明如何核对审查意见、测试结果或弥补缺失的证据。</small>
     </label>}
     {snapshot.acceptance?.length ? <fieldset>
       <legend>核对已确认需求中的验收条目</legend>
@@ -281,7 +291,8 @@ function RevisionApproval({ snapshot, digest, busy, command }: {
     </div> : null}
     <div className="revision-actions">
       <button className="confirm-revision" disabled={busy || waiting || (needsReason&&!override.trim()) || !complete || Boolean(snapshot.manualValidationPlan && !proof)}
-        onClick={() => void command({ type:'approve', ...identity, confirmedCriteria,...(needsReason&&{reviewOverride:override.trim()}),
+        onClick={() => void command({ type:'approve', ...identity, confirmedCriteria,...(reviewConcern && { reviewOverride: override.trim() }),
+          ...(comparisonConcern && { comparisonOverride: override.trim() }),
           ...(snapshot.manualValidationPlan ? { manualValidationEvidence: proof } : {}) })}>
         {snapshot.manualValidationPlan ? '确认人工验收并批准' : '批准最终改动'}
       </button>

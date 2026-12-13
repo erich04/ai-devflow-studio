@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { rm } from 'node:fs/promises'
 import { expect, it } from 'vitest'
+import { childPrompt, delegatedTestGuidance } from './native-coding-delegation'
+import type { NativeCodingSession } from './native-coding-session'
 import { codingHarnessFixture, codingToolReply } from './native-coding-test-fixture'
 
 type Fixture = Awaited<ReturnType<typeof codingHarnessFixture>>
@@ -428,3 +430,99 @@ it('attributes public test feedback to a merged child and never treats its asser
     await close(f)
   }
 }, 20000)
+
+it('only gives the small Node suite suggestion to authors using the Node test runner', () => {
+  const scope = { role: 'test_author' as const, mode: 'isolated_coding' as const, paths: ['auth.test.mjs'] }
+  const node = 'node --test auth.test.mjs'
+  const actual = childPrompt(scope, node)
+  expect(actual).toContain('2–6')
+  expect(actual).toContain('stable, unique name')
+  expect(childPrompt({ ...scope, role: 'developer' }, node)).not.toContain('2–6')
+  expect(childPrompt(scope, 'pnpm test')).not.toContain('2–6')
+  expect(childPrompt(scope)).not.toContain('2–6')
+})
+
+it.each([0, 1])(
+  'can wait for a short project test, exposing only a bounded failure page, exit %i',
+  async (exit) => {
+    let step = 0
+    const f = await codingHarnessFixture(
+      async () => {
+        if (++step === 1) return codingToolReply('one', 'run_test_plan', { waitMs: 5000 })
+        return codingToolReply('done', 'report_blocked', { reason: 'Record outcome' })
+      },
+      "node -e \"console.log('expectation diagnostic',process.cwd());console.log('z'.repeat(5000));process.exit(" +
+        exit +
+        ')"',
+    )
+    try {
+      await f.authorize()
+      await f.executor.settled('coding')
+      const saved = (await f.store.getNativeCodingSession('native-coding'))!
+      const command = saved.toolReceipts.find((t) => t.name === 'run_test_plan')!
+      expect(command.result).toMatchObject({
+        id: 'native-coding:one',
+        status: exit ? 'failed' : 'passed',
+        exitCode: exit,
+      })
+      expect(JSON.stringify(command.result)).not.toContain(f.root)
+      if (exit) {
+        expect(command.result).toMatchObject({
+          output: expect.stringContaining('expectation diagnostic'),
+          nextOffset: expect.any(Number),
+        })
+        expect(Buffer.byteLength((command.result as { output: string }).output)).toBeLessThanOrEqual(4099)
+      } else expect(command.result).not.toHaveProperty('output')
+      expect(saved.toolReceipts.some((r) => r.name === 'read_command')).toBe(false)
+    } finally {
+      await close(f)
+    }
+  },
+  20000,
+)
+
+it('invalidates a reported pass after a later edit and attributes a combined failure once', () => {
+  const receipt = (name: string, id: string, input: object, result: object) => ({
+    id,
+    name,
+    input,
+    result,
+    objectiveVersion: 1,
+    status: 'completed',
+  })
+  const session = {
+    id: 'parent',
+    objectiveVersion: 1,
+    children: [{ codingRunId: 'author', state: 'included', mergedChangeSetId: 'child' }],
+    toolReceipts: [
+      receipt(
+        'merge_task',
+        'one',
+        { codingRunId: 'author' },
+        { role: 'test_author', childChangeSetId: 'child', changedPaths: ['a.test.mjs'] },
+      ),
+      receipt('run_test_plan', 'two', { waitMs: 5000 }, { id: 'parent:two', status: 'failed' }),
+      receipt('read_command', 'three', { id: 'parent:two' }, { receipt: { id: 'parent:two', status: 'failed' } }),
+    ],
+  } as unknown as NativeCodingSession
+  expect(delegatedTestGuidance(session)?.failedPlans).toBe(1)
+  session.toolReceipts.push(
+    receipt(
+      'run_test_plan',
+      'four',
+      { waitMs: 5000 },
+      { id: 'parent:four', status: 'passed' },
+    ) as NativeCodingSession['toolReceipts'][number],
+  )
+  expect(delegatedTestGuidance(session)?.instruction).toContain('propose')
+  session.toolReceipts.push(
+    receipt(
+      'apply_patch',
+      'five',
+      { path: 'a.test.mjs' },
+      { changedPaths: ['a.test.mjs'] },
+    ) as NativeCodingSession['toolReceipts'][number],
+  )
+  expect(delegatedTestGuidance(session)?.instruction).not.toContain('passed')
+  expect(delegatedTestGuidance(session)?.instruction).toContain('waitMs')
+})
