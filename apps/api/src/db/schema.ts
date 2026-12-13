@@ -1,4 +1,4 @@
-export const TEAM_SCHEMA_VERSION = 38
+export const TEAM_SCHEMA_VERSION = 39
 
 export const requiredTeamTableNames = [
   'team_schema_migrations',
@@ -64,6 +64,7 @@ export const requiredTeamTableNames = [
   'github_webhook_deliveries',
   'execution_queue_limits',
   'execution_worker_nodes',
+  'execution_model_dispatches',
 ] as const
 
 export type TeamTableName = (typeof requiredTeamTableNames)[number]
@@ -1102,6 +1103,7 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('lease_epoch', 'integer'),
       column('lease_owner', 'text', { nullable: true }),
       column('trace_id', 'text', { nullable: true }),
+      column('untracked_model_epoch', 'integer', { nullable: true }),
       column('lease_expires_at', 'timestamptz', { nullable: true }),
       column('input_digest', 'text'),
       column('payload_json', 'jsonb'),
@@ -1170,6 +1172,18 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('draining', 'boolean'),
       column('last_seen_at', 'timestamptz', { nullable: true }),
       column('updated_at', 'timestamptz'),
+    ],
+  },
+  {
+    name: 'execution_model_dispatches',
+    columns: [
+      column('call_id', 'text', { primaryKey: true }),
+      column('job_id', 'text', { references: 'execution_jobs.id' }),
+      column('org_id', 'text', { references: 'organizations.id' }),
+      column('lease_epoch', 'integer'),
+      column('state', 'text'),
+      column('created_at', 'timestamptz'),
+      column('settled_at', 'timestamptz', { nullable: true }),
     ],
   },
 ]

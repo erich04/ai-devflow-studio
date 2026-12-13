@@ -113,6 +113,9 @@ function Timeline({ job, revision, canReview, refresh }: { job:ExecutionJob; rev
   const events = usePanelQuery(load, revision)
   return <div className="control-history">
     {events.state==='ready' && <LessonReview job={job} events={events.data} canReview={canReview} refresh={refresh} />}
+    {job.failureCode === 'MODEL_REVIEW_REQUIRED' && <p role="status">
+      任务中断时已有模型调用可能计费，系统已停止自动重试。请先核对模型账单，再决定是否重新提交。
+    </p>}
     <ExecutionTrace job={job} />
     <h3>执行事件 · 仅追加</h3>
     {events.state === 'loading' ? <p>正在读取执行事件…</p> : events.state === 'error' ? <p role="alert">无法读取当前任务的事件。</p> :
@@ -120,6 +123,9 @@ function Timeline({ job, revision, canReview, refresh }: { job:ExecutionJob; rev
         <time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString()}</time>
         <strong>{event.eventType}</strong><span>Epoch {event.leaseEpoch}</span>{event.workerId && <code>{event.workerId}</code>}
         <Measurement value={event.detail?.compute} />
+        {event.leaseEpoch === job.leaseEpoch && job.failureCode === 'MODEL_REVIEW_REQUIRED' &&
+          typeof event.detail?.reviewCallId === 'string' && /^[a-f0-9]{64}$/.test(event.detail.reviewCallId) &&
+          <span>最近一次待核对的调用 <code style={{overflowWrap:'anywhere'}}>{event.detail.reviewCallId}</code></span>}
       </li>)}</ol> : <p>暂无执行事件。</p>}
   </div>
 }

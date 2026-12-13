@@ -35,8 +35,8 @@ export function createWorkerBudgetAdapter(
   repository: Pick<TeamRepository, 'reserveModelCall' | 'settleModelCall' | 'security'>,
 ): NonNullable<WorkerJobRouteOptions['budget']> {
   return {
-    reserveModelCall: (input, context) => repository.reserveModelCall(input, context),
-    settleModelCall: (input, context) => repository.settleModelCall(input, context),
+    reserveModelCall: (input, context, lease) => repository.reserveModelCall(input, context, lease),
+    settleModelCall: (input, context, lease) => repository.settleModelCall(input, context, lease),
     async authorizeReserve(orgId, projectId, userId) {
       if (repository.security.activeProjectAccess) {
         return repository.security.activeProjectAccess(orgId, projectId, userId)
@@ -283,6 +283,7 @@ async function handleBudget(verb: 'budget/reserve' | 'budget/settle', repo: Exec
   const callId = executionIdentifier(data.id, 'call id')
   const id = createHash('sha256').update(JSON.stringify([job.id, job.leaseEpoch, callId])).digest('hex')
   const scoped = { ...data, id, projectId: job.projectId }
+  const lease = {jobId:job.id, workerId, leaseEpoch:job.leaseEpoch}
   if (verb === 'budget/reserve') {
     let quote
     try { quote = parseModelCallQuote({ ...scoped, createdAt: new Date().toISOString() }) }
@@ -298,7 +299,7 @@ async function handleBudget(verb: 'budget/reserve' | 'budget/settle', repo: Exec
       requireBudgetLease(await repo.getExecutionJob(job.id, job.orgId), workerId, body.leaseEpoch)
     }
     let admission
-    try { admission = await budget.reserveModelCall(quote, context) }
+    try { admission = await budget.reserveModelCall(quote, context, lease) }
     catch (error) {
       if (error instanceof Error && error.message === '这次模型调用已登记，不能重复发送；请核对调用记录。')
         throw new ExecutionJobError('INVALID_STATE')
@@ -312,7 +313,7 @@ async function handleBudget(verb: 'budget/reserve' | 'budget/settle', repo: Exec
   if (settlement.state === 'cancelled' || (settlement.state === 'not_sent' && settlement.usage !== undefined))
     throw new ExecutionJobError('INVALID_INPUT')
   let receipt
-  try { receipt = await budget.settleModelCall(settlement, context) }
+  try { receipt = await budget.settleModelCall(settlement, context, lease) }
   catch (error) {
     // Missing and out-of-scope attempts share the repository's lookup error.
     if (error instanceof Error && error.message === 'Model call accounting scope mismatch') throw new ExecutionJobError('NOT_FOUND')

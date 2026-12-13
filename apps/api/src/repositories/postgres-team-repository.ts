@@ -4,6 +4,7 @@ import { prepareModelBudgetContinuation, confirmModelBudgetContinuation } from '
 import type { ModelBudgetContinuation, ConfirmModelBudgetContinuation } from '@ai-devflow/shared'
 import { isFinalModelCallSettlement } from '@ai-devflow/shared'
 import { modelCallActualUsage, modelBudgetUsageWithRuntime, modelCallBudgetRollup, type HistoricalModelCall, type ModelCallAttempt } from '@ai-devflow/shared'
+import {lockWorkerCharge,reserveDispatch,settleDispatch} from './worker-model-dispatch'
 import { OrgQuotaUnavailable, blockOrgQuota, lockReservationBudget, admitModelCall, finishModelCall, queueModelCallSettlement } from './model-call-budget'
 import { modelCostRecoveryOverview, type ModelCostEvent } from '@ai-devflow/shared'
 import { reconcileModelCostRecord, settleModelCallWithRecovery } from './model-cost-recovery'
@@ -2002,28 +2003,34 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
           async card => { await tx.query('INSERT INTO model_budget_continuations (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT (id) DO UPDATE SET json=EXCLUDED.json WHERE model_budget_continuations.organization_id=EXCLUDED.organization_id', [card.id, context.organizationId, card.projectId, context.userId, JSON.stringify(card), card.createdAt]) })
       })
     },
-    async reserveModelCall(input, context) {
+    async reserveModelCall(input, context, lease) {
       return withTenantTransaction(pool, context.organizationId, async tx => {
         const quota = await lockReservationBudget(tx, context.organizationId, input)
+        if (lease) await lockWorkerCharge(tx,lease,context,input.projectId,true)
         const scopedDb:TeamDbRepositoryClient={...tx,async close(){},async checkout(){throw new Error('Nested budget transaction')}}
         const repo=buildPostgresTeamRepository(scopedDb,options,context.organizationId)
-        return admitModelCall({ ...repo, security: { ...repo.security, recordSecurityEvent: event => insertSecurityEvent(tx, event) } },input,context,async()=> (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE id=$1',[input.id]))[0]?.json??null,
+        const decision = await admitModelCall({ ...repo, security: { ...repo.security, recordSecurityEvent: event => insertSecurityEvent(tx, event) } },input,context,async()=> (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE id=$1',[input.id]))[0]?.json??null,
           async(value)=>{await tx.query('INSERT INTO model_call_attempts (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6)',[value.id,context.organizationId,value.projectId,context.userId,JSON.stringify(value),value.createdAt])}, (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE organization_id=$1',[context.organizationId])).map((row)=>row.json), (await tx.query<{json:ModelBudgetContinuation}>('SELECT json FROM model_budget_continuations WHERE organization_id=$1 AND project_id=$2', [context.organizationId, input.projectId])).map(row => row.json), quota)
+        if (lease && decision.accepted) await reserveDispatch(tx,lease,context.organizationId,input)
+        return decision
       }).catch(error => {
         if (!(error instanceof OrgQuotaUnavailable)) throw error
         return blockOrgQuota(this.security, context, input.projectId, { reason: 'quota_unavailable', warning: false })
       })
     },
-    async settleModelCall(input, context) {
+    async settleModelCall(input, context, lease) {
       const db = scoped(context.organizationId)
       return withTeamDbTransaction(db,async(tx)=>{
         await tx.query('SELECT organization_id FROM org_quotas WHERE organization_id=$1 FOR UPDATE', [context.organizationId])
         await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`model-budget:${context.organizationId}:${input.projectId}`])
-        return settleModelCallWithRecovery({ settlement: input, context,
+        if (lease) await lockWorkerCharge(tx,lease,context,input.projectId,false)
+        const result = await settleModelCallWithRecovery({ settlement: input, context,
           previous: (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE id=$1 AND organization_id=$2 FOR UPDATE',[input.id,context.organizationId]))[0]?.json ?? null,
           events: (await tx.query<{json:ModelCostEvent}>('SELECT json FROM model_cost_events WHERE organization_id=$1 AND project_id=$2 ORDER BY sequence',[context.organizationId,input.projectId])).map(row => row.json),
           write: async value => { await tx.query('UPDATE model_call_attempts SET json=$1::jsonb WHERE id=$2 AND organization_id=$3',[JSON.stringify(value),value.id,context.organizationId]) },
           append: event => appendModelCostEvent(tx, context.organizationId, event) })
+        if (lease && result.status !== 'conflict_recorded') await settleDispatch(tx,lease,context.organizationId,input)
+        return result
       })
     },
     async reconcileModelCost(input, context) {

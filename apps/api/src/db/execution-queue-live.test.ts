@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { digestExecutionJson } from '@ai-devflow/shared'
+import { withTenantTransaction } from './tenant-context'
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createPostgresPoolClient } from './postgres-client'
@@ -7,7 +8,7 @@ import { readTeamMigrationCatalog, runTeamMigrations } from './migrate'
 import { createPostgresTeamRepository } from '../repositories/postgres-team-repository'
 import { PostgresExecutionJobRepository } from '../repositories/postgres-execution-job-repository'
 import { applyFleetPolicy, inspectFleet } from '../repositories/worker-fleet'
-import { resolveWorkerJobRoute } from '../routes/worker-job-routes'
+import { createWorkerBudgetAdapter, resolveWorkerJobRoute } from '../routes/worker-job-routes'
 
 const url = process.env.TEST_DATABASE_URL
 describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
@@ -48,6 +49,143 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
     return { orgId, submit, session, projectId: project.id }
   }
 
+  async function meteredTenant(n: string) {
+    const org = await tenant(n)
+    const { orgId, projectId, session } = org
+    const ledger = createPostgresTeamRepository(second, { multiOrganizationEnabled: true })
+    await ledger.saveRuntimeBudgetPolicy(
+      {
+        projectId,
+        enabled: true,
+        monthlyLimitUsd: 1000,
+        warningThresholdUsd: 800,
+        currency: 'USD',
+        updatedAt: new Date().toISOString(),
+      },
+      session,
+    )
+    const workerId = 'meter-' + n
+    const queue = new PostgresExecutionJobRepository(db)
+    const peer = new PostgresExecutionJobRepository(second)
+    const budget = createWorkerBudgetAdapter(ledger)
+    async function next(key: string) {
+      expect(
+        await resolveWorkerJobRoute('POST', '/api/worker/jobs', queue, {
+          budget,
+          principal: { session, authentication: { kind: 'session_cookie', tokenRecordId: null } },
+          body: {
+            orgId,
+            projectId,
+            idempotencyKey: key,
+            executorKind: 'native',
+            sandboxMode: 'docker',
+            payload: { prompt: 'meter' },
+          },
+        }),
+      ).toMatchObject({ status: 201 })
+      const job = (await queue.claimNextExecutionJob(workerId, 30000, { orgId }))!
+      const { id: jobId, leaseEpoch, inputDigest } = job
+      const fence = { jobId, leaseEpoch, workerId, inputDigest }
+      const quote = {
+        id: key,
+        projectId,
+        model: 'deepseek-flash',
+        providerId: 'deepseek',
+        inputTokens: 9300,
+        maxOutputTokens: 100,
+        billingProvider: 'deepseek',
+        boundBasis: 'deepseek-request-bytes-v1',
+      }
+      const call = (verb: string, body: object, adapter = budget) =>
+        resolveWorkerJobRoute('POST', '/api/worker/jobs/' + jobId + '/budget/' + verb, peer, {
+          principal: { kind: 'worker', workerId, orgIds: [orgId], permissions: ['heartbeat'] },
+          budget: adapter,
+          body: { ...body, leaseEpoch },
+        })
+      const expire = () =>
+        db.query("UPDATE execution_jobs SET lease_expires_at=now()-interval '1s' WHERE id=$1", [jobId])
+      return { job, call, quote, expire, fence }
+    }
+    return { orgId, projectId, queue, peer, next, budget, session }
+  }
+
+  it('does not re-dispatch possible paid work on expiry, stop or a lost acknowledgement', async () => {
+    const { orgId, queue, peer, next } = await meteredTenant('88001')
+    const pending = await next('lost')
+    expect(await pending.call('reserve', { quote: pending.quote })).toMatchObject({
+      status: 200,
+      body: { accepted: true },
+    })
+    await pending.expire()
+    expect(await peer.reconcileExpiredLeases(new Date(), [orgId])).toEqual({
+      processedCount: 1,
+      timedOutJobIds: [pending.job.id],
+      requeuedJobIds: [],
+    })
+    expect(await queue.getExecutionJob(pending.job.id)).toMatchObject({
+      status: 'failed_timeout',
+      failureCode: 'MODEL_REVIEW_REQUIRED',
+    })
+    expect(await queue.claimNextExecutionJob('replacement', 30000, { orgId })).toBeNull()
+    const stopped = await next('stop')
+    expect(await stopped.call('reserve', { quote: stopped.quote })).toMatchObject({ status: 200 })
+    expect(
+      await stopped.call('settle', {
+        settlement: { id: 'stop', state: 'completed', usage: { inputTokens: 20, outputTokens: 5 } },
+      }),
+    ).toMatchObject({ status: 200 })
+    expect(
+      await queue.failExecutionJob({
+        ...stopped.fence,
+        retryable: true,
+        errorCode: 'WORKER_STOPPED',
+        errorMessage: 'stopped',
+      }),
+    ).toMatchObject({ status: 'failed', failureCode: 'MODEL_REVIEW_REQUIRED' })
+    const safe = await next('never-sent')
+    expect(await safe.call('reserve', { quote: safe.quote })).toMatchObject({ status: 200 })
+    expect(await safe.call('settle', { settlement: { id: 'never-sent', state: 'not_sent' } })).toMatchObject({
+      status: 200,
+    })
+    await safe.expire()
+    expect(await peer.reconcileExpiredLeases(new Date(), [orgId])).toMatchObject({ requeuedJobIds: [safe.job.id] })
+    expect(await queue.claimNextExecutionJob('replacement', 30000, { orgId })).toMatchObject({
+      id: safe.job.id,
+      leaseEpoch: 2,
+    })
+  })
+
+  it('checks the lease and active membership again inside the charging transaction after authorization', async () => {
+    for (const revoke of [true, false]) {
+      const { orgId, next, budget, session } = await meteredTenant(revoke ? '88002' : '88003')
+      const { quote, expire, call } = await next('race')
+      const res = await call(
+        'reserve',
+        { quote },
+        {
+          ...budget,
+          async reserveModelCall(...args) {
+            if (revoke)
+              await withTenantTransaction(db, orgId, (tx) =>
+                tx.query(
+                  "UPDATE organization_memberships SET status='disabled' WHERE organization_id=$1 AND user_id=$2",
+                  [orgId, session.userId],
+                ),
+              )
+            else await expire()
+            return budget.reserveModelCall(...args)
+          },
+        },
+      )
+      expect(res).toMatchObject({ status: revoke ? 403 : 409 })
+      expect(
+        await withTenantTransaction(db, orgId, (tx) =>
+          tx.query('SELECT id FROM model_call_attempts WHERE organization_id=$1', [orgId]),
+        ),
+      ).toEqual([])
+    }
+  })
+
   it('upgrades v35 with a live lease and queued job, preserving replays and append-only events', async () => {
     // Separate from the empty-install schema so both paths run on every integration build.
     const legacy = schema + '_legacy'
@@ -73,7 +211,7 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
       await pool.query(`INSERT INTO execution_job_events(job_id,org_id,event_type,lease_epoch,worker_id)
         VALUES ('running',$1,'enqueued',0,NULL),('running',$1,'claimed',1,'worker-v35'),('waiting',$1,'enqueued',0,NULL)`, [orgId])
       const upgraded = await runTeamMigrations(pool, catalog)
-      expect(upgraded.appliedVersions.slice(0, 2)).toEqual([36,37])
+      expect(upgraded.appliedVersions).toEqual(catalog.filter(step=>step.version>35).map(step=>step.version))
       expect((await runTeamMigrations(pool, catalog)).appliedVersions).toEqual([])
       const jobs = new PostgresExecutionJobRepository(pool)
       expect(await jobs.claimableExecutionJobs({orgId})).toBe(1)
@@ -84,6 +222,9 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
       expect((await jobs.listExecutionJobEvents('running',orgId)).map(row => row.eventType)).toEqual(['enqueued','claimed','heartbeat'])
       await expect(pool.query("DELETE FROM execution_job_events WHERE job_id='running'")).rejects.toThrow(/append-only/)
       expect((await org.submit(pool, 'next'))?.status).toBe(201)
+      await pool.query("UPDATE execution_jobs SET lease_expires_at=now()-interval '1s' WHERE id='running'")
+      expect(await jobs.reconcileExpiredLeases(new Date(),[orgId])).toMatchObject({timedOutJobIds:['running']})
+      expect(await jobs.getExecutionJob('running')).toMatchObject({failureCode:'MODEL_REVIEW_REQUIRED'})
     } finally {
       await pool.close()
       await admin.query('DROP SCHEMA IF EXISTS ' + legacy + ' CASCADE')
