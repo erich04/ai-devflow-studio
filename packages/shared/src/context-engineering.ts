@@ -42,7 +42,7 @@ export type TtlMicrocompactConfig = { cacheTtlMs?: number; keepRecentToolResults
 export type CollapseCommitBoundary = 'cold_ttl' | 'window_threshold' | 'manual_compact' | 'reactive_overflow'
 export type CompactionProvenanceReceipt = {
   mode: 'ttl_microcompact' | 'manual' | 'reactive' | 'collapse'
-  boundary: CollapseCommitBoundary | 'warm_cache'
+  boundary: CollapseCommitBoundary | 'warm_cache' | 'transport_budget'
   reason: string
   tokensBefore: number
   tokensAfter: number

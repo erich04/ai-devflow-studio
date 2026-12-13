@@ -2,7 +2,9 @@ import { createFakeAgentProvider, resolveRequestPolicy, type AgentProvider } fro
 import { createNativeCodingSession } from './native-coding-session'
 
 // Realistic parallel tool pairing, reversed result order and an ineligible reasoning sentinel.
-export function boundedContext(count: number, maxInputBytes: number, chars = 300) {
+// The fixture's generic wire is mostly ASCII. Exercise token pressure as well as the
+// independent byte guard, without changing the deployed model's capacity.
+export function boundedContext(count: number, maxInputBytes: number, chars = 300, inputTokens = Math.floor(maxInputBytes / 3)) {
   const session = createNativeCodingSession({ id: 's', codingRunId: 'c', workflowRunId: 'r', nodeId: 'n',
     localProjectId: 'p', providerId: 'fake', model: 'test', objective: 'Check ACTIVE_QUEUE', now: new Date().toISOString() })
   for (let i = 0; i < count; i++) {
@@ -16,7 +18,7 @@ export function boundedContext(count: number, maxInputBytes: number, chars = 300
   const provider: AgentProvider = { ...createFakeAgentProvider(),
     serializeNativeRequest: request => { calls++; return JSON.stringify(request) },
     resolveRequestPolicy: input => ({ ...resolveRequestPolicy({ ...input, model: 'deepseek-flash',
-      baseUrl: 'https://api.deepseek.com' }), maxInputBytes }),
+      baseUrl: 'https://api.deepseek.com' }), maxInputBytes, contextTokens: 8000 + 4096 + inputTokens }),
   }
   const input = { systemPrompt: 'coding', tools: [], messages: session.transcript, maxOutputTokens: 4096 }
   return { provider, session, input, calls: () => calls }

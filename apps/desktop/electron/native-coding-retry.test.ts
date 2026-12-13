@@ -572,7 +572,7 @@ it.each([
   const network = scripted(replies)
   const { provider, reservations } = deepSeek(network.fetcher, scenario === 'unknown delivery' ? 50 : undefined)
   const policy = provider.resolveRequestPolicy!
-  provider.resolveRequestPolicy = input => ({ ...policy(input), maxInputBytes: 60000 })
+  provider.resolveRequestPolicy = input => ({ ...policy(input), maxInputBytes: 60000, contextTokens: 8000 + policy({}).maxOutputTokens + 7600 })
   const tools: CodingLoopTools = scenario === 'no history reader' ? noTools : {
     ...noTools, definitions: [{ type: 'function', function: { name: 'read_history', description: '', parameters: { type: 'object', properties: {} } } }],
     effects: { read_history: 'read' },
@@ -610,4 +610,34 @@ it('closes a locally refused dispatch as not sent without scheduling retries or 
   expect(result.session.attempts.map(attempt => attempt.status)).toEqual(['not_sent'])
   expect(result.settlements.map(item => item.state)).toEqual(['not_sent'])
   expect(result.waits).toHaveLength(0)
+})
+
+it.each(['token_window', 'payload_bytes', 'task_bytes', 'task_calls'] as const)('pauses before a request or reservation when admission fails with %s', async reason => {
+  const { store } = await sessionStore('Required instruction. '.repeat(200))
+  const network = scripted([blocked()])
+  const { provider, reservations } = deepSeek(network.fetcher)
+  const raw = provider.resolveRequestPolicy!
+  provider.resolveRequestPolicy = input => ({
+    ...raw(input),
+    ...(reason === 'token_window' ? { contextTokens: 8001 } : {}),
+    ...(reason === 'payload_bytes' ? { maxInputBytes: 20 } : {}),
+    ...(reason.startsWith('task') ? { dispatchRemaining: { calls: reason === 'task_calls' ? 0 : 5, bytes: 30, previousBytes: 0 } } : {}),
+  })
+  try {
+    const loop = new NativeCodingLoop({ store, provider, tools: noTools })
+    const result = await loop.runBatch('session')
+    expect(network.sent).toHaveLength(0)
+    expect(reservations).toHaveLength(0)
+    expect(result).toMatchObject({ status: 'paused', pauseReason: reason, steps: 0, attempts: [], capacityBlock: { blockedBy: reason } })
+    expect((await store.getNativeCodingSession('session'))!.capacityBlock).toEqual(result.capacityBlock)
+  } finally { await store.close() }
+})
+
+it('records the actual wire estimate per attempt without synthesizing usage or mutating previous evidence', async () => {
+  const { session, sent } = await runWith([httpError(500), blocked()])
+  expect(sent).toBe(2)
+  expect(session.attempts.every(a => a.capacity?.measurement === 'deepseek-v4.1-bpe-estimate')).toBe(true)
+  expect(session.attempts[1]!.capacity?.blockedBy).toBeNull()
+  expect(session.attempts[1]!.usage?.inputTokens ?? null).toBeNull()
+  expect(JSON.stringify(session.attempts[1]?.capacity)).not.toContain('Fix the value')
 })

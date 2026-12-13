@@ -24,6 +24,24 @@ export async function currentCodingDeliveryDigest(directory: string, excludedPat
 }
 
 /** Historical records never need a model, API key or the project's current executor. */
+export function latestCodingRequest(session: NativeCodingSession): CodingHarnessSnapshot['requestBudget'] {
+  const latest = session.attempts.at(-1)
+  const value = session.capacityBlock ?? latest?.capacity
+  if (!value) return
+  const usage = !session.capacityBlock && latest?.status === 'completed' ? latest.usage : undefined
+  const reported = usage?.usageCompleteness !== 'partial' && !usage?.missingUsageCount ? usage?.inputTokens : undefined
+  const { measurement, windowSource, tokens, windowTokens, outputTokens, safetyTokens, inputBudget, softThreshold,
+    bytes, payloadLimit, payloadSource, remainingBytes, remainingCalls, blockedBy } = value
+  return { measurement, windowSource, tokens, windowTokens, outputTokens, safetyTokens, inputBudget, softThreshold,
+    bytes, payloadLimit, payloadSource, remainingBytes, remainingCalls, blockedBy, pressure: value.tokenPressure,
+    ...(measurement === 'generic-estimate-v1' ? { fallbackReason: value.fallbackReason }
+      : { breakdown: { content: value.contentTokens, schema: value.schemaTokens, protocol: value.protocolTokens } }),
+    reportedTokens: reported !== undefined && Number.isSafeInteger(reported) && reported >= 0 ? reported : null,
+    summaries: session.compactions.filter(c => !c.projection).length,
+    projectedTools: session.compactions.reduce((n, c) => n + (c.projection?.receipt.compactedToolResults ?? 0), 0),
+  }
+}
+
 export async function codingHarnessSnapshot(session: NativeCodingSession, host: {
   store: LocalStore; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; runtimeUnavailableReason?: string
   costRecords?(projectId: string): Promise<ModelCostRecord[]>
@@ -50,7 +68,8 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     }
     const plan = currentCodingPlan(session)
     const memoryChecks = projectMemoryChecks(session)
-    const result: CodingHarnessSnapshot = { protocolVersion: 2, ...(session.mode ? { policy: codingPolicy(session) } : {}), sessionId: session.id, codingRunId: session.codingRunId, status: session.status, version: session.version,
+    const requestBudget = latestCodingRequest(session)
+    const result: CodingHarnessSnapshot = { protocolVersion: 2, ...(requestBudget && { requestBudget }), ...(session.mode ? { policy: codingPolicy(session) } : {}), sessionId: session.id, codingRunId: session.codingRunId, status: session.status, version: session.version,
       objectiveVersion: session.objectiveVersion, ...(session.pauseReason ? { pauseReason: session.pauseReason } : {}), steps: session.rootStepAttempts?.length ?? session.steps, activeMilliseconds: session.parent ? session.activeMilliseconds : codingActiveMilliseconds(session.activity),
       ...(session.parent ? { parent: { codingRunId: session.parent.codingRunId, mode: session.parent.mode } } : {}),
       messages: session.transcript.slice(historyOffset, historyOffset + 40).map((message, index) => ({ id: `message-${historyOffset + index}`, role: message.role, text: messageText(message).slice(0, 16000), truncated: messageText(message).length > 16000 })),

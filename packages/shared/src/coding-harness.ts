@@ -60,7 +60,31 @@ export function nativePolicyLabel(policy: NativeCodingPolicy): string {
   const strategy = policy.strategy === 'fast' ? 'Fast' : 'Agent'
   return policy.mode === 'auto' ? 'Auto · ' + strategy : strategy
 }
+/** Last root request only. Never carry the prompt or a provider error across IPC here. */
+export type CodingRequestBudgetView = {
+  measurement: 'deepseek-v4-bpe-estimate' | 'deepseek-v4.1-bpe-estimate' | 'generic-estimate-v1'
+  windowSource: 'deepseek-2026-10-10' | 'compatible-unverified' | 'fallback'
+  tokens: number
+  reportedTokens: number | null
+  breakdown?: { content: number; schema: number; protocol: number }
+  fallbackReason?: 'meter-unavailable' | 'unverified-model'
+  windowTokens: number
+  outputTokens: number
+  safetyTokens: number
+  inputBudget: number
+  softThreshold: number
+  pressure: 'normal' | 'soft' | 'hard'
+  bytes: number
+  payloadLimit: number | null
+  payloadSource: 'client-guard' | 'configured' | 'unspecified'
+  remainingBytes: number | null
+  remainingCalls: number | null
+  blockedBy: 'task_calls' | 'payload_bytes' | 'task_bytes' | 'token_window' | null
+  summaries?: number
+  projectedTools?: number
+}
 export type CodingHarnessSnapshot = CodingHarnessSummary & {
+  requestBudget?: CodingRequestBudgetView
   policy?: NativeCodingPolicy
   codingRunId: string; objectiveVersion: number; pauseReason?: string; steps: number; activeMilliseconds: number
   plan?: CodingPlanRevision

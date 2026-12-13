@@ -85,6 +85,9 @@ it('Auto can request a deeper investigation in the same session without resettin
   expect(requests[2]!.taskBudget).toEqual(requests[0]!.taskBudget)
   expect(view.steps).toBe(5) // Four implementation turns and one independent acceptance turn.
   expect(view.cost.inputTokens).toBeGreaterThanOrEqual(40)
+  expect(view.requestBudget).toMatchObject({ reportedTokens: 10, measurement: 'generic-estimate-v1', blockedBy: null })
+  expect(view.requestBudget!.tokens).toBeGreaterThan(10)
+  expect(JSON.stringify(view.requestBudget)).not.toContain('value.ts')
   expect(view.permissionPolicy?.mode).toBe('ask')
 }, 30_000)
 

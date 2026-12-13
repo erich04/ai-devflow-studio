@@ -7,7 +7,7 @@ import { codingDigest } from './coding-candidate-workspace'
 import { codingContext, codingHistory, codingProjection, runtimeStateMarker } from './native-coding-context'
 import { createNativeCodingSession } from './native-coding-session'
 import { boundedContext } from './native-coding-context-fixture'
-import { nativeRequestBudget } from './native-request-budget'
+import { codingRequestBudget } from './native-coding-capacity'
 
 it('compacts only closed tool pairs, retains the full history, and can read the next bounded request', () => {
   const session = createNativeCodingSession({ id: 's', codingRunId: 'c', workflowRunId: 'r', nodeId: 'n', localProjectId: 'p', providerId: 'fake', model: 'test', objective: 'Preserve compatibility', now: new Date().toISOString() })
@@ -15,12 +15,12 @@ it('compacts only closed tool pairs, retains the full history, and can read the 
     { role: 'assistant', content: null, tool_calls: [{ id: `call-${index}`, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: `module-${index}.ts` }) } }] },
     { role: 'tool', tool_call_id: `call-${index}`, content: JSON.stringify({ path: `module-${index}.ts`, hash: String(index), content: 'evidence '.repeat(400) }) },
   )
-  const provider: AgentProvider = { ...createFakeAgentProvider(), serializeNativeRequest: request => JSON.stringify(request), resolveRequestPolicy: input => ({ ...resolveRequestPolicy({ ...input, model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com' }), maxInputBytes: 30000 }) }
+  const provider: AgentProvider = { ...createFakeAgentProvider(), serializeNativeRequest: request => JSON.stringify(request), resolveRequestPolicy: input => ({ ...resolveRequestPolicy({ ...input, model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com' }), maxInputBytes: 30000, contextTokens: 8000 + 4096 + 10000 }) }
   const full = structuredClone(session.transcript), input = { systemPrompt: 'coding', messages: session.transcript, tools: [], maxOutputTokens: 4096 }
   let summaries = 0
   for (;;) {
     const context = codingContext(session, provider, input)
-    expect(nativeRequestBudget(provider, context.request).overflow).toBe(false)
+    expect(codingRequestBudget(provider, context.request).blockedBy).toBeNull()
     if (!context.compact) { expect(context.request.messages[0]?.content).toContain('Preserve compatibility'); validateNativeHistory(context.request.messages); break }
     expect(++summaries).toBeLessThan(10)
     validateNativeHistory(session.transcript.slice(0, context.compact.through))
@@ -68,7 +68,7 @@ it('uses logarithmically many wire measurements for a long prefix and omits priv
   expect((through - 1) % 3).toBe(0)
   expect(calls()).toBeLessThanOrEqual(17)
   expect(JSON.stringify(context.request.messages)).not.toMatch(/DO_NOT_SUMMARIZE|reasoning_content/)
-  expect(nativeRequestBudget(provider, context.request).overflow).toBe(false)
+  expect(codingRequestBudget(provider, context.request).blockedBy).toBeNull()
   expect(session.transcript).toEqual(full)
 })
 
@@ -207,7 +207,7 @@ it('shows the shared request budget at the tail without granting steps or changi
   expect(content).not.toContain('DO_NOT_SEND')
   expect(answer.request.messages.slice(0, -1)).toEqual(original.slice(0, -1))
   expect(session.transcript).toEqual(original)
-  const originalBytes = nativeRequestBudget(provider, answer.request).bytes
+  const originalBytes = codingRequestBudget(provider, answer.request).bytes
   remaining.bytes = originalBytes - 20
   expect(codingContext(session, provider, input, state).request.messages.at(-1)!.content).not.toContain(
     'dispatchRemaining',

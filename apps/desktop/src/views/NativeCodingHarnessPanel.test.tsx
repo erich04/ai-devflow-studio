@@ -172,3 +172,24 @@ it('reports the active Native status to the task header and shows the fixed Fast
   expect(await screen.findByText(/自动返修 0\/1 轮/)).toBeInTheDocument()
   await waitFor(() => expect(onStatus).toHaveBeenCalledWith({ codingRunId: 'root', status: 'review' }))
 })
+
+it('distinguishes the last input estimate and provider usage from the whole task and explains blocked payloads', async () => {
+  const snapshot: CodingHarnessSnapshot = {
+    protocolVersion: 2, codingRunId: 'root', sessionId: 's', status: 'paused', version: 5, objectiveVersion: 1,
+    steps: 3, activeMilliseconds: 2000, messages: [], evidence: [], children: [], pauseReason: 'payload_bytes',
+    cost: { inputTokens: 220, outputTokens: 2, costUsd: null, unknownAttempts: 1, pendingSettlements: 0 },
+    requestBudget: {
+      tokens: 142, measurement: 'generic-estimate-v1', reportedTokens: null, blockedBy: 'payload_bytes',
+      inputBudget: 111808, windowTokens: 128000, safetyTokens: 8000, outputTokens: 8192, softThreshold: 89447,
+      windowSource: 'compatible-unverified', bytes: 620, payloadLimit: 600, payloadSource: 'configured',
+      remainingBytes: 4000, remainingCalls: 5, pressure: 'normal',
+    },
+  }
+  render(<NativeCodingHarnessPanel codingRunId="root" api={{ codingHarness: async () => snapshot }} />)
+  expect(await screen.findByText(/请求体超过单次上限.*没有发送/)).toBeVisible()
+  expect(screen.getByText(/估算输入 142.*未发送/)).toBeInTheDocument()
+  expect(screen.getByText(/窗口未经核实/)).toBeInTheDocument()
+  expect(screen.getByText(/620.*600.*字节/)).toBeInTheDocument()
+  expect(screen.getByText(/任务还可发送 5 次/)).toBeInTheDocument()
+  expect(screen.getByText(/输入 220/)).toBeInTheDocument()
+})

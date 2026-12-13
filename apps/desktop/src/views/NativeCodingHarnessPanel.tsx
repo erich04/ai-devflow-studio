@@ -17,6 +17,10 @@ const escalationReasons: Record<NativeCodingEscalation['reason'], string> = {
   edit_failed: '候选修改无法通过快速检查',
 }
 const pauseReasons: Record<string, string> = {
+  payload_bytes: '请求体超过单次上限，本次没有发送。请缩小工具读取范围或精简必需材料。',
+  token_window: '保留必要信息后仍超出模型窗口，本次没有发送。请精简任务或选择更大的模型窗口。',
+  task_bytes: '任务剩余的请求字节不足，本次没有发送。请缩小范围或核对任务预算。',
+  task_calls: '任务允许的请求次数已用完，本次没有发送。请核对任务预算。',
   fast_investigation_limit: 'Fast 已用完快速调查次数。请补充目标文件和修改范围后继续，或用 Agent 开始新任务。',
   fast_repair_limit: 'Fast 已用完一次返修机会。请检查失败记录，补充说明后继续，或用 Agent 开始新任务。',
   fast_edit_failed: 'Fast 未能完成局部修改。请核对改动和文件内容后补充说明。',
@@ -42,6 +46,22 @@ type PanelProps = {
   codingRunId: string
   api: Pick<DevFlowDesktopApi, 'codingHarness' | 'onCodingHarnessUpdated'>
   onStatus?: (current: Pick<CodingHarnessSnapshot, 'codingRunId' | 'status'>) => void
+}
+
+function RequestBudget({ data }: { data: NonNullable<CodingHarnessSnapshot['requestBudget']> }) {
+  const method = data.measurement === 'deepseek-v4.1-bpe-estimate' ? 'DeepSeek V4.1 离线分词'
+    : data.measurement === 'deepseek-v4-bpe-estimate' ? 'DeepSeek V4 离线分词'
+    : data.fallbackReason === 'meter-unavailable' ? '分词不可用，采用通用估算' : '通用估算'
+  const observed = data.blockedBy ? '未发送' : data.reportedTokens === null ? '回执未知' : '回执输入 ' + data.reportedTokens
+  return <details open={Boolean(data.blockedBy)}>
+    <summary>主任务最近一次请求 · 估算输入 {data.tokens} tokens · {observed}</summary>
+    <p>{method} · {data.windowSource === 'deepseek-2026-10-10' ? '模型能力配置' : '窗口未经核实，使用回退配置'}</p>
+    <p>模型窗口 {data.windowTokens}，输出预留 {data.outputTokens}，安全余量 {data.safetyTokens}。可用输入 {data.inputBudget}，达到 {data.softThreshold} tokens 时考虑压缩。</p>
+    {data.breakdown ? <p>消息正文 {data.breakdown.content} · 工具定义 {data.breakdown.schema} · 协议及工具调用 {data.breakdown.protocol} tokens</p> : null}
+    <p>请求体 {data.bytes} / {data.payloadLimit ?? '未指定'} 字节 · {data.payloadSource === 'client-guard' ? '客户端保护上限' : data.payloadSource === 'configured' ? '请求配置上限' : '无已知上限'}</p>
+    {data.remainingCalls !== null ? <p>检查时任务还可发送 {data.remainingCalls} 次，共剩 {data.remainingBytes} 字节。</p> : null}
+    {data.summaries !== undefined ? <p>累计摘要 {data.summaries} 次，已缩短 {data.projectedTools} 条工具结果。完整记录保留在本地。</p> : null}
+  </details>
 }
 
 export function NativeCodingHarnessPanel(props: PanelProps) {
@@ -116,7 +136,8 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
         {node.evidenceRefs.length ? <small> · 证据 {node.evidenceRefs.join('、')}</small> : null}
       </li>)}</ol>
     </section> : null}
-    <p className="meta">输入 {snapshot.cost.inputTokens ?? '未知'} / 输出 {snapshot.cost.outputTokens ?? '未知'} tokens · 费用 {snapshot.cost.costUsd === null ? '待权威账本核定' : `$${snapshot.cost.costUsd.toFixed(4)}`} · {snapshot.cost.pendingSettlements} 笔待结算 · {snapshot.cost.unknownAttempts} 笔用量待核对</p>
+    {snapshot.requestBudget ? <RequestBudget data={snapshot.requestBudget} /> : null}
+    <p className="meta">任务累计输入 {snapshot.cost.inputTokens ?? '未知'} / 输出 {snapshot.cost.outputTokens ?? '未知'} tokens · 费用 {snapshot.cost.costUsd === null ? '待权威账本核定' : `$${snapshot.cost.costUsd.toFixed(4)}`} · {snapshot.cost.pendingSettlements} 笔待结算 · {snapshot.cost.unknownAttempts} 笔用量待核对</p>
     {snapshot.cost.costUsd === null && snapshot.cost.knownCostUsd !== undefined ? <p>已确认费用小计 ${snapshot.cost.knownCostUsd.toFixed(4)}；另有 {snapshot.cost.unknownCostCount} 笔金额未确认。</p> : null}
     {!snapshot.controlUnavailableReason && snapshot.status === 'waiting_permission' && !snapshot.permission ? <div className="coding-permission-card">
       <h4>允许这次任务在候选目录中工作</h4>

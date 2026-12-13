@@ -7,7 +7,7 @@ import { applyTtlMicrocompact, compactAtBoundary, providerOverflowFailure, React
 import { ContextCollapseEngine } from './context-collapse'
 import { nativeCacheDetector, nativeWirePrefix, type PromptCacheBreakDetector } from './prompt-cache-break-detector'
 import { offloadToolResults } from './tool-result-offload'
-import { nativeRequestBudget } from './native-request-budget'
+import { assertCodingCapacity, codingRequestBudget, CodingCapacityError } from './native-coding-capacity'
 import { codingPlanContext, unfinishedPlanWork, updateCodingPlan, updatePlanTool } from './native-coding-plan'
 import { capturePrivateAuthorTurn, continuePrivateAuthor, type PrivateAuthorTurn } from './native-coding-author-continuation'
 import { randomUUID } from 'node:crypto'
@@ -313,6 +313,7 @@ export class NativeCodingLoop {
       session = await this.change(id, draft => {
         if (!['ready', 'running', 'reconciling'].includes(draft.status)) throw new Error('Coding session was interrupted before acquiring its writer')
         if (draft.writerEpoch !== expectedEpoch || JSON.stringify(draft.writer) !== expectedWriter) throw new Error('Another coding writer acquired this checkpoint')
+        delete draft.capacityBlock
         draft.writerEpoch++; draft.writer = { owner: this.owner, processId: process.pid, epoch: draft.writerEpoch, expiresAt: new Date(Date.now() + 120_000).toISOString() }; draft.status = 'running'
       })
       const epoch = session.writer!.epoch
@@ -435,8 +436,8 @@ export class NativeCodingLoop {
         const cold = idleMs >= (this.host.ttl?.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS)
         if (!planning && (cold || collapse.enabled)) {
           const active = codingHistory(session)
-          const budget = collapse.enabled ? nativeRequestBudget(provider, { ...normalInput, messages: active }) : undefined
-          const atWindow = budget && (budget.bytes >= budget.limits.bytes * .8 || budget.tokens >= budget.limits.tokens * .8)
+          const budget = collapse.enabled ? codingRequestBudget(provider, { ...normalInput, messages: active }) : undefined
+          const atWindow = budget && budget.tokenPressure !== 'normal'
           const reduced = cold ? applyTtlMicrocompact(active, idleMs, this.host.ttl, collapse)
             : atWindow ? compactAtBoundary(active, 'window_threshold', this.host.ttl, collapse) : undefined
           if (reduced && reduced.messages !== active) {
@@ -448,14 +449,26 @@ export class NativeCodingLoop {
           }
           void collapse.schedule(reduced?.messages ?? active)
         }
-        const context = planning ? { request: { ...planning.request, messages: continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions }, compact: undefined }
+        const context = planning ? { request: { ...planning.request, messages: continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions }, compact: undefined, local: undefined }
           : codingContext(session, provider, normalInput, JSON.stringify(runtimeState))
         const request: NativeConversationRequest = context.request
         const maxOutput = provider.resolveRequestPolicy?.(request).maxOutputTokens ?? request.maxOutputTokens ?? 8192
         request.maxOutputTokens = context.compact ? Math.min(maxOutput, request.maxOutputTokens ?? 4096) : maxOutput
         validateNativeHistory(request.messages)
-        provider.validateNativeRequest?.(request)
         const serialized = provider.serializeNativeRequest(request)
+        // The final wire body includes runtime hints, selected strategy, tools and the
+        // resolved output allowance. Re-admit summary, private author and normal turns alike.
+        const capacity = codingRequestBudget(provider, request, serialized)
+        assertCodingCapacity(capacity)
+        provider.validateNativeRequest?.(request)
+        if (context.local) {
+          const projection = codingProjection(session, context.local, attemptId)
+          session = await this.change(id, draft => {
+            if (draft.compactions.length !== session.compactions.length || draft.transcript.length !== session.transcript.length)
+              throw new Error('Coding transport projection changed')
+            draft.compactions.push(projection)
+          })
+        }
         const requestDigest = codingDigest(serialized)
         const cacheSource = JSON.stringify([session.localProjectId, id, provider.id, planning ? 'acceptance' : context.compact ? 'compact' : 'coding'])
         const detector = this.host.cacheDetector ?? nativeCacheDetector
@@ -470,7 +483,7 @@ export class NativeCodingLoop {
         session = await this.change(id, draft => {
           if (retryOf && draft.attempts.at(-1)?.id !== retryOf.id) throw new Error('A scheduled model retry was superseded')
           if (!retryOf) draft.steps++
-          draft.attempts.push({ id: attemptId, operationKey, requestDigest, step: retryOf?.step ?? draft.steps, objectiveVersion: draft.objectiveVersion, status: 'started', createdAt: this.now(), ...(retryOf ? { retryOf: retryOf.id } : {}) })
+          draft.attempts.push({ id: attemptId, operationKey, requestDigest, capacity, step: retryOf?.step ?? draft.steps, objectiveVersion: draft.objectiveVersion, status: 'started', createdAt: this.now(), ...(retryOf ? { retryOf: retryOf.id } : {}) })
         })
         let received = false, receivedUsage: AgentProviderUsage | undefined, receivedTurn: PrivateAuthorTurn | undefined
         try {
@@ -663,6 +676,14 @@ export class NativeCodingLoop {
       }
       session = await this.executePending(await this.read(id), controller.signal)
       return session.status === 'running' && session.writer?.owner === this.owner ? await this.change(id, draft => { draft.status = 'ready' }) : session
+    } catch (error) {
+      if (!(error instanceof CodingCapacityError)) throw error
+      return await this.change(id, draft => {
+        if (draft.writer?.owner !== this.owner || draft.status !== 'running') return
+        draft.status = 'paused'
+        draft.pauseReason = error.evidence.blockedBy!
+        draft.capacityBlock = error.evidence
+      })
     } finally {
       if (preparation) {
         if (!['ready', 'completed'].includes((await this.read(id)).status)) controller.abort()

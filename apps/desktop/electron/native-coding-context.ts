@@ -1,14 +1,14 @@
-import { packProjection, projectHistory, type CompactedContext, type ContextProjection } from './ttl-microcompact'
+import { compactAtBoundary, packProjection, projectHistory, type CompactedContext, type ContextProjection } from './ttl-microcompact'
 import { redactSensitiveText, type AgentProvider, type NativeConversationRequest, type NativeToolMessage } from '@ai-devflow/shared'
 import { sourceDigest } from './context-collapse'
-import { nativeRequestBudget } from './native-request-budget'
+import { codingRequestBudget, assertCodingCapacity, type CodingCapacityEvidence } from './native-coding-capacity'
 import { codingOmissions, prepareCodingSummary, type SummaryPrefix } from './native-coding-summary'
 import { codingDigest } from './coding-candidate-workspace'
 import { discoveryGuidance } from './native-coding-progress'
 import type { NativeCodingSession } from './native-coding-session'
 
 export type CodingCompaction = SummaryPrefix & { summary: string; projection?: ContextProjection; attemptId: string; createdAt: string }
-export type CodingContext = { request: NativeConversationRequest; compact?: SummaryPrefix }
+export type CodingContext = { request: NativeConversationRequest; compact?: SummaryPrefix; local?: CompactedContext }
 export const runtimeStateMarker = '[DevFlow runtime state]\n'
 export const runtimeStateKey = 'devflowRuntimeState'
 // Provider prefix caches reuse only an unchanged leading sequence, so per-call state goes after the history.
@@ -97,8 +97,8 @@ export function codingProjection(session: NativeCodingSession, result: Compacted
   return { projection, through: session.transcript.length, sourceDigest: result.receipt.sourceDigest,
     summary: result.receipt.reason, createdAt: result.receipt.createdAt, attemptId }
 }
-function belowCodingThreshold(budget: ReturnType<typeof nativeRequestBudget>) {
-  return !budget.overflow && budget.bytes < budget.limits.bytes * .8 && budget.tokens < budget.limits.tokens * .8
+function belowCodingThreshold(budget: CodingCapacityEvidence) {
+  return !budget.blockedBy && budget.tokenPressure === 'normal'
 }
 
 // A truncated summary did not execute tools. Recover only by making the *next*
@@ -112,7 +112,7 @@ export function codingSummaryFallback(session: NativeCodingSession, provider: Ag
     const reduced = reduce(active)
     if (reduced.messages === active) return
     const next = { ...input, messages: withRuntimeState(reduced.messages, runtimeState) }
-    if (!belowCodingThreshold(nativeRequestBudget(provider, next))) return
+    if (!belowCodingThreshold(codingRequestBudget(provider, next))) return
     return codingProjection(session, { ...reduced, receipt: { ...reduced.receipt, reason: 'summary_output_limit' } }, attemptId)
   } catch {
     // Preserve the original failed-attempt settlement and pause on unsafe projection.
@@ -134,37 +134,66 @@ function dispatchGuidance(provider: AgentProvider, request: NativeConversationRe
   }
 }
 
+// A transport limit never asks a model for a summary. At most, replace old
+// closed results by reversible pointers. Keep the entire latest parallel batch.
+function transportView(provider: AgentProvider, request: NativeConversationRequest, active: NativeToolMessage[],
+  runtimeState: string | undefined, budget: CodingCapacityEvidence): CodingContext {
+  const { remainingCalls, remainingBytes } = budget
+  // A task-wide cap can leave a reader with no room for the edit and submission.
+  // Use the current body as a scheduling estimate, not a grant for three calls.
+  const reserve = remainingBytes !== null && remainingCalls !== null &&
+    remainingBytes < budget.bytes * Math.min(3, remainingCalls)
+  if ((budget.blockedBy || reserve) && request.tools.some(t => t.function.name === 'read_history')) {
+    const reduced = compactAtBoundary(active, 'transport_budget', { keepRecentToolResults: 1 })
+    if (reduced.messages !== active) {
+      const smaller = { ...request, messages: withRuntimeState(reduced.messages, runtimeState) }
+      const measured = codingRequestBudget(provider, smaller)
+      if (measured.bytes < budget.bytes && belowCodingThreshold(measured)) {
+        const reason = budget.blockedBy === 'payload_bytes' ? 'payload_bytes' : 'task_bytes'
+        return { request: smaller, local: { ...reduced, receipt: { ...reduced.receipt, reason } } }
+      }
+    }
+  }
+  assertCodingCapacity(budget)
+  return { request }
+}
+
 export function codingContext(session: NativeCodingSession, provider: AgentProvider, input: NativeConversationRequest, runtimeState?: string): CodingContext {
   const { prior, pinned, active, omitted } = codingHistoryParts(session), from = prior?.through ?? 1
   const request = { ...input, messages: withRuntimeState(active, runtimeState) }
-  const budget = nativeRequestBudget(provider, request)
-  if (belowCodingThreshold(budget)) {
-    // Guidance is optional. It cannot force compaction or alter persisted history.
-    const discovery = runtimeState && discoveryGuidance(session, active)
-    const dispatchRemaining = runtimeState ? dispatchGuidance(provider, request) : undefined
+  const budget = codingRequestBudget(provider, request)
+  if (budget.remainingCalls === 0) assertCodingCapacity(budget)
+  // Repeatedly summarizing the same tiny tail can consume every step without
+  // leaving the model a chance to act. After a summary allow up to three
+  // admitted turns for inspection, editing and submission. Hard limits always win.
+  const justSummarized = prior && !budget.blockedBy && session.attempts.slice(-3).some(a => a.id === prior.attemptId)
+  if (budget.tokenPressure === 'normal' || justSummarized) {
+    const projected = transportView(provider, request, active, runtimeState, budget)
+    const visible = projected.local?.messages ?? active
+    // Advisory counters never trigger compaction or make a fitting body fail.
+    const discovery = runtimeState && discoveryGuidance(session, visible)
+    const dispatchRemaining = runtimeState ? dispatchGuidance(provider, projected.request) : undefined
     if (runtimeState && (discovery || dispatchRemaining)) {
       const state = jsonObject(runtimeState)
-      if (!state) return { request }
-      const advised = { ...request, messages: withRuntimeState(active, JSON.stringify({ ...state, discovery, dispatchRemaining })) }
-      const measured = nativeRequestBudget(provider, advised)
-      if (belowCodingThreshold(measured) && (!dispatchRemaining || measured.bytes <= dispatchRemaining.bytes))
-        return { request: advised }
+      if (!state) return projected
+      const advised = { ...request, messages: withRuntimeState(visible, JSON.stringify({ ...state, discovery, dispatchRemaining })) }
+      if (belowCodingThreshold(codingRequestBudget(provider, advised))) return { ...projected, request: advised }
     }
-    return { request }
+    return projected
   }
   const candidate = prepareCodingSummary({
     provider, request: input, objective: session.objective, objectiveVersion: session.objectiveVersion,
     previousSummary: prior?.summary, source: session.transcript, from, visible: active.slice(pinned.length), omitted,
-    canRetainTail: tail => {
+    canRetainTail: (tail, target) => {
       const remaining = { ...request, messages: withRuntimeState([
-        ...pinned, { role: 'user' as const, content: '摘要空间'.repeat(3000) }, ...tail,
+        ...pinned, { role: 'user' as const, content: '摘'.repeat(target + 128) }, ...tail,
       ], runtimeState) }
-      return !nativeRequestBudget(provider, remaining).overflow
+      return !codingRequestBudget(provider, remaining).blockedBy
     },
   })
   if (!candidate) {
-    if (!budget.overflow) return { request }
-    throw new Error('Complete required coding context exceeds provider capacity; no model call was sent')
+    assertCodingCapacity(budget)
+    return { request }
   }
   return candidate
 }

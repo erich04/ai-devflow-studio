@@ -42,8 +42,8 @@ function telemetryReceipt(value: unknown): CompactionProvenanceReceipt | undefin
   const { boundary, reason, sourceDigest, createdAt, tokensBefore, tokensAfter, collapsedSpansCommitted, compactedToolResults } = value
   const mode = value.mode === 'microcompact' ? 'ttl_microcompact' : value.mode
   if (!isOneOf(mode, ['ttl_microcompact', 'manual', 'reactive', 'collapse']) ||
-      !isOneOf(boundary, ['cold_ttl', 'window_threshold', 'manual_compact', 'reactive_overflow', 'warm_cache']) ||
-      !isOneOf(reason, ['closed_tool_history', 'empty_history', 'skipped_warm_cache', 'provider_context_length_exceeded', 'model_summary', 'rolling_summary', 'summary_output_limit']) ||
+      !isOneOf(boundary, ['cold_ttl', 'window_threshold', 'manual_compact', 'reactive_overflow', 'warm_cache', 'transport_budget']) ||
+      !isOneOf(reason, ['closed_tool_history', 'empty_history', 'skipped_warm_cache', 'provider_context_length_exceeded', 'model_summary', 'rolling_summary', 'summary_output_limit', 'payload_bytes', 'task_bytes']) ||
       typeof sourceDigest !== 'string' || !/^[a-f0-9]{64}$/iu.test(sourceDigest) || !isTimestamp(createdAt) ||
       !isCount(tokensBefore) || !isCount(tokensAfter) || !isCount(collapsedSpansCommitted) || !isCount(compactedToolResults)) return
   const receipt: CompactionProvenanceReceipt = { mode, boundary, reason, sourceDigest, createdAt, tokensBefore, tokensAfter, collapsedSpansCommitted, compactedToolResults }
