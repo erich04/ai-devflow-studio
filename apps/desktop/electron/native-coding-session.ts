@@ -22,7 +22,7 @@ export type CodingMemoryRead = {
   toolCallId: string
   scopeDigest: string
   recalledAt: string
-  references: Array<{ id: string; contentDigest: string }>
+  references: Array<{ id: string; contentDigest: string; statementDigest?: string }>
 }
 export type CodingToolReceipt = { id: string; name: string; input: Record<string, unknown>; inputDigest: string; objectiveVersion: number; effect: 'read' | 'write' | 'command'; status: 'started' | 'completed' | 'unknown'; result?: unknown; error?: string }
 export type CodingAcceptanceWorker = { sessionId: string; objectiveVersion: number; sourceDigest: string; baselineDigest: string }
@@ -170,7 +170,7 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
           !session.toolReceipts.some(receipt => receipt.name === 'memory_search' && receipt.id === read.toolCallId && receipt.effect === 'read') ||
           !digest(read.scopeDigest) || !timestamp(read.recalledAt) || !Array.isArray(read.references) ||
           !read.references.length || read.references.length > 8 || read.references.some(item =>
-            typeof item.id !== 'string' || item.id.length > 256 || !item.id.startsWith('pm-') || !/^sha256:[a-f0-9]{64}$/u.test(item.contentDigest)))
+            (item.statementDigest!==undefined && !digest(item.statementDigest)) || typeof item.id !== 'string' || item.id.length > 256 || !item.id.startsWith('pm-') || !/^sha256:[a-f0-9]{64}$/u.test(item.contentDigest)))
         throw new Error('Invalid project memory evidence')
       calls.add(read.toolCallId)
     }

@@ -98,6 +98,7 @@ const desktopApi: DevFlowDesktopApi = {
   configureProjectMemory: (input) => ipcRenderer.invoke(ipcChannels.configureProjectMemory, input),
   listProjectMemories: (input) => ipcRenderer.invoke(ipcChannels.listProjectMemories, input),
   setStandingAgreement: (input) => ipcRenderer.invoke(ipcChannels.setStandingAgreement, input),
+  reviewProjectMemory: (input) => ipcRenderer.invoke(ipcChannels.reviewProjectMemory, input),
   updateProjectMemory: (input) => ipcRenderer.invoke(ipcChannels.updateProjectMemory, input),
   forgetProjectMemory: (input) => ipcRenderer.invoke(ipcChannels.forgetProjectMemory, input),
   forgetProjectMemorySource: (input) => ipcRenderer.invoke(ipcChannels.forgetProjectMemorySource, input),

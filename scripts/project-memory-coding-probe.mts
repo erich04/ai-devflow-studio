@@ -21,6 +21,7 @@ import { mutateNativeCodingSession } from '../apps/desktop/electron/native-codin
 import { codingHarnessFixture } from '../apps/desktop/electron/native-coding-test-fixture.ts'
 import { createProjectMemoryRecall, projectMemoryIdentity, projectMemoryStatement } from '../apps/desktop/electron/project-memory-recall.ts'
 import { projectMemoryBankId } from '../apps/desktop/electron/project-memory-store.ts'
+import {bindFixtureDecision} from './synthetic-memory-source.ts'
 import { continuityCase, exerciseContinuity } from './harness-continuity.ts'
 import { revisionCases, revisionScore } from './project-memory-revisions.ts'
 import { probeSettings, verifiedSettingReads } from './project-memory-settings.ts'
@@ -150,6 +151,9 @@ async function runArm(target: typeof targets[number] & { prior?: number; corrobo
       encryptedApiKey:null, providerId:transport.id})
     assert.equal(config.bankId, bank)
     if (active) {
+      for (let offset=0;offset<targets.length;offset+=4)
+        await bindFixtureDecision(f.store,config,'queue-'+offset,targets.slice(offset,offset+4).map(({label, capacity}) =>
+          '用户决定 ' + label + ' 的队列容量固定为 ' + capacity + ' 个任务。').join('\n'))
       const port = createProjectMemoryRecall({ store:f.store, transportAvailable:true, client:async () => client })
       registerProjectMemoryRecall(f.store, { ...port, recall:async input => {
         const data = await port.recall(input)
@@ -237,7 +241,7 @@ async function checkContinuity() {
   // user's task or the handoff. Synthesis runs only in the disposable bank.
   for (const [index, content] of [fixture.other + ' is 7200 ms.',fixture.record].entries()) {
     const operationId = randomUUID()
-    await client.retainDocument(bank,{documentId:'release-' + index, operationId, content,
+    await client.retainDocument(bank,{documentId:'artifact:release-' + index, operationId, content,
       context:'Gateway policy. Keep the exact key and both old and new delays.',
       timestamp:new Date().toISOString(), tags:['source:conversation'],metadata:{experiment:'continuity'}})
     for (let n=0; ; n++) {
@@ -302,7 +306,7 @@ async function probe() {
     const content = targets.slice(offset,offset+4).map(({label, capacity}) =>
       '用户决定 ' + label + ' 的队列容量固定为 ' + capacity + ' 个任务。').join('\n')
     await client.retainDocument(bank, {
-      documentId:'queue-' + offset, operationId, content, context:'Project decisions about separate queue capacities.',
+      documentId:'artifact:queue-' + offset, operationId, content, context:'Project decisions about separate queue capacities.',
       timestamp:new Date().toISOString(), tags:['source:conversation'], metadata:{ experiment:'coding' },
     })
     for (let check = 0; ; check++) {

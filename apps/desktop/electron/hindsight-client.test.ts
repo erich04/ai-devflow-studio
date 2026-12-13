@@ -158,7 +158,7 @@ it('recalls project memory text, preferring observations, and drops malformed re
     { id: 'f1', type: 'world', text: '撤销窗口 5 秒。', documentId: 'conversation:c1', occurredAt: '2026-10-20T08:00:00Z' },
   ])
   expect(bodies).toEqual([{ query: '删除', types: ['observation', 'world', 'experience'], prefer_observations: true,
-    budget: 'low', max_tokens: 1_000, include: { entities: null } }])
+    budget: 'low', max_tokens: 1_000, include: { entities: null, source_facts: { max_tokens: 1000, max_tokens_per_observation: 768 } } }])
   await client.recallMemories('df-memory-1', { query: '原始证据', maxTokens: 1_000, preferObservations: false })
   expect(bodies.at(-1)).toMatchObject({ prefer_observations: false, max_tokens: 1_000, budget: 'low' })
   await expect(client.recallMemories('df-memory-1', { query: '删除', maxTokens: 10 })).rejects.toThrow('protocol')
@@ -302,4 +302,42 @@ it('projects only a unique marker across failed children, never arbitrary error 
   children.push({...child,error_message:marker.replace('transport','timeout')})
   await client.operation('b','op',v=>output.push(v))
   expect(output).toEqual([marker])
+})
+
+it('retains complete bounded links for an observation without importing unrelated source payloads', async () => {
+  const revision = { df_digest: '3'.repeat(64), df_document: 'row', df_policy: 'policy' }
+  const fact = {
+    id: 'source',
+    type: 'world',
+    document_id: 'conversation:c',
+    metadata: { ...revision, other: 'internal' },
+    text: 'citations',
+  }
+  const fetcher = vi.fn<typeof fetch>(async () =>
+    Response.json({
+      results: [
+        { id: 'ok', type: 'observation', source_fact_ids: ['source'], text: 'ok' },
+        { id: 'missing', type: 'observation', source_fact_ids: ['source', 'absent'], text: 'partial' },
+        { id: 'nested', type: 'observation', source_fact_ids: ['recursive'], text: 'nested' },
+        { id: 'duplicate', type: 'observation', source_fact_ids: ['source', 'source'], text: 'two' },
+      ],
+      source_facts_truncated: true,
+      source_facts: { source: fact, recursive: { ...fact, id: 'recursive', type: 'observation' } },
+    }),
+  )
+  const client = createHindsightClient({ endpoint: 'http://127.0.0.1:8890', fetcher })
+  const rows = await client.recallMemories('df-memory-1', { query: 'why', maxTokens: 3000 })
+  const expected = {
+    id: 'source',
+    documentId: 'conversation:c',
+    text: 'citations',
+    revision: { document: 'row', digest: revision.df_digest, policy: 'policy' },
+  }
+  expect(rows[0]?.supports).toEqual([expected])
+  expect(rows.slice(1).every((row) => !row.supports)).toBe(true)
+  expect(JSON.stringify(rows)).not.toContain('internal')
+  fetcher.mockResolvedValueOnce(Response.json({ ...fact, state: 'valid' }))
+  expect(await client.readMemory('df-memory-1', 'source')).toEqual({ ...expected, type: 'world' })
+  fetcher.mockResolvedValueOnce(Response.json({ ...fact, state: 'invalidated' }))
+  await expect(client.readMemory('df-memory-1', 'source')).rejects.toThrow('protocol')
 })

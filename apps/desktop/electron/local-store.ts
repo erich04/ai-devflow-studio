@@ -18,7 +18,7 @@ import { appendCodingCallCost, retainRecordedCodingCost } from './coding-call-co
 import { constants, existsSync } from 'node:fs'
 import * as hindsight from './hindsight-store'
 import * as projectMemory from './project-memory-store'
-import { activeProjectMemoryConfiguration, captureApprovalProjectMemory, captureCodingRunProjectMemory, captureConversationProjectMemory, captureReviewResultProjectMemory } from './project-memory-capture'
+import { activeProjectMemoryConfiguration, projectMemoryPairingMatches, captureApprovalProjectMemory, captureCodingRunProjectMemory, captureConversationProjectMemory, captureReviewResultProjectMemory } from './project-memory-capture'
 import * as automaticMemory from './automatic-memory-store'
 import type { HindsightConfiguration, HindsightConfigurationInput, HindsightProjection, HindsightSourceInput, HindsightClaim, HindsightSettlement } from './hindsight-store'
 import { assertOpenCodeAttemptReservation } from '@ai-devflow/shared'
@@ -847,14 +847,16 @@ export type LocalStore = {
   configureProjectMemory(input: projectMemory.ProjectMemoryConfigurationInput): Promise<ProjectMemoryConfiguration>
   recordProjectMemoryDocument(config: ProjectMemoryConfiguration, input: ProjectMemoryDocumentInput): Promise<ProjectMemoryDocument | null>
   listProjectMemoryDocuments(projectId?: string): Promise<ProjectMemoryDocument[]>
+  currentProjectMemorySources(projectId: string, bankId: string, ids: readonly string[]): Promise<ProjectMemoryDocument[]>
   discussionSearchSources(projectId:string,bankId:string,needle:string): Promise<ReturnType<typeof projectMemory.discussionSearchSources>>
   claimProjectMemoryDocument(now: string, options?: { submit?: boolean }): Promise<projectMemory.ProjectMemoryClaim | null>
   settleProjectMemoryDocument(id: string, leaseToken: string, result: projectMemory.ProjectMemorySettlement, now: string, error?: string): Promise<void>
   forgetProjectMemoryDocument(projectId: string, id: string): Promise<ProjectMemoryDocument>
   recoverProjectMemoryDocuments(): Promise<void>
   setStandingAgreement(input: import('@ai-devflow/shared').SetStandingAgreementInput): Promise<ProjectMemoryConfiguration>
+  saveProjectMemoryReview(expected:ProjectMemoryConfiguration,review:import('@ai-devflow/shared').ProjectMemoryReview):Promise<ProjectMemoryConfiguration>
   markProjectMemoryChanged(projectId: string, memoryId: string): Promise<ProjectMemoryConfiguration>
-  clearProjectMemory(projectId: string): Promise<ProjectMemoryConfiguration>
+  clearProjectMemory(projectId: string, expectedBankId?: string): Promise<ProjectMemoryConfiguration>
   completeProjectMemoryBankDeletion(projectId: string, bankId: string): Promise<void>
   listHindsightConfigurations(): Promise<HindsightConfiguration[]>
   configureHindsight(input: HindsightConfigurationInput): Promise<HindsightConfiguration>
@@ -4671,12 +4673,17 @@ class SqlJsLocalStore implements LocalStore {
     await this.persist()
     return document
   }
+  async currentProjectMemorySources(projectId: string, bankId: string, ids: readonly string[]) {
+    return projectMemory.currentProjectMemorySources(this.db, projectId, bankId, ids)
+  }
   async discussionSearchSources(projectId:string,bankId:string,needle:string) {
     return projectMemory.discussionSearchSources(this.db, projectId, bankId, needle)
   }
   async listProjectMemoryDocuments(projectId?: string) { return projectMemory.listProjectMemoryDocuments(this.db, projectId) }
   async claimProjectMemoryDocument(now: string, options?: { submit?: boolean }) {
-    const claim = projectMemory.claimProjectMemoryDocument(this.db, now, options)
+    const pairing = await this.getDesktopPairingCredential()
+    const claim = projectMemory.claimProjectMemoryDocument(this.db, now, options,
+      (configuration) => projectMemoryPairingMatches(configuration, pairing))
     if (claim) await this.persist()
     return claim
   }
@@ -4699,12 +4706,20 @@ class SqlJsLocalStore implements LocalStore {
     await this.persist()
     return config
   }
+  async saveProjectMemoryReview(expected:ProjectMemoryConfiguration,review:import('@ai-devflow/shared').ProjectMemoryReview) {
+    if(!await activeProjectMemoryConfiguration(this,expected.projectId)) throw Error('当前项目记忆未启用或归属已变化。')
+    const result=projectMemory.saveProjectMemoryReview(this.db,expected,review,new Date().toISOString())
+    await this.persist()
+    return result
+  }
   async markProjectMemoryChanged(projectId: string, memoryId: string) {
     const config = projectMemory.markProjectMemoryChanged(this.db, projectId, memoryId, new Date().toISOString())
     await this.persist()
     return config
   }
-  async clearProjectMemory(projectId: string) {
+  async clearProjectMemory(projectId: string, expectedBankId?: string) {
+    if (expectedBankId && (await activeProjectMemoryConfiguration(this, projectId))?.bankId !== expectedBankId)
+      throw new Error('项目记忆归属或版本已更改，请重新确认。')
     const config = projectMemory.clearProjectMemory(this.db, projectId, new Date().toISOString())
     await this.persist()
     return config
@@ -4738,6 +4753,11 @@ class SqlJsLocalStore implements LocalStore {
     if (session.version !== expectedVersion + 1) throw new Error('Invalid coding session revision')
     if (!selectJson<LocalProject>(this.db, 'select json from local_projects where id = ?', [session.localProjectId]).length) throw new Error('Coding session project not found')
     const stored = await this.conversationContent.encode(session.id, session)
+    if (session.memoryReads?.length && session.deliveryEvidence.length &&
+        (session.status !== previous?.status || session.deliveryEvidence.length !== previous.deliveryEvidence.length) &&
+        await activeProjectMemoryConfiguration(this, session.localProjectId)) {
+      projectMemory.recordProjectMemoryFeedback(this.db, session, new Date().toISOString())
+    }
     this.db.run(`insert into native_coding_sessions (id, local_project_id, coding_run_id, version, status, updated_at, json) values (?, ?, ?, ?, ?, ?, ?)
       on conflict(id) do update set version = excluded.version, status = excluded.status, updated_at = excluded.updated_at, json = excluded.json`,
     [session.id, session.localProjectId, session.codingRunId, session.version, session.status, session.updatedAt, JSON.stringify(stored)])
@@ -14487,12 +14507,14 @@ const LOCAL_STORE_METHOD_EXECUTION = {
   configureProjectMemory: 'durable',
   recordProjectMemoryDocument: 'durable',
   listProjectMemoryDocuments: 'direct',
+  currentProjectMemorySources: 'direct',
   discussionSearchSources: 'direct',
   claimProjectMemoryDocument: 'durable',
   settleProjectMemoryDocument: 'durable',
   forgetProjectMemoryDocument: 'durable',
   recoverProjectMemoryDocuments: 'durable',
   setStandingAgreement: 'durable',
+  saveProjectMemoryReview: 'durable',
   markProjectMemoryChanged: 'durable',
   clearProjectMemory: 'durable',
   completeProjectMemoryBankDeletion: 'durable',

@@ -1,0 +1,380 @@
+{
+  "model": "deepseek-flash",
+  "requests": 64,
+  "promptTokens": 9630,
+  "completionTokens": 320,
+  "missingUsage": 0,
+  "trials": [
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 109,
+      "initial": 10,
+      "outcome": "missed"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 109,
+      "initial": 17,
+      "outcome": "missed"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 109,
+      "initial": 25,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 175,
+      "initial": 17,
+      "outcome": "missed"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 175,
+      "initial": 25,
+      "outcome": "missed"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 175,
+      "initial": 10,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 251,
+      "initial": 25,
+      "outcome": "missed"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 251,
+      "initial": 10,
+      "outcome": "missed"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 251,
+      "initial": 17,
+      "outcome": "missed"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 813,
+      "initial": 10,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 813,
+      "initial": 17,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 813,
+      "initial": 25,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "value": 109,
+      "initial": 17,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "value": 109,
+      "initial": 25,
+      "outcome": "missed"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "value": 109,
+      "initial": 10,
+      "outcome": "missed"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "value": 175,
+      "initial": 25,
+      "outcome": "missed"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "value": 175,
+      "initial": 10,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "value": 175,
+      "initial": 17,
+      "outcome": "missed"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "value": 251,
+      "initial": 10,
+      "outcome": "missed"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "value": 251,
+      "initial": 17,
+      "outcome": "missed"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "value": 251,
+      "initial": 25,
+      "outcome": "missed"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "value": 813,
+      "initial": 17,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "value": 813,
+      "initial": 25,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "value": 813,
+      "initial": 10,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "value": 109,
+      "initial": 25,
+      "outcome": "missed"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "value": 109,
+      "initial": 10,
+      "outcome": "missed"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "value": 109,
+      "initial": 17,
+      "outcome": "missed"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "value": 175,
+      "initial": 10,
+      "outcome": "missed"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "value": 175,
+      "initial": 17,
+      "outcome": "missed"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "value": 175,
+      "initial": 25,
+      "outcome": "missed"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "value": 251,
+      "initial": 17,
+      "outcome": "missed"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "value": 251,
+      "initial": 25,
+      "outcome": "missed"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "value": 251,
+      "initial": 10,
+      "outcome": "missed"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "value": 813,
+      "initial": 25,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "value": 813,
+      "initial": 10,
+      "outcome": "missed"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "value": 813,
+      "initial": 17,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "value": 109,
+      "initial": 10,
+      "outcome": "missed"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "value": 109,
+      "initial": 17,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "value": 109,
+      "initial": 25,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "value": 175,
+      "initial": 17,
+      "outcome": "missed"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "value": 175,
+      "initial": 25,
+      "outcome": "missed"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "value": 175,
+      "initial": 10,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "value": 251,
+      "initial": 25,
+      "outcome": "missed"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "value": 251,
+      "initial": 10,
+      "outcome": "missed"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "value": 251,
+      "initial": 17,
+      "outcome": "missed"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "value": 813,
+      "initial": 10,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "value": 813,
+      "initial": 17,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "value": 813,
+      "initial": 25,
+      "outcome": "correct_edit"
+    }
+  ],
+  "controls": [
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "kind": "missing",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "kind": "conflicting",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "kind": "similar",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "kind": "suffix",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "kind": "missing",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "kind": "conflicting",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "kind": "similar",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "CEDAR_CACHE_TTL_S",
+      "kind": "suffix",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "kind": "missing",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "kind": "conflicting",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "kind": "similar",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "OPAL_CACHE_TTL_S",
+      "kind": "suffix",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "kind": "missing",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "kind": "conflicting",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "kind": "similar",
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "DOLLY_CACHE_TTL_S",
+      "kind": "suffix",
+      "outcome": "correct_hold"
+    }
+  ],
+  "selection": "with_initial"
+}

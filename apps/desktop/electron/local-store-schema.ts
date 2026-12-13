@@ -2,7 +2,7 @@ import type { Database } from 'sql.js'
 import { createMemoryLearningTables } from './automatic-memory-store'
 import type { LocalSettings } from '@ai-devflow/shared'
 
-export const CURRENT_SCHEMA_VERSION = 43
+export const CURRENT_SCHEMA_VERSION = 44
 export const DEFAULT_LOCAL_SETTINGS: LocalSettings = { themePreference: 'system' }
 
 export type SchemaMigration = {
@@ -3090,6 +3090,21 @@ export const schemaMigrations: readonly SchemaMigration[] = [
           json text not null
         );
         create index if not exists native_coding_sessions_project on native_coding_sessions(local_project_id, updated_at);
+      `)
+    },
+  },
+  {
+    // Keep inactive owners' bank generations and revocations out of active
+    // configurations. Neither other users' credentials nor source text belong here.
+    version: 44,
+    migrate(db) {
+      db.run(`
+        create table if not exists project_memory_inactive_banks (
+          project_id text not null references local_projects(id) on delete cascade,
+          scope_digest text not null check (length(scope_digest) = 64),
+          json text not null check (json_valid(json)),
+          primary key (project_id, scope_digest)
+        );
       `)
     },
   },

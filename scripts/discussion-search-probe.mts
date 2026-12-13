@@ -111,12 +111,19 @@ await withIsolatedHindsight(async ({ endpoint, imageId }) => {
       },
     })
     const port = createProjectMemoryRecall({ store, transportAvailable: true, client: async () => adapter })
-    const trials: (import('../packages/shared/src/index.ts').DiscussionSearchStats & {action:string;pages:number;recovered:boolean})[] = []
+    const trials: (import('../packages/shared/src/index.ts').DiscussionSearchStats & {
+      action: string
+      pages: number
+      recovered: boolean
+    })[] = []
     async function ask(query: string, action: string) {
       const previous = reads
       const answer = await port.search({ projectId, query, limit: 3 })
-      const stats = port.lastSearch(config)
+      const active = await store.getProjectMemoryConfiguration(projectId)
+      assert(active)
+      const stats = port.lastSearch(active)
       assert(answer && stats && stats.elapsedMs < 5000)
+      assert.equal(stats.returned, answer.items.length)
       const recovered = answer.items.some((row) => row.text.includes('Lantern-472'))
       assert(!JSON.stringify(answer).includes('备用方案名'))
       trials.push({ action, ...stats, pages: reads - previous, recovered })
@@ -132,7 +139,8 @@ await withIsolatedHindsight(async ({ endpoint, imageId }) => {
     assert(!missing.recovered && missing.stats.sourceMatch && missing.stats.primary === 'empty')
     await store.forgetProjectMemoryDocument(projectId, item.id)
     // Deliberately leave the fact on the server to simulate asynchronous deletion.
-    assert((await ask('筛选验收用例', 'local-forget')).stats.returned === 0)
+    const forgotten = await ask('筛选验收用例', 'local-forget')
+    assert(!forgotten.recovered && forgotten.stats.returned === 0 && !forgotten.stats.sourceMatch)
     console.log(JSON.stringify({ imageId, settings, aborted, trials }))
   } finally {
     store.close()

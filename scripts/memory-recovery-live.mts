@@ -5,6 +5,7 @@ import { randomUUID, randomBytes } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createHindsightClient } from '../apps/desktop/electron/hindsight-client.ts'
 import { createMemoryModelRelay, type MemoryRelayCall } from '../apps/desktop/electron/memory-model-relay.ts'
+import { exerciseProvenance } from './memory-provenance-live.mts'
 import { resumeConsolidation } from '../apps/desktop/electron/memory-consolidation-recovery.ts'
 import { PROJECT_MEMORY_MISSIONS, inspectHighConfidenceOutboundSecrets } from '../packages/shared/src/index.ts'
 
@@ -17,9 +18,10 @@ assert(
   'Explicit opt-in, local image ID and provider key required.',
 )
 const stopRelay = process.argv[3] === '--offline-restart'
-assert(process.argv.length === (stopRelay ? 4 : 3))
-const name = 'df-bank-lab-' + randomUUID(),
-  bank = 'df-memory-' + randomUUID()
+const provenance = process.argv[3] === '--provenance'
+assert(process.argv.length === (stopRelay || provenance ? 4 : 3))
+const name = 'df-bank-lab-' + randomUUID()
+let bank = 'df-memory-' + randomUUID()
 const token = randomBytes(32).toString('hex'),
   endpoint = 'https://api.deepseek.com'
 const docker = (...args: string[]) =>
@@ -195,87 +197,100 @@ try {
   )
   output({ event: 'fresh-bank', image, ms: Date.now() - started })
   const client = createHindsightClient({ endpoint: root, timeoutMs: 30000 })
-  await client.configureMemoryBank(bank, PROJECT_MEMORY_MISSIONS)
-  // In the restart arm make the handoff deterministic. Hindsight will not
-  // start consolidating until the project relay is completely closed.
-  async function auto(enabled: boolean) {
-    const r = await fetch(root + '/v1/default/banks/' + bank + '/config', {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ updates: { enable_auto_consolidation: enabled } }),
-      redirect: 'error',
-      signal: AbortSignal.timeout(15000),
-    })
-    assert(r.ok && (await r.json()).config.enable_auto_consolidation === enabled)
-  }
-  if (stopRelay) await auto(false)
-  const retain = async () => {
-    const operationId = randomUUID()
-    await client.retainDocument(bank, {
-      operationId,
-      documentId: 'design-report',
-      context: 'Approved technical decision for a synthetic project.',
-      content:
-        'The Atlas team chose port 4781 for the local preview server. This decision supersedes the temporary preview setup.',
-      tags: ['demo'],
-      metadata: { kind: 'design' },
-      timestamp: new Date().toISOString(),
-    })
-    const markers: string[] = []
-    const status = await until(
-      () => client.operation(bank, operationId, (m) => markers.push(m)),
-      (s) => ['completed', 'failed', 'cancelled'].includes(s),
+  if (provenance) {
+    phase = 'provenance'
+    await exerciseProvenance(
+      root,
+      client,
+      (id) => {
+        bank = id
+      },
+      output,
     )
-    const linked = markers.some(
-      (m) => events.some((e) => e.marker === m) && ids.has('model-call-' + m.split(':')[2]!.slice(0, -1)),
+    output({ event: 'verified-provenance', requests, paidInputs, paidOutputs, ms: Date.now() - started })
+  } else {
+    await client.configureMemoryBank(bank, PROJECT_MEMORY_MISSIONS)
+    // In the restart arm make the handoff deterministic. Hindsight will not
+    // start consolidating until the project relay is completely closed.
+    async function auto(enabled: boolean) {
+      const r = await fetch(root + '/v1/default/banks/' + bank + '/config', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ updates: { enable_auto_consolidation: enabled } }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+      })
+      assert(r.ok && (await r.json()).config.enable_auto_consolidation === enabled)
+    }
+    if (stopRelay) await auto(false)
+    const retain = async () => {
+      const operationId = randomUUID()
+      await client.retainDocument(bank, {
+        operationId,
+        documentId: 'design-report',
+        context: 'Approved technical decision for a synthetic project.',
+        content:
+          'The Atlas team chose port 4781 for the local preview server. This decision supersedes the temporary preview setup.',
+        tags: ['demo'],
+        metadata: { kind: 'design' },
+        timestamp: new Date().toISOString(),
+      })
+      const markers: string[] = []
+      const status = await until(
+        () => client.operation(bank, operationId, (m) => markers.push(m)),
+        (s) => ['completed', 'failed', 'cancelled'].includes(s),
+      )
+      const linked = markers.some(
+        (m) => events.some((e) => e.marker === m) && ids.has('model-call-' + m.split(':')[2]!.slice(0, -1)),
+      )
+      output({ event: 'retain', status, linked, ms: Date.now() - started })
+      return { status, linked }
+    }
+    const first = await retain()
+    assert(first.status === 'failed' && events.length)
+    phase = 'extract'
+    const second = await retain()
+    assert(second.status === 'completed')
+    const counts = () => client.consolidationStats(bank)
+    if (stopRelay) {
+      await relay.close()
+      output({ event: 'relay-closed', ...(await counts()), ms: Date.now() - started })
+      await client.startConsolidation(bank)
+    }
+    const failed = await until(counts, (s) => s.failed > 0 && s.active === 0)
+    output({ event: 'exhausted', ...failed, ms: Date.now() - started })
+    // Replace the relay process interface. No prior in-memory operation latch is reused.
+    if (!stopRelay) await relay.close()
+    phase = 'resume'
+    relay = await open(relayPort)
+    const inspect = async () => ({ ...(await counts()), revision: 'same-disposable-bank' })
+    if (stopRelay) await auto(true)
+    const action = await resumeConsolidation(
+      {
+        inspect,
+        assertCurrent: async (expected) => assert.equal(expected, 'same-disposable-bank'),
+        recover: () => client.recoverConsolidation(bank),
+        start: () => client.startConsolidation(bank),
+      },
+      await inspect(),
     )
-    output({ event: 'retain', status, linked, ms: Date.now() - started })
-    return { status, linked }
+    output({ event: 'submitted', ...action })
+    assert(action.status === 'submitted' && action.reset === failed.failed)
+    const after = await until(counts, (s) => !s.active && !s.pending && !s.failed)
+    const observations = await client.listMemories(bank, { type: 'observation', offset: 0, limit: 20 })
+    const numberRecovered = observations.items.some((item) => item.text.includes('4781'))
+    output({
+      event: 'confirmed',
+      ...after,
+      observations: observations.total,
+      numberRecovered,
+      requests,
+      paidInputs,
+      paidOutputs,
+      ms: Date.now() - started,
+    })
+    assert(first.linked && numberRecovered)
   }
-  const first = await retain()
-  assert(first.status === 'failed' && events.length)
-  phase = 'extract'
-  const second = await retain()
-  assert(second.status === 'completed')
-  const counts = () => client.consolidationStats(bank)
-  if (stopRelay) {
-    await relay.close()
-    output({ event: 'relay-closed', ...(await counts()), ms: Date.now() - started })
-    await client.startConsolidation(bank)
-  }
-  const failed = await until(counts, (s) => s.failed > 0 && s.active === 0)
-  output({ event: 'exhausted', ...failed, ms: Date.now() - started })
-  // Replace the relay process interface. No prior in-memory operation latch is reused.
-  if (!stopRelay) await relay.close()
-  phase = 'resume'
-  relay = await open(relayPort)
-  const inspect = async () => ({ ...(await counts()), revision: 'same-disposable-bank' })
-  if (stopRelay) await auto(true)
-  const action = await resumeConsolidation(
-    {
-      inspect,
-      assertCurrent: async (expected) => assert.equal(expected, 'same-disposable-bank'),
-      recover: () => client.recoverConsolidation(bank),
-      start: () => client.startConsolidation(bank),
-    },
-    await inspect(),
-  )
-  output({ event: 'submitted', ...action })
-  assert(action.status === 'submitted' && action.reset === failed.failed)
-  const after = await until(counts, (s) => !s.active && !s.pending && !s.failed)
-  const observations = await client.listMemories(bank, { type: 'observation', offset: 0, limit: 20 })
-  const numberRecovered = observations.items.some((item) => item.text.includes('4781'))
-  output({
-    event: 'confirmed',
-    ...after,
-    observations: observations.total,
-    numberRecovered,
-    requests,
-    paidInputs,
-    paidOutputs,
-    ms: Date.now() - started,
-  })
-  assert(first.linked && numberRecovered)
 } catch (error) {
   output({
     event: 'not-confirmed',

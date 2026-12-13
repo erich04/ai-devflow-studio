@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   STANDING_AGREEMENT_BYTES, type StandingAgreement,
   PROJECT_KNOWLEDGE_PAGES,
   type AgentProviderConfig, type ProjectKnowledgePageId, type ProjectKnowledgePages, type ProjectMemoryDocumentStatus, type ProjectMemoryKind,
-  type ProjectMemoryPage, type ProjectMemorySourceKind, type ProjectMemoryStatus, type ProjectMemoryRetrievalSettings,
+  type ProjectMemoryItem, type ProjectMemoryPage, type ProjectMemorySourceKind, type ProjectMemoryStatus, type ProjectMemoryRetrievalSettings,
 } from '@ai-devflow/shared'
 import { getDesktopApi, type DevFlowDesktopApi } from '../desktop-api'
 import { MemoryConsolidation } from './MemoryConsolidation'
@@ -11,7 +11,7 @@ import { ConversationBody } from '../ConversationBody'
 
 type Api = Pick<DevFlowDesktopApi, 'getProjectMemoryStatus' | 'configureProjectMemory' | 'listProjectMemories' | 'updateProjectMemory' |
   'forgetProjectMemory' | 'forgetProjectMemorySource' | 'clearProjectMemory'> &
-  Partial<Pick<DevFlowDesktopApi, 'memoryConsolidation' | 'inspectProjectMemoryRetrieval' | 'setStandingAgreement' | 'listAgentProviders' | 'listProjectKnowledgePages' | 'refreshProjectKnowledgePage'>>
+  Partial<Pick<DevFlowDesktopApi, 'reviewProjectMemory' | 'memoryConsolidation' | 'inspectProjectMemoryRetrieval' | 'setStandingAgreement' | 'listAgentProviders' | 'listProjectKnowledgePages' | 'refreshProjectKnowledgePage'>>
 
 const KINDS: Array<{ kind: ProjectMemoryKind; label: string; empty: string }> = [
   { kind: 'observation', label: '观察', empty: '还没有归纳出观察。写入几次讨论或编码记录后会出现。' },
@@ -28,7 +28,7 @@ function relayDescription(marker:string) {
 }
 const SOURCE_LABEL: Record<ProjectMemorySourceKind, string> = { conversation: '讨论', coding_run: '编码记录', artifact: '流程文档', legacy: '旧版记忆', commit: '提交记录' }
 const STATUS_LABEL: Record<ProjectMemoryDocumentStatus, string> = {
-  queued: '等待写入', submitted: '写入中', retained: '已写入', failed: '写入失败', delete_pending: '正在忘记', deleted: '已忘记',
+  queued: '等待写入', submitted: '写入中', retained: '已写入', excluded: '仅本地保留', failed: '写入失败', delete_pending: '正在忘记', deleted: '已忘记',
 }
 const DEFAULT_ENDPOINT = 'http://127.0.0.1:8890'
 /** The essentials page, the one coding briefs include. */
@@ -80,7 +80,30 @@ function StandingEditor({ agreement, busy, save }: { agreement: StandingAgreemen
 }
 
 /** ADR 0030: one place to switch project memory on or off and to see, edit, delete or clear what it learned. */
-export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: string; api?: Api }) {
+function reviewStatus(item: ProjectMemoryItem) {
+  const r = item.review
+  if (!r) return item.kind === 'observation' ? '召回时核对每一条来源事实' : '召回时核对来源'
+  const label =
+    r.reason === 'superseded'
+      ? '已被更新的决定替代'
+      : r.reason === 'pending'
+        ? '本地已隔离，远端变更待核对'
+        : r.reason === 'failed_check'
+          ? '独立验收未通过，暂时隔离'
+          : r.changed
+            ? '内容已变化，待重新核对'
+            : r.expired
+              ? '确认已过期，暂时隔离'
+              : { quarantined: '已隔离', deleted: '已移除', confirmed: '已确认', corrected: '已更正' }[r.state]
+  return [label, '版本 ' + r.version, r.expiresAt && !r.expired && !r.changed ? '有效至 ' + time(r.expiresAt) : '']
+    .filter(Boolean)
+    .join(' · ')
+}
+
+export function ProjectMemoryPanel(props:{ projectId:string; api?:Api }) {
+  return <ProjectMemorySettings key={props.projectId} {...props}/>
+}
+function ProjectMemorySettings({ projectId, api: injected }: { projectId: string; api?: Api }) {
   const api = injected ?? getDesktopApi()
   const [status, setStatus] = useState<ProjectMemoryStatus>()
   const [providers, setProviders] = useState<AgentProviderConfig[]>([])
@@ -92,7 +115,7 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
   const [query, setQuery] = useState('')
   const [offset, setOffset] = useState(0)
   const [page, setPage] = useState<ProjectMemoryPage>()
-  const [editing, setEditing] = useState<{ id: string; text: string }>()
+  const [editing, setEditing] = useState<{ id: string; text: string; expectedRevision: string }>()
   const [confirmClear, setConfirmClear] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -122,20 +145,43 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
   }, [api, projectId])
 
   const configured = Boolean(status?.configured)
+  const requestedPage = useRef(0)
+  const requestedKnowledge = useRef(0)
   const loadPage = useCallback(async () => {
+    const request = ++requestedPage.current
     if (!api?.listProjectMemories || !configured) return
     try {
       setListError('')
-      setPage(await api.listProjectMemories({ projectId, kind, ...(query ? { query } : {}), ...(offset ? { offset } : {}) }))
-    } catch (reason) { setPage(undefined); setListError(message(reason, '无法读取记忆列表。')) }
+      const next = await api.listProjectMemories({ projectId, kind, ...(query ? { query } : {}), ...(offset ? { offset } : {}) })
+      if (requestedPage.current === request) setPage(next)
+    } catch (reason) {
+      if (requestedPage.current !== request) return
+      setPage(undefined)
+      setListError(message(reason, '无法读取记忆列表。'))
+    }
   }, [api, configured, projectId, kind, query, offset])
-  useEffect(() => { void loadPage() }, [loadPage])
+  useEffect(() => {
+    setPage(undefined)
+    void loadPage()
+    return () => { requestedPage.current++ }
+  }, [loadPage])
   const loadPages = useCallback(async () => {
+    const request = ++requestedKnowledge.current
     if (!api?.listProjectKnowledgePages || !configured) return
-    try { setPagesError(''); setPages(await api.listProjectKnowledgePages({ projectId })) }
-    catch (reason) { setPages(undefined); setPagesError(message(reason, '无法读取知识页。')) }
+    try {
+      setPagesError('')
+      const next = await api.listProjectKnowledgePages({ projectId })
+      if (requestedKnowledge.current === request) setPages(next)
+    } catch (reason) {
+      if (requestedKnowledge.current !== request) return
+      setPages(undefined)
+      setPagesError(message(reason, '无法读取知识页。'))
+    }
   }, [api, configured, projectId])
-  useEffect(() => { void loadPages() }, [loadPages])
+  useEffect(() => {
+    void loadPages()
+    return () => { requestedKnowledge.current++ }
+  }, [loadPages])
 
   if (!api?.getProjectMemoryStatus || !api.configureProjectMemory) return null
 
@@ -146,18 +192,19 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       if (next) { setStatus(next); if (next.providerId) setProviderId(next.providerId) }
       setApiKey(''); setEditing(undefined); setConfirmClear(false)
       if (reload) { await loadPage(); await loadPages() }
-    } catch (reason) { setError(message(reason, '项目记忆操作未完成。')) }
+    } catch (reason) { setError(message(reason, '项目记忆操作未完成。')); if (reload) await loadPage() }
     finally { setBusy(false) }
   }
   const configure = (enabled: boolean) => act(() => api.configureProjectMemory!({ projectId, enabled, endpoint, providerId,
     ...(apiKey ? { apiKey } : {}) }))
   const counts = status?.counts ?? {}
   const kindInfo = KINDS.find((item) => item.kind === kind)!
-  const pageEnd = page ? page.offset + page.items.length : 0
+  const pageEnd = page ? Math.min(page.total, page.offset + page.limit) : 0
   const knowledge = pages?.pages.find((item) => item.id === pageId)
   async function refreshKnowledgePage(id: ProjectKnowledgePageId) {
     setBusy(true); setPagesError(''); setPageNotice('')
     try {
+      requestedKnowledge.current++
       setPages(await api!.refreshProjectKnowledgePage!({ projectId, pageId: id }))
       setPageNotice('已开始整理，通常需要几十秒；完成后点「重新读取」查看。')
     } catch (reason) { setPagesError(message(reason, '知识页没有开始整理。')) }
@@ -169,7 +216,7 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       <strong>项目记忆</strong>
       <span className={`pill ${status?.enabled ? 'good' : 'soft'}`}>{status?.enabled ? '已开启' : configured ? '已关闭' : '未开启'}</span>
     </div>
-    <p>DevFlow 自动把讨论、编码记录和已批准的流程文档交给 Hindsight 学习，不需要逐条确认。编码、阶段 Agent、Gate 评审和讨论会带上相关记忆作为背景参考；记忆不能代替审批或测试。</p>
+    <p>开启后，Hindsight 从你的讨论发言、已批准的流程文档、提交记录和宿主测试统计中提取信息。助手的回复不会作为讨论证据写入。召回时会核对来源，你可以在下方确认、更正或隔离记忆。</p>
     {status?.unavailableReason && <p className="error-note" role="status">{status.unavailableReason}</p>}
 
     {status && !status.enabled && <details open={!configured}>
@@ -186,7 +233,7 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
         <label className="field"><span>Hindsight API Key（可选）</span>
           <input className="input" aria-label="项目记忆 Hindsight API Key" type="password" autoComplete="new-password" value={apiKey}
             disabled={busy} placeholder="本机服务留空即可" onChange={(event) => setApiKey(event.target.value)} /></label>
-        <p className="empty-note">Hindsight 抽取和归纳时的模型调用经本机中继计入团队项目预算，通常每个来源不到 0.1 美分。需要先把本地项目配对到团队项目。</p>
+        <p className="empty-note">Hindsight 抽取和归纳时的模型调用经本机中继计入团队项目预算，实际费用取决于模型和内容长度。需要先把本地项目配对到团队项目。</p>
         <div className="project-memory-actions">
           <button type="button" className="primary-button" disabled={busy || !providerId || !endpoint.trim()} onClick={() => void configure(true)}>开启项目记忆</button>
           {!providerId && <span className="project-memory-meta">先在「设置／模型与执行方式」保存一个 Provider。</span>}
@@ -200,15 +247,15 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       <button type="button" className="ghost-button" disabled={busy} onClick={() => void configure(false)}>关闭项目记忆</button>
       <button type="button" className="ghost-button" disabled={busy} onClick={() => setConfirmClear(true)}>清空记忆…</button>
     </div>}
-    {confirmClear && <div className="agent-advisory" role="alertdialog" aria-label="确认清空项目记忆">
-      <span>清空后，已学到的记忆全部删除，已写入过的讨论和记录不会再写入；之后的新内容照常学习。不能撤销。</span>
+    {confirmClear && status?.bankId && <div className="agent-advisory" role="alertdialog" aria-label="确认清空项目记忆">
+      <span>立即停止使用本库记忆并清除常驻约定，后台将删除远端旧库。已写入过的来源不会重新学习。此操作不能撤销。</span>
       <div className="project-memory-actions">
         <button type="button" className="ghost-button" disabled={busy}
-          onClick={() => void act(() => api.clearProjectMemory!({ projectId, confirm: 'clear' }))}>确认清空</button>
+          onClick={() => void act(() => api.clearProjectMemory!({ projectId, bankId: status.bankId!, confirm: 'clear' }))}>确认清空</button>
         <button type="button" className="ghost-button" disabled={busy} onClick={() => setConfirmClear(false)}>取消</button>
       </div>
     </div>}
-    {configured && <p className="project-memory-meta">来源：已写入 {counts.retained ?? 0} · 等待 {(counts.queued ?? 0) + (counts.submitted ?? 0)} · 写入失败 {counts.failed ?? 0} · 已忘记 {(counts.deleted ?? 0) + (counts.delete_pending ?? 0)}</p>}
+    {configured && <p className="project-memory-meta">来源：已写入 {counts.retained ?? 0} · 等待 {(counts.queued ?? 0) + (counts.submitted ?? 0)} · 仅本地 {counts.excluded ?? 0} · 写入失败 {counts.failed ?? 0} · 已忘记 {(counts.deleted ?? 0) + (counts.delete_pending ?? 0)}</p>}
 
     {status?.projectId === projectId && status.enabled && status.bankId && api.memoryConsolidation &&
       <MemoryConsolidation key={projectId+'-'+status.bankId} load={api.memoryConsolidation} projectId={projectId}
@@ -231,8 +278,12 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
           ? <ConversationBody message={{ id: `knowledge-${knowledge.id}`, role: 'assistant', text: knowledge.content, format: 'markdown', createdAt: knowledge.refreshedAt ?? '' }} showFormatToggle={false} />
           : <p className="empty-note">还没有内容。积累了相关记忆后会自动整理；删除或修改记忆后会先清空，再重新整理。</p>}
         <small className="project-memory-meta">{[knowledge.refreshedAt ? `整理于 ${time(knowledge.refreshedAt)}` : '', knowledge.stale ? '有新记忆，稍后更新' : '',
-          knowledge.failedAt ? '最近一次整理失败，保留上一版' : '', knowledge.id === 'essentials' ? '编码简报可附上本页；讨论、阶段 Agent 和 Gate 评审按剩余容量附上简版' : ''].filter(Boolean).join(' · ')}</small>
+          knowledge.failedAt ? '最近一次整理失败，保留上一版' : '', knowledge.id === 'essentials' && knowledge.content.trim() ? (knowledge.contextReview?.approved ? '已允许作为项目上下文，至 '+time(knowledge.contextReview.expiresAt!) : '这份摘要只供阅读，核对并确认后才会随任务发送') : ''].filter(Boolean).join(' · ')}</small>
         <div className="project-memory-actions">
+          {knowledge.contextReview && api.reviewProjectMemory && status?.enabled && <button type="button" className="ghost-button"
+            disabled={busy} onClick={()=>void act(()=>api.reviewProjectMemory!({ projectId, memoryId:'devflow-essentials',
+            action:knowledge.contextReview!.approved?'quarantine':'confirm',expectedRevision:knowledge.contextReview!.expectedRevision }))}>
+            {knowledge.contextReview.approved?'停止附加本版':'允许附加本版 30 天'}</button>}
           {api.refreshProjectKnowledgePage && <button type="button" className="ghost-button" disabled={busy || !status?.enabled}
             onClick={() => void refreshKnowledgePage(knowledge.id)}>立即整理</button>}
           <button type="button" className="ghost-button" disabled={busy} onClick={() => { setPageNotice(''); void loadPages() }}>重新读取</button>
@@ -245,10 +296,10 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
 
     {configured && <div className="stack" aria-label="已学到的记忆">
       <div className="project-memory-actions" role="tablist" aria-label="记忆类型">
-        {KINDS.map((item) => <button key={item.kind} type="button" role="tab" aria-selected={kind === item.kind}
+        {KINDS.map((item) => <button key={item.kind} type="button" role="tab" disabled={busy} aria-selected={kind === item.kind}
           className={kind === item.kind ? 'primary-button' : 'ghost-button'} onClick={() => { setKind(item.kind); setOffset(0); setEditing(undefined) }}>{item.label}</button>)}
       </div>
-      <form className="project-memory-search" role="search" onSubmit={(event) => { event.preventDefault(); setQuery(search.trim()); setOffset(0) }}>
+      <form className="project-memory-search" role="search" onSubmit={(event) => { event.preventDefault(); if (!busy) { setQuery(search.trim()); setOffset(0) } }}>
         <input className="input" aria-label="搜索记忆" type="search" value={search} placeholder="按文字搜索" onChange={(event) => setSearch(event.target.value)} />
         <button type="submit" className="ghost-button">搜索</button>
       </form>
@@ -258,34 +309,50 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       {page && page.items.length > 0 && <ul className="project-memory-list" aria-label="记忆列表">
         {page.items.map((item) => <li key={item.id} className="agent-evidence-card">
           {editing?.id === item.id ? <>
-            <textarea className="input" aria-label="编辑记忆内容" value={editing.text} rows={3} disabled={busy} onChange={(event) => setEditing({ id: item.id, text: event.target.value })} />
+            <textarea className="input" aria-label="编辑记忆内容" value={editing.text} rows={3} disabled={busy} onChange={(event) => setEditing({ ...editing, text: event.target.value })} />
+            {editing.expectedRevision !== item.expectedRevision && <p className="error-note">这条记忆已更新。请复制草稿，取消后核对新版本。</p>}
             <div className="project-memory-actions">
-              <button type="button" className="ghost-button" disabled={busy || !editing.text.trim()}
-                onClick={() => void act(() => api.updateProjectMemory!({ projectId, memoryId: item.id, text: editing.text }))}>保存修改</button>
+              <button type="button" className="ghost-button" disabled={busy || !editing.text.trim() || editing.expectedRevision !== item.expectedRevision}
+                onClick={() => void act(() => api.updateProjectMemory!({ projectId, memoryId: item.id, expectedRevision:editing.expectedRevision,text: editing.text }))}>保存修改</button>
               <button type="button" className="ghost-button" disabled={busy} onClick={() => setEditing(undefined)}>取消</button>
             </div>
           </> : <p>{item.text}</p>}
           <small className="project-memory-meta">{[item.date, item.source ? `${SOURCE_LABEL[item.source.sourceKind]}：${item.source.title}` : '', item.editedAt ? '已手动修改' : '']
             .filter(Boolean).join(' · ')}</small>
-          {item.kind !== 'observation' && editing?.id !== item.id && <div className="project-memory-actions">
-            <button type="button" className="ghost-button" disabled={busy} onClick={() => setEditing({ id: item.id, text: item.text })}>编辑</button>
+          <small className="project-memory-meta">{reviewStatus(item)}</small>
+          {api.reviewProjectMemory && status?.enabled && item.expectedRevision && editing?.id!==item.id &&
+            <div className="project-memory-actions">
+              {item.kind!=='observation' && item.source && <button type="button" className="ghost-button" disabled={busy}
+                onClick={()=>void act(()=>api.reviewProjectMemory!({projectId,memoryId:item.id,action:'confirm',expectedRevision:item.expectedRevision!}))}>
+                确认有效 30 天</button>}
+              {item.review?.state!=='quarantined' && <button type="button" className="ghost-button" disabled={busy}
+                onClick={()=>void act(()=>api.reviewProjectMemory!({projectId,memoryId:item.id,action:'quarantine',expectedRevision:item.expectedRevision!}))}>隔离</button>}
+            </div>}
+          {status?.enabled && item.kind !== 'observation' && item.expectedRevision && editing?.id !== item.id && <div className="project-memory-actions">
+            <button type="button" className="ghost-button" disabled={busy} onClick={() => setEditing({ id: item.id, text: item.text, expectedRevision: item.expectedRevision! })}>编辑</button>
             <button type="button" className="ghost-button" disabled={busy}
-              onClick={() => void act(() => api.forgetProjectMemory!({ projectId, memoryId: item.id }))}>删除</button>
+              onClick={() => void act(() => api.forgetProjectMemory!({ projectId, memoryId: item.id, expectedRevision:item.expectedRevision! }))}>删除</button>
           </div>}
         </li>)}
       </ul>}
       {page && (page.offset > 0 || pageEnd < page.total) && <div className="project-memory-actions">
-        <button type="button" className="ghost-button" disabled={page.offset === 0} onClick={() => setOffset(Math.max(0, page.offset - page.limit))}>上一页</button>
+        <button type="button" className="ghost-button" disabled={busy || page.offset === 0} onClick={() => setOffset(Math.max(0, page.offset - page.limit))}>上一页</button>
         <span>{page.offset + 1}–{pageEnd} / {page.total}</span>
-        <button type="button" className="ghost-button" disabled={pageEnd >= page.total} onClick={() => setOffset(pageEnd)}>下一页</button>
+        <button type="button" className="ghost-button" disabled={busy || pageEnd >= page.total} onClick={() => setOffset(pageEnd)}>下一页</button>
       </div>}
     </div>}
 
+    {status?.enabled && status.feedback && <details>
+      <summary>编码明确引用的记忆 · {status.feedback.passed+status.feedback.failed} 次</summary>
+      <p>关联修改通过独立验收 {status.feedback.passed} 次，未通过 {status.feedback.failed} 次。待核对的隔离项 {status.feedback.isolated} 条。</p>
+      <small>统计最近 128 次提交引用。仅检索未引用的不计入。验收结果用于排查，不能单独证明某条记忆正确或错误。</small>
+    </details>}
     {status?.enabled && status.lastSearch && <details>
       <summary>最近一次讨论检索 · {status.lastSearch.elapsedMs} ms</summary>
       <p>{{ hits:'主查询已命中', empty:'主查询无匹配', timeout:'主查询超时', failed:'主查询失败' }[status.lastSearch.primary]}，
         {{ unused:'未启用补查',hits:'从有效事实中补查到记录',empty:'有效事实补查无匹配',timeout:'补查超时',failed:'补查失败' }[status.lastSearch.fallback]}。
         共返回 {status.lastSearch.returned} 条。</p>
+      {!!status.lastSearch.withheld && <p>已排除 {status.lastSearch.withheld} 条无法核验或已失效的候选。</p>}
       {status.lastSearch.sourceMatch && <p>当时的已入库讨论中，用户原文包含查询词。此次没有找到对应事实，可能与抽取或检索范围有关。</p>}
       <small>补查范围为本项目近期讨论关联的有效事实。只保留本次应用运行期间的状态，不保存检索词。</small>
     </details>}
@@ -293,6 +360,7 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
     {status?.enabled && status.lastRecall && <details>
       <summary>最近一次自动召回 · {status.lastRecall.elapsedMs} ms</summary>
       <p>共 {status.lastRecall.queries} 个查询，返回上限合计 {status.lastRecall.tokenLimit} tokens。收到 {status.lastRecall.candidates} 条，合并后 {status.lastRecall.uniqueItems} 条，预算内可选 {status.lastRecall.fitItems} 条。</p>
+      {!!status.lastRecall.withheld && <p>另有 {status.lastRecall.withheld} 条候选未通过来源或有效性检查。</p>}
       {status.lastRecall.primaryStatus === 'empty' && <p>主查询没有匹配的记忆。</p>}
       {status.lastRecall.rerankStatus && <p>本机重排{status.lastRecall.rerankMethod === 'lexical' ? '（关键词）' : status.lastRecall.rerankMethod === 'similarity' ? '（句向量）' : ''} · {{
         reranked: '已完成', rerank_skipped: '已跳过，使用初排', rerank_timeout: '超时，已回退初排', rerank_failed: '失败，已回退初排',

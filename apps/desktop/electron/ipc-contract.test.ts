@@ -68,6 +68,7 @@ import {
   parseForgetProjectMemorySourceInput,
   parseListProjectMemoriesInput,
   parseUpdateProjectMemoryInput,
+  parseReviewProjectMemoryInput,
   parseValidateTestCommandInput,
 } from './ipc-contract'
 
@@ -1381,16 +1382,23 @@ describe('project memory IPC boundaries', () => {
     for (const extra of [{ kind: 'candidate' }, { offset: -1 }, { offset: 1.5 }, { query: 'x'.repeat(201) }, { bankId: 'df-memory-x' }]) {
       expect(() => parseListProjectMemoriesInput({ projectId: 'project-1', kind: 'observation', ...extra })).toThrow()
     }
-    expect(parseUpdateProjectMemoryInput({ projectId: 'project-1', memoryId: 'o1', text: ' 撤销窗口 10 秒。 ' }))
-      .toEqual({ projectId: 'project-1', memoryId: 'o1', text: '撤销窗口 10 秒。' })
+    const target = { projectId: 'project-1', memoryId: 'o1', expectedRevision: 'e'.repeat(64) }
+    for(const action of ['confirm','quarantine'])expect(parseReviewProjectMemoryInput({...target,action})).toEqual({...target,action})
+    for(const extra of [{action:'promote'}, {expectedRevision:undefined}, {expiresAt:'never'}, {memoryId:'../bad'}])
+      expect(()=>parseReviewProjectMemoryInput({...target,action:'confirm',...extra})).toThrow()
+    expect(()=>parseForgetProjectMemoryInput({ projectId:'project-1',memoryId:'o1' })).toThrow()
+    expect(parseUpdateProjectMemoryInput({ ...target, text: ' 撤销窗口 10 秒。 ' }))
+      .toEqual({ ...target, text: '撤销窗口 10 秒。' })
     for (const extra of [{ text: '   ' }, { text: '记'.repeat(1_400) }, { memoryId: '../o1' }, { memoryId: 'pm-o1 x' }]) {
-      expect(() => parseUpdateProjectMemoryInput({ projectId: 'project-1', memoryId: 'o1', text: 'x', ...extra })).toThrow()
+      expect(() => parseUpdateProjectMemoryInput({ ...target, text: 'x', ...extra })).toThrow()
     }
-    expect(parseForgetProjectMemoryInput({ projectId: 'project-1', memoryId: 'o1' })).toEqual({ projectId: 'project-1', memoryId: 'o1' })
-    expect(() => parseForgetProjectMemoryInput({ projectId: 'project-1', memoryId: 'o1', reason: 'x' })).toThrow()
+    expect(parseForgetProjectMemoryInput(target)).toEqual(target)
+    expect(() => parseForgetProjectMemoryInput({ ...target, reason: 'x' })).toThrow()
     expect(parseForgetProjectMemorySourceInput({ projectId: 'project-1', documentId: 'doc-1' })).toEqual({ projectId: 'project-1', documentId: 'doc-1' })
-    expect(parseClearProjectMemoryInput({ projectId: 'project-1', confirm: 'clear' })).toEqual({ projectId: 'project-1', confirm: 'clear' })
-    for (const confirm of [undefined, true, 'yes']) expect(() => parseClearProjectMemoryInput({ projectId: 'project-1', confirm })).toThrow()
+    const clear = { projectId: 'project-1', bankId: 'df-memory-' + '1'.repeat(32), confirm: 'clear' }
+    expect(parseClearProjectMemoryInput(clear)).toEqual(clear)
+    expect(() => parseClearProjectMemoryInput({ projectId: 'project-1', confirm: 'clear' })).toThrow()
+    for (const confirm of [undefined, true, 'yes']) expect(() => parseClearProjectMemoryInput({ ...clear, confirm })).toThrow()
   })
 })
 

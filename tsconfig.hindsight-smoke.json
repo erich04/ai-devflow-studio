@@ -27,6 +27,8 @@
     "scripts/project-memory-full-fixtures.mts",
     "scripts/project-memory-rerank-eval.mts",
     "scripts/discussion-search-probe.mts",
+    "scripts/memory-lifecycle.mts",
+    "scripts/memory-lifecycle-cases.test.ts",
     "scripts/standing-agreement-live.mts",
     "scripts/pr-design-review-live.mts",
     "scripts/project-memory-retry-probe.mts",

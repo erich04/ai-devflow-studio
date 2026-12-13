@@ -4,11 +4,14 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { expect } from '@playwright/test'
 import type { ProjectMemoryStatus, ProjectMemoryRetrievalSettings, LocalProject } from '../packages/shared/src/index.ts'
+import { createLocalStore } from '../apps/desktop/electron/local-store.ts'
+import { bindFixtureDecision } from './synthetic-memory-source.ts'
 import { HINDSIGHT_PROTOCOL } from '../apps/desktop/electron/hindsight-client.ts'
 import { withIsolatedHindsight } from './disposable-hindsight.mts'
 import { chooseAvailableE2ePortBase } from './e2e-runtime.mjs'
 import {
   createWorkspace,
+  databasePath,
   createSampleRepo,
   startTeamApi,
   createTeamProject,
@@ -72,7 +75,7 @@ await withIsolatedHindsight(async ({ endpoint, imageId }) => {
     })
     assert(status.enabled && status.pairedProject && status.bankId && status.bankId.startsWith('df-memory-'))
     const url = endpoint + '/v1/default/banks/' + encodeURIComponent(status.bankId) + '/config'
-    async function configure(updates?: Record<string, boolean>) {
+    async function configure(updates?: Record<string, boolean | string>) {
       const response = await fetch(url, {
         method: updates ? 'PATCH' : 'GET',
         signal: AbortSignal.timeout(5000),
@@ -104,6 +107,36 @@ await withIsolatedHindsight(async ({ endpoint, imageId }) => {
       .toBe(preference)
     await desktop.app.close()
     desktop = undefined
+    // Seed a single linked fact without calling a model. Only open the
+    // throwaway profile while Electron is closed. Earlier than any queued work.
+    const decision = 'SESSION_WINDOW_S = 109'
+    const correction = 'SESSION_WINDOW_S = 251'
+    const timestamp = '2025-11-05T00:00:00.000Z'
+    const store = await createLocalStore({ dbPath: databasePath(workspace) })
+    try {
+      const current = await store.getProjectMemoryConfiguration(projectId)
+      assert(current?.bankId === status.bankId)
+      await bindFixtureDecision(store, current, 'session-window', decision, timestamp)
+    } finally {
+      await store.close()
+    }
+    await configure({
+      enable_reranking: false,
+      enable_observations: false,
+      enable_auto_consolidation: false,
+      retain_extraction_mode: 'chunks',
+    })
+    const retained = await fetch(url.replace(/config$/u, 'memories'), {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(60000),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        async: false,
+        items: [{ document_id: 'artifact:session-window', content: decision, timestamp }],
+      }),
+    })
+    assert(retained.ok && ((await retained.json()) as { success?: boolean }).success)
     // Deliberately reset an app-managed flag. Its restoration proves that startup actually ran.
     const changed = await configure({
       enable_graph_retrieval: true,
@@ -124,8 +157,38 @@ await withIsolatedHindsight(async ({ endpoint, imageId }) => {
     await mkdir('out/memory-restart', { recursive: true })
     const screenshot = (await mkdtemp('out/memory-restart/run-')) + '/settings.png'
     await restored.screenshot({ path: screenshot, scale: 'css', animations: 'disabled' })
+    const facts = async (app: DesktopApp) => {
+      const region = app.page.getByRole('region', { name: '项目记忆' })
+      await region.getByRole('tab', { name: '事实', exact: true }).click()
+      return region.getByRole('list', { name: '记忆列表' }).getByRole('listitem').filter({ hasText: 'session-window' })
+    }
+    const card = await facts(desktop)
+    await expect(card.getByText(decision, { exact: true })).toBeVisible()
+    await card.getByRole('button', { name: '确认有效 30 天' }).click()
+    await expect(card.getByText(/已确认 · 版本 1/)).toBeVisible()
+    await card.getByRole('button', { name: '编辑' }).click()
+    await card.getByLabel('编辑记忆内容').fill(correction)
+    await card.getByRole('button', { name: '保存修改' }).click()
+    await expect(card.getByText(correction, { exact: true })).toBeVisible()
+    await expect(card.getByText(/已更正 · 版本 3/)).toBeVisible()
+    await card.getByRole('button', { name: '隔离' }).click()
+    await expect(card.getByText(/已隔离 · 版本 4/)).toBeVisible()
+    await desktop.app.close()
+    desktop = await launchDesktop({ workspace, apiUrl, env })
+    await panelFor(desktop)
+    const held = await facts(desktop)
+    await expect(held.getByText(/已隔离 · 版本 4/)).toBeVisible()
+    await expect(held.getByText(correction, { exact: true })).toBeVisible()
+    await held.screenshot({
+      path: screenshot.replace('settings.png', 'review.png'),
+      animations: 'disabled',
+      scale: 'css',
+    })
     console.log(
       JSON.stringify({
+        reviewed: true,
+        corrected: true,
+        isolatedAfterRestart: true,
         imageId,
         before,
         after,

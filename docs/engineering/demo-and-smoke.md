@@ -9,7 +9,7 @@
 ## 基础前提
 
 - Team/API/Postgres 须报告 Team schema v40，包含服务商权威过期时间、有边界的服务商重试、已验证发布证据采用，以及仅含元数据的 Agent Runtime、Memory 和 Coordination 投影契约。
-- Electron/SQLite 须报告 Desktop schema v43。数据库结构以[桌面迁移](../../apps/desktop/electron/local-store-schema.ts)和[团队定义](../../apps/api/src/db/schema.ts)为准。
+- Electron/SQLite 须报告 Desktop schema v44。数据库结构以[桌面迁移](../../apps/desktop/electron/local-store-schema.ts)和[团队定义](../../apps/api/src/db/schema.ts)为准。
 - Web/API/Postgres 演练需要已认证的 owner、lead 和已配对桌面身份。
 - GitHub 交付演练需要已核验的 GitHub App 仓库绑定、经过测试的权威受管工作树提交、PR 交付包和精确的交付意图（Delivery Intent）。
 - 日常演示使用模拟 GitHub 客户端和本地裸仓库。真实私有 GitHub 沙箱仅用于发布验收，须另行获得与候选版本绑定的授权。

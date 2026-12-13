@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
@@ -6,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { CODING_MEMORY_RECALL_BUDGET, CONVERSATION_MEMORY_RECALL_BUDGET } from '@ai-devflow/shared'
 import { HindsightError, type HindsightClient, type HindsightMemory } from './hindsight-client'
 import { createLocalStore, type LocalStore } from './local-store'
+import { essentialsReview, reviewProjectMemory } from './project-memory-review'
 import { createProjectMemoryRecall, fuseRecalledMemories, preferNearbyRevision, PROJECT_MEMORY_ESSENTIALS_ID, projectMemoryStatement } from './project-memory-recall'
 
 const directories: string[] = []
@@ -29,10 +31,39 @@ async function fixture(options: { transport?: boolean; reranker?: import('./proj
   const config = await store.configureProjectMemory({ projectId: 'project', ownerUserId: owner.userId, enabled: true,
     endpoint: 'http://127.0.0.1:8890', encryptedApiKey: null, providerId: 'deepseek' })
   const client = { recallMemories: vi.fn(async (_bank: string, _input: { query: string; maxTokens: number }) => memories) }
+  // These tests exercise query planning, fusion and revocation. Supply an
+  // approved document for each synthetic primary hit. Fallback still uses
+  // the local conversation and the real SQLite source lookup.
+  const synthetic = new Map<string, import('@ai-devflow/shared').ProjectMemoryDocument>()
+  const lookup = store.currentProjectMemorySources.bind(store)
+  vi.spyOn(store, 'currentProjectMemorySources').mockImplementation(async (project, bank, ids) => [
+    ...(await lookup(project, bank, ids)),
+    ...ids.flatMap((id) => (synthetic.has(id) ? [synthetic.get(id)!] : [])),
+  ])
+  const backed = (item: HindsightMemory): HindsightMemory => {
+    const documentId =
+      'artifact:fixture-' +
+      createHash('sha256')
+        .update(JSON.stringify([item.id, item.text]))
+        .digest('hex')
+    synthetic.set(documentId, {
+      id: documentId,
+      documentId,
+      occurredAt: now,
+      sourceKind: 'artifact',
+      payload: item.text,
+      context: 'approved',
+      tags: ['kind:design'],
+    } as import('@ai-devflow/shared').ProjectMemoryDocument)
+    return item.type === 'observation'
+      ? { ...item, supports: [{ id: 'evidence-' + item.id, text: item.text, documentId }] }
+      : { ...item, documentId }
+  }
   const degraded: string[] = []
   const recall = createProjectMemoryRecall({ store, transportAvailable: options.transport ?? true,
     ...(options.reranker ? { reranker: options.reranker } : {}),
-    client: async () => client as unknown as HindsightClient, onDegraded: (reason) => degraded.push(reason) })
+    client: async () => ({...client,recallMemories:async (...args:Parameters<typeof client.recallMemories>)=>
+      (await client.recallMemories(...args)).map(backed)}) as unknown as HindsightClient, onDegraded: (reason) => degraded.push(reason) })
   return { store, config, owner: owner.userId, client, recall, degraded }
 }
 
@@ -151,7 +182,12 @@ it('keeps the whole request\'s memory when an ask fails, and none when the whole
   expect(degraded.length).toBeGreaterThan(0)
 })
 
-it('rejects an old or undated essentials page after curation, but accepts a newer rewrite', async () => {
+async function confirmPage(store: LocalStore, client:unknown, page:import('./hindsight-client').HindsightMentalModel) {
+  const configuration=(await store.getProjectMemoryConfiguration('project'))!
+  const {expectedRevision}=essentialsReview(configuration,page)!
+  await reviewProjectMemory({store,client:client as HindsightClient,configuration},{projectId:'project',memoryId:page.id,expectedRevision,action:'confirm'})
+}
+it('accepts only a reviewed rewrite after curation and drops a new automatic rewrite', async () => {
   const { recall, client, store, owner } = await fixture()
   const config = await store.markProjectMemoryChanged('project', PROJECT_MEMORY_ESSENTIALS_ID)
   const cleared = Date.parse(config.changedMemories![PROJECT_MEMORY_ESSENTIALS_ID]!)
@@ -162,16 +198,21 @@ it('rejects an old or undated essentials page after curation, but accepts a newe
   list.mockResolvedValue([page]); expect(await read()).toBeNull()
   list.mockResolvedValue([{ ...page, refreshedAt: new Date(cleared).toISOString() }]); expect(await read()).toBeNull()
   list.mockResolvedValue([{ ...page, refreshedAt: new Date(cleared + 1000).toISOString() }])
+  expect(await read()).toBeNull()
+  await confirmPage(store,client,{...page,refreshedAt:new Date(cleared+1000).toISOString()})
   expect((await read())?.statement).toContain('A rule')
+  list.mockResolvedValue([{ ...page, content:'another rule', refreshedAt:new Date(cleared+1100).toISOString() }])
+  expect(await read()).toBeNull()
 })
 
 it('gives the coding brief the essentials page, whole lines within its limit, and nothing when it is empty or unavailable', async () => {
-  const { recall, client, owner } = await fixture()
+  const { recall, client, owner, store } = await fixture()
   const listMentalModels = vi.fn(async () => [
     { id: 'devflow-conventions', content: '## 约定\n- 很长的页面', stale: false },
     { id: 'devflow-essentials', content: `- 代码注释统一用英文\n- 样式用 CSS Modules，密钥 sk-abcdefghijklmnopqrstuvwxyz0123456789 不入库\n${'- 很长的规则说明\n'.repeat(400)}`, stale: false },
   ])
   Object.assign(client, { listMentalModels })
+  await confirmPage(store,client,(await listMentalModels())[1]!)
   const item = await recall.conventions({ projectId: 'project', userId: owner })
   expect(item).toMatchObject({ id: 'pm-devflow-essentials', contentDigest: expect.stringMatching(/^sha256:/u) })
   expect(item!.statement.split('\n')[0]).toMatch(/^Project conventions that apply to every task/u)
@@ -650,7 +691,7 @@ async function discussionSearchFixture() {
     tags: ['source:conversation'],
     payload: JSON.stringify([
       { role: 'assistant', content: 'Invented-name' },
-      { role: 'user', content: '筛选验收用例名称为 Only-local-942。' },
+      { role: 'user', content: '筛选验收用例名称为 Only-local-942。筛选验收用例名称为 Filter-88。' },
     ]),
   })
   const at = new Date(Date.now() + 3_600_000).toISOString()
@@ -738,4 +779,19 @@ it('cancels a blocked page request without logging the search text or returning 
     return new Promise(() => {})
   })
   await expect(ask(undefined, stop.signal)).rejects.toMatchObject({ name: 'AbortError' })
+})
+
+it('does not merge votes for the same claim backed by different source revisions', () => {
+  const fact = { id: 'item', text: 'Cache for 30 seconds.', type: 'world' as const, documentId: 'artifact:one' }
+  const revision = { document: 'document', digest: 'a'.repeat(64), policy: 'test' }
+  const proof = { id: 'source', text: fact.text, documentId: fact.documentId, revision }
+  const a = { id: 'summary', text: fact.text, type: 'observation' as const, supports: [proof] }
+  const b = { ...a, supports: [{ ...proof, revision: { ...revision, digest: 'b'.repeat(64) } }] }
+  expect(
+    fuseRecalledMemories([
+      [a, fact],
+      [b, { ...fact, revision }],
+    ]),
+  ).toEqual({ memories: [], conflictingIds: 2 })
+  expect(fuseRecalledMemories([[a], [{ ...a }]]).memories).toEqual([a])
 })

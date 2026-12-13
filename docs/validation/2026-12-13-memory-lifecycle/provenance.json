@@ -1,0 +1,130 @@
+{
+  "first": [
+    {
+      "event": "fresh-bank",
+      "image": "sha256:77e776a17b02b571500a193fa34a9f006fa5f15284303f3b616bd23a734ec525",
+      "ms": 10539
+    },
+    {
+      "event": "relay",
+      "sequence": 1,
+      "phase": "provenance",
+      "status": "succeeded",
+      "category": null,
+      "paidRequests": 1,
+      "ms": 12352
+    },
+    {
+      "event": "relay",
+      "sequence": 2,
+      "phase": "provenance",
+      "status": "succeeded",
+      "category": null,
+      "paidRequests": 2,
+      "ms": 13653
+    },
+    {
+      "event": "extracted",
+      "facts": 1,
+      "observations": 1,
+      "recallItems": 2,
+      "bindings": 1,
+      "linkedObservations": 1,
+      "extractedCorrect": true,
+      "echoFound": false,
+      "recalledCorrect": true
+    },
+    {
+      "event": "relay",
+      "sequence": 3,
+      "phase": "provenance",
+      "status": "succeeded",
+      "category": null,
+      "paidRequests": 3,
+      "ms": 17900
+    },
+    {
+      "event": "correction",
+      "newVisible": true,
+      "oldVisible": false
+    },
+    {
+      "event": "erasure",
+      "remoteWhilePending": 2,
+      "visibleAfterRestart": 0,
+      "deleted": true,
+      "remoteAfterDeletion": 0
+    },
+    {
+      "event": "verified-provenance",
+      "requests": 3,
+      "paidInputs": 11423,
+      "paidOutputs": 313,
+      "ms": 19335
+    }
+  ],
+  "repeated": [
+    {
+      "event": "fresh-bank",
+      "image": "sha256:77e776a17b02b571500a193fa34a9f006fa5f15284303f3b616bd23a734ec525",
+      "ms": 8929
+    },
+    {
+      "event": "relay",
+      "sequence": 1,
+      "phase": "provenance",
+      "status": "succeeded",
+      "category": null,
+      "paidRequests": 1,
+      "ms": 10809
+    },
+    {
+      "event": "relay",
+      "sequence": 2,
+      "phase": "provenance",
+      "status": "succeeded",
+      "category": null,
+      "paidRequests": 2,
+      "ms": 11879
+    },
+    {
+      "event": "extracted",
+      "facts": 1,
+      "observations": 1,
+      "recallItems": 2,
+      "bindings": 1,
+      "linkedObservations": 1,
+      "extractedCorrect": true,
+      "echoFound": false,
+      "recalledCorrect": true
+    },
+    {
+      "event": "relay",
+      "sequence": 3,
+      "phase": "provenance",
+      "status": "succeeded",
+      "category": null,
+      "paidRequests": 3,
+      "ms": 16168
+    },
+    {
+      "event": "correction",
+      "newVisible": true,
+      "oldVisible": false
+    },
+    {
+      "event": "erasure",
+      "remoteWhilePending": 2,
+      "visibleAfterRestart": 0,
+      "deleted": true,
+      "remoteAfterDeletion": 0
+    },
+    {
+      "event": "verified-provenance",
+      "requests": 3,
+      "paidInputs": 11454,
+      "paidOutputs": 326,
+      "ms": 17733
+    }
+  ]
+}

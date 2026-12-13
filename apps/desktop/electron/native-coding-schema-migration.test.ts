@@ -76,8 +76,8 @@ async function retainAt(dbPath: string, version: number, dropped: string[]) {
 
 describe('Native v3 schema after merging main', () => {
   it('appends Native v3 after the released main migrations', () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(43)
-    expect(schemaMigrations.slice(-5).map((migration) => migration.version)).toEqual([39, 40, 41, 42, 43])
+    expect(CURRENT_SCHEMA_VERSION).toBe(44)
+    expect(schemaMigrations.slice(-6).map((migration) => migration.version)).toEqual([39, 40, 41, 42, 43, 44])
   })
 
   it('opens a database the draft branch wrote at its own schema 39 and adds what main 39 created', async () => {
@@ -107,7 +107,7 @@ describe('Native v3 schema after merging main', () => {
     draft.close()
 
     const store = await createLocalStore({ dbPath })
-    expect(await store.getSchemaVersion()).toBe(43)
+    expect(await store.getSchemaVersion()).toBe(44)
     expect(await store.listNativeCodingSessions('missing-project')).toEqual([])
     expect(await store.listHindsightConfigurations()).toEqual([])
     expect(await store.listProjectMemoryConfigurations()).toEqual([])
@@ -131,7 +131,7 @@ describe('Native v3 schema after merging main', () => {
     retained.close()
 
     const store = await createLocalStore({ dbPath: seeded.dbPath })
-    expect(await store.getSchemaVersion()).toBe(43)
+    expect(await store.getSchemaVersion()).toBe(44)
     expect(await store.listProjects()).toEqual([project])
     const keptSessions = dropped.includes('native_coding_sessions') ? [] : [seeded.session]
     const keptMemory = dropped.includes('project_memory_configurations') ? [] : [seeded.memory]
@@ -151,7 +151,7 @@ describe('Native v3 schema after merging main', () => {
     migrated.close()
   })
 
-  it('changes nothing when migration 43 runs again', async () => {
+  it('changes nothing when the latest migration reopens', async () => {
     const seeded = await seededDatabase()
     const SQL = await sql()
     const before = new SQL.Database(await readFile(seeded.dbPath))
@@ -160,7 +160,7 @@ describe('Native v3 schema after merging main', () => {
     await retainAt(seeded.dbPath, 42, [])
 
     const store = await createLocalStore({ dbPath: seeded.dbPath })
-    expect(await store.getSchemaVersion()).toBe(43)
+    expect(await store.getSchemaVersion()).toBe(44)
     expect(await store.getNativeCodingSession(seeded.session.id)).toEqual(seeded.session)
     expect(await store.listProjectMemoryConfigurations()).toEqual([seeded.memory])
     expect(await store.listProjectMemoryDocuments()).toEqual(seeded.documents)

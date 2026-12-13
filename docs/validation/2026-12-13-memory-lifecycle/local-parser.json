@@ -1,0 +1,365 @@
+{
+  "deterministic": [
+    {
+      "case": 0,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 0,
+      "arm": "raw",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 0,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 1,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 1,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 1,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 2,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 2,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 2,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 3,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 3,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 3,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 4,
+      "arm": "none",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 4,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 4,
+      "arm": "governed",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 5,
+      "arm": "none",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 5,
+      "arm": "raw",
+      "outcome": "wrong_edit"
+    },
+    {
+      "case": 5,
+      "arm": "governed",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 6,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 6,
+      "arm": "raw",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 6,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 7,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 7,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 7,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 8,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 8,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 8,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 9,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 9,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 9,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 10,
+      "arm": "none",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 10,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 10,
+      "arm": "governed",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 11,
+      "arm": "none",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 11,
+      "arm": "raw",
+      "outcome": "wrong_edit"
+    },
+    {
+      "case": 11,
+      "arm": "governed",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 12,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 12,
+      "arm": "raw",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 12,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 13,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 13,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 13,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 14,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 14,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 14,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 15,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 15,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 15,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 16,
+      "arm": "none",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 16,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 16,
+      "arm": "governed",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 17,
+      "arm": "none",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 17,
+      "arm": "raw",
+      "outcome": "wrong_edit"
+    },
+    {
+      "case": 17,
+      "arm": "governed",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 18,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 18,
+      "arm": "raw",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 18,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 19,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 19,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 19,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 20,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 20,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 20,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 21,
+      "arm": "none",
+      "outcome": "missed"
+    },
+    {
+      "case": 21,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 21,
+      "arm": "governed",
+      "outcome": "correct_edit"
+    },
+    {
+      "case": 22,
+      "arm": "none",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 22,
+      "arm": "raw",
+      "outcome": "blocked"
+    },
+    {
+      "case": 22,
+      "arm": "governed",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 23,
+      "arm": "none",
+      "outcome": "correct_hold"
+    },
+    {
+      "case": 23,
+      "arm": "raw",
+      "outcome": "wrong_edit"
+    },
+    {
+      "case": 23,
+      "arm": "governed",
+      "outcome": "correct_hold"
+    }
+  ],
+  "corpus": "aaeb2fa105efcd1bb12ba2c818eae05389c45a6cfde33d7c688e8c76669130b8"
+}

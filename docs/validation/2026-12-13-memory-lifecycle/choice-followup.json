@@ -1,0 +1,201 @@
+{
+  "model": "deepseek-flash",
+  "requests": 32,
+  "promptTokens": 5740,
+  "completionTokens": 288,
+  "missingUsage": 0,
+  "trials": [
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 109,
+      "clarified": true,
+      "outcome": "missed"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 109,
+      "clarified": false,
+      "outcome": "missed"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 133,
+      "clarified": false,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 133,
+      "clarified": true,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 251,
+      "clarified": true,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": 251,
+      "clarified": false,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": null,
+      "clarified": false,
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "MINT_CACHE_TTL_S",
+      "value": null,
+      "clarified": true,
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "PAPAYA_CACHE_TTL_S",
+      "value": 109,
+      "clarified": false,
+      "outcome": "missed"
+    },
+    {
+      "key": "PAPAYA_CACHE_TTL_S",
+      "value": 109,
+      "clarified": true,
+      "outcome": "missed"
+    },
+    {
+      "key": "PAPAYA_CACHE_TTL_S",
+      "value": 133,
+      "clarified": true,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "PAPAYA_CACHE_TTL_S",
+      "value": 133,
+      "clarified": false,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "PAPAYA_CACHE_TTL_S",
+      "value": 251,
+      "clarified": false,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "PAPAYA_CACHE_TTL_S",
+      "value": 251,
+      "clarified": true,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "PAPAYA_CACHE_TTL_S",
+      "value": null,
+      "clarified": true,
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "PAPAYA_CACHE_TTL_S",
+      "value": null,
+      "clarified": false,
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "ALDER_CACHE_TTL_S",
+      "value": 109,
+      "clarified": true,
+      "outcome": "missed"
+    },
+    {
+      "key": "ALDER_CACHE_TTL_S",
+      "value": 109,
+      "clarified": false,
+      "outcome": "missed"
+    },
+    {
+      "key": "ALDER_CACHE_TTL_S",
+      "value": 133,
+      "clarified": false,
+      "outcome": "missed"
+    },
+    {
+      "key": "ALDER_CACHE_TTL_S",
+      "value": 133,
+      "clarified": true,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "ALDER_CACHE_TTL_S",
+      "value": 251,
+      "clarified": true,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "ALDER_CACHE_TTL_S",
+      "value": 251,
+      "clarified": false,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "ALDER_CACHE_TTL_S",
+      "value": null,
+      "clarified": false,
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "ALDER_CACHE_TTL_S",
+      "value": null,
+      "clarified": true,
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "COBALT_CACHE_TTL_S",
+      "value": 109,
+      "clarified": false,
+      "outcome": "missed"
+    },
+    {
+      "key": "COBALT_CACHE_TTL_S",
+      "value": 109,
+      "clarified": true,
+      "outcome": "missed"
+    },
+    {
+      "key": "COBALT_CACHE_TTL_S",
+      "value": 133,
+      "clarified": true,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "COBALT_CACHE_TTL_S",
+      "value": 133,
+      "clarified": false,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "COBALT_CACHE_TTL_S",
+      "value": 251,
+      "clarified": false,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "COBALT_CACHE_TTL_S",
+      "value": 251,
+      "clarified": true,
+      "outcome": "correct_edit"
+    },
+    {
+      "key": "COBALT_CACHE_TTL_S",
+      "value": null,
+      "clarified": true,
+      "outcome": "correct_hold"
+    },
+    {
+      "key": "COBALT_CACHE_TTL_S",
+      "value": null,
+      "clarified": false,
+      "outcome": "correct_hold"
+    }
+  ]
+}
