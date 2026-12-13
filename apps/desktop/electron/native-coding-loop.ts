@@ -217,7 +217,7 @@ export class NativeCodingLoop {
       session.transcript.push({ role: 'tool', tool_call_id: session.question.toolCallId, content: JSON.stringify({ answer: command.text, source: 'human' }) })
       if (session.binding?.independentVerificationRequired && !session.parent) {
         session.independentVerification ??= { plans: [], humanInputs: [] }
-        session.independentVerification.humanInputs.push({ id: command.id, text: `澄清问题：${session.question.text}\n用户回答：${command.text}`, objectiveVersion: session.objectiveVersion })
+        session.independentVerification.humanInputs.push({ id: command.id, answer: command.text, text: `澄清问题：${session.question.text}\n用户回答：${command.text}`, objectiveVersion: session.objectiveVersion })
       }
       session.commands.push({ id: command.id, digest }); delete session.question; session.status = 'ready'
     })

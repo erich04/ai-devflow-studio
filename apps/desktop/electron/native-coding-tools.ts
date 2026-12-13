@@ -30,7 +30,8 @@ import { codingExtensionNames, type createCodingExtensions } from './native-codi
 // in the local command store, including when reconciling a crashed session.
 function commandResult(receipt: CodingCommandReceipt) {
   const { id, status, exitCode, startedAt, completedAt, planDigest, outputBytes, phase, preparationExitCode, temporaryCleanupStatus, sandbox } = receipt
-  return { id, status, exitCode, startedAt, completedAt, planDigest, outputBytes, phase, preparationExitCode, temporaryCleanupStatus, sandbox }
+  return { id, status, exitCode, startedAt, completedAt, planDigest, outputBytes, phase, preparationExitCode, temporaryCleanupStatus, sandbox,
+    ...(receipt.plan.startRevision && { startRevision: receipt.plan.startRevision }) }
 }
 
 export type CodingTaskAuthority = { scope: AgentRuntimeScope; runVersion: number; policyVersion: number; expiresAt: string; allowCandidateEdits: boolean; commands: CodingCommandPlan[] }
@@ -332,14 +333,15 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         plan = codingCommandWithDependencyCache(plan, dependencies)
         if (dependencies.plan) plan = { ...plan, preparation: { executable: dependencies.plan.executable, args: dependencies.plan.args, timeoutMs: dependencies.plan.timeoutMs } }
       }
-      const startRevision = name === 'run_test_plan' || input.planIndex === 0 ? (await workspace.inspect()).digest : undefined
+      // The durable command owns the start identity, including after recovery.
+      if (name === 'run_test_plan' || input.planIndex === 0) plan = { ...plan, startRevision: (await workspace.inspect()).digest }
       const started = await host.commands.start(
         `${host.sessionId}:${ctx.operationId}`,
         plan,
         workspace.candidatePath,
         ctx.signal,
       )
-      if (name !== 'run_test_plan' || !input.waitMs) return { ...commandResult(started), ...(startRevision && { startRevision }) }
+      if (name !== 'run_test_plan' || !input.waitMs) return commandResult(started)
       // One launch, same public stream and byte offsets as read_command. Never
       // treat a pending process as a pass, or use an id chosen by the caller.
       const page = await host.commands.read(started.id, 0, 4096, {
@@ -348,7 +350,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         publicLog: true,
       })
       return {
-        ...commandResult(page.receipt), startRevision,
+        ...commandResult(page.receipt),
         ...(page.receipt.status === 'failed' && { output: page.output, nextOffset: page.nextOffset }),
       }
     }
@@ -379,7 +381,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       }
       const dependencies = await codingDependencyPlan(workspace.candidatePath, current.binding?.profile ?? { kind: 'trusted_local' }, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(current.binding?.dependencyCacheVersion))
       const revision = await workspace.freeze({ id: `changeset-${codingDigest(`${host.sessionId}:${ctx.operationId}`)}`, sessionId: host.sessionId, codingRunId: current.codingRunId, objectiveVersion: current.objectiveVersion, policyVersion: host.authority.policyVersion, testPlanDigest: codingDigest(JSON.stringify({ testPlan: current.binding?.testPlanDigest ?? host.testPlanDigest, dependencies: dependencies.digest })), summary: String(input.summary), now: new Date().toISOString() },
-        (changes, target) => inspectProposal(workspace, current, changes, target.digest, ctx.signal, input.regressionPaths as string[] | undefined))
+        (changes, target) => inspectProposal(workspace, current, changes, target.digest, host.commands, ctx.signal, input.regressionPaths as string[] | undefined))
       await change(draft => { if (!draft.revisions.some(item => item.id === revision.id)) draft.revisions.push(revision) })
       return { revisionId: revision.id, digest: revision.digest, summary: revision.summary, fileCount: revision.operations.length }
     }

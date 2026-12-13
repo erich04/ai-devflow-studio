@@ -59,7 +59,8 @@ export class DeliveryProgress {
       ...(row.dimension && {dimension:row.dimension}),
     }))
     this.repairs.push({ revision, failed, skipped:proof.coverage.skipped })
-    return { status:'repair' as const,
+    const failure = failed.length && failed.every(item => item.reason === 'unexpected_result') ? 'assertion' as const : 'command' as const
+    return { status:'repair' as const, failure,
       feedback:'Independent acceptance failed: ' + (failed.length ? JSON.stringify(failed) : 'unchanged revision') +
         '. Inspect these code paths and repair your implementation. Only the declared files are delivered.' }
   }

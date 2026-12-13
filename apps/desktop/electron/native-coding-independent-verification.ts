@@ -37,7 +37,7 @@ export type IndependentCheckResult = {
 }
 export type IndependentVerificationState = {
   plans: FrozenIndependentChecks[]
-  humanInputs: Array<{ id: string; text: string; objectiveVersion: number }>
+  humanInputs: Array<{ id: string; text: string; objectiveVersion: number; answer?: string }>
   drafts?: Array<{ attemptId: string; objectiveVersion: number; sourceDigest: string; feedback: string; truncated?: true; authorTurn?:PrivateAuthorTurn; preflightStatus?: 'valid' | 'invalid' | 'unavailable'; correctCases?: true; reselect?:true; progress?:true; retainedCaseIds?:string[]; partial?:PartialFixtureCases; plan?: FrozenIndependentChecks; selection?: FixtureSelection }>
 }
 const digestPattern = /^[a-f0-9]{64}$/u
@@ -80,7 +80,8 @@ export function validateFrozenIndependentChecks(value: FrozenIndependentChecks):
 export function validateIndependentVerification(state: IndependentVerificationState, previous?: IndependentVerificationState): void {
   if (!state || !Array.isArray(state.plans) || !Array.isArray(state.humanInputs) || new Set(state.plans.map(plan => `${plan.objectiveVersion}:${plan.sourceDigest}`)).size !== state.plans.length) throw new Error('Invalid independent verification state')
   state.plans.forEach(validateFrozenIndependentChecks)
-  if (state.humanInputs.some(item => !identifier.test(item.id) || typeof item.text !== 'string' || !item.text.trim() || item.text.length > 32000 || !Number.isSafeInteger(item.objectiveVersion) || item.objectiveVersion < 1)) throw new Error('Invalid independent verification input')
+  if (state.humanInputs.some(item => !identifier.test(item.id) || typeof item.text !== 'string' || !item.text.trim() || item.text.length > 32000 ||
+    (item.answer !== undefined && (typeof item.answer !== 'string' || !item.answer.trim() || !item.text.endsWith('\n用户回答：' + item.answer))) || !Number.isSafeInteger(item.objectiveVersion) || item.objectiveVersion < 1)) throw new Error('Invalid independent verification input')
   if (previous && (!isDeepStrictEqual(state.plans.slice(0, previous.plans.length), previous.plans) || !isDeepStrictEqual(state.humanInputs.slice(0, previous.humanInputs.length), previous.humanInputs))) throw new Error('Frozen independent verification is append-only')
   if (state.drafts && (!Array.isArray(state.drafts) || new Set(state.drafts.map(item => item.attemptId)).size !== state.drafts.length || state.drafts.some(item => !identifier.test(item.attemptId) || !Number.isSafeInteger(item.objectiveVersion) || item.objectiveVersion < 1 || !digestPattern.test(item.sourceDigest) || typeof item.feedback !== 'string' || item.feedback.length > 8000))) throw new Error('Invalid independent check drafts')
   for (const draft of state.drafts ?? []) {

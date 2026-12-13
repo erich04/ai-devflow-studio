@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { join } from 'node:path'
+import { CodingCommandRunner } from '../coding-command-runner'
 import { rm } from 'node:fs/promises'
 import { expect, it, vi } from 'vitest'
 import { codingDigest } from '../coding-candidate-workspace'
@@ -65,17 +67,37 @@ it('routes an actual failing public command back to a different implementation b
 }, 20000)
 
 it('requires a decision for opposite approved instructions and never exposes writes on this turn', async () => {
-  const model = vi.fn(async () => call('clarify', 'request_user_input', { text: '是否保留草稿？' }))
+  const calls = [
+    write('denied', 'forbidden.js', 'export const bad = true'),
+    call('clarify', 'request_user_input', { text: '是否保留草稿？是否添加回归测试？' }),
+    call('again', 'request_user_input', { text: '草稿如何处理？' }),
+    write('allowed', 'draft.js', 'export const keep = true'), propose('review'),
+  ]
+  const model = vi.fn(async (_request: import('@ai-devflow/shared').NativeConversationRequest) => calls.shift()!)
   const fixture = await codingHarnessFixture(model, undefined, {}, undefined, {
     mode: 'agent', criteria: ['必须保留草稿。', '禁止保留草稿。'],
   })
   try {
+    const reply = async (commandId: string, text: string) => {
+      const waiting = (await fixture.get()).snapshot
+      expect(waiting.status).toBe('waiting_input')
+      await fixture.executor.harness!.command({ protocolVersion: 2, type: 'reply', codingRunId: 'coding', commandId, text,
+        expectedVersion: waiting.version, objectiveVersion: waiting.objectiveVersion, questionId: waiting.question!.id }, async () => {})
+      await fixture.executor.settled('coding')
+    }
     await fixture.authorize()
     await fixture.executor.settled('coding')
-    const request = model.mock.calls[0] as unknown as [{ tools: {function:{name:string}}[]; messages: unknown[] }]
-    expect(request[0].tools.map(item => item.function.name)).not.toContain('write_file')
-    expect(JSON.stringify(request[0].messages)).toContain('incompatible')
-    expect((await fixture.get()).snapshot.status).toBe('waiting_input')
+    const menu = (n: number) => model.mock.calls[n]![0].tools.map(item => item.function.name)
+    expect(menu(0)).not.toContain('write_file')
+    expect(JSON.stringify(model.mock.calls[0]![0].messages)).toContain('incompatible')
+    await reply('clarification-1', '先处理编辑器排版')
+    expect(menu(2)).not.toContain('write_file')
+    await reply('clarification-2', '以保留为准')
+    expect(menu(3)).toContain('write_file')
+    const session = (await fixture.store.getNativeCodingSession('native-coding'))!
+    expect(session.status).toBe('review')
+    expect(session.toolReceipts.some(item => item.id === 'denied')).toBe(false)
+    expect(session.revisions[0]!.operations.map(item => item.path)).toEqual(['draft.js'])
   } finally {
     await fixture.executor.shutdown()
     await fixture.store.close()
@@ -120,3 +142,44 @@ it('does not count relabelled production code, skipped, empty or mixed-in vacuou
   ])
   expect(result.files).toContainEqual(expect.objectContaining({ path: 'total.test.ts', hash: codingDigest(good) }))
 }, 15000)
+
+it('checks durable test completion before review even if the agent never read the log', async () => {
+  const flow = [call('async-test', 'run_test_plan', {}), propose('stale'),
+    write('fix', 'fixed.cjs', 'module.exports = 1'), propose('final')]
+  let runner: CodingCommandRunner
+  const fixture = await codingHarnessFixture(async () => {
+    if (flow.length === 3) await vi.waitFor(async () => {
+      const check = await runner.get('native-coding:async-test')
+      expect(check?.status).toBe('failed')
+    }, { timeout: 4000 })
+    return flow.shift()!
+  }, 'node -e "require(\'./fixed.cjs\')"', {}, undefined, { mode: 'agent' })
+  try {
+    const session = (await fixture.store.getNativeCodingSession('native-coding'))!
+    runner = new CodingCommandRunner(join(session.binding!.workspaceRoot, 'commands'))
+    await fixture.authorize()
+    await fixture.executor.settled('coding')
+    const final = (await fixture.store.getNativeCodingSession('native-coding'))!
+    expect(final.status).toBe('review')
+    expect(final.revisions[0]!.operations.map(item => item.path)).toEqual(['fixed.cjs'])
+    expect(JSON.stringify(final.toolReceipts)).toContain('failed_current_check')
+    expect(final.toolReceipts.some(item => item.name === 'read_command')).toBe(false)
+  } finally {
+    await fixture.executor.shutdown()
+    await fixture.store.close()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 12000)
+
+it.each([
+  ['status.py', 'def value(): return 1'],
+  ['other.test.js', "test('empty', () => { const a = 1 })"],
+  ['other.test.js', "describe('empty', () => { test.skip('bad', () => { expect(1).toBe(1) }) })"],
+])('rejects %s when it has no observable check: %s', async (path, text) => {
+  const result = await exercise('Add a test for value', [
+    write('inert', path, text), call('pretend', 'propose_changeset', { summary: 'done', regressionPaths: [path] }),
+    write('real', 'value.test.ts', "import assert from 'node:assert/strict'; import {value} from './value.ts'; assert.equal(value, 1)"),
+    propose('resubmit'),
+  ])
+  expect(result.inputs[2]).toContain('ineffective_regression')
+})

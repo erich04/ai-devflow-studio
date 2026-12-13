@@ -1,17 +1,9 @@
-import { challengeRequirements, decideDevelopment, type DevelopmentFailure, type NativeConversationRequest } from '@ai-devflow/shared'
+import { decideDevelopment, type DevelopmentFailure, type NativeConversationRequest } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
-import { needsRegression } from './proposal'
+import { needsRegression, relevantProbes } from './instructions'
 import { checks, completed, isPlan, row } from './public-checks'
 
 const edits = new Set(['apply_patch', 'write_file', 'rename_file', 'delete_file', 'merge_task'])
-
-export function relevantProbes(session: NativeCodingSession) {
-  if (session.parent || !session.binding) return []
-  const criteria = session.acceptance.filter(row => row.objectiveVersion === session.objectiveVersion)
-  const instructions = session.objectiveVersion === 1 ? [session.objective] :
-    session.independentVerification?.humanInputs.filter(item => item.objectiveVersion === session.objectiveVersion).map(item => item.text) ?? []
-  return challengeRequirements([...criteria.map(row => row.text), ...instructions.flatMap(text => text.split(/\r?\n/u))])
-}
 
 function errorKind(value: string): DevelopmentFailure | undefined {
   if (/^(?:File hash mismatch|Patch context|source_changed)/u.test(value)) return 'stale'
@@ -26,15 +18,17 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const last = publicChecks.at(-1)
   const sources = new Set<string>(), touched = new Set<string>()
   let consecutiveReads = 0, writes = 0, latestEdit = -1, issueIndex = -1, repeated = 0
-  let issue: DevelopmentFailure | undefined
+  let issue: DevelopmentFailure | undefined, priorIssue = ''
+  function observeFailure(kind: DevelopmentFailure, index: number, key: string) {
+    repeated = priorIssue === key && issue === kind ? repeated + 1 : 1
+    priorIssue = key
+    issueIndex = index
+    issue = kind
+  }
   for (const [index, r] of receipts.entries()) {
     const data = row(r.result)
     const error = errorKind(String(r.error || data?.error || ''))
-    if (error) {
-      repeated = error === issue ? repeated + 1 : 1
-      issueIndex = index
-      issue = error
-    }
+    if (error) observeFailure(error, index, JSON.stringify([r.name, r.input.path, r.error ?? data?.error]))
     if (r.effect === 'read') {
       consecutiveReads++
       if ((r.name === 'read_file' || r.name === 'read_ranges') && typeof data?.path === 'string' &&
@@ -47,17 +41,16 @@ export function developmentState(session: NativeCodingSession, remaining: number
       writes++
       if (Array.isArray(data.changedPaths)) for (const path of data.changedPaths) if (typeof path === 'string') touched.add(path)
       if (Array.isArray(data.sourceDiagnostics) && data.sourceDiagnostics.some(value => row(value)?.status === 'syntax_error')) {
-        issueIndex = index
-        repeated = issue === 'syntax' ? repeated + 1 : 1
-        issue = 'syntax'
-      }
+        observeFailure('syntax', index, JSON.stringify([r.input.path, data.sourceDiagnostics.map(d => row(d)?.diagnostics)]))
+      } else priorIssue = ''
     }
   }
   const latestCheck = last && last.index > latestEdit ? last : undefined
   let failure = issueIndex >= latestEdit && issueIndex > (latestCheck?.index ?? -1) ? issue : latestCheck?.failure
   let repeats = failure && failure === issue ? repeated : 0
-  if (failure && latestCheck?.failure === failure) {
-    for (let i = publicChecks.length - 1; i >= 0 && publicChecks[i]?.failure === failure; i--) repeats++
+  if (latestCheck && latestCheck.index > issueIndex && latestCheck.failure) {
+    repeats = 0
+    for (let i = publicChecks.length - 1; i >= 0 && publicChecks[i]?.signature === latestCheck.signature; i--) repeats++
   }
   const revision = session.revisions.filter(r => r.objectiveVersion === session.objectiveVersion).at(-1)
   if (revision && !failure && session.deliveryEvidence.some(e => e.revisionDigest === revision.digest && e.status === 'test_failed' &&
@@ -83,7 +76,9 @@ export function focusDevelopment(session: NativeCodingSession, turn: Turn, state
   if (state.next !== 'replan' || !last || last.objectiveVersion !== session.objectiveVersion) return turn
   // One observation before replaying a twice-failed action. Preserve the
   // existing menu's scope and the host's stop / ask controls.
-  const pause = isPlan(last) ? ['run_command', 'run_test_plan'] :
+  const tail = session.transcript.at(-1)
+  if (tail?.role !== 'tool' || tail.tool_call_id !== last.id) return turn
+  const pause = isPlan(last) || last.name === 'read_command' ? ['run_command', 'run_test_plan'] :
     last.name === 'propose_changeset' ? ['propose_changeset'] : edits.has(last.name) ? ['apply_patch', 'write_file'] : []
   if (!pause.length) return turn
   return { ...turn, tools: turn.tools.filter(t => !pause.includes(t.function.name)),

@@ -1,3 +1,5 @@
+import type { CodingCommandRunner } from '../coding-command-runner'
+import { codingDigest } from '../coding-candidate-workspace'
 import type { DevelopmentFailure } from '@ai-devflow/shared'
 import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
 
@@ -27,7 +29,7 @@ export function completed(session: NativeCodingSession) {
 /** Link late pages to the producing command. Re-reading an old log cannot
  * override the most recent launch or create another failed attempt. */
 export function checks(session: NativeCodingSession, receipts: CodingToolReceipt[]) {
-  const results = new Map<string, { index: number; digest: string | undefined; status: unknown; passed: boolean; failure?: DevelopmentFailure }>()
+  const results = new Map<string, { id: string; index: number; digest: string | undefined; status: unknown; passed: boolean; failure?: DevelopmentFailure; signature: string }>()
   for (const [index, r] of receipts.entries()) {
     const data = row(r.result)
     if (r.error || !data || data.error || data.denied || data.executed === false) continue
@@ -37,14 +39,28 @@ export function checks(session: NativeCodingSession, receipts: CodingToolReceipt
     const earlier = results.get(cmd.id)
     if (launch ? cmd.id !== session.id + ':' + r.id : !earlier || earlier.passed || earlier.status === 'failed') continue
     const passed = cmd.status === 'passed' && cmd.exitCode === 0
-    results.set(cmd.id, { index: earlier?.index ?? index, status: cmd.status, passed,
+    const sample = typeof data.output === 'string' ? data.output.slice(0, 4096) : earlier?.digest ?? data.startRevision
+    const signature = codingDigest(JSON.stringify([cmd.planDigest, cmd.status, cmd.exitCode, sample]))
+    results.set(cmd.id, { id: cmd.id, signature, index: earlier?.index ?? index, status: cmd.status, passed,
       digest: earlier?.digest ?? (launch && typeof data.startRevision === 'string' ? data.startRevision : undefined),
       ...(!passed && { failure: classify(cmd, data.output) }) })
   }
   return [...results.values()]
 }
 
-export function failedCurrentCheck(session: NativeCodingSession, digest: string) {
-  const last = checks(session, completed(session)).at(-1)
-  return last?.digest === digest && last.status === 'failed' && last.failure !== 'preparation'
+/** An inconclusive retry cannot erase a known failure on these exact bytes.
+ * Non-blocking calls may have settled off-transcript. Consult the host record
+ * instead of requiring an agent to explicitly fetch the log. */
+export async function failedCurrentCheck(session: NativeCodingSession, digest: string, runner?: Pick<CodingCommandRunner, 'get'>) {
+  for (const result of checks(session, completed(session)).reverse()) {
+    if (result.digest !== digest) continue
+    if (result.passed) return false
+    if (result.status === 'failed' && result.failure !== 'preparation') return true
+    if (result.failure !== 'interrupted' || !runner) continue
+    const durable = await runner.get(result.id)
+    if (durable?.id !== result.id || durable.plan.startRevision !== digest) continue
+    if (durable.status === 'passed' && durable.exitCode === 0) return false
+    if (durable.status === 'failed' && durable.phase !== 'preparation') return true
+  }
+  return false
 }

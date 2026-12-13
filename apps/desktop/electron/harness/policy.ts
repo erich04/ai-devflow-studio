@@ -1,6 +1,5 @@
 import type { NativeCodingPolicy, NativeToolCall, ReadOnlyFunctionDefinition } from '@ai-devflow/shared'
-import { relevantProbes } from './development'
-import { needsRegression } from './proposal'
+import { needsRegression, relevantProbes } from './instructions'
 import { codingDigest } from '../coding-candidate-workspace'
 import type { NativeCodingSession } from '../native-coding-session'
 

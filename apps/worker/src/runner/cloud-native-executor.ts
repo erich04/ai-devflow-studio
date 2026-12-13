@@ -220,7 +220,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
     let ranCommand = false
     const reads = new ReadProgress()
     const toolCounts: Record<string,number> = {}
-    let toolCalls = 0, rejectedPlans = 0, failedVerifications = 0
+    let toolCalls = 0, rejectedPlans = 0, failedVerifications = 0, previousFailure = ''
     const metrics = (turns:number) => ({usage:summarizeUsage(samples),turns,toolCalls,toolCounts,rejectedPlans,
       ...(history && { context:history.summary() }),...(recall && {recall:recall.report})})
     let overflow: 'ready' | 'fold' | 'retried' = 'ready'
@@ -278,7 +278,9 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
           const review = await trace.step('acceptance',()=>progress.verify(files, turn.phase === 'submit', metrics(turns)),r=>r.status!=='repair')
           signal.throwIfAborted()
           if (review.status === 'repair') {
-            const advice = decideDevelopment({ failure: 'assertion', repeats: ++failedVerifications,
+            failedVerifications = previousFailure === review.feedback ? failedVerifications + 1 : 1
+            previousFailure = review.feedback
+            const advice = decideDevelopment({ failure: review.failure, repeats: failedVerifications,
               reads: toolCounts.read_file ?? 0, writes: changed.size, consecutiveReads: 0, remaining: turn.remaining - 1 })
             messages.push({ role:'assistant', content:message.content,
               ...(typeof message.reasoning_content==='string' && {reasoning_content:message.reasoning_content}) },
