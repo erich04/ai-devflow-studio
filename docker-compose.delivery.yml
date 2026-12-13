@@ -7,10 +7,6 @@ services:
       DEVFLOW_WORKER_BUDGET_ENABLED: "true"
       DEVFLOW_WORKER_STANDBY_SANDBOXES: ${DEVFLOW_WORKER_STANDBY_SANDBOXES:-0}
       DEVFLOW_SANDBOX_MODE: docker
-      DEVFLOW_SANDBOX_NETWORK: ""
-      # Only the worker itself makes model calls. Verifiers have no network.
-      DEVFLOW_PROXY_HOST: 127.0.0.1
-      DEVFLOW_PROXY_URL: http://127.0.0.1:4312
     volumes:
       - type: bind
         source: ${DEVFLOW_DELIVERY_ROOT:?Set a dedicated absolute private catalog directory}

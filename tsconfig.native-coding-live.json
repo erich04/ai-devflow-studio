@@ -30,6 +30,7 @@
     "scripts/queue-scale.mts",
     "scripts/worker-capacity.mts",
     "scripts/worker-gateway.mts",
+    "scripts/worker-faults.mts",
     "scripts/worker-capacity.test.ts",
     "scripts/worker-load.mts",
     "scripts/labels-lifecycle.mts",

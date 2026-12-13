@@ -8,8 +8,8 @@ import type { TaskExecutionContext } from './job-runner'
 
 // This directory is built only from validated, frozen text blobs. The candidate never
 // sees the verification root. Each case gets a fresh process, filesystem and tmpfs.
-export function dockerDelivery(root: string, workspaceRoot: string, image?: string, browser?: ServiceBrowser) {
-  const verifier = new DockerSandboxProvider({ readOnlyWorkspace: true, ...(image && { image }) })
+export function dockerDelivery(root: string, workspaceRoot: string, image?: string, browser?: ServiceBrowser, instanceId?:string) {
+  const verifier = new DockerSandboxProvider({ readOnlyWorkspace: true, ...(image && { image }), ...(instanceId&&{instanceId}) })
   return (
     ctx: Pick<TaskExecutionContext, 'signal' | 'timeoutMs' | 'recordContainer'|'trace'> & { job: Binding },
     digest: string,

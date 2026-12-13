@@ -211,3 +211,13 @@ describe('self-hosted Docker deployment files', () => {
     expect(guide).toContain('拒绝启动')
   })
 })
+
+it('keeps the worker proxy on loopback and leaves command and model containers offline by default', () => {
+  const cloud = readFileSync('docker-compose.cloud.yml', 'utf8')
+  const worker = cloud.split('\n  worker:\n')[1]!.split('\nvolumes:')[0]!
+  expect(worker).toContain('DEVFLOW_PROXY_HOST: 127.0.0.1')
+  expect(worker).toContain('DEVFLOW_PROXY_URL: http://127.0.0.1:4312')
+  expect(worker).toContain('networks: [api-egress]')
+  expect(worker).not.toContain('DEVFLOW_SANDBOX_NETWORK')
+  expect(cloud).not.toContain('devflow-sandbox-internal')
+})

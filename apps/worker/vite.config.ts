@@ -10,13 +10,13 @@ export default defineConfig({
     emptyOutDir: true,
     minify: false,
     lib: {
-      entry: 'src/index.ts',
+      entry: { index: 'src/index.ts', 'docker-instance-guard': 'src/sandbox/docker-instance-guard.mts' },
       formats: ['es'],
     },
     rollupOptions: {
       external: nodeExternals,
       output: {
-        entryFileNames: 'index.js',
+        entryFileNames: '[name].js',
         chunkFileNames: 'chunks/[name]-[hash].js',
       },
     },

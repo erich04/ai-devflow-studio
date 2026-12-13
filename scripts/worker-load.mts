@@ -156,6 +156,7 @@ const report = await withDatabase(async ({ db, connectionString }) => {
       assert(cpuUsec > 0 && elapsedMs > 0 && memoryPeakBytes > 0)
       totals.push({ attempts, incomplete, cpuUsec, elapsedMs, memoryPeakBytes })
     }
+    await Promise.all(workers.map((worker) => stopChild(worker)))
     for (const dir of workerRoots) assert.deepEqual(await readdir(dir), [])
     return {
       processes: { api: apis.length, worker: workers.length },

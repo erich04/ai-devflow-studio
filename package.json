@@ -62,6 +62,7 @@
     "workers:gateway": "tsx scripts/worker-gateway.mts",
     "workers:capacity": "tsx scripts/worker-capacity.mts",
     "bench:queue": "tsx scripts/queue-scale.mts",
+    "test:worker-faults": "tsx scripts/worker-faults.mts",
     "bench:workers": "tsx scripts/worker-load.mts",
     "bench:sandbox": "tsx scripts/sandbox-startup.mts",
     "test:task-lifecycle": "tsx scripts/labels-lifecycle.mts",

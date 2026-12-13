@@ -168,7 +168,7 @@ describe('Postgres execution SQL',()=>{
     expect(db.calls[2]?.sql).toContain('execution_worker_nodes WHERE worker_id=$1 FOR UPDATE')
     expect(db.calls[3]?.sql).toContain('FOR UPDATE OF q SKIP LOCKED')
     expect(db.calls[4]?.sql).toMatch(/status = 'queued'.*ORDER BY created_at ASC, id ASC FOR UPDATE SKIP LOCKED LIMIT 1/)
-    expect(db.calls[3]?.params).toEqual(['o',null,null,null,['o'],null,false])
+    expect(db.calls[3]?.params).toEqual(['o',null,null,null,['o'],null,false,null,null])
     expect(db.calls[6]?.sql).toMatch(/lease_epoch = lease_epoch \+ 1, attempt_count = attempt_count \+ 1/)
     expect(db.calls[6]?.params).toEqual(['id','W',20])
     expect(db.calls[7]?.params[2]).toBe('claimed')
