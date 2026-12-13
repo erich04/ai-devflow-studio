@@ -171,10 +171,14 @@ export async function prepareDelivery(root: string, job: Binding, deliveryDigest
         if (passed) failed.delete(row.id)
         else failed.add(row.id)
         const dimension = passed ? undefined : mismatchDimension(row,actual)
+        // A missing rendering (including a timeout) supplies no comparison
+        // with the private oracle. It cannot count as a detected mutation.
+        const reason = dimension === 'page_contract' ? 'no_observation'
+          : dimension === 'service_execution' || (dimension === 'exit_code' && typeof actual !== 'string' && actual.exitCode !== 0)
+            ? 'application_exit' : 'unexpected_result'
         return { id:row.id, criterionId:row.criterionId, kind:row.kind, passed,
           ...(row.probe && { layer:row.probe.layer }),
-          ...(dimension && { dimension, reason:dimension==='service_execution'||(dimension==='exit_code'&&typeof actual!=='string'&&actual.exitCode!==0) ? 'application_exit' : 'unexpected_result',
-            inspect:row.paths }) }
+          ...(dimension && { dimension, reason, inspect:row.paths }) }
       }
       const cases = []
       for (const row of focus) cases.push(await test(row))

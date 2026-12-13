@@ -87,3 +87,36 @@ it('rejects missing and ambiguous edits and refuses to rate a broken positive co
     assessServiceTests(await setup(), { candidate: { ...candidate, 'other.py': 'wrong' }, mutations: [mutation] }),
   ).rejects.toThrow(/control/)
 })
+
+it('never counts an absent browser reading as detection of an incorrect preview', async () => {
+  const { serviceObservation } = await import('./service-probe')
+  const root = await mkdtemp(path.join(tmpdir(), 'browser-quality-'))
+  roots.push(root)
+  const digest = await publishDeliveryPlan(root, { ...plan, criteria: [{
+    id: 'app', requirement: 'show reviewed preview', layers: ['browser'],
+    examples: [{ paths: ['app.py'], probe: { layer:'browser', path:'/', result:'preview' }, before:'old', after:'new' }],
+  }] })
+  const attempt = await prepareDelivery(root, { ...plan, id:'demo', leaseEpoch:1, inputDigest:'a'.repeat(64) },
+    digest, async (files, entry, _argv, probe) => serviceObservation(files, entry, probe!,
+      async () => { throw new Error('Unexpected subprocess') }, new AbortController().signal,
+      async () => files['app.py'] === 'timeout' ? null : files['app.py']!))
+  const result = await assessServiceTests(attempt, {
+    candidate, mutations: [mutation, { ...mutation, id:'no-observation', after:'timeout' }],
+  })
+  expect(result).toMatchObject({ passed:false, detected:1, total:2,
+    mutations:[{ outcome:'detected', signals:['app.1'] }, { outcome:'invalid', signals:[] }] })
+})
+
+it('passes an omitted POST body through the probe without serializing undefined or changing JSON null', async () => {
+  const { serviceObservation } = await import('./service-probe')
+  const { checkProbe } = await import('./service-checks')
+  const seen: unknown[] = []
+  for (const extra of [{}, { body:null }]) {
+    const input = { layer:'api', method:'POST', path:'/reset', ...extra }
+    await serviceObservation(plan.files, plan.entry, checkProbe(input, Object.keys(plan.files)), async argv => {
+      seen.push(JSON.parse(argv.at(-1)!))
+      return { stdout:JSON.stringify({value:{ status:200, body:{} }, lines:[]}), stderr:'', exitCode:0, truncated:false, timedOut:false }
+    }, new AbortController().signal)
+  }
+  expect(seen).toEqual([{ layer:'api', path:'/reset', method:'POST' }, { layer:'api', path:'/reset', method:'POST', body:null }])
+})

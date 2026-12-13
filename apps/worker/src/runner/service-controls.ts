@@ -65,7 +65,7 @@ export async function assessServiceTests(attempt: DeliveryAttempt, input: unknow
   for (const { id, files, detectBy } of variants) {
     const proof = await attempt.check(files, 'complete')
     const failures = proof.cases.filter((row) => !row.passed)
-    const signals = failures.map((row) => row.id)
+    const signals = failures.filter((row) => row.reason === 'unexpected_result').map((row) => row.id)
     const outcome =
       proof.cases.length !== known.size || failures.some((row) => row.reason !== 'unexpected_result')
         ? 'invalid'

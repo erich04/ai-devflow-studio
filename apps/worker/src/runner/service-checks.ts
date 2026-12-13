@@ -36,7 +36,7 @@ export function checkProbe(value: unknown, files: string[]): ServiceProbe {
     only(row, ['layer','method','path','body'])
     const method = executionChoice(row.method, ['GET','POST'] as const, 'HTTP method')
     if (method === 'GET' && 'body' in row) throw new Error('GET does not accept a body')
-    return { layer, path, method, ...(method === 'POST' && {body:row.body}) }
+    return { layer, path, method, ...(method === 'POST' && Object.hasOwn(row, 'body') && {body:row.body}) }
   }
   only(row, ['layer','path','result','form'])
   const result = identifier(row.result)
