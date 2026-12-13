@@ -613,3 +613,27 @@ it('binds a retrieval settings read to the active bank and drops results if it c
   await expect(inspect()).rejects.toThrow()
   expect(memoryRetrieval).toHaveBeenCalledTimes(2)
 })
+
+it('rejects a valid agreement revision after the active pairing expires, preserving both text and revision', async () => {
+  const { store, config } = await fixture()
+  const { standingEditor } = await import('./project-memory-store')
+  const { projectMemoryPairingBinding } = await import('./project-memory-capture')
+  const pairing = {
+    localProjectId: config.projectId, projectId: 'team-project', organizationId: 'org', userId: 'member',
+    authAccountId: 'account', role: 'member' as const, tokenId: 'session', createdAt: now, projectMemberships: [],
+  }
+  await store.saveDesktopPairingCredential(pairing, 'fixture')
+  const paired = await store.configureProjectMemory({ ...config, ownerUserId: pairing.userId,
+    pairingBinding: projectMemoryPairingBinding(pairing) })
+  const input = { projectId: config.projectId, confirm: 'user-authored' as const,
+    expectedRevision: standingEditor(paired).revision, text: '保留原始需求。' }
+  const written = await store.setStandingAgreement(input)
+  const expectedRevision = standingEditor(written).revision
+  await store.saveDesktopPairingCredential({ ...pairing, expiresAt: new Date(Date.now() - 1000).toISOString() }, 'fixture')
+  const current = async () => standingEditor((await store.getProjectMemoryConfiguration(config.projectId))!)
+  expect(await current()).toEqual(standingEditor(written))
+  for (const text of ['替换', '']) {
+    await expect(store.setStandingAgreement({ ...input, text, expectedRevision })).rejects.toThrow('当前用户')
+    expect(await current()).toEqual(standingEditor(written))
+  }
+})
