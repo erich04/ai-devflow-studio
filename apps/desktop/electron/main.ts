@@ -824,6 +824,7 @@ async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStat
   if (!(await store.listProjects()).some((project) => project.id === projectId)) throw new Error('本地项目不存在。')
   const configuration = await store.getProjectMemoryConfiguration(projectId)
   const active = await activeProjectMemoryConfiguration(store, projectId)
+  const lastSearch = active ? projectMemoryRecall?.lastSearch(active) : undefined
   const lastRecall = active ? projectMemoryRecall?.lastRecall(active) : undefined
   const pairedProject = (await store.getDesktopPairingCredential())?.localProjectId === projectId
   const documents = configuration
@@ -843,7 +844,7 @@ async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStat
       tokenFile: process.env.DEVFLOW_MEMORY_RELAY_TOKEN?.trim() ? null : memoryRelayTokenFile(),
       hindsightBaseUrl: `http://host.docker.internal:${memoryRelayPort}/v1` },
     ...(active ? { standingAgreement: standingEditor(active) } : {}),
-    counts, ...(lastRecall ? { lastRecall } : {}),
+    counts, ...(lastRecall ? { lastRecall } : {}), ...(lastSearch ? { lastSearch } : {}),
     recent: recentProjectMemorySources(documents),
     ...(conversationBackfillRemaining.get(projectId) ? { conversationBackfill: { remainingSegments: conversationBackfillRemaining.get(projectId)! } } : {}),
     ...(unavailableReason ? { unavailableReason } : {}),

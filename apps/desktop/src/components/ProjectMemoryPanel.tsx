@@ -281,6 +281,15 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       </div>}
     </div>}
 
+    {status?.enabled && status.lastSearch && <details>
+      <summary>最近一次讨论检索 · {status.lastSearch.elapsedMs} ms</summary>
+      <p>{{ hits:'主查询已命中', empty:'主查询无匹配', timeout:'主查询超时', failed:'主查询失败' }[status.lastSearch.primary]}，
+        {{ unused:'未启用补查',hits:'从有效事实中补查到记录',empty:'有效事实补查无匹配',timeout:'补查超时',failed:'补查失败' }[status.lastSearch.fallback]}。
+        共返回 {status.lastSearch.returned} 条。</p>
+      {status.lastSearch.sourceMatch && <p>当时的已入库讨论中，用户原文包含查询词。此次没有找到对应事实，可能与抽取或检索范围有关。</p>}
+      <small>补查范围为本项目近期讨论关联的有效事实。只保留本次应用运行期间的状态，不保存检索词。</small>
+    </details>}
+
     {status?.enabled && status.lastRecall && <details>
       <summary>最近一次自动召回 · {status.lastRecall.elapsedMs} ms</summary>
       <p>共 {status.lastRecall.queries} 个查询，返回上限合计 {status.lastRecall.tokenLimit} tokens。收到 {status.lastRecall.candidates} 条，合并后 {status.lastRecall.uniqueItems} 条，预算内可选 {status.lastRecall.fitItems} 条。</p>
@@ -290,6 +299,7 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       }[status.lastRecall.rerankStatus]} · {status.lastRecall.rerankCandidates ?? 0} 条候选 · {status.lastRecall.rerankMs ?? 0} ms</p>}
       {status.lastRecall.rerankBypass === 'cooldown' && <p>句向量服务连续失败，已暂时跳过。约 {Math.ceil((status.lastRecall.rerankRetryMs ?? 0) / 1000)} 秒后可在下一次召回时重新尝试。</p>}
       {status.lastRecall.rerankBypass === 'busy' && <p>句向量服务正在处理其他查询，初排结果仍可用。</p>}
+      {status.lastRecall.rerankBypass === 'unavailable' && <p>本机暂时无法生成句向量，已保留初排结果。</p>}
       {status.lastRecall.rerankBypass === 'deadline' && <p>剩余时间不足，已保留初排结果。</p>}
       {status.lastRecall.rerankProbe && <p>本次尝试恢复句向量重排。</p>}
       {status.lastRecall.primaryFailed ? <p role="status">{status.lastRecall.primaryStatus === 'timeout' ? '主查询超时' : '主查询失败'}，本次未使用召回结果。</p> :

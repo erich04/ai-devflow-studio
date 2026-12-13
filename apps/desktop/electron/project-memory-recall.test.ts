@@ -637,3 +637,105 @@ it('rejects a valid agreement revision after the active pairing expires, preserv
     expect(await current()).toEqual(standingEditor(written))
   }
 })
+
+async function discussionSearchFixture() {
+  const { store, client, recall, config } = await fixture()
+  const row = await store.recordProjectMemoryDocument(config, {
+    documentId: 'conversation:c1',
+    sourceId: 'c1',
+    sourceKind: 'conversation',
+    title: '验收',
+    occurredAt: now,
+    context: 'User and assistant messages',
+    tags: ['source:conversation'],
+    payload: JSON.stringify([
+      { role: 'assistant', content: 'Invented-name' },
+      { role: 'user', content: '筛选验收用例名称为 Only-local-942。' },
+    ]),
+  })
+  const at = new Date(Date.now() + 3_600_000).toISOString()
+  const claim = await store.claimProjectMemoryDocument(at)
+  expect(claim?.document.id).toBe(row?.id)
+  await store.settleProjectMemoryDocument(row!.id, claim!.leaseToken, 'retained', at)
+  const fact = {
+    id: 'found',
+    documentId: 'conversation:c1',
+    type: 'world',
+    text: '筛选验收用例名称为 Filter-88。',
+  } as const
+  const list = vi.fn(async (_bank: string, input: { type: string; signal?: AbortSignal }) => ({
+    total: 2,
+    items:
+      input.type === 'world'
+        ? [fact, { ...fact, id: 'foreign', text: '筛选验收用例 Wrong', documentId: 'conversation:c9' }]
+        : [],
+  }))
+  Object.assign(client, { listMemories: list })
+  const ask = (query = '筛选验收用例', signal?: AbortSignal) =>
+    recall.search({ projectId: 'project', query, limit: 3, ...(signal ? { signal } : {}) })
+  return { store, config, client, list, doc: row!, recall, ask }
+}
+it('uses valid remote facts from a retained source on timeout, preserving primary failure and hiding local payloads', async () => {
+  const { client, list, ask, recall, config } = await discussionSearchFixture()
+  client.recallMemories.mockRejectedValueOnce(new HindsightError('timeout'))
+  const result = await ask()
+  expect(result).toMatchObject({
+    primary: 'timeout',
+    fallback: 'hits',
+    degraded: true,
+    items: [{ id: 'pm-found', kind: 'fact' }],
+  })
+  expect(result?.items).toHaveLength(1)
+  expect(result?.items[0]?.text).toContain('Filter-88')
+  for (const [bank, input] of list.mock.calls) {
+    expect(bank).toBe(config.bankId)
+    expect(input.signal).toBeDefined()
+    expect(input).not.toHaveProperty('query')
+  }
+  const stats = recall.lastSearch(config)
+  expect(stats).toMatchObject({ primary: 'timeout', fallback: 'hits', returned: 1 })
+  expect(JSON.stringify(stats)).not.toMatch(/Filter|筛选|Only-local|Invented/)
+  expect(JSON.stringify(result)).not.toMatch(/Only-local|Invented|Wrong/)
+})
+it('reports a local exact user mention only to the owner and never converts discussion text to a recalled fact', async () => {
+  const { client, list, ask, recall, config, store, doc } = await discussionSearchFixture()
+  client.recallMemories.mockResolvedValue([])
+  list.mockResolvedValue({ items: [], total: 0 })
+  expect(await ask('Only-local-942')).toMatchObject({ primary: 'empty', fallback: 'empty', items: [] })
+  expect(recall.lastSearch(config)).toMatchObject({ sourceMatch: true, returned: 0 })
+  expect(JSON.stringify(await ask('Only-local-942'))).not.toMatch(/sourceMatch|Only-local|筛选/)
+  await ask('Invented-name')
+  expect(recall.lastSearch(config)?.sourceMatch).toBeUndefined()
+  await store.forgetProjectMemoryDocument(config.projectId, doc.id)
+  expect((await ask('Only-local-942'))?.items).toHaveLength(0)
+  expect(recall.lastSearch(config)?.sourceMatch).toBeUndefined()
+})
+it('never lists fallback pages on policy errors or primary hits, and ignores unsupported queries', async () => {
+  const { client, list, ask } = await discussionSearchFixture()
+  client.recallMemories.mockRejectedValueOnce(new HindsightError('http', 403))
+  expect(await ask()).toMatchObject({ primary: 'failed', fallback: 'unused', items: [] })
+  expect((await ask())?.items).toHaveLength(2)
+  client.recallMemories.mockResolvedValue([])
+  expect((await ask('？'))?.items).toHaveLength(0)
+  expect(list).not.toHaveBeenCalled()
+})
+it('revokes a retained source even if it is forgotten or edited while the fallback is in flight', async () => {
+  const { client, list, ask, store, doc } = await discussionSearchFixture()
+  client.recallMemories.mockResolvedValue([])
+  const read = list.getMockImplementation()!
+  list.mockImplementationOnce(async (...args) => {
+    await store.forgetProjectMemoryDocument(doc.projectId, doc.id)
+    return read(...args)
+  })
+  expect((await ask())?.items).toHaveLength(0)
+})
+it('cancels a blocked page request without logging the search text or returning a partial set', async () => {
+  const { client, list, ask } = await discussionSearchFixture()
+  const stop = new AbortController()
+  client.recallMemories.mockResolvedValue([])
+  list.mockImplementationOnce(async () => {
+    stop.abort()
+    return new Promise(() => {})
+  })
+  await expect(ask(undefined, stop.signal)).rejects.toMatchObject({ name: 'AbortError' })
+})

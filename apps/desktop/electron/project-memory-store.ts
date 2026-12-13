@@ -1,3 +1,4 @@
+import { retainedUserMatch } from './memory-source-signal.js'
 import { failedRelayMarker } from './memory-relay-diagnostic.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Database } from 'sql.js'
@@ -38,6 +39,32 @@ export function listProjectMemoryDocuments(db: Database, projectId?: string): Pr
     ? rows(db, 'select json from project_memory_documents where project_id = ? order by rowid', [projectId])
     : rows(db, 'select json from project_memory_documents order by rowid')
 }
+/** Bound both SQL result size and JSON decoding. Never return the original payload.
+ * Only retained, unchanged segments can anchor a discussion search result. */
+export function discussionSearchSources(db: Database, projectId: string, bankId: string, needle: string) {
+  const config = getProjectMemoryConfiguration(db, projectId)
+  if (!config?.enabled || config.bankId !== bankId) return { documentIds: [], sourceMatch: false }
+  const docs = rows<ProjectMemoryDocument>(
+    db,
+    "select json from project_memory_documents where project_id = ? and bank_id = ? and document_id like 'conversation:%' order by rowid desc limit 32",
+    [projectId, bankId],
+  ).filter(
+    (doc) =>
+      doc.status === 'retained' &&
+      doc.sourceKind === 'conversation' &&
+      doc.projectId === projectId &&
+      doc.ownerUserId === config.ownerUserId &&
+      doc.bankId === bankId &&
+      !!doc.retainedAt &&
+      Number.isFinite(Date.parse(doc.retainedAt)) &&
+      doc.contentDigest === contentDigest(doc) &&
+      (!config.clearedAt || Date.parse(doc.createdAt) > Date.parse(config.clearedAt)),
+  )
+  // A correction is authoritative. Never diagnose its old wording as a current source.
+  const sourceMatch = !Object.keys(config.changedMemories ?? {}).length && retainedUserMatch(config, docs, needle)
+  return { documentIds: docs.map((doc) => doc.documentId), sourceMatch }
+}
+
 /** Also bind empty editors to a bank. A stale panel cannot publish into a new pairing or cleared generation. */
 export function standingEditor(config: ProjectMemoryConfiguration): StandingAgreement {
   return {

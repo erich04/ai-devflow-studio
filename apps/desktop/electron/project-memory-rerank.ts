@@ -106,7 +106,7 @@ export async function rerankMemoryLanes(
   const selected: number[] = []
   const batches: SimilarityBatch[] = []
   let candidates = 0
-  const method: NonNullable<ProjectMemoryRecallStats['rerankMethod']> = !provider
+  let method: NonNullable<ProjectMemoryRecallStats['rerankMethod']> = !provider
     ? 'none'
     : provider === 'lexical'
       ? 'lexical'
@@ -143,12 +143,17 @@ export async function rerankMemoryLanes(
   const remaining = Math.floor(RECALL_DEADLINE_MS - (performance.now() - started)) - 25
   if (!batches.length) return result('rerank_skipped')
   if (remaining < 30) return result('rerank_skipped', original, { rerankBypass: 'deadline' })
-  const permit = provider === 'lexical' ? undefined : takePermit(provider)
-  if (permit && !permit.allowed)
-    return result('rerank_skipped', original, {
-      rerankBypass: permit.reason,
-      ...(permit.retryMs > 0 && { rerankRetryMs: permit.retryMs }),
-    })
+  let permit = provider === 'lexical' ? undefined : takePermit(provider)
+  if (permit && !permit.allowed) {
+    if (permit.reason === 'busy') return result('rerank_skipped', original, { rerankBypass: 'busy' })
+    // A timeout itself returns the first pass. For subsequent calls in
+    // cooldown the independent lexical scorer still has a fresh latency budget.
+    admission.rerankBypass = 'cooldown'
+    admission.rerankRetryMs = permit.retryMs
+    permit = undefined
+    method = 'lexical'
+    provider = 'lexical'
+  }
   if (permit?.probe) admission.rerankProbe = true
   let outcome: Outcome = 'fault'
   const controller = new AbortController()
@@ -171,8 +176,9 @@ export async function rerankMemoryLanes(
     signal?.throwIfAborted()
     if (controller.signal.aborted || performance.now() >= until) return result('rerank_timeout')
     if (scores === null) {
+      // Native helpers also return null when an input language has no embedding.
       outcome = 'cancel'
-      return result('rerank_skipped', original, { rerankBypass: 'busy' })
+      return result('rerank_skipped', original, { rerankBypass: 'unavailable' })
     }
     if (!Array.isArray(scores) || scores.length !== batches.length) return result('rerank_failed')
     const lists = original.slice()

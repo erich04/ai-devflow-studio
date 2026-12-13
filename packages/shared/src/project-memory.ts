@@ -103,7 +103,7 @@ export type ProjectMemoryRecallStats = {
   rerankMethod?: 'none' | 'lexical' | 'similarity'
   rerankCandidates?: number
   rerankMs?: number
-  rerankBypass?: 'busy' | 'cooldown' | 'deadline'
+  rerankBypass?: 'busy' | 'cooldown' | 'deadline' | 'unavailable'
   rerankRetryMs?: number
   rerankProbe?: boolean
   tokenLimit: number
@@ -122,7 +122,17 @@ export type ProjectMemoryRetrievalSettings = {
   local: 'off' | 'lexical' | 'apple'
 }
 
+/** No query, source text or connection details cross into the settings panel. */
+export type DiscussionSearchStats = {
+  primary: 'hits' | 'empty' | 'timeout' | 'failed'
+  fallback: 'unused' | 'hits' | 'empty' | 'timeout' | 'failed'
+  elapsedMs: number
+  returned: number
+  sourceMatch?: true
+}
+
 export type ProjectMemoryStatus = {
+  lastSearch?: DiscussionSearchStats
   standingAgreement?: StandingAgreement
   lastRecall?: ProjectMemoryRecallStats
   projectId: string

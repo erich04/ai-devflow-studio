@@ -230,13 +230,13 @@ export function createHindsightClient(input: {
       })
     },
     /** One page of valid memories of one type, for the memory page. */
-    async listMemories(bank: string, input: { type: HindsightMemory['type']; query?: string; offset: number; limit: number }) {
+    async listMemories(bank: string, input: { type: HindsightMemory['type']; query?: string; offset: number; limit: number; signal?: AbortSignal }) {
       if (!Number.isSafeInteger(input.offset) || input.offset < 0 || !Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100) {
         throw new HindsightError('protocol')
       }
       const query = new URLSearchParams({ type: input.type, state: 'valid', limit: String(input.limit), offset: String(input.offset),
         ...(input.query?.trim() ? { q: input.query.trim() } : {}) })
-      const page = await request('GET', `${bankPath(bank)}/memories/list?${query}`, undefined, undefined, 5_000)
+      const page = await request('GET', `${bankPath(bank)}/memories/list?${query}`, undefined, input.signal, 5_000)
       if (!Array.isArray(page.items) || page.items.length > input.limit || !Number.isSafeInteger(page.total) || Number(page.total) < 0) {
         throw new HindsightError('protocol')
       }

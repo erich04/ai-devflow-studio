@@ -12,7 +12,11 @@ import { issue324 } from './case-324'
 import { issue277 } from './case-277'
 import { issue326 } from './case-326'
 import { issue332 } from './case-332'
+import { issue313 } from './case-313'
+import { issue325 } from './case-325'
 const cases: StudioCase[] = [
+  issue325,
+  issue313,
   issue332,
   issue326,
   issue277,
