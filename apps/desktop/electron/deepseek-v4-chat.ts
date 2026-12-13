@@ -91,10 +91,13 @@ export function estimateV4Chat(wire: string, encoding: V4Encoding = 'v4') {
       inUserGroup = false
     }
   }
+  let previousAssistant = false
   for (const m of history) {
     if (typeof m.content !== 'string' && !(m.role === 'assistant' && m.content === null)) return unsupported()
     const body = m.content ?? ''
     if (m.role === 'assistant') {
+      // The hosted V4.1 API inserts another header between consecutive folded results.
+      if (previousAssistant && encoding === 'v4.1') protocolTokens += 2
       finishGroup()
       if (enabled && hasTools) {
         contentTokens += countV4Text(m.reasoning_content ?? '')
@@ -113,6 +116,7 @@ export function estimateV4Chat(wire: string, encoding: V4Encoding = 'v4') {
         protocolTokens += countV4Text(turn) - raw
       }
     } else return unsupported()
+    previousAssistant = m.role === 'assistant'
   }
   finishGroup()
   return { tokens: contentTokens + schemaTokens + protocolTokens, contentTokens, schemaTokens, protocolTokens }

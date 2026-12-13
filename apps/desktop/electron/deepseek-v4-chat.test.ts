@@ -51,6 +51,25 @@ describe('DeepSeek V4 native request framing estimate', () => {
       expect(estimate({ messages: history, tools, thinking: { type: 'enabled' }, reasoning_effort })).toBe(329)
     }
   })
+  it('includes the observed V4.1 server frame between successive folded assistant results', () => {
+    // Same four inputs against the hosted service. The local reference template
+    // alone omits the additional two tokens at each consecutive assistant turn.
+    const estimates = [1, 2, 3, 8].map(
+      (n) =>
+        estimateV4Chat(
+          JSON.stringify({
+            messages: [
+              { role: 'system', content: 'Reply OK' },
+              { role: 'user', content: 'go' },
+              ...Array.from({ length: n }, () => ({ role: 'assistant', content: 'done' })),
+              { role: 'user', content: 'ok' },
+            ],
+          }),
+          'v4.1',
+        ).tokens,
+    )
+    expect(estimates).toEqual([14, 18, 22, 42])
+  })
   it('rejects unrelated wire envelopes and unsupported blocks so the caller can label fallback', () => {
     for (const invalid of [
       'invalid',
