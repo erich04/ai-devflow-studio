@@ -1,3 +1,4 @@
+import { validateComparisonHistory, type TestComparisonRecord } from './native-coding-regression-history'
 import { validateChildScope } from './native-coding-delegation'
 import { validateCapacityEvidence, type CodingCapacityEvidence } from './native-coding-capacity'
 import { validateCodingPlanHistory } from './native-coding-plan'
@@ -97,6 +98,7 @@ export type NativeCodingSession = {
   compactions: CodingCompaction[]
   taskBudget?: import('@ai-devflow/shared').ModelTaskBudget
   parent?: { sessionId: string; codingRunId: string; objectiveVersion: number; baseDigest: string; role?: import('@ai-devflow/shared').CodingChildRole; reviewRevision?: string; mode: 'read_only' | 'isolated_coding'; paths: string[] }
+  comparisons?: TestComparisonRecord[]
   children: Array<{ sessionId: string; codingRunId: string; title: string; state: 'active' | 'included' | 'excluded'; stale?: boolean; mergedChangeSetId?: string; reviewRevision?: string; reviewDecisions?: import('@ai-devflow/shared').CodingPeerDecision[] }>
   /** Private preparation is accounted with the root, but is not a callable child. */
   acceptanceWorkers?: CodingAcceptanceWorker[]
@@ -261,6 +263,7 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
     if (policy.version !== 1 || !['ask', 'sandbox_rules', 'unattended'].includes(policy.mode)) throw new Error('Invalid saved coding permission policy')
     parseCodingCommandRules(policy.rules)
   }
+  validateComparisonHistory(session, previous)
   validateCodingPlanHistory(session, previous)
   if (previous) {
     if (

@@ -1,3 +1,4 @@
+import { comparisonOffer, visibleComparison } from './native-coding-regression-history'
 import { reviewSource } from './coding-review-source'
 import { peerReview, reviewOffer } from './native-coding-peer-review'
 import { activeDelegation, childFindings, childRole } from './native-coding-delegation'
@@ -63,7 +64,9 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     const repairLimit = session.mode === 'fast' ? 1 : 2
     const childSessions = await Promise.all(session.children.map(async child => { const found = await host.store.getNativeCodingSession(child.sessionId); if (!found) throw new Error('Missing delegated session'); return found }))
     const review=peerReview(session,childSessions)
-    const offer=reviewOffer(session)
+    const testComparison = visibleComparison(session)
+    const compare = review?.verdict === 'pending' ? undefined : comparisonOffer(session)
+    const offer = testComparison?.status === 'running' ? undefined : reviewOffer(session)
     const acceptanceWorkers = await codingAcceptanceWorkers(host.store, session)
     const attempts = [...session.attempts, ...childSessions.flatMap(child => child.attempts), ...acceptanceWorkers.flatMap(worker => worker.attempts)].filter(attempt => attempt.status !== 'not_sent')
     const sum = (field: 'inputTokens' | 'outputTokens') => attempts.every(attempt => typeof attempt.usage?.[field] === 'number') ? attempts.reduce((total, attempt) => total + attempt.usage![field]!, 0) : null
@@ -81,7 +84,10 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     const memoryChecks = projectMemoryChecks(session)
     const requestBudget = latestCodingRequest(session)
     const result: CodingHarnessSnapshot = { protocolVersion: 2, ...(requestBudget && { requestBudget }), ...(session.mode ? { policy: codingPolicy(session) } : {}), sessionId: session.id, codingRunId: session.codingRunId, status: session.status, version: session.version,
-      ...(review&&{peerReview:review}),...(offer&&{reviewOffer:offer}),
+      ...(review && { peerReview: review }),
+      ...(offer && { reviewOffer: offer }),
+      ...(testComparison && { testComparison }),
+      ...(compare && { comparisonOffer: compare }),
       objectiveVersion: session.objectiveVersion, ...(session.pauseReason ? { pauseReason: session.pauseReason } : {}), steps: session.rootStepAttempts?.length ?? session.steps, activeMilliseconds: session.parent ? session.activeMilliseconds : codingActiveMilliseconds(session.activity),
       ...(session.parent ? { parent: { codingRunId: session.parent.codingRunId, mode: session.parent.mode, role: childRole(session.parent) } } : {}),
       messages: session.transcript.slice(historyOffset, historyOffset + 40).map((message, index) => ({ id: `message-${historyOffset + index}`, role: message.role, text: messageText(message).slice(0, 16000), truncated: messageText(message).length > 16000 })),

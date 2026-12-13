@@ -29,6 +29,11 @@ const cases: StudioCase[] = [
   issue317,
 ]
 export const studioIssues = () => cases.map((c) => c.issue)
+export function studioContract(issue: number): string {
+  const row = cases.find(c => c.issue === issue)
+  assert(row, 'Unknown Studio case')
+  return row.objective
+}
 export function studioWorkload(issue: number): IssueWorkload {
   const c = cases.find((row) => row.issue === issue)
   assert(c && /^(?:apps|packages)\/(?:[\w-]+\/)+[\w-]+\.ts$/.test(c.path), 'Unknown Studio case')

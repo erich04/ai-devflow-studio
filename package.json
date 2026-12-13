@@ -60,6 +60,8 @@
     "test:harness-trial": "tsx scripts/harness-delivery-live.mts",
     "test:peer-review": "tsx scripts/studio-cases/peer-trial.mts",
     "report:peer-review": "tsx scripts/studio-cases/peer-report.mts",
+    "test:generated-suites": "tsx scripts/studio-cases/generated-suites.mts",
+    "report:generated-suites": "tsx scripts/studio-cases/generated-report.mts",
     "test:trace-handoff": "tsx scripts/studio-cases/trace-handoff.mts",
     "test:harness-delivery": "tsx scripts/opencode-task-contract.mts --delivery && vitest run scripts/harness-delivery.test.ts scripts/harness-continuity.test.ts apps/desktop/electron/acceptance-verification.test.ts",
     "worker:browser": "tsx scripts/worker-browser.mts",

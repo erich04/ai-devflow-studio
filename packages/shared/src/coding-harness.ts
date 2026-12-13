@@ -14,8 +14,10 @@ export type CodingHarnessCommand =
   | (Mutation & { type: 'cleanup_scratch' })
   | (Mutation & { type: 'steer'; text: string })
   | (Mutation & { type: 'reply'; questionId: string; objectiveVersion: number; text: string })
+  | (Mutation & { type: 'stop_comparison'; revisionDigest: string; objectiveVersion: number })
+  | (Mutation & { type: 'compare_tests'; revisionDigest: string; objectiveVersion: number })
   | (Mutation & { type: 'request_review'; revisionDigest: string; objectiveVersion: number })
-  | (Mutation & { type: 'approve'; reviewOverride?: string; revisionDigest: string; objectiveVersion: number; confirmedCriteria?: string[]; manualValidationEvidence?: string })
+  | (Mutation & { type: 'approve'; reviewOverride?: string; comparisonOverride?: string; revisionDigest: string; objectiveVersion: number; confirmedCriteria?: string[]; manualValidationEvidence?: string })
   | (Mutation & { type: 'reject'; revisionDigest: string; objectiveVersion: number })
   | (Mutation & { type: 'extend_limits'; maxSteps: number; maxActiveMilliseconds: number })
   | (Mutation & { type: 'permission'; permissionId: string; decision: 'approved' | 'rejected'; scope?: 'once' | 'task' })
@@ -35,6 +37,20 @@ export type CodingPlanNode = {
   dropReason?: string
 }
 export type CodingPlanRevision = { version: number; objectiveVersion: number; nodes: CodingPlanNode[] }
+export type CodingComparisonOffer = { revisionDigest: string; paths: string[]; image: string }
+export type CodingComparisonOutcome =
+  | { status: 'changed' | 'unchanged' | 'candidate_failed' }
+  | { status: 'inconclusive'; reason: 'unstable' | 'different_cases' | 'invalid' | 'unavailable' | 'interrupted' | 'timed_out' }
+export type CodingTestComparison = CodingComparisonOffer & (CodingComparisonOutcome | { status: 'running' }) & {
+  attempts: number
+  tests?: number
+  failedBefore?: number
+  failedAfter?: number
+  locationsBefore?: string[]
+  locationsAfter?: string[]
+  firstPair?: { base: 'passed' | 'assertions' | 'invalid'; target: 'passed' | 'assertions' | 'invalid' }
+  decision?: CodingPeerDecision
+}
 /** A task role constrains a Native child. It grants no project membership or delivery authority. */
 export const codingDelegateRoles = ['planner', 'explorer', 'developer', 'test_author', 'verifier', 'memory_curator'] as const
 export type CodingChildRole = (typeof codingDelegateRoles)[number] | 'reviewer'
@@ -146,6 +162,8 @@ export type CodingHarnessSnapshot = CodingHarnessSummary & {
   storage?: { cleanupAllowed: boolean; reason: string }
   diagnostics?: { checkpoint: number; objectiveVersion: number; writerActive: boolean; uncertainOperations: Array<{ id: string; kind: string; status: string }>; uncertainTotal: number; profile: string }
   modelRetries?: { total: number; recent: Array<{ attemptId: string; step: number; number: number; limit: number; reason: CodingModelRetryReason; delayMs: number; retryAfterMs?: number; pending: boolean }> }
+  comparisonOffer?: CodingComparisonOffer
+  testComparison?: CodingTestComparison
   manualValidationPlan?: string
   permissionPolicy?: { mode: CodingPermissionMode; rules: CodingCommandRule[]; humanPrompts: number; automaticDecisions: number }
   independentVerification?: { offlineNodeChecks?: true; baseline?: { passed: number; failed: number }; status: 'preparing' | 'frozen'; criteriaCount: number; repairRounds: number; repairLimit?: 1 | 2; lastResult?: 'passed' | 'failed' | 'invalid' | 'timed_out' | 'cancelled' }
@@ -156,16 +174,18 @@ export function parseCodingHarnessCommand(value: unknown): CodingHarnessCommand 
   const input = value as Record<string, unknown>, type = input.type
   const fields: Record<string, string[]> = {
     get: [], authorize: ['profile'], pause: [], resume: [], cancel: [], retry_unknown: [], renew_authorization: [], cleanup_scratch: [], steer: ['text'],
+    compare_tests: ['revisionDigest', 'objectiveVersion'], stop_comparison: ['revisionDigest', 'objectiveVersion'],
     request_review: ['revisionDigest', 'objectiveVersion'], reply: ['questionId', 'objectiveVersion', 'text'], approve: ['revisionDigest', 'objectiveVersion'], reject: ['revisionDigest', 'objectiveVersion'], permission: ['permissionId', 'decision'], extend_limits: ['maxSteps', 'maxActiveMilliseconds'],
   }
   if (typeof type !== 'string' || !Object.hasOwn(fields, type) || input.protocolVersion !== 2) throw new Error('Unsupported coding harness protocol')
-  const optional = type === 'get' ? ['historyOffset', 'revisionOffset', 'detail'] : type === 'approve' ? ['confirmedCriteria', 'manualValidationEvidence', 'reviewOverride'] : type === 'authorize' ? ['manualValidationPlan', 'permissionMode', 'network'] : type === 'permission' ? ['scope'] : []
+  const optional = type === 'get' ? ['historyOffset', 'revisionOffset', 'detail'] : type === 'approve' ? ['confirmedCriteria', 'manualValidationEvidence', 'reviewOverride', 'comparisonOverride'] : type === 'authorize' ? ['manualValidationPlan', 'permissionMode', 'network'] : type === 'permission' ? ['scope'] : []
   const expected = ['protocolVersion', 'type', 'codingRunId', ...(type === 'get' ? [] : ['commandId', 'expectedVersion']), ...fields[type]!, ...optional.filter(key => Object.hasOwn(input, key))]
   if (Object.keys(input).length !== expected.length || expected.some(key => !Object.hasOwn(input, key))) throw new Error('Unexpected coding command fields')
   for (const field of ['codingRunId', 'commandId', 'questionId', 'permissionId']) if (field in input && (typeof input[field] !== 'string' || !/^[A-Za-z0-9_.:-]{1,200}$/u.test(input[field]))) throw new Error('Invalid coding command identity')
   for (const field of ['expectedVersion', 'objectiveVersion']) if (field in input && (!Number.isSafeInteger(input[field]) || Number(input[field]) < 1)) throw new Error('Invalid coding command version')
   if ('text' in input && (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 32000)) throw new Error('Invalid coding input')
   for (const field of ['manualValidationPlan', 'manualValidationEvidence']) if (field in input && (typeof input[field] !== 'string' || !input[field].trim() || input[field].length > 8000)) throw new Error('Invalid manual validation input')
+  if ('comparisonOverride' in input && (typeof input.comparisonOverride !== 'string' || !input.comparisonOverride.trim() || input.comparisonOverride.length > 2000)) throw new Error('Invalid test comparison override')
   if ('reviewOverride' in input && (typeof input.reviewOverride !== 'string' || !input.reviewOverride.trim() || input.reviewOverride.length > 2000)) throw new Error('Invalid peer review override')
   if ('revisionDigest' in input && (typeof input.revisionDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(input.revisionDigest))) throw new Error('Invalid revision digest')
   if ('profile' in input && !['os_sandbox', 'trusted_local', 'container'].includes(String(input.profile))) throw new Error('Invalid coding execution profile')

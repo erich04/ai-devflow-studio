@@ -1,3 +1,5 @@
+import { cleanComparison, compareFrozenTests } from './native-coding-regression-runner'
+import { finishComparison, settleComparison, visibleComparison } from './native-coding-regression-history'
 import { activeDelegation, childWriteAllowed } from './native-coding-delegation'
 import { childRunId, prepareChild } from './native-coding-child-session'
 import { currentReviewAuthority, openReviewSource, peerReview, reviewOffer, settleReview } from './native-coding-peer-review'
@@ -128,7 +130,8 @@ function createHarnessService(host: HarnessHost): Harness {
           reason === 'task_limit' &&
           session.codingRunId === id &&
           latest.status === 'review' &&
-          latest.children.some((entry) => entry.reviewRevision && entry.state === 'active')
+          (latest.children.some((entry) => entry.reviewRevision && entry.state === 'active') ||
+            root.comparisons?.some(record => !record.runs))
         )
           continue
         if (!session.binding?.executionGranted) continue
@@ -705,6 +708,12 @@ function createHarnessService(host: HarnessHost): Harness {
       throw new Error('Child delegation is closed')
     if (session.status === 'review' && command.type === 'pause' && !acceptedInterruption)
       throw new Error('The revision is frozen. Stop the reviewer separately or decide on the revision.')
+    if (command.type === 'stop_comparison') {
+      if (!acceptedInterruption) throw new Error('No active comparison for this revision')
+      await mutate(id, draft => { draft.commands.push({ id: command.commandId, digest: fingerprint }) })
+      await publish(await read(id))
+      return result(id)
+    }
     if (command.type !== 'pause' && command.type !== 'cancel') await checkMemory(session)
     if (!session.binding!.executionGranted && command.type !== 'authorize') {
       if (command.type === 'cancel') await mutate(id, draft => { draft.status = 'cancelled'; draft.commands.push({ id: command.commandId, digest: fingerprint }) })
@@ -791,10 +800,42 @@ function createHarnessService(host: HarnessHost): Harness {
     } else {
       const core = await loadCore(session, assertAuthority)
       const reviewEntry =
-        (command.type === 'approve' || command.type === 'reject') &&
+        (command.type === 'approve' || command.type === 'reject' || command.type === 'compare_tests') &&
         session.children.find((c) => c.reviewRevision === command.revisionDigest)
       const review = reviewEntry ? peerReview(session, [await read(reviewEntry.codingRunId)]) : undefined
-      if (command.type === 'request_review') {
+      if (command.type === 'compare_tests') {
+        if (
+          command.revisionDigest !== revisionFor(session)?.digest ||
+          command.objectiveVersion !== session.objectiveVersion
+        )
+          throw new Error('Stale test comparison')
+        if (review?.verdict === 'pending') throw new Error('Wait for peer review before comparing tests')
+        const controller = new AbortController()
+        verifications.set(id, controller)
+        try {
+          await compareFrozenTests({
+            session,
+            expectedVersion: command.expectedVersion,
+            command: { id: command.commandId, digest: fingerprint },
+            workspace: core.workspace,
+            runner: core.commands,
+            signal: controller.signal,
+            read: () => read(id),
+            mutate: async (change) => {
+              const updated = await mutate(id, change)
+              host.changed?.(id)
+              return updated
+            },
+            assertAuthorized: async (current) => {
+              await assertAuthority()
+              await assertGrantCurrent(current)
+            },
+          })
+        } finally {
+          verifications.delete(id)
+        }
+      } else if (command.type === 'request_review') {
+        if (visibleComparison(session)?.status === 'running') throw new Error('Wait for test comparison before review')
         const revision = revisionFor(session)
         if (
           session.status !== 'review' ||
@@ -919,6 +960,7 @@ function createHarnessService(host: HarnessHost): Harness {
         await mutate(id, draft => {
           if (draft.status !== 'review' || draft.pendingInput.length || draft.objectiveVersion !== command.objectiveVersion || revisionFor(draft)?.digest !== command.revisionDigest) throw new Error('Stale revision')
           settleReview(draft, review, 'reject')
+          settleComparison(draft, 'reject')
           draft.commands.push({ id: command.commandId, digest: fingerprint })
           draft.status = 'ready'; draft.transcript.push({ role: 'user', content: '用户拒绝这份修订，请继续调查和改进；不能再次提交相同内容作为成功。' })
         }); schedule(id, assertAuthority)
@@ -935,6 +977,7 @@ function createHarnessService(host: HarnessHost): Harness {
         await mutate(id, draft => {
           if (draft.status !== 'review' || draft.pendingInput.length || draft.objectiveVersion !== command.objectiveVersion || revisionFor(draft)?.digest !== command.revisionDigest) throw new Error('Stale coding approval')
           settleReview(draft, review, 'approve', command.reviewOverride)
+          settleComparison(draft, 'approve', command.comparisonOverride)
           const confirmed = new Set(command.confirmedCriteria ?? [])
           if (draft.acceptance.some(criterion => !confirmed.has(criterion.id)) || [...confirmed].some(id => !draft.acceptance.some(criterion => criterion.id === id))) throw new Error('Explicitly review every sourced acceptance criterion before final approval')
           for (const criterion of draft.acceptance) { criterion.resolution = 'human_confirmed'; criterion.objectiveVersion = draft.objectiveVersion; criterion.revisionDigest = command.revisionDigest }
@@ -1086,10 +1129,25 @@ function createHarnessService(host: HarnessHost): Harness {
       if (command.type === 'get') return executeCommand(command, assertAuthority)
       // Validate the user and checkpoint before interrupting a long verification.
       let acceptedInterruption = false
-      if (['cancel', 'pause', 'steer'].includes(command.type) && verifications.has(command.codingRunId)) {
+      const controller = verifications.get(command.codingRunId)
+      if (controller && ['stop_comparison', 'cancel', 'pause', 'steer'].includes(command.type)) {
         await assertAuthority()
-        if ((await read(command.codingRunId)).version !== command.expectedVersion) throw new Error('任务已更新，请刷新后重试。')
-        acceptedInterruption = true; verifications.get(command.codingRunId)?.abort()
+        const current = await read(command.codingRunId)
+        const comparing = current.status === 'review' && visibleComparison(current)?.status === 'running'
+        if (
+          command.type === 'stop_comparison' &&
+          (!comparing ||
+            revisionFor(current)?.digest !== command.revisionDigest ||
+            current.objectiveVersion !== command.objectiveVersion)
+        )
+          throw new Error('Stale test comparison')
+        if (command.type === 'pause' && comparing) throw new Error('Stop the comparison separately')
+        if (!current.commands.some((c) => c.id === command.commandId)) {
+          if (current.version !== command.expectedVersion || controller !== verifications.get(command.codingRunId))
+            throw new Error('任务已更新，请刷新后重试。')
+          acceptedInterruption = true
+          controller.abort()
+        }
       }
       const prior = commandQueues.get(command.codingRunId) ?? Promise.resolve()
       const next = prior.catch(() => undefined).then(() => executeCommand(command, assertAuthority, acceptedInterruption))
@@ -1114,6 +1172,13 @@ function createHarnessService(host: HarnessHost): Harness {
           if (!jobs.has(codingRun.id)) await mutate(codingRun.id, draft => {
             for (const activity of draft.activity) if (activity.endedAt === undefined) activity.endedAt = Math.max(activity.startedAt, Date.parse(session.updatedAt))
           })
+          const pending = session.comparisons?.at(-1)
+          if (pending && !pending.runs && !verifications.has(codingRun.id)) {
+            await cleanComparison(core.workspace, pending.operationId)
+            await mutate(codingRun.id, (draft) =>
+              finishComparison(draft, pending.operationId, [{ tree: 'base', suite: { state: 'interrupted' } }]),
+            )
+          }
           const recovery = await recoverCodingDelivery(core.workspace)
           const completed = recovery.evidence.filter(item => ['technical_completed', 'verified_no_change', 'manual_accepted'].includes(item.status)).at(-1)
           if (completed && (await snapshotCodingTree(core.workspace.identity.delivery, core.workspace.identity.base.excludedPaths)).digest === completed.targetDigest) {
