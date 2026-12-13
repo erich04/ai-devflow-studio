@@ -22,6 +22,8 @@ export type ConversationDraft = ConversationTarget & {
   requestedByMessageId?: string
   /** Native candidates exist before their independent semantic check completes. */
   review?: {
+    /** Same local UUID as the notice in the sanitized call report. */
+    attemptId?: string
     status: 'pending' | 'running' | 'passed' | 'needs_revision' | 'unavailable' | 'stale'
     findings?: Array<{ criterionId: string; status: 'covered' | 'missing' | 'contradiction'; reason: string }>
     error?: string

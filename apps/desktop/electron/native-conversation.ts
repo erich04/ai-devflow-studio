@@ -12,6 +12,7 @@ import { AgentProviderRequestError, describeAgentProviderFailure, expandedOutput
 import type { ConversationExecutor } from './conversation-executor'
 import type { ConversationCheckpoint, ConversationDraft, ConversationFailure, ConversationMemoryReceipt, WorkbenchConversation } from './workbench-conversation-contract'
 import { buildRollingSummary, currentConversationProjection, conversationHistory, conversationProjection, previousReactiveBoundary } from './conversation-context'
+import { parseReviewBody, proposalReviewMessage, type ReviewFailure } from './proposal-review-parser'
 import { ConversationPersistenceError } from './conversation-diagnostics'
 import { receiptIsCurrent, type CriticalContext } from './conversation-critical-context'
 import { businessArgs, STANDING_AGREEMENT_RULE, NATIVE_MEMORY_STALENESS, nativeConversationSystem, nativeConversationTools, nativeReviewTools } from './native-conversation-tools'
@@ -43,7 +44,7 @@ const now = () => new Date().toISOString()
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const safe = (text: string) => redactSensitiveText(text).value
 const failure = (error: unknown, phase: string): ConversationFailure => error instanceof AgentProviderRequestError
-  ? { ...error.responseMetadata, phase, code: error.code, ...(error.sanitizedCause ? { reason: error.sanitizedCause } : {}) }
+  ? { ...(error.httpStatus ? {httpStatus:error.httpStatus}:{}), ...error.responseMetadata, phase, code: error.code, ...(error.sanitizedCause ? { reason: error.sanitizedCause } : {}) }
   : { phase, code: 'native_conversation_failed' }
 function explanation(error: unknown): string {
   if (error instanceof ConversationPersistenceError) return '会话保存失败，已停止新的模型请求；请检查本地存储后重试。'
@@ -52,24 +53,26 @@ function explanation(error: unknown): string {
   if (error.sanitizedCause === 'native_history_corrupt') return '本会话的工具记录配对异常，尚未发送请求。请保留诊断并新建对话；已有记录和提案仍可阅读。'
   if (error.sanitizedCause === 'native_tool_scope_denied') return '工具请求超出当前项目或允许的读取范围，整批未执行。请调整请求后继续。'
   if (['invalid_native_arguments', 'invalid_native_target', 'invalid_native_call_identity'].includes(error.sanitizedCause)) return '模型未能修正工具参数或目标，已达到本步骤重试次数。查询记录保留，可以继续重试。'
-  return describeAgentProviderFailure(error)
+  return proposalReviewMessage(error.sanitizedCause) ?? describeAgentProviderFailure(error)
 }
 const invalid = (cause: string, retryable = true) => new AgentProviderRequestError({ code: 'invalid_model_output', sanitizedCause: cause, deliveryState: 'response_received', billingState: 'unknown', retryable })
 export class NativeReadArgumentError extends Error {}
 
-/** Receives the complete declared review schema; no prose-JSON fallback or self approval. */
+/** Receives the complete declared review schema. A model cannot approve a proposal. */
 function reviewFindings(context: CriticalContext, result: NativeConversationResponse): NonNullable<NonNullable<ConversationDraft['review']>['findings']> {
-  if (result.kind !== 'tools' || result.toolCalls.length !== 1 || result.toolCalls[0]!.function.name !== 'report_proposal_review') throw invalid('invalid_proposal_review')
-  const args = object(JSON.parse(result.toolCalls[0]!.function.arguments))
-  const rows = args.coverageReview
-  if (Object.keys(args).some(key => key !== 'coverageReview') || !Array.isArray(rows) || rows.length !== context.criteria.length) throw invalid('invalid_proposal_review')
-  const ids = new Set<string>()
-  return rows.map(raw => {
-    const row = object(raw)
-    if (Object.keys(row).some(key => !['criterionId', 'status', 'reason'].includes(key)) || typeof row.criterionId !== 'string' || ids.has(row.criterionId) || !context.criteria.some(c => c.id === row.criterionId) || !['covered', 'missing', 'contradiction'].includes(String(row.status)) || typeof row.reason !== 'string' || !row.reason.trim() || row.reason.length > 2000) throw invalid('invalid_proposal_review')
-    ids.add(row.criterionId)
-    return { criterionId: row.criterionId, status: row.status as 'covered' | 'missing' | 'contradiction', reason: safe(row.reason) }
-  })
+  function reject(reason:ReviewFailure|'review_tool'):never {
+    throw new AgentProviderRequestError({
+      code:'invalid_model_output', deliveryState:'response_received', billingState:result.usage?'confirmed':'unknown',
+      sanitizedCause:reason,retryable:true,
+      ...(result.requestMetadata ? {requestMetadata: result.requestMetadata}:{}),
+      ...(result.responseMetadata ? {responseMetadata:result.responseMetadata,httpStatus:result.responseMetadata.httpStatus}:{}),
+      ...(result.usage ? {usage:result.usage}:{}),
+    })
+  }
+  if (result.kind !== 'tools' || result.toolCalls.length !== 1 || result.toolCalls[0]!.function.name !== 'report_proposal_review') return reject('review_tool')
+  const report=parseReviewBody(result.toolCalls[0]!.function.arguments,context.criteria.map(c=>c.id))
+  if (!report.ok) return reject(report.reason)
+  return report.findings.map(f=>({...f,reason:safe(f.reason)}))
 }
 
 export { nativeRequestBudget } from './native-request-budget'
@@ -375,7 +378,7 @@ export async function runNativeConversation(host: Host): Promise<void> {
       activeId = randomUUID(); partial = ''; reasoning = ''; lastFlush = 0
       const callId = activeId
       requestFailure = undefined
-      await update(current => ({ ...current, checkpoint: structuredClone(checkpoint), messages: [...current.messages.map(m => m.id === candidate?.id && m.draft ? { ...m, draft: { ...m.draft, review: { status: 'running' as const } } } : m), {
+      await update(current => ({ ...current, checkpoint: structuredClone(checkpoint), messages: [...current.messages.map(m => m.id === candidate?.id && m.draft ? { ...m, draft: { ...m.draft, review: { status: 'running' as const, attemptId: callId } } } : m), {
         id: callId, role: 'notice', text: draft ? '核对提案' : '模型调用', createdAt: now(), provider: { id: provider.id, model: provider.model, executor: 'native-tools', ...(provider.effectiveThinking ? { effectiveThinking: provider.effectiveThinking } : {}) },
         attempt: { ...investigationAttemptContext(investigation), turnId: checkpoint.turnId, step: checkpoint.step, cycle: checkpoint.cycle, recovery: checkpoint.recoveries, group: checkpoint.group, startedAt: now(), status: 'running' },
       }] }))
@@ -404,7 +407,7 @@ export async function runNativeConversation(host: Host): Promise<void> {
           const findings = reviewFindings(critical!, result)
           const stillCurrent = receiptIsCurrent(draft.inputReceipt!, await host.critical(draft.runId, draft.nodeId))
           advance()
-          await update(current => ({ ...current, messages: current.messages.map(m => m.id === candidate!.id && m.draft ? { ...m, draft: { ...m.draft, review: { status: !stillCurrent ? 'stale' : findings.every(f => f.status === 'covered') ? 'passed' : 'needs_revision', findings, checkedAt: now(), ...(!stillCurrent ? { error: '核对期间来源已更新，请重新生成提案。' } : {}) } } } : m) }))
+          await update(current => ({ ...current, messages: current.messages.map(m => m.id === candidate!.id && m.draft ? { ...m, draft: { ...m.draft, review: { attemptId: callId, status: !stillCurrent ? 'stale' : findings.every(f => f.status === 'covered') ? 'passed' : 'needs_revision', findings, checkedAt: now(), ...(!stillCurrent ? { error: '核对期间来源已更新，请重新生成提案。' } : {}) } } } : m) }))
           await finish(); return
         }
         if (result.kind === 'tools') {
@@ -421,8 +424,8 @@ export async function runNativeConversation(host: Host): Promise<void> {
         if (caught instanceof AgentProviderRequestError) requestFailure = { error: caught, phase, callId }
         await host.recordModelDelivery?.(callId, result || (caught instanceof AgentProviderRequestError && caught.deliveryState === 'response_received') ? 'response_received' : !dispatched || (caught instanceof AgentProviderRequestError && caught.deliveryState === 'not_sent') ? 'not_sent' : 'delivery_unknown')
         // Storage/host failures are not malformed model output and must not trigger another paid request.
-        if (!(caught instanceof AgentProviderRequestError) && !(draft && caught instanceof SyntaxError)) throw caught
-        const error = caught instanceof AgentProviderRequestError ? caught : invalid('invalid_proposal_review')
+        if (!(caught instanceof AgentProviderRequestError)) throw caught
+        const error = caught
         requestFailure = { error, phase, callId }
         await flush('interrupted')
         const diagnostic = failure(error, phase)
@@ -471,7 +474,7 @@ export async function runNativeConversation(host: Host): Promise<void> {
           ...(primary.error.requestMetadata ? { requestMetadata: primary.error.requestMetadata } : {}), ...(primary.error.responseMetadata ? { responseMetadata: primary.error.responseMetadata } : {}),
           ...(m.attempt ? { attempt: { ...m.attempt, status: 'failed' as const, durationMs: Date.now() - Date.parse(m.attempt.startedAt) } } : {}) }
         return m.id === checkpoint.nativeReviewMessageId && m.draft && !['passed', 'needs_revision', 'stale'].includes(m.draft.review?.status ?? '')
-          ? { ...m, draft: { ...m.draft, review: { status: 'unavailable' as const, error: explanation(error) } } } : m
+          ? { ...m, draft: { ...m.draft, review: { status: 'unavailable' as const, ...(m.draft.review?.status==='running' && m.draft.review.attemptId ? {attemptId:m.draft.review.attemptId}:{}), error: explanation(error) } } } : m
       })
       if (!checkpoint.nativeReviewMessageId && partial) messages.push({ id: randomUUID(), role: 'assistant', text: `本次回答未完成，以下内容仅供参考：\n\n${safe(partial)}`, format: 'markdown', createdAt: now() })
       return { ...current, checkpoint: current.checkpoint ?? structuredClone(checkpoint), status: signal.aborted ? 'cancelled' : 'failed', failure: diagnostic, error: explanation(error), messages }
