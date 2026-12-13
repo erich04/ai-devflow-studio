@@ -6,17 +6,26 @@ import {
   type ProjectMemoryPage, type ProjectMemorySourceKind, type ProjectMemoryStatus, type ProjectMemoryRetrievalSettings,
 } from '@ai-devflow/shared'
 import { getDesktopApi, type DevFlowDesktopApi } from '../desktop-api'
+import { MemoryConsolidation } from './MemoryConsolidation'
 import { ConversationBody } from '../ConversationBody'
 
 type Api = Pick<DevFlowDesktopApi, 'getProjectMemoryStatus' | 'configureProjectMemory' | 'listProjectMemories' | 'updateProjectMemory' |
   'forgetProjectMemory' | 'forgetProjectMemorySource' | 'clearProjectMemory'> &
-  Partial<Pick<DevFlowDesktopApi, 'inspectProjectMemoryRetrieval' | 'setStandingAgreement' | 'listAgentProviders' | 'listProjectKnowledgePages' | 'refreshProjectKnowledgePage'>>
+  Partial<Pick<DevFlowDesktopApi, 'memoryConsolidation' | 'inspectProjectMemoryRetrieval' | 'setStandingAgreement' | 'listAgentProviders' | 'listProjectKnowledgePages' | 'refreshProjectKnowledgePage'>>
 
 const KINDS: Array<{ kind: ProjectMemoryKind; label: string; empty: string }> = [
   { kind: 'observation', label: '观察', empty: '还没有归纳出观察。写入几次讨论或编码记录后会出现。' },
   { kind: 'world', label: '事实', empty: '还没有抽取到项目事实。' },
   { kind: 'experience', label: '经历', empty: '还没有记录 Agent 的经历。' },
 ]
+const RELAY_LABEL = new Map<string,string>([
+  ['timeout','模型请求超时'],['budget','团队预算不可用'],['transport','网络连接失败'],['rate_limit','模型限流'],
+  ['upstream','模型服务异常'],['format','响应格式或用量异常'],['internal','中继异常'],
+])
+function relayDescription(marker:string) {
+  const [,reason,id]=marker.slice(1,-1).split(':')
+  return (RELAY_LABEL.get(reason??'')??'中继异常')+' · 关联号 model-call-'+id
+}
 const SOURCE_LABEL: Record<ProjectMemorySourceKind, string> = { conversation: '讨论', coding_run: '编码记录', artifact: '流程文档', legacy: '旧版记忆', commit: '提交记录' }
 const STATUS_LABEL: Record<ProjectMemoryDocumentStatus, string> = {
   queued: '等待写入', submitted: '写入中', retained: '已写入', failed: '写入失败', delete_pending: '正在忘记', deleted: '已忘记',
@@ -201,6 +210,10 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
     </div>}
     {configured && <p className="project-memory-meta">来源：已写入 {counts.retained ?? 0} · 等待 {(counts.queued ?? 0) + (counts.submitted ?? 0)} · 写入失败 {counts.failed ?? 0} · 已忘记 {(counts.deleted ?? 0) + (counts.delete_pending ?? 0)}</p>}
 
+    {status?.projectId === projectId && status.enabled && status.bankId && api.memoryConsolidation &&
+      <MemoryConsolidation key={projectId+'-'+status.bankId} load={api.memoryConsolidation} projectId={projectId}
+        ready={status.pairedProject && status.relay.running && !busy} />}
+
     {status?.projectId === projectId && status.enabled && status.standingAgreement && api.setStandingAgreement &&
       <StandingEditor key={status.standingAgreement.revision} agreement={status.standingAgreement} busy={busy}
         save={text => void act(() => api.setStandingAgreement!({ projectId, expectedRevision: status.standingAgreement!.revision,
@@ -268,6 +281,15 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       </div>}
     </div>}
 
+    {status?.enabled && status.lastSearch && <details>
+      <summary>最近一次讨论检索 · {status.lastSearch.elapsedMs} ms</summary>
+      <p>{{ hits:'主查询已命中', empty:'主查询无匹配', timeout:'主查询超时', failed:'主查询失败' }[status.lastSearch.primary]}，
+        {{ unused:'未启用补查',hits:'从有效事实中补查到记录',empty:'有效事实补查无匹配',timeout:'补查超时',failed:'补查失败' }[status.lastSearch.fallback]}。
+        共返回 {status.lastSearch.returned} 条。</p>
+      {status.lastSearch.sourceMatch && <p>当时的已入库讨论中，用户原文包含查询词。此次没有找到对应事实，可能与抽取或检索范围有关。</p>}
+      <small>补查范围为本项目近期讨论关联的有效事实。只保留本次应用运行期间的状态，不保存检索词。</small>
+    </details>}
+
     {status?.enabled && status.lastRecall && <details>
       <summary>最近一次自动召回 · {status.lastRecall.elapsedMs} ms</summary>
       <p>共 {status.lastRecall.queries} 个查询，返回上限合计 {status.lastRecall.tokenLimit} tokens。收到 {status.lastRecall.candidates} 条，合并后 {status.lastRecall.uniqueItems} 条，预算内可选 {status.lastRecall.fitItems} 条。</p>
@@ -275,6 +297,11 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       {status.lastRecall.rerankStatus && <p>本机重排{status.lastRecall.rerankMethod === 'lexical' ? '（关键词）' : status.lastRecall.rerankMethod === 'similarity' ? '（句向量）' : ''} · {{
         reranked: '已完成', rerank_skipped: '已跳过，使用初排', rerank_timeout: '超时，已回退初排', rerank_failed: '失败，已回退初排',
       }[status.lastRecall.rerankStatus]} · {status.lastRecall.rerankCandidates ?? 0} 条候选 · {status.lastRecall.rerankMs ?? 0} ms</p>}
+      {status.lastRecall.rerankBypass === 'cooldown' && <p>句向量服务连续失败，已暂时跳过。约 {Math.ceil((status.lastRecall.rerankRetryMs ?? 0) / 1000)} 秒后可在下一次召回时重新尝试。</p>}
+      {status.lastRecall.rerankBypass === 'busy' && <p>句向量服务正在处理其他查询，初排结果仍可用。</p>}
+      {status.lastRecall.rerankBypass === 'unavailable' && <p>本机暂时无法生成句向量，已保留初排结果。</p>}
+      {status.lastRecall.rerankBypass === 'deadline' && <p>剩余时间不足，已保留初排结果。</p>}
+      {status.lastRecall.rerankProbe && <p>本次尝试恢复句向量重排。</p>}
       {status.lastRecall.primaryFailed ? <p role="status">{status.lastRecall.primaryStatus === 'timeout' ? '主查询超时' : '主查询失败'}，本次未使用召回结果。</p> :
         status.lastRecall.failedQueries > 0 && <p role="status">{status.lastRecall.failedQueries} 个子查询失败，其余结果仍可用。</p>}
       {!!status.lastRecall.literalPromotions && <p>有 {status.lastRecall.literalPromotions} 个查询将完整标识符匹配的记录排到首位。请结合来源核对当前值。</p>}
@@ -292,7 +319,10 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       <ul className="project-memory-list" aria-label="最近的记忆来源">
         {status.recent.map((document) => <li key={document.id} className="project-memory-actions">
           <span>{SOURCE_LABEL[document.sourceKind]}：{document.title} · {STATUS_LABEL[document.status]}</span>
-          {document.lastError && <small className="project-memory-meta">{document.lastError}</small>}
+          {document.lastError && document.lastError !== document.lastRelayFailure?.marker && <small className="project-memory-meta">{document.lastError}</small>}
+          {document.lastRelayFailure && <small className="project-memory-meta">
+            {document.status === 'retained' ? '重试已成功。' : ''}上次中继失败 · {relayDescription(document.lastRelayFailure.marker)} · 入库操作 {document.lastRelayFailure.operationId}
+          </small>}
           {document.status !== 'deleted' && document.status !== 'delete_pending' && <button type="button" className="ghost-button" disabled={busy}
             onClick={() => void act(() => api.forgetProjectMemorySource!({ projectId, documentId: document.id }))}>忘记此来源</button>}
         </li>)}

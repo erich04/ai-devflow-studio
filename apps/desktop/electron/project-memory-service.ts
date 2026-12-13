@@ -218,8 +218,9 @@ export class ProjectMemoryService {
       await settle('pending')
       return
     }
-    const operation = await client.operation(document.bankId, document.operationId)
+    let marker:string|undefined
+    const operation = await client.operation(document.bankId, document.operationId, value=>{ marker=value })
     await settle(operation === 'completed' ? 'retained' : operation === 'pending' || operation === 'processing' ? 'pending'
-      : operation === 'not_found' ? 'resend' : 'retry', operation === 'failed' || operation === 'cancelled' ? `hindsight_operation_${operation}` : undefined)
+      : operation === 'not_found' ? 'resend' : 'retry', operation === 'failed' || operation === 'cancelled' ? (marker ?? `hindsight_operation_${operation}`) : undefined)
   }
 }

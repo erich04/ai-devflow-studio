@@ -366,7 +366,7 @@ export function WorkbenchWorkspace({ codingSessionId, providerModel = '', buildT
           }}><X size={13} /></button>
         </div>)}
       </div>
-      {session && <ConversationUsage key={session.id} session={session} />}
+      {session && <ConversationUsage key={session.id} session={session} load={api?.workbenchConversation} />}
       <button className="workspace-icon" aria-label="新建对话" title="新建独立对话，可以询问整个项目" disabled={!projectId || !api?.workbenchConversation || creating || Boolean(pendingDraft)} onClick={() => beginCreate()}><Plus size={19} /></button>
       <button className="workspace-icon" aria-label="会话历史" title="会话历史" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}><History size={18} /></button>
       {splitDetails && <button className="workspace-icon" aria-label="收起答疑" title="收起答疑；会话、草稿与阅读位置都会保留" onClick={() => rememberDiscussion('closed')}><PanelRightClose size={18} /></button>}
@@ -509,7 +509,7 @@ function ConversationView({ providerModel, focus, buildTestChat, session, runs, 
       {sendError && <p className="conversation-error" role="alert">{sendError}</p>}
       <label className="sr-only" htmlFor={`compose-${session.id}`}>对话内容</label>
       <textarea ref={textarea} id={`compose-${session.id}`} aria-label="对话内容" value={input} maxLength={12000} onChange={(event) => updateInput(event.target.value)} placeholder={discussionPlaceholder(references) ?? "问进度、查代码、讨论需求或回答问题…"} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
-      <div className="conversation-composer-footer"><span title="本会话所选模型；调用可能产生费用，用量可在顶栏查看">{providerName || '未配置模型'} · {questionCost === null ? '每问费用未知' : questionCost < .001 ? '预计每问不到 $0.001' : `预计每问 $${questionCost.toFixed(3)}`}</span>
+      <div className="conversation-composer-footer"><span title="按当前模型最近最多五轮完整回答的用量估算下次提问。已结算费用请查看顶部会话用量。">{providerName || '未配置模型'} · {questionCost === null ? '下次提问暂无估价' : questionCost < .001 ? '下次提问预计不到 $0.001' : `下次提问预计 $${questionCost.toFixed(3)}`}</span>
         {busy ? <button type="button" className="ghost-button" aria-label="停止调查" onClick={() => void command({ type: 'cancel', ...scope })}><Square size={15} />停止</button> : <button className="primary-button" type="submit" aria-label="发送消息" title="Enter 发送 · Shift+Enter 换行" aria-description="Enter 发送；Shift+Enter 换行" disabled={!input.trim() || !providerId || sending || Boolean(modelReadinessError)}><ArrowUp size={18} /></button>}
       </div>
     </form>
@@ -578,6 +578,7 @@ function ConversationMessageView({ message, busy, targetLabel, onAnswer, onNavig
     {!!message.actions?.length && <div className="conversation-actions">{message.actions.map((action, index) => <button className="ghost-button" key={`${action.runId}-${action.nodeId}-${index}`} onClick={() => onNavigate(action)}>{action.label} ↗</button>)}</div>}
     {message.draft && <div className="conversation-proposal"><span className="pill soft">{message.draft.publishedArtifactId ? '已保存 · 待确认' : '仅本会话草稿'}</span><ProposalBody title={message.draft.title} content={message.draft.content} />{message.contentLengths?.draft && <ContentPages field="draft" readContent={readContent} />}<p className="meta">目标：{targetLabel}。保存后其他会话可以查询；仍需在节点形成正式产物。</p>
       {review && <div className="conversation-proposal-review" role="status"><strong>{reviewCopy[review.status]}</strong>{review.error && <p>{review.error}</p>}
+        {review.attemptId && review.status === 'unavailable' && <p className="meta">核对调用编号 <code>{review.attemptId}</code>，可在本会话导出的诊断中查找。</p>}
         {review.findings?.filter(item => item.status !== 'covered').map(item => <p key={item.criterionId}>{item.reason}</p>)}
         {!message.draft.publishedArtifactId && !stale && review.status !== 'passed' && <><p>可以重新核对，或阅读提案后明确确认，保存为尚未通过 AI 核对的待评审提案。</p><button className="ghost-button" type="button" disabled={busy} onClick={onRetryReview}>重新核对提案</button><small>重新核对会调用模型，可能产生费用。</small></>}
       </div>}

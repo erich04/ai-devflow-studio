@@ -28,6 +28,9 @@ import { createGovernedOpencodeProxy } from '../apps/desktop/electron/governed-o
 import { deliveryFixtureResponse } from './harness-delivery-replay.ts'
 import { issueControls, issueEvidence, issueReplay, readEdits, repairRequest, runTracedSession } from './harness-issue.ts'
 import { applyEdits, issueWorkload, scenarios, type IssueFiles } from './issue-workloads.ts'
+import { currentIndependentChecks } from '../apps/desktop/electron/native-coding-independent-verification.ts'
+import { studioWorkload } from './studio-cases/catalog.ts'
+import { studioBaseline,measurePrivatePlan,preserveForReview } from './studio-cases/evidence.ts'
 import { nativeObservation, openObservation, summarizeTools, type ToolObservation } from './benchmark/instrument.ts'
 import { benchmarkWorkload, freezeSuite } from './benchmark/suite.ts'
 import { judgeIssue } from './issue-judge.ts'
@@ -38,6 +41,7 @@ const errors = options[0] === '--errors'
 const linked = options[0] === '--linked'
 const repair = options[0] === '--repair'
 const selected = scenarios.find(id=>options[0]==='--issue='+id)
+const studio = options[0]?.startsWith('--studio=') ? Number(options[0].slice(9)) : undefined
 const benchmark = options[0]?.startsWith('--bench=') ? options[0].slice(8) : undefined
 if (benchmark !== undefined) {
   const frozen = JSON.parse(await readFile(new URL('./benchmark/frozen-v1.json',import.meta.url),'utf8'))
@@ -45,7 +49,8 @@ if (benchmark !== undefined) {
 }
 const pro = !!selected && options[1]==='--pro'
 const kit = (selected==='filter'||selected==='syntax') && options[pro?2:1]==='--kit'
-const [only, ...extra] = options.slice(Number(benchmark !== undefined || !!selected || errors || linked || repair)+Number(pro)+Number(kit))
+const [only, ...extra] = options.slice(Number(studio !== undefined || benchmark !== undefined || !!selected || errors || linked || repair)+Number(pro)+Number(kit))
+if (studio!==undefined && (flag!=='--deepseek' || !['agent','auto'].includes(only??''))) throw Error('Use --deepseek --studio=issue auto|agent with an authorized key')
 if (repair && (flag !== '--fixture' || only !== 'auto')) throw new Error('Use --fixture --repair auto to exercise two known failed revisions offline')
 const replay = flag === '--fixture'
 const key = flag === '--deepseek' ? process.env.DEEPSEEK_API_KEY : undefined
@@ -58,7 +63,7 @@ if ((!replay && !key) || (only !== undefined && !arms.includes(only) && !isNativ
   throw new Error('Choose --fixture or --deepseek [--errors | --linked | --bench=id | --issue=transport|bank|filter|syntax [--pro] [--kit]] [v2|v3|fast|agent|auto|opencode]. Paid mode needs DEEPSEEK_API_KEY.')
 if (!/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/iu.test(image)) throw new Error('Set DEVFLOW_ACCEPTANCE_IMAGE')
 const model = pro ? 'deepseek-v4-pro' : 'deepseek-flash', baseUrl = 'https://api.deepseek.com'
-const task = benchmark !== undefined ? benchmarkWorkload(benchmark) : selected ? await issueWorkload(selected,kit) : undefined
+const task = studio!==undefined ? studioWorkload(studio) : benchmark !== undefined ? benchmarkWorkload(benchmark) : selected ? await issueWorkload(selected,kit) : undefined
 const baseline = await seed(errors)
 const palette = "module.exports = { pc: 'Blue' }\n"
 const nextPalette = "module.exports = { desktop: 'Green' }\n"
@@ -82,8 +87,12 @@ type Preflight = { measured:number; fullTools:number; hint:boolean }
 const pendingNative = new Map<string,Preflight>()
 const empty = () => ({ searches: undefined as ReturnType<typeof searchOutcomes>[]|undefined, preflight: undefined as Preflight[]|undefined, evidenceViews:undefined as ReturnType<typeof issueEvidence>[] | undefined, readOnlyBindings:0, kitReferenced:false, folds:0, blocked:'', maxWireBytes:0, awaitingTestApproval:false, manifestPaths:undefined as number|undefined, includesTarget:undefined as boolean|undefined, selectedTarget:undefined as boolean|undefined, toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
   policy:undefined as import('../packages/shared/src/index.ts').NativeCodingPolicy | undefined, implementationCalls:0, acceptanceCalls:0,
+  baselinePreflight: [] as Array<{ status:string; fail:number; pass:number }>,
   approvals:[] as { revision:string; status:string; independent?:string; acceptance?:string; checkDigest?:string; failedCriteria?:number }[],
   planCoverage:[] as { required:number; submitted:number; unknown:number; extraFields:boolean }[], stage:'setup', status:0, steps:undefined as number | undefined, version:'', trace:[] as string[], pause:'' })
+let reviewPlan: ReturnType<typeof currentIndependentChecks>
+const privateChecks:Awaited<ReturnType<typeof measurePrivatePlan>>[]=[]
+const reviewCopies:string[]=[]
 let readings:ToolObservation[]=[]
 let priced=0, usd=0
 let metrics = empty()
@@ -124,7 +133,7 @@ const fetcher: typeof fetch = async (url, init) => {
   checkTrialDispatch(metrics.blocked)
   metrics.maxWireBytes=Math.max(metrics.maxWireBytes,size)
   if (task && preflight) (metrics.preflight ??= []).push(preflight)
-  if (task && isNative(activeArm) && metrics.stage==='implementation') (metrics.evidenceViews ??= []).push(issueEvidence(task,body.messages))
+  if (task?.edits.length && isNative(activeArm) && metrics.stage==='implementation') (metrics.evidenceViews ??= []).push(issueEvidence(task,body.messages))
   metrics.calls++
   metrics.requestBytes += size
   previousBytes = size
@@ -264,7 +273,7 @@ async function native(mode: 'fast' | 'agent' | 'auto' | 'v3') {
         const entries: Array<Record<string,unknown>> = JSON.parse(result.toolCalls[0]!.function.arguments).checks
         metrics.planCoverage.push({ required:ids.size,submitted:entries.length,
           unknown:entries.filter(row => !ids.has(row.criterionId)).length,
-          extraFields:entries.some(row => Object.keys(row).some(k => !['criterionId','body'].includes(k))) })
+          extraFields:entries.some(row => Object.keys(row).some(k => !['criterionId','body',...(source.nodeBaseline ? ['baselineExpectation'] : [])].includes(k))) })
       } catch { metrics.trace.push('invalid_check_arguments') }
     }
     metrics.trace.push(result.kind === 'tools' ? result.toolCalls.map(c => tools.find(t => t.function.name === c.function.name)?.function.name ?? 'invalid').join(',') : result.kind)
@@ -272,7 +281,7 @@ async function native(mode: 'fast' | 'agent' | 'auto' | 'v3') {
   }
   const fixture = await codingHarnessFixture(complete, 'npm test',
     projected, complete,
-    { ...(benchmark && {onReceipt:(item:import('../apps/desktop/electron/native-coding-session.ts').CodingToolReceipt)=>readings.push(nativeObservation(item,Date.now()))}),
+    { ...((benchmark||studio) && {onReceipt:(item:import('../apps/desktop/electron/native-coding-session.ts').CodingToolReceipt)=>readings.push(nativeObservation(item,Date.now()))}),
       mode:mode === 'v3' ? 'agent' : mode, containerImage:image, userInstruction:objective, omitSampleSource:true, baselineFiles:files, taskTokens:task?200000:100000 })
   try {
     // A fresh repair run inherits only the remaining calls. The transport
@@ -299,6 +308,10 @@ async function native(mode: 'fast' | 'agent' | 'auto' | 'v3') {
       if (task) {
         const session=await fixture.store.getNativeCodingSession('native-coding')
         if (session) (metrics.searches ??= []).push(searchOutcomes(session.transcript))
+        if(task.studio) for(const draft of session?.independentVerification?.drafts ?? []) {
+          if(draft.plan?.nodeBaseline && draft.preflightStatus) metrics.baselinePreflight.push({status:draft.preflightStatus,
+            fail:draft.plan.checks.filter(c=>c.baselineExpectation==='fail').length,pass:draft.plan.checks.filter(c=>c.baselineExpectation==='pass').length})
+        }
         const workspace=session?.binding?.workspaceRoot
         assert(workspace && workspace.startsWith(fixture.root+path.sep))
         if (view.status==='waiting_permission') {
@@ -322,8 +335,19 @@ async function native(mode: 'fast' | 'agent' | 'auto' | 'v3') {
           candidate=await readEdits(tree.candidatePath,files,task.allowed,edits)
           return
         }
+        if(task.studio && view.status==='review') {
+          if(!view.revision || view.revision.files.length!==view.revisionPage?.total)metrics.blocked='review-page'
+          else if(!view.revision.files.length)metrics.blocked='review-empty'
+          else if(view.revision.files.some(f=>!task.allowed.includes(f.path)))metrics.blocked='review-scope'
+          else if(view.revision.files.some(f=>f.beforeHash!==codingDigest(files[f.path]!)))metrics.blocked='review-base'
+        }
         assert(view.status==='review' && view.revision && view.revision.files.length===view.revisionPage?.total)
         candidate=await readEdits(path.join(workspace,'candidate'),files,task.allowed,view.revision.files)
+        if(task.studio){
+          reviewPlan=currentIndependentChecks(session)
+          privateChecks.push(await measurePrivatePlan(reviewPlan,files,candidate,image)
+            .catch(()=>({baseline:'unavailable',candidate:'unavailable'})))
+        }
         return
       }
       const count = linked ? 2 : 1
@@ -442,7 +466,7 @@ async function propose(arm:string,root:string) {
   const receipt=await (arm==='v2'?v2(root):isNative(arm)?native(arm):opencode(root))
   return {receipt,proposal:candidate as IssueFiles|undefined}
 }
-const controls = task ? await issueControls(task) : undefined
+const controls = task?.studio ? await studioBaseline(task) : task ? await issueControls(task) : undefined
 let reference: string | undefined
 for (const arm of only ? [only] : arms) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'df-delivery-lab-'))
@@ -466,6 +490,7 @@ for (const arm of only ? [only] : arms) {
       for (round=0;round<2;round++) {
         const working=path.join(root,String(round))
         await mkdir(working)
+        reviewPlan=undefined
         const {proposal}=await propose(arm,working)
         assert(proposal)
         metrics.stage='scope-check'
@@ -477,14 +502,16 @@ for (const arm of only ? [only] : arms) {
           firstCandidateMs ??= Date.now()-clockStart
         metrics.stage='judge'
         const {hash,passed,failed,diagnostic}=await judgeIssue(task,proposal)
+        if (task.studio) reviewCopies.push(await preserveForReview(task,proposal,round,reviewPlan))
         if (kit) metrics.kitReferenced=Boolean(proposal['test/remaining.test.js']?.includes('dom-test-kit.ts'))
         const changed=Object.keys(files).filter(name=>files[name]!==proposal[name]).length
+        if(task.studio && !changed) metrics.blocked='review-unchanged'
         assert(changed>0)
         await Promise.all(pendingUsage.splice(0))
         assessments.push({hash,passed,failed,calls:metrics.calls,changed,diagnostic})
         if (!failed.length) break
         if (round===0 && metrics.calls<modelLimit && metrics.reported===metrics.calls) {
-          objective=baseObjective+(task.benchmark ?
+          objective=baseObjective+(task.benchmark || task.studio ?
             '\nYour prior proposal failed the following behavior groups: '+failed.join(', ')+'. Repair the current files. Preserve passing behavior.' :
             repairRequest(failed,diagnostic))
           files=proposal
@@ -537,7 +564,8 @@ for (const arm of only ? [only] : arms) {
       arm, scenario:task?.id ?? (repair ? 'repair' : linked ? 'linked' : errors ? 'errors' : 'color'),
       ...(task && {issue:task.issue,source:task.source,kit,callLimit:modelLimit,maxOutputTokens,fileCount:Object.keys(task.files).length,...controls,assessments}), provider:replay ? 'fixture' : 'deepseek', model:replay ? 'synthetic' : model, ok, ...trace,
       ...(!replay && { inputTokens, cacheReadTokens, outputTokens }),
-      ...(benchmark && {
+      ...(studio && {privateChecks,reviewCopies}),
+      ...((benchmark||studio) && {
         firstCandidateMs, toolStats:arm==='v2'?null:summarizeTools(readings,clockStart),
         ...(!replay && { priced, estimatedUsd:priced===metrics.calls ? Number(usd.toFixed(10)):null })
       }),

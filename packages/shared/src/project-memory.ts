@@ -84,6 +84,8 @@ export type ProjectMemoryDocument = {
   leaseToken?: string
   leaseUntil?: string
   lastError?: string
+  /** Diagnostic from a prior failed attempt, independent of the current retain state. */
+  lastRelayFailure?: {operationId:string; marker:string; at:string}
   retainedAt?: string
   createdAt: string
   updatedAt: string
@@ -101,6 +103,9 @@ export type ProjectMemoryRecallStats = {
   rerankMethod?: 'none' | 'lexical' | 'similarity'
   rerankCandidates?: number
   rerankMs?: number
+  rerankBypass?: 'busy' | 'cooldown' | 'deadline' | 'unavailable'
+  rerankRetryMs?: number
+  rerankProbe?: boolean
   tokenLimit: number
   candidates: number
   uniqueItems: number
@@ -117,7 +122,17 @@ export type ProjectMemoryRetrievalSettings = {
   local: 'off' | 'lexical' | 'apple'
 }
 
+/** No query, source text or connection details cross into the settings panel. */
+export type DiscussionSearchStats = {
+  primary: 'hits' | 'empty' | 'timeout' | 'failed'
+  fallback: 'unused' | 'hits' | 'empty' | 'timeout' | 'failed'
+  elapsedMs: number
+  returned: number
+  sourceMatch?: true
+}
+
 export type ProjectMemoryStatus = {
+  lastSearch?: DiscussionSearchStats
   standingAgreement?: StandingAgreement
   lastRecall?: ProjectMemoryRecallStats
   projectId: string
@@ -135,7 +150,7 @@ export type ProjectMemoryStatus = {
   relay: { port: number; running: boolean; tokenFile: string | null; hindsightBaseUrl: string }
   counts: Partial<Record<ProjectMemoryDocumentStatus, number>>
   /** One entry per source: a conversation is listed once, however many segments it has. */
-  recent: Array<Pick<ProjectMemoryDocument, 'id' | 'sourceKind' | 'title' | 'status' | 'updatedAt' | 'lastError'>>
+  recent: Array<Pick<ProjectMemoryDocument, 'id' | 'sourceKind' | 'title' | 'status' | 'updatedAt' | 'lastError' | 'lastRelayFailure'>>
   /** Segments of earlier long conversations still waiting to be sent again, a few per run. */
   conversationBackfill?: { remainingSegments: number }
   unavailableReason?: string

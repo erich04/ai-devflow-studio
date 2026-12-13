@@ -10,7 +10,7 @@ import {
   fuseRecalledMemories,
   projectMemoryStatement,
 } from '../apps/desktop/electron/project-memory-recall.ts'
-import type { RerankStrategy } from '../apps/desktop/electron/project-memory-rerank.ts'
+import { rerankMemoryLanes, type RerankStrategy } from '../apps/desktop/electron/project-memory-rerank.ts'
 import {
   CODING_MEMORY_RECALL_BUDGET,
   CONVERSATION_MEMORY_RECALL_BUDGET,
@@ -46,7 +46,8 @@ const cases = [
     ['discussion', 'coding'].map((mode) => ({ ...q, query: q.question, mode: 'held-' + mode })),
   ),
 ]
-type Row = { mode: string; id: string; arm: string; rank: number; ms: number; status: string }
+type Treatment = { method?: string; bypass?: string; probe?: boolean }
+type Row = Treatment & { mode: string; id: string; arm: string; rank: number; ms: number; status: string }
 function metrics(rows: Row[]) {
   const ms = rows.map((r) => r.ms).sort((a, b) => a - b)
   const q = (p: number) => Number(ms[Math.ceil(p * ms.length) - 1]!.toFixed(1))
@@ -87,6 +88,9 @@ await withRecallBank(corpus, async ({ endpoint, id, count, imageId }) => {
     }),
   }
   const rows: Row[] = []
+  // Independent forced outages for paired quality replay only. Live timing
+  // uses the real helpers and no induced faults.
+  const outageControl = process.argv.includes('--outage-control')
   for (const [i, c] of cases.entries()) {
     const budget = c.mode.endsWith('discussion') ? CONVERSATION_MEMORY_RECALL_BUDGET : CODING_MEMORY_RECALL_BUDGET
     if (c.mode === 'long') assert.equal(Buffer.byteLength(c.query), 1400)
@@ -117,7 +121,26 @@ await withRecallBank(corpus, async ({ endpoint, id, count, imageId }) => {
       ms: times[0]! + performance.now() - baseStart,
       status: 'baseline',
     })
-    for (const [arm, reranker] of Object.entries(arms)) {
+    const qualityArms = { ...arms }
+    let forcedCalls = 0
+    if (outageControl) {
+      const fail = async () => {
+        forcedCalls++
+        throw Error('controlled helper fault')
+      }
+      const items: HindsightMemory[] = [
+        { id: 'a', text: 'first', type: 'world' },
+        { id: 'b', text: 'second', type: 'world' },
+      ]
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const before = await rerankMemoryLanes([{ query: 'second', protected: false, items }], fail, performance.now())
+        assert.equal(before.stats.rerankStatus, 'rerank_failed')
+        assert.equal(before.lists[0], items)
+      }
+      qualityArms.outage = fail
+    }
+    let lexicalIds: string[] | undefined
+    for (const [arm, reranker] of Object.entries(qualityArms)) {
       const port = createProjectMemoryRecall({
         store,
         transportAvailable: true,
@@ -139,8 +162,27 @@ await withRecallBank(corpus, async ({ endpoint, id, count, imageId }) => {
       const elapsed = performance.now() - now
       const stats = port.lastRecall(config)!
       assert.equal(stats.failedQueries, 0)
+      if (arm === 'lexical') lexicalIds = list.map((item) => item.id)
+      if (arm === 'outage') {
+        assert.equal(forcedCalls, 2)
+        assert.deepEqual(
+          list.map((item) => item.id),
+          lexicalIds,
+        )
+        if (stats.rerankStatus === 'reranked') assert.equal(stats.rerankBypass, 'cooldown')
+      }
       const rank = list.findIndex((item) => gold.has(item.id)) + 1
-      rows.push({ mode, id: caseId, arm, rank, ms: Math.max(...times) + elapsed, status: stats.rerankStatus! })
+      rows.push({
+        mode,
+        id: caseId,
+        arm,
+        rank,
+        ms: Math.max(...times) + elapsed,
+        status: stats.rerankStatus!,
+        method: stats.rerankMethod!,
+        ...(stats.rerankBypass && { bypass: stats.rerankBypass }),
+        ...(stats.rerankProbe && { probe: true }),
+      })
     }
     if (i % 25 === 24) console.error('Measured', i + 1, 'of', cases.length)
   }
@@ -148,7 +190,7 @@ await withRecallBank(corpus, async ({ endpoint, id, count, imageId }) => {
     [...new Set(rows.map((r) => r.mode))].map((mode) => [
       mode,
       Object.fromEntries(
-        ['original', ...Object.keys(arms)].map((arm) => [
+        ['original', ...Object.keys(arms), ...(outageControl ? ['outage'] : [])].map((arm) => [
           arm,
           metrics(rows.filter((row) => row.mode === mode && row.arm === arm)),
         ]),
@@ -173,6 +215,7 @@ await withRecallBank(corpus, async ({ endpoint, id, count, imageId }) => {
     const budget = c.mode === 'discussion' ? CONVERSATION_MEMORY_RECALL_BUDGET : CODING_MEMORY_RECALL_BUDGET
     const start = performance.now()
     let status = 'baseline'
+    const treatment: Treatment = {}
     if (trial.arm === 'original') {
       // Reconstruct the old single-query path. "focus" is the current port with local reranking disabled.
       const ask = planMemoryRecall(c.query, [], budget)[0]!
@@ -187,8 +230,11 @@ await withRecallBank(corpus, async ({ endpoint, id, count, imageId }) => {
       const stats = port.lastRecall(config)!
       assert.equal(stats.failedQueries, 0)
       status = stats.rerankStatus!
+      treatment.method = stats.rerankMethod!
+      if (stats.rerankBypass) treatment.bypass = stats.rerankBypass
+      if (stats.rerankProbe) treatment.probe = true
     }
-    samples.push({ ...trial, ms: Number((performance.now() - start).toFixed(1)), status })
+    samples.push({ ...trial, ...treatment, ms: Number((performance.now() - start).toFixed(1)), status })
   }
   const measured = timingSummary(samples, Boolean(mac))
   console.log(

@@ -18,12 +18,17 @@ it('surfaces a child permission on the parent and sends a task grant to that exa
 it('selects the system sandbox by default without implicitly enabling networking', async () => {
   const snapshot: CodingHarnessSnapshot = { protocolVersion: 2, codingRunId: 'coding', sessionId: 'session', status: 'waiting_permission', version: 1, objectiveVersion: 1,
     steps: 0, activeMilliseconds: 0, messages: [], evidence: [], children: [], cost: { inputTokens: 0, outputTokens: 0, costUsd: 0, unknownAttempts: 0, pendingSettlements: 0 },
-    execution: { testCommand: 'node test.js', baseline: 'base', profiles: [{ kind: 'os_sandbox', available: true, reason: '默认断网' }, { kind: 'trusted_local', available: true, reason: '没有隔离' }] } }
+    independentVerification: {status:'preparing', criteriaCount:1, repairRounds:0, offlineNodeChecks:true},
+    execution: { testCommand: 'node test.js', baseline: 'base', profiles: [{kind:'container',available:true,reason:'离线镜像'}, { kind: 'os_sandbox', available: true, reason: '默认断网' }, { kind: 'trusted_local', available: true, reason: '没有隔离' }] } }
   const command = vi.fn(async () => snapshot)
   render(<NativeCodingHarnessPanel codingRunId="coding" api={{ codingHarness: command }} />)
   expect(await screen.findByLabelText('命令执行方式')).toHaveValue('os_sandbox')
   expect(screen.getByRole('checkbox', { name: /允许本任务沙箱命令联网/ })).not.toBeChecked()
   expect(screen.getByLabelText('额外操作权限')).toHaveValue('ask')
+  expect(screen.queryByText(/在断网容器内预检/)).toBeNull()
+  fireEvent.change(screen.getByLabelText('命令执行方式'), {target:{value:'container'}})
+  expect(screen.getByText(/在断网容器内预检/)).toBeVisible()
+  fireEvent.change(screen.getByLabelText('命令执行方式'), {target:{value:'os_sandbox'}})
   fireEvent.change(screen.getByLabelText('额外操作权限'), { target: { value: 'unattended' } })
   fireEvent.click(screen.getByRole('button', { name: '授权并开始' }))
   await waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({ type: 'authorize', profile: 'os_sandbox', network: 'none', permissionMode: 'unattended' })))
@@ -164,12 +169,13 @@ it('reports the active Native status to the task header and shows the fixed Fast
   const snapshot: CodingHarnessSnapshot = {
     protocolVersion: 2, codingRunId: 'root', sessionId: 's', status: 'review', version: 5, objectiveVersion: 1,
     steps: 3, activeMilliseconds: 2000, messages: [], evidence: [], children: [], policy: { mode: 'fast', strategy: 'fast' },
-    independentVerification: { status: 'frozen', criteriaCount: 1, repairRounds: 0, repairLimit: 1 },
+    independentVerification: { status: 'frozen', criteriaCount: 1, repairRounds: 0, repairLimit: 1, baseline:{failed:0,passed:1} },
     cost: { inputTokens: 10, outputTokens: 2, costUsd: 0, unknownAttempts: 0, pendingSettlements: 0 },
   }
   const onStatus = vi.fn()
   render(<NativeCodingHarnessPanel codingRunId="root" api={{ codingHarness: async () => snapshot }} onStatus={onStatus} />)
   expect(await screen.findByText(/自动返修 0\/1 轮/)).toBeInTheDocument()
+  expect(screen.getByText(/原始代码上全部通过.*无法单独证明/)).toBeVisible()
   await waitFor(() => expect(onStatus).toHaveBeenCalledWith({ codingRunId: 'root', status: 'review' }))
 })
 
@@ -187,9 +193,35 @@ it('distinguishes the last input estimate and provider usage from the whole task
   }
   render(<NativeCodingHarnessPanel codingRunId="root" api={{ codingHarness: async () => snapshot }} />)
   expect(await screen.findByText(/请求体超过单次上限.*没有发送/)).toBeVisible()
+  expect(screen.queryByText(/回执比估算|回执与估算一致/)).not.toBeInTheDocument()
   expect(screen.getByText(/估算输入 142.*未发送/)).toBeInTheDocument()
   expect(screen.getByText(/窗口未经核实/)).toBeInTheDocument()
   expect(screen.getByText(/620.*600.*字节/)).toBeInTheDocument()
   expect(screen.getByText(/任务还可发送 5 次/)).toBeInTheDocument()
   expect(screen.getByText(/输入 220/)).toBeInTheDocument()
+})
+
+it.each([
+  [112, '回执比估算多 33 个 token，占回执输入的 29.5%', '超出预留后的输入预算', true],
+  [80, '回执比估算多 1 个 token，占回执输入的 1.3%', '达到压缩参考线', true],
+  [79, '回执与估算一致', '低于压缩参考线', false],
+  [0, '回执比估算少 79 个 token', '低于压缩参考线', false],
+] as const)('compares only the matching provider receipt %i', async (reportedTokens,delta,measured,expanded) => {
+  const snapshot: CodingHarnessSnapshot = {
+    protocolVersion: 2, codingRunId: 'root', sessionId: 's', status: 'paused', version: 5, objectiveVersion: 1,
+    steps: 3, activeMilliseconds: 2000, messages: [], evidence: [], children: [],
+    cost: { inputTokens: 522, outputTokens: 2, costUsd: null, unknownAttempts: 1, pendingSettlements: 0 },
+    requestBudget: {
+      tokens: 79, measurement: 'deepseek-v4.1-bpe-estimate', reportedTokens, blockedBy: null,
+      inputBudget: 100, windowTokens: 220, safetyTokens: 20, outputTokens: 100, softThreshold: 80,
+      windowSource: 'deepseek-2026-10-10', bytes: 620, payloadLimit: 700, payloadSource: 'configured',
+      remainingBytes: 4000, remainingCalls: 5, pressure: 'normal',
+    },
+  }
+  render(<NativeCodingHarnessPanel codingRunId="root" api={{ codingHarness: async () => snapshot }} />)
+  const details = (await screen.findByText(/主任务最近一次请求/)).closest('details')!
+  expect(details.open).toBe(expanded)
+  expect(details).toHaveTextContent(delta)
+  expect(details).toHaveTextContent(measured)
+  if(reportedTokens===0) expect(details.textContent).not.toMatch(/%|Infinity|NaN/)
 })

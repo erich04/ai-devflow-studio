@@ -22,6 +22,8 @@ export type ConversationDraft = ConversationTarget & {
   requestedByMessageId?: string
   /** Native candidates exist before their independent semantic check completes. */
   review?: {
+    /** Same local UUID as the notice in the sanitized call report. */
+    attemptId?: string
     status: 'pending' | 'running' | 'passed' | 'needs_revision' | 'unavailable' | 'stale'
     findings?: Array<{ criterionId: string; status: 'covered' | 'missing' | 'contradiction'; reason: string }>
     error?: string
@@ -130,12 +132,14 @@ export type ConversationCommand = { projectId: string } & (
   | { type: 'retry'; conversationId: string; providerId: string }
   | { type: 'read_content'; conversationId: string; messageId: string; field: 'text' | 'draft' | 'reasoning'; offset: number }
   | { type: 'configure_investigation'; conversationId: string; maxSteps: number; maxDurationMs: number }
+  | { type: 'conversation_cost'; conversationId: string }
   | { type: 'export_diagnostics'; conversationId: string }
   | { type: 'cancel'; conversationId: string }
   | { type: 'publish'; conversationId: string; messageId: string; acknowledgeUnverified?: boolean }
   | { type: 'retry_review'; conversationId: string; messageId: string; providerId: string }
 )
 export type ConversationResponse = {
+  cost?: import('./conversation-cost').ConversationCost
   diagnostics?: import('./conversation-diagnostics').ConversationDiagnostics
   nativeConversationsEnabled?: boolean
   nativeReadOnlyPilotEnabled?: boolean
@@ -166,7 +170,7 @@ export function parseConversationCommand(value: unknown): ConversationCommand {
   const fields: Record<string, string[]> = {
     list: [], create: ['title', 'inputDraft', 'executor'], update: ['conversationId', 'title', 'isOpen', 'inputDraft'],
     send: ['conversationId', 'text', 'providerId', 'answerToMessageId', 'display', 'focus'], retry: ['conversationId', 'providerId'],
-    configure_investigation: ['conversationId', 'maxSteps', 'maxDurationMs'], export_diagnostics: ['conversationId'],
+    configure_investigation: ['conversationId', 'maxSteps', 'maxDurationMs'], export_diagnostics: ['conversationId'], conversation_cost: ['conversationId'],
     read_content: ['conversationId', 'messageId', 'field', 'offset'],
     cancel: ['conversationId'], publish: ['conversationId', 'messageId', 'acknowledgeUnverified'], retry_review: ['conversationId', 'messageId', 'providerId'],
   }

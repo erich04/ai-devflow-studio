@@ -1876,7 +1876,7 @@ describe('display text and per-turn material versions (FR-13.2, FR-13.6)', () =>
   it('removes material versions after every run summary and before shortening the requirements', () => {
     const run = { ...created.run, request: '原始需求正文。'.repeat(200) }
     const requirements = [buildRequirementContext(run, [])]
-    const materials = Array.from({ length: 10 }, (_, index) => ({ runId: `run-${index}`, requirement: { version: 2, status: 'current' }, design: { version: 1, gateStatus: 'pending' } }))
+    const materials = Array.from({ length: 10 }, (_, index) => ({ runId: `run-${index}`, requirement: { version: 2, status: 'current' }, design: { version: 1, gateStatus: 'pending', approval: 'unverified' as const } }))
     const facts = { observedAt: '2026-09-16T10:00:00.000Z', totalRuns: 3, runs: [0, 1, 2].map((index) => ({ id: `run-${index}`, title: `任务 ${index}`, status: 'running', version: 1, currentNodeId: 'n', updatedAt: '2026-09-16T10:00:00.000Z' })), materials }
     const session = { id: 's', localProjectId: projectId, version: 1, title: '新对话', isOpen: true, inputDraft: '', status: 'running' as const, createdAt: created.run.createdAt, updatedAt: created.run.createdAt, messages: [{ id: 'u', role: 'user' as const, text: '版本？', createdAt: created.run.createdAt }] }
     const pack = (maxInputBytes: number) => {
@@ -1925,3 +1925,72 @@ describe('display text and per-turn material versions (FR-13.2, FR-13.6)', () =>
     expect(JSON.parse(calls[1]!).latestWorkflow.materials).toHaveLength(1)
   })
 })
+
+it('projects only a server-authorized subtotal for the stored conversation and rejects renderer-selected attempt ids',async()=>{
+  const readCost=vi.fn(async()=>({confirmedUsd:.001554,confirmed:1,pending:0,unlinked:0}))
+  const {service}=harness(async()=>({value:{text:'已回答。'},usage:{budgetAttemptIds:['id-a'],inputTokens:4,outputTokens:1}}),true,{readCost})
+  const conversationId=await create(service)
+  const saved=await send(service,conversationId)
+  const request={type:'conversation_cost',projectId,conversationId}
+  await expect(service.command({...request,budgetAttemptIds:['other']})).rejects.toThrow()
+  await expect(service.command({...request,conversationId:'missing'})).rejects.toThrow()
+  expect(readCost).not.toHaveBeenCalled()
+  expect(await service.command(request)).toEqual({conversations:[],cost:{confirmedUsd:.001554,confirmed:1,pending:0,unlinked:0}})
+  expect(readCost).toHaveBeenCalledWith(saved)
+})
+
+it('separates a published proposal, its v2 body, and a signed decision across turns (#323)', async()=>{
+ const {buildDesignRevisionIdentity,summarizeRunMaterialVersions}=await import('@ai-devflow/shared')
+ const {conversationDesignFact}=await import('./conversation-design-facts')
+ const run=structuredClone(created.run)
+ const gate=run.nodes.find(n=>n.kind==='gate'&&n.stage==='design')!
+ const producer=run.nodes.find(n=>n.stage==='design'&&n.id!==gate.id&&run.edges.some(e=>e.target===gate.id&&e.source===n.id))!
+ const request='焦点移到当前选中的筛选按钮'
+ const previous={id:'formal-one',title:'初版方案',kind:'design' as const,runId:run.id,nodeId:producer.id,content:'焦点规则待定。',summary:'第一版',redacted:true,updatedAt:run.updatedAt}
+ await store.saveArtifact(previous)
+ for(const node of run.nodes.slice(0,run.nodes.indexOf(gate)))node.status='success'
+ gate.artifactIds=[previous.id]
+ gate.status='blocked'
+ run.status='paused_at_gate'
+ run.currentNodeId=gate.id
+ await store.saveRun(run)
+ let initial=true
+ const {service,calls}=harness(async()=>({value:initial?{text:'请核对',draft:{runId:run.id,nodeId:producer.id,title:'例外',content:request+'。\n提案的私有说明不要重复。'}}:{text:'正在评审。'}}))
+ const id=await create(service)
+ const session=await send(service,id,'为本轮讨论写出提案。')
+ const msg=session.messages.find(m=>m.draft)
+ expect(msg?.draft,session.error).toBeDefined()
+ await service.command({type:'publish',projectId,conversationId:id,messageId:msg!.id})
+ const proposal=(await store.listArtifacts(run.id)).find(a=>a.id.startsWith('conversation-proposal-'))!
+ const current={...previous,id:'formal-two',title:'当前方案',summary:'第二版',updatedAt:'2026-10-01T00:00:00.000Z',content:'## 分支二\n'+request+'。\n不应自动发送的额外章节。',
+   designRevision:{version:1 as const,previous:await buildDesignRevisionIdentity(previous),proposals:[await buildDesignRevisionIdentity(proposal)]}}
+ gate.artifactIds=[current.id]
+ await store.saveArtifact(current)
+ await store.saveRun(run)
+ initial=false
+ const follow=await send(service,id,'上轮决定是否写入，是否完成签核？')
+ expect(follow.status,follow.error).toBe('idle')
+ const design=JSON.parse(calls.at(-1)!).latestWorkflow.materials[0].design
+ expect(design).toMatchObject({version:2,gateStatus:'blocked',approval:'unverified',formal:{artifactId:current.id},sameConversationInputs:1,sharedExcerpts:[{quote:request}]})
+ expect(JSON.stringify(design)).not.toMatch(/额外章节|私有说明/)
+ const materials=[previous,current,proposal]
+ const summary=summarizeRunMaterialVersions(run,materials).design!
+ const saved=structuredClone(follow.messages)
+ const read=()=>conversationDesignFact(run,materials,summary,saved,async()=>[])
+ expect((await conversationDesignFact(run,materials,summary,[],async()=>[])).sharedExcerpts).toBeUndefined()
+ gate.status='success'
+ const audit={version:1 as const,action:'approved' as const, actorId:'local-user', ...await buildDesignRevisionIdentity(current)}
+ const events=async()=>[{id:'event',runId:run.id,nodeId:gate.id,kind:'approval' as const,sequence:1,message:'DO_NOT_DISCLOSE',timestamp:run.updatedAt,designAudit:audit}]
+ expect((await read()).approval).toBe('unverified')
+ const verified=async()=>conversationDesignFact(run,materials,summarizeRunMaterialVersions(run,materials).design!,saved,events)
+ expect((await verified()).approval).toBe('verified')
+ expect(JSON.stringify(await verified())).not.toMatch(/DO_NOT_DISCLOSE|local-user/)
+ current.content='规则仍需单独确认。'
+ expect(await verified()).toMatchObject({approval:'unverified',sameConversationInputs:1})
+ expect((await verified()).sharedExcerpts).toBeUndefined()
+ current.content=request+'。'
+ proposal.content+='外部变更'
+ expect((await verified()).sameConversationInputs).toBeUndefined()
+ gate.artifactIds=[current.id,previous.id]
+ expect((await verified()).formal).toBeUndefined()
+},20000)

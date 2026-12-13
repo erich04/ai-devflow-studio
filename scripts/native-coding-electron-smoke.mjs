@@ -176,7 +176,7 @@ const modelServer = createServer(async (request, response) => {
     }
     if (!legacyFixture && body.tools?.some(tool => tool.function.name === 'submit_independent_checks')) {
       const input = JSON.parse(body.messages.find(message => message.role === 'user').content)
-      const tool_calls = [{ id: `acceptance-${modelRequests.length}`, type: 'function', function: { name: 'submit_independent_checks', arguments: JSON.stringify({ checks: input.source.criteria.map(criterion => ({ criterionId: criterion.id, body: 'const { message } = await import("./src/message.js"); check(message === "new");' })) }) } }]
+      const tool_calls = [{ id: `acceptance-${modelRequests.length}`, type: 'function', function: { name: 'submit_independent_checks', arguments: JSON.stringify({ checks: input.source.criteria.map(criterion => ({ criterionId: criterion.id, ...(input.source.nodeBaseline && {baselineExpectation:'fail'}), body: 'const { message } = await import("./src/message.js"); check(message === "new");' })) }) } }]
       response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: null, reasoning_content: 'Freeze behavioral acceptance before implementation.', tool_calls }, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 120, completion_tokens: 30, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 120 } }))
       return
     }

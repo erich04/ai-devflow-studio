@@ -3,6 +3,7 @@ import { nativePolicyLabel } from '@ai-devflow/shared'
 import type { NativeCodingEscalation, CodingHarnessCommand, CodingHarnessSnapshot, CodingHarnessStatus, CodingHarnessDetail, CodingModelRetryReason, CodingPermissionMode } from '@ai-devflow/shared'
 import { ipcErrorMessage } from '../app/ipc-error'
 import type { DevFlowDesktopApi } from '../desktop-api'
+import { requestCalibration } from './request-calibration'
 import './NativeCodingHarnessPanel.css'
 
 type Action<T> = T extends CodingHarnessCommand ? Omit<T, 'protocolVersion' | 'codingRunId' | 'commandId' | 'expectedVersion'> : never
@@ -53,8 +54,16 @@ function RequestBudget({ data }: { data: NonNullable<CodingHarnessSnapshot['requ
     : data.measurement === 'deepseek-v4-bpe-estimate' ? 'DeepSeek V4 离线分词'
     : data.fallbackReason === 'meter-unavailable' ? '分词不可用，采用通用估算' : '通用估算'
   const observed = data.blockedBy ? '未发送' : data.reportedTokens === null ? '回执未知' : '回执输入 ' + data.reportedTokens
-  return <details open={Boolean(data.blockedBy)}>
+  const calibration = requestCalibration(data)
+  return <details open={Boolean(data.blockedBy || calibration?.underestimatedPressure)}>
     <summary>主任务最近一次请求 · 估算输入 {data.tokens} tokens · {observed}</summary>
+    {calibration && <p>
+      {calibration.delta === 0 ? '回执与估算一致'
+        : '回执比估算' + (calibration.delta > 0 ? '多 ' : '少 ') + Math.abs(calibration.delta) + ' 个 token' +
+          (calibration.relativePct === null ? '' : '，占回执输入的 ' + Math.abs(calibration.relativePct) + '%')}。
+      {calibration.measured === 'hard' ? '实际用量超出预留后的输入预算，下一次请求应先缩短上下文。'
+        : calibration.measured === 'soft' ? '实际用量达到压缩参考线。' : '实际用量低于压缩参考线。'}
+    </p>}
     <p>{method} · {data.windowSource === 'deepseek-2026-10-10' ? '模型能力配置' : '窗口未经核实，使用回退配置'}</p>
     <p>模型窗口 {data.windowTokens}，输出预留 {data.outputTokens}，安全余量 {data.safetyTokens}。可用输入 {data.inputBudget}，达到 {data.softThreshold} tokens 时考虑压缩。</p>
     {data.breakdown ? <p>消息正文 {data.breakdown.content} · 工具定义 {data.breakdown.schema} · 协议及工具调用 {data.breakdown.protocol} tokens</p> : null}
@@ -126,6 +135,11 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
     {pendingRetry ? <p>{retryReasons[pendingRetry.reason]}。约 {Math.ceil(pendingRetry.delayMs / 1000)} 秒后自动重新发送（第 {pendingRetry.number}/{pendingRetry.limit} 次{pendingRetry.retryAfterMs !== undefined ? '，等待时间由模型服务指定' : ''}；重试不计入步数）。</p> : null}
     {snapshot.controlUnavailableReason ? <p role="status">{snapshot.controlUnavailableReason}</p> : null}
     {snapshot.independentVerification ? <p>{snapshot.independentVerification.status === 'preparing' ? '编码前将先生成并冻结独立验收检查。' : `已冻结 ${snapshot.independentVerification.criteriaCount} 条独立验收检查。自动返修 ${snapshot.independentVerification.repairRounds}/${snapshot.independentVerification.repairLimit ?? 2} 轮。`}{snapshot.independentVerification.lastResult === 'passed' ? '独立验收已通过。' : snapshot.independentVerification.lastResult === 'failed' ? '独立验收未通过。' : snapshot.independentVerification.lastResult === 'invalid' ? '验收检查自身出错，尚不能判断实现是否正确。' : ''}</p> : null}
+    {snapshot.independentVerification?.baseline && <p>
+      {snapshot.independentVerification.baseline.failed
+        ? `原始代码预检有 ${snapshot.independentVerification.baseline.failed} 项未通过，另有 ${snapshot.independentVerification.baseline.passed} 项通过。已核对每项的预期结果，仍需验证最终修订。`
+        : '这些检查在原始代码上全部通过，可以发现已有行为的回归，无法单独证明新增要求已实现。'}
+    </p>}
     {snapshot.plan ? <section aria-label="任务计划">
       <h4>任务计划</h4>
       <p>已完成 {snapshot.plan.nodes.filter(node => node.status === 'done').length} / {snapshot.plan.nodes.length} 项 · 计划版本 {snapshot.plan.version}</p>
@@ -143,7 +157,12 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
       <h4>允许这次任务在候选目录中工作</h4>
       <p>基线：{snapshot.execution?.baseline}。授权搜索、读取、编辑候选文件，以及运行下面保存的测试；可委派最多 3 个并行子任务，子任务费用计入总额度，编码子任务使用独立候选目录。最终改动另行批准。</p>
       <p>本任务总上限：{snapshot.execution?.maxTokens ?? '未知'} tokens / ${snapshot.execution?.maxCostUsd ?? '未知'}；子任务和上下文压缩共用此额度，命中缓存的输入不计入 token 上限。</p>
-      {snapshot.independentVerification && !manualMode ? <p>自动验收会先根据任务生成独立检查，并在批准修订后执行；检查生成也计入上述总额度。</p> : null}
+      {snapshot.independentVerification && !manualMode && <p>
+        自动验收会根据任务生成独立检查，费用计入总额度。批准修订后会执行最终验证。
+        {profile === 'container' && snapshot.independentVerification.offlineNodeChecks
+          ? '本次授权包括先用原始代码的独立副本，在断网容器内预检生成的 Node 检查。'
+          : null}
+      </p>}
       <p>输入快照包含当前目录中的源文件与新增文件，依赖和缓存目录排除。摘要：{snapshot.execution?.inputDigest}</p>
       {snapshot.execution?.dirtyPaths?.length ? <details open><summary>这次一并纳入的现有改动（授权即确认此输入）</summary><pre>{snapshot.execution.dirtyPaths.join('\n')}</pre></details> : null}
       <label><input type="checkbox" checked={manualMode} onChange={event => setManualMode(event.target.checked)} />本任务没有适用的自动测试，事先选择人工验收</label>

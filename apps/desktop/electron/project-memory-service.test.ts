@@ -219,3 +219,26 @@ it('re-clears hidden nonempty pages before refresh, isolates failures and preser
   await service.process()
   expect(client.refreshMentalModel).toHaveBeenCalledWith(config.bankId, KNOWLEDGE_PAGE_MODELS[0]!.id)
 })
+
+it('keeps a failed relay attempt linked to its old operation after a successful retry',async()=>{
+  const {service,document,store,client,advance}=await fixture()
+  const marker='[dfm:timeout:1d47ed65-b74d-4d51-a3af-9cbd1838b950]'
+  const upstream=client as unknown as HindsightClient
+  upstream.operation=async(_bank,_id,report)=>{report?.(marker);return 'failed'}
+  await service.process()
+  advance(6000)
+  await service.process()
+  const [retry]=await store.listProjectMemoryDocuments()
+  expect(retry?.operationId).not.toBe(document.operationId)
+  expect(retry?.lastRelayFailure).toMatchObject({operationId:document.operationId,marker})
+  advance(61000)
+  await service.process()
+  upstream.operation=async()=> 'completed'
+  advance(6000)
+  await service.process()
+  expect((await store.listProjectMemoryDocuments())[0]).toMatchObject({
+    status:'retained',attempts:2,lastRelayFailure:{operationId:document.operationId,marker}
+  })
+  await store.clearProjectMemory('project')
+  expect((await store.listProjectMemoryDocuments()).every(row=>!row.lastRelayFailure)).toBe(true)
+})

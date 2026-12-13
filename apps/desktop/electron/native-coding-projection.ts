@@ -49,6 +49,12 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     const binding = session.binding!
     const independentPlan = currentIndependentChecks(session)
     const approved = currentApprovedVerification(session)
+    const preflight = independentPlan && session.independentVerification?.drafts?.some(
+      draft => draft.preflightStatus === 'valid' && draft.plan?.digest === independentPlan.digest)
+    const baseline = preflight && independentPlan ? {
+      failed: independentPlan.checks.filter(check => check.baselineExpectation === 'fail').length,
+      passed: independentPlan.checks.filter(check => check.baselineExpectation === 'pass').length,
+    } : undefined
     const objectiveRevisions = new Set(session.revisions.filter(item => item.objectiveVersion === session.objectiveVersion).map(item => item.digest))
     const objectiveEvidence = session.deliveryEvidence.filter(item => objectiveRevisions.has(item.revisionDigest))
     const repairLimit = session.mode === 'fast' ? 1 : 2
@@ -81,6 +87,8 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       ...(binding.manualValidationPlan ? { manualValidationPlan: binding.manualValidationPlan } : {}),
       ...(binding.permissionPolicy ? { permissionPolicy: { mode: binding.permissionPolicy.mode, rules: binding.permissionPolicy.rules, humanPrompts: [session, ...childSessions].reduce((sum, s) => sum + s.permissions.filter(p => p.source !== 'rule').length, 0), automaticDecisions: [session, ...childSessions].reduce((sum, s) => sum + s.permissions.filter(p => p.source === 'rule').length, 0) } } : {}),
       ...(binding.independentVerificationRequired && !binding.manualValidationPlan && !session.parent ? { independentVerification: {
+        ...(baseline && {baseline}),
+        ...(!approved && binding.independentVerificationVersion === 5 && host.containerProfile?.network === 'none' && {offlineNodeChecks:true as const}),
         status: independentPlan || approved ? 'frozen' as const : 'preparing' as const, criteriaCount: approved?.tests.expectedTests ?? independentPlan?.criteria.length ?? session.acceptance.length,
         repairLimit, repairRounds: Math.min(repairLimit, objectiveEvidence.filter(item => item.status === 'test_failed' && item.result?.status !== 'cancelled' && item.result?.independentVerification?.status !== 'invalid').length),
         ...(objectiveEvidence.at(-1)?.result?.independentVerification ? { lastResult: objectiveEvidence.at(-1)!.result!.independentVerification!.status } : {}),

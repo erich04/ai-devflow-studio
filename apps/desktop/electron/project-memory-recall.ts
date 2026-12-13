@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { validateStandingText, PROJECT_MEMORY_ESSENTIALS_MAX_BYTES, RECALL_INTENTS_MAX, redactSensitiveText, selectMemoryWithinBudget, type ProjectMemoryRetrievalSettings, type ProjectMemoryRecallStats, type MemoryRecallBudget, type ProjectMemoryConfiguration } from '@ai-devflow/shared'
+import { rankMemoryByRelevance, tokenizeMemoryText, type DiscussionSearchStats, validateStandingText, PROJECT_MEMORY_ESSENTIALS_MAX_BYTES, RECALL_INTENTS_MAX, redactSensitiveText, selectMemoryWithinBudget, type ProjectMemoryRetrievalSettings, type ProjectMemoryRecallStats, type MemoryRecallBudget, type ProjectMemoryConfiguration } from '@ai-devflow/shared'
 import { HindsightError, type HindsightClient, type HindsightMemory } from './hindsight-client'
 import { RECALL_DEADLINE_MS, rerankMemoryLanes, type RerankStrategy } from './project-memory-rerank'
 import type { LocalStore } from './local-store'
@@ -288,7 +288,7 @@ async function readBefore<T>(deadline: number, signal: AbortSignal | undefined, 
   }
 }
 
-type RecallStore = Pick<LocalStore, 'getDesktopPairingCredential' | 'resolveLocalProjectMemoryPrincipal' | 'getProjectMemoryConfiguration'>
+type RecallStore = Partial<Pick<LocalStore,'discussionSearchSources'>> & Pick<LocalStore, 'getDesktopPairingCredential' | 'resolveLocalProjectMemoryPrincipal' | 'getProjectMemoryConfiguration'>
 export function createProjectMemoryRecall(deps: {
   store: RecallStore
   transportAvailable: boolean
@@ -296,6 +296,7 @@ export function createProjectMemoryRecall(deps: {
   client(configuration: ProjectMemoryConfiguration): Promise<HindsightClient>
   onDegraded?(reason: string): void
 }) {
+  const searches = new Map<string, DiscussionSearchStats>()
   const recent = new Map<string, ProjectMemoryRecallStats>()
   function bindingDigest(c: ProjectMemoryConfiguration) {
     return createHash('sha256').update(JSON.stringify([
@@ -351,6 +352,10 @@ export function createProjectMemoryRecall(deps: {
     async scopeDigest(projectId: string, userId: string) {
       const c = await active(projectId, userId)
       return c ? bindingDigest(c) : null
+    },
+    lastSearch(configuration: ProjectMemoryConfiguration) {
+      const stats=configuration.enabled && searches.get(scopeKey(configuration))
+      return stats ? {...stats} : undefined
     },
     lastRecall(configuration: ProjectMemoryConfiguration) {
       const stats = configuration.enabled && recent.get(scopeKey(configuration))
@@ -432,16 +437,111 @@ export function createProjectMemoryRecall(deps: {
     async search(input: { projectId: string; query: string; limit: number; signal?: AbortSignal }) {
       const configuration = await active(input.projectId)
       if (!configuration) return null
+      const started = performance.now()
+      const deadline = started + RECALL_DEADLINE_MS
       const text = clipQuery(input.query)
-      const { memories, degraded } = await query(configuration, recallRequest(text, SEARCH_MAX_TOKENS), input.signal)
-      if (!await stillCurrent(configuration, memories.map(memory => memory.id))) return { degraded: true as const, items: [] }
+      const max = Math.min(PROJECT_MEMORY_SEARCH_MAX_ITEMS, input.limit)
+      if (!text || !Number.isSafeInteger(max) || max < 1) return { items: [] }
+      // Reserve the last second for an independent, read-only list of valid
+      // facts. The optional path never runs after a denial or a transport failure.
+      const result = await query(
+        configuration,
+        recallRequest(text, SEARCH_MAX_TOKENS),
+        input.signal,
+        deps.store.discussionSearchSources ? deadline - 1000 : deadline,
+      )
       input.signal?.throwIfAborted()
+      const primary = result.degraded
+        ? result.timedOut
+          ? 'timeout'
+          : 'failed'
+        : result.memories.length
+          ? 'hits'
+          : 'empty'
+      let fallback: DiscussionSearchStats['fallback'] = 'unused'
+      let sourceMatch = false
+      let hits = result.memories
+      const sources = deps.store.discussionSearchSources?.bind(deps.store)
+      if (
+        (primary === 'timeout' || primary === 'empty') &&
+        sources &&
+        !redactSensitiveText(input.query).redacted &&
+        text.length >= 2 &&
+        tokenizeMemoryText(text).length
+      ) {
+        try {
+          const recovered = await readBefore(deadline, input.signal, async (bounded) => {
+            if (!(await stillCurrent(configuration, []))) return
+            const client = await deps.client(configuration)
+            bounded.throwIfAborted()
+            // No raw query in URLs or access logs. No graph, reranker, write,
+            // model call or unbounded pagination. A partial page set is ignored.
+            const siblings = new AbortController()
+            const signal = AbortSignal.any([siblings.signal, bounded])
+            const pages = await Promise.all(
+              (['observation', 'world', 'experience'] as const).map((type) =>
+                client.listMemories(configuration.bankId, { type, offset: 0, limit: 32, signal }),
+              ),
+            ).finally(() => siblings.abort())
+            bounded.throwIfAborted()
+            const valid = await sources(configuration.projectId, configuration.bankId, text)
+            bounded.throwIfAborted()
+            const linked = new Set(valid.documentIds)
+            const match = codingMemoryMatcher(text)
+            const candidates = mergeRecalledMemories(pages.map((page) => page.items)).filter(
+              (item) =>
+                item.documentId &&
+                linked.has(item.documentId) &&
+                !item.id.startsWith(STANDING_ID_PREFIX) &&
+                Buffer.byteLength(item.text) <= 2048 &&
+                match(item.text),
+            )
+            const minMatchedTerms = Math.min(2, new Set(tokenizeMemoryText(text)).size)
+            const ranked = rankMemoryByRelevance(candidates, text, (item) => redactSensitiveText(item.text).value, {
+              minMatchedTerms,
+            })
+            return { items: ranked.map((hit) => hit.item), sourceMatch: valid.sourceMatch }
+          })
+          if (!recovered) return { degraded: true as const, items: [] }
+          hits = recovered.items
+          fallback = hits.length ? 'hits' : 'empty'
+          sourceMatch = !hits.length && recovered.sourceMatch
+        } catch (error) {
+          input.signal?.throwIfAborted()
+          fallback = error instanceof HindsightError && error.code === 'timeout' ? 'timeout' : 'failed'
+        }
+      }
+      if (
+        !(await stillCurrent(
+          configuration,
+          hits.map((item) => item.id),
+        ))
+      )
+        return { degraded: true as const, items: [] }
+      input.signal?.throwIfAborted()
+      const items = mergeRecalledMemories([rankMemoryCandidates(text, hits).items])
+        .slice(0, max)
+        .map((memory) => ({
+          id: PROJECT_MEMORY_IDENTITY_PREFIX + memory.id,
+          kind: memory.type === 'observation' ? 'observation' : 'fact',
+          text: redactSensitiveText(memory.text).value,
+          ...(memory.occurredAt ? { date: memory.occurredAt.slice(0, 10) } : {}),
+        }))
+      const key = scopeKey(configuration)
+      searches.delete(key)
+      if (searches.size >= 64) searches.delete(searches.keys().next().value!)
+      searches.set(key, {
+        primary,
+        fallback,
+        elapsedMs: Math.round(performance.now() - started),
+        returned: items.length,
+        ...(sourceMatch && { sourceMatch: true }),
+      })
       return {
-        items: mergeRecalledMemories([rankMemoryCandidates(text, memories).items]).slice(0, Math.min(PROJECT_MEMORY_SEARCH_MAX_ITEMS, input.limit)).map((memory) => ({
-          id: `${PROJECT_MEMORY_IDENTITY_PREFIX}${memory.id}`, kind: memory.type === 'observation' ? 'observation' : 'fact',
-          text: redactSensitiveText(memory.text).value, ...(memory.occurredAt ? { date: memory.occurredAt.slice(0, 10) } : {}),
-        })),
-        ...(degraded ? { degraded: true } : {}),
+        items,
+        primary,
+        fallback,
+        ...(result.degraded || fallback === 'failed' || fallback === 'timeout' ? { degraded: true } : {}),
       }
     },
   }

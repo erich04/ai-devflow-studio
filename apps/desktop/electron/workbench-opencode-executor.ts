@@ -9,6 +9,7 @@ import { buildOpencodeDiscoveryEnv } from './opencode-discovery.js'
 import { abortOpencodeSession, createOpencodeSession, listOpencodeMessages, listOpencodePermissions, sendOpencodeMessage, type OpencodeMessage } from './opencode-http-adapter.js'
 import { assertOpencodeRequiresAuth, createOpencodeProcessManager, type EnsureManagedOpencodeServerInput } from './opencode-process.js'
 import { opencodeProviderBindingEnv, type OpencodeProviderBinding } from './opencode-provider-binding.js'
+import { finalAnswer } from './conversation-opencode-final.js'
 import { reportedUsage } from './stage-agent-opencode-output.js'
 import { createWorkbenchMcpBridge } from './workbench-mcp-bridge.js'
 
@@ -155,13 +156,13 @@ export async function createWorkbenchOpencodeExecutor(input: {
           if (!Array.isArray(fetched) || !object(response) || !object(response.info) || response.info.role !== 'assistant' || typeof response.info.id !== 'string' || !Array.isArray(response.parts)) throw new Error('会话执行器返回的消息格式无效。')
           messages = fetched
           const final = response as OpencodeMessage
-          if (!messages.some((item) => item.info.id === final.info.id)) messages.push(final)
+          if (final.info.providerID !== input.binding.providerId || final.info.modelID !== input.binding.modelId)
+            throw new Error('会话执行器返回的模型与所选模型不一致。')
+          // Do not fabricate a history anchor when persistence has not caught up.
+          messages = fetched.some(item=>item.info?.id===final.info.id) ? fetched : [...fetched,final]
           await collect(messages)
-          const text = final.parts.filter((part): part is { type: string; text: string } => object(part) && part.type === 'text' && typeof part.text === 'string').map((part) => part.text).join('\n').trim()
-          const json = /^```json\s*\n([\s\S]*?)\n```$/iu.exec(text)?.[1] ?? text
-          let value: unknown
-          try { value = JSON.parse(json) } catch { throw new Error('会话执行器未返回有效答复，请重试。') }
-          if (!object(value)) throw new Error('会话执行器未返回有效答复，请重试。')
+          const value = finalAnswer(final,fetched,sessionId!,input.binding.providerId,input.binding.modelId)
+          if (!value) throw new Error('会话执行器没有返回可核验的最终答复。已保留本轮用量，未自动重试。重新调用可能产生新费用。')
           const assistantMessages = [...new Map(messages.filter((message) => message.info.role === 'assistant').map((message) => [message.info.id, message])).values()]
           const usage = reportedUsage(assistantMessages)
           return { value, ...(usage ? { usage } : {}), reasoningContent: [...seen.values()].join('\n\n') }

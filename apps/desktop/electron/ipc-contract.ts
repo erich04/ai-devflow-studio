@@ -270,6 +270,7 @@ export const ipcChannels = {
   dismissAgentMemoryCandidate: 'devflow:agent-memory:candidate:dismiss',
   reviseAgentMemory: 'devflow:agent-memory:revise',
   deleteAgentMemory: 'devflow:agent-memory:delete',
+  memoryConsolidation: 'devflow:project-memory:consolidation',
   getProjectMemoryStatus: 'devflow:project-memory:status',
   inspectProjectMemoryRetrieval: 'devflow:project-memory:inspect-retrieval',
   configureProjectMemory: 'devflow:project-memory:configure',
@@ -813,6 +814,7 @@ export type DevFlowDesktopApi = BuildTestDesktopApi & ContextEngineeringApi & {
     input: DeleteAgentMemoryInput,
   ) => Promise<AgentMemoryLifecycleSnapshot>
   inspectProjectMemoryRetrieval?: (input: { projectId: string }) => Promise<ProjectMemoryRetrievalSettings>
+  memoryConsolidation?: import('./memory-consolidation-control').ConsolidationApi
   getProjectMemoryStatus?: (input: { projectId: string }) => Promise<ProjectMemoryStatus>
   configureProjectMemory?: (input: ConfigureProjectMemoryInput) => Promise<ProjectMemoryStatus>
   listProjectMemories?: (input: ListProjectMemoriesInput) => Promise<ProjectMemoryPage>

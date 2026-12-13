@@ -84,7 +84,7 @@ export function issueReplay(
         input: {
           checks: [
             {
-              criterionId: 'objective',
+              criterionId: 'objective', baselineExpectation: 'fail',
               body:
                 "const fs = await import('node:fs/promises'); check((await fs.readFile('" +
                 paths[0] +

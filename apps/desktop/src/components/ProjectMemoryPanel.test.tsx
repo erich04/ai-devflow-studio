@@ -196,3 +196,68 @@ it('shows live bank and local settings only on demand and never leaves stale val
   await act(async () => rerender(<ProjectMemoryPanel projectId="project-2" api={memory} />))
   expect(screen.queryByText(/图检索开启/)).toBeNull()
 })
+
+it('shows a prior relay failure without marking the successfully retried source failed',async()=>{
+  const details={marker:'[dfm:timeout:c797a965-61ec-4ca9-af77-3eff17f59369]',operationId:'op-original',at:'2026-12-01T00:00:00.000Z'}
+  const memory=api(status({recent:[{...status().recent[0]!,lastRelayFailure:details}]}))
+  render(<ProjectMemoryPanel projectId="project-1" api={memory}/>)
+  expect(await screen.findByText(/重试已成功/)).toHaveTextContent('模型请求超时')
+  expect(screen.getByText(/op-original/)).toHaveTextContent('model-call-c797a965-61ec-4ca9-af77-3eff17f59369')
+})
+
+it('inspects on open and asks for an explicit scoped retry, then reads the bank again',async()=>{
+  const expected={failed:4,pending:0,active:0,revision:'a'.repeat(64)}
+  const memoryConsolidation=vi.fn()
+    .mockResolvedValueOnce({snapshot:expected})
+    .mockResolvedValueOnce({result:{status:'submitted',reset:4}})
+    .mockResolvedValueOnce({snapshot:{...expected,failed:0,pending:4,active:1}})
+  render(<ProjectMemoryPanel projectId="project-1" api={{...api(status()),memoryConsolidation}}/>)
+  const retry=await screen.findByRole('button',{name:'重试整合'})
+  expect(memoryConsolidation).toHaveBeenCalledTimes(1)
+  expect(screen.getByText(/整合失败 4 条/)).toBeInTheDocument()
+  fireEvent.click(retry)
+  await waitFor(()=>expect(memoryConsolidation).toHaveBeenCalledTimes(3))
+  expect(memoryConsolidation).toHaveBeenNthCalledWith(2,{action:'resume',projectId:'project-1',expected})
+  expect(screen.getByText(/等待整合 4 条/)).toBeInTheDocument()
+  expect(screen.getByText(/已提交整合/)).toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'重试整合'})).not.toBeInTheDocument()
+})
+
+it('explains when local ranking was skipped after repeated failures', async () => {
+  const memory = api(
+    status({
+      lastRecall: {
+        queries: 1,
+        failedQueries: 0,
+        primaryFailed: false,
+        primaryStatus: 'hits',
+        tokenLimit: 2000,
+        candidates: 28,
+        uniqueItems: 24,
+        conflictingIds: 0,
+        fitItems: 4,
+        elapsedMs: 26,
+        rerankMethod: 'similarity',
+        rerankStatus: 'rerank_skipped',
+        rerankMs: 0,
+        rerankCandidates: 16,
+        rerankBypass: 'cooldown',
+        rerankRetryMs: 1227,
+      },
+    }),
+  )
+  render(<ProjectMemoryPanel projectId="project-1" api={memory} />)
+  fireEvent.click(await screen.findByText(/最近一次自动召回/))
+  expect(screen.getByText(/连续失败.*2 秒后.*下一次召回/)).toBeVisible()
+  expect(screen.getByText(/已跳过，使用初排/)).toBeVisible()
+})
+
+it('explains a missing extraction without showing private source text', async () => {
+  const memory = api(
+    status({ lastSearch: { primary: 'timeout', fallback: 'empty', returned: 0, sourceMatch: true, elapsedMs: 4380 } }),
+  )
+  render(<ProjectMemoryPanel projectId="project-1" api={memory} />)
+  fireEvent.click(await screen.findByText(/最近一次讨论检索/))
+  expect(screen.getByText(/主查询超时.*有效事实补查无匹配/)).toBeVisible()
+  expect(screen.getByText(/用户原文包含查询词.*抽取或检索范围/)).toBeVisible()
+})

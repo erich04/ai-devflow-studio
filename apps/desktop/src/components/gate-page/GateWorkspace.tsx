@@ -1,3 +1,4 @@
+import { clarificationScenarios } from '@ai-devflow/shared'
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { hasSectionContent, partitionArtifact } from '../../app/artifact-sections'
 import { gateCopy } from '../../app/gate-decision/copy'
@@ -28,6 +29,7 @@ export function GateWorkspace({ referenceLinks, revisionHistory }: {
   const [requestOpen, setRequestOpen] = useState(false)
   const sections = useMemo(() => partitionArtifact(shown.artifact.content)
     .filter((section) => section.group !== 'evidence' && section.group !== 'records' && (section.group !== 'questions' || hasSectionContent(section))), [shown.artifact.content])
+  const scenarios = useMemo(() => kind === 'requirement' ? clarificationScenarios(shown.artifact.content) : [], [kind, shown.artifact.content])
   const material = view.material
   const rawRequest = scope.input.rawRequest
   const versionLabel = kind === 'requirement' ? '阅读需求版本' : '阅读方案版本'
@@ -47,6 +49,16 @@ export function GateWorkspace({ referenceLinks, revisionHistory }: {
           materialId: shown.artifact.id, materialTitle: shown.artifact.title, version: shown.label, label: shown.label,
         })}>讨论此材料</button> : null}
       </div>
+      {scenarios.length > 0 && <details key={shown.artifact.id} className="artifact-reading-tools" aria-label="本地验收提示">
+        <summary>验收条件交叉检查 · {scenarios.length} 组{scenarios.some(item => item.mode === 'challenge') ? '，请核对优先级' : '，请验证例外'}</summary>
+        <p className="meta">由 Studio 在本机按原文配对，仅提示可能相互影响的条件。请核对所看版本，审批状态不变。</p>
+        {scenarios.map(item => <div key={item.kind}>
+          {item.sources.map(source => <blockquote key={source.start}>{source.quote}</blockquote>)}
+          <p>{item.challenge}</p>
+          {item.exception ? <p>找到例外线索，请核对它是否适用并验证两条分支。<q>{item.exception.quote}</q></p>
+            : <p>若无法同时满足且尚无约定，由需求负责人确定优先级或例外，再写入验收条件。</p>}
+        </div>)}
+      </details>}
       {material.rawRequest ? <p className="gate-raw-request">
         <span className="gate-raw-request-line">{material.rawRequest}</span>
         <button type="button" className="text-button" aria-expanded={requestOpen} onClick={() => setRequestOpen(!requestOpen)}>{gateCopy.expand}</button>

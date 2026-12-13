@@ -10,7 +10,8 @@ import { validateNativeToolBatch, type NativeToolCall, type NativeToolMessage, t
 import { MODEL_INPUT_BYTES, resolveRequestPolicy, type ResolvedRequestPolicy, type ModelRequestPurpose } from './provider-request-policy'
 import { readProviderResponse, ProviderResponseReadError, type ResponseReadDiagnostics, type ProviderContentSink } from './provider-response'
 import { resolveDeepSeekPricingSnapshot } from './cost'
-import { describeStageAgentFailure, sanitizeStageAgentFailureDetails, type StageAgentFailureDetails } from './stage-agent-failure'
+import { describeStageAgentFailure, directTransportDetails, sanitizeStageAgentFailureDetails, type StageAgentFailureDetails } from './stage-agent-failure'
+import { interactionGuidance } from './clarification-scenarios'
 import { locateReviewMissingEvidence } from './review-grounding'
 import { describeProviderThinking, resolveProviderThinking, supportsProviderThinking, providerThinkingRequestFields, type EffectiveProviderThinking, type ProviderThinkingConfiguration } from './provider-thinking'
 import { reviewDesign, reviewDesignCurrent, upstreamDesign } from './approved-review-design'
@@ -227,13 +228,13 @@ export class AgentProviderRequestError extends Error {
   }) {
     super(providerErrorMessage(input.code, input.httpStatus ?? null), { cause: input.cause })
     this.name = 'AgentProviderRequestError'
-    const details = sanitizeStageAgentFailureDetails(input.failureDetails)
-    if (details) this.failureDetails = details
     this.code = input.code
     this.deliveryState = input.deliveryState
     this.billingState = input.billingState
     this.retryable = input.retryable
     this.httpStatus = input.httpStatus ?? null
+    const details = directTransportDetails(this, sanitizeStageAgentFailureDetails(input.failureDetails))
+    if (details) this.failureDetails = details
     if (input.usage) this.usage = input.usage
     this.sanitizedCause = /^[a-z0-9_.:-]{1,96}$/u.test(input.sanitizedCause)
       ? input.sanitizedCause
@@ -1387,7 +1388,9 @@ export function createKnowledgeReviewPrompt(context: AgentReviewContext): string
     'missingEvidence is an actionable finding list: every entry must identify a concrete unmet requirement of the current Gate. Do not put neutral observations, statements that something is expected or not a gap, or work scheduled for a later stage in this list. Put contextual limitations in summary and future verification recommendations in suggestedTests. Return an empty missingEvidence array when there is no current evidence gap.',
     'Read the current Subject completely, including Non-goals and recorded business decisions, before claiming a decision is missing. Explicitly not doing confirmation, undo, or another feature is a decision, not an undecided question. If such a decision conflicts with a required criterion, report the conflict and cite both sides; do not describe it as absent. Never turn an optional enhancement into a requirement.',
     'For each missingEvidence entry provide missingEvidenceDetails with its zero-based index, assessment (gap, explicit_non_goal, conflicting_decision, or unverified), and 1-3 citations. A citation is {sourceId, quote}: use the exact current artifact ID, or run-request for the original request, and an exact 4-600 character excerpt. Cite the requirement and relevant existing decision; do not invent a quotation of an absence. If no source supports your claim, use unverified. Quotes locate evidence, not proof of semantic correctness.',
-    ...(context.node.stage === 'clarify' ? [OPEN_QUESTION_CITATION_INSTRUCTION] : []),
+    ...(context.node.stage === 'clarify' ? [OPEN_QUESTION_CITATION_INSTRUCTION,
+      'Cross-check acceptance criteria in pairs. 把需求与本次澄清合并理解，先应用所有明确例外和优先级，再验证有效规则。生成 suggestedTests 时请给出一条同时触发两个条件的完整回归用例，写清初态、操作、插入的另一个事件和最终可观察结果。特别核对后一个动作改变状态后，前一条义务的对象或前置条件是否仍成立。若同一可达场景下确实无法兼顾，两项规则均无优先级或例外，必须列一项重要的 missingEvidence，说明反例、无法同时得到的两个结果和需要谁决定。用 conflicting_decision 并分别摘录两条冲突规则，当前材料中同时存在时务必引用同一材料的两处完整原句 (exactly two disjoint literal quotes)。默认规则与明确例外组成一条分支规则，即使默认句含「任何」「必须」等词，例外也优先。若已有可执行的例外，把它作为预期结果放到 suggestedTests，勿再报告此矛盾或要求二次确认。不要仅因需求简介未逐条重述细节就报告冲突。'+context.subjectArtifacts.slice(0, 3).map(a => interactionGuidance(a.content)).filter(Boolean).join(' '),
+    ] : []),
     ...(context.node.stage === 'clarify' || context.node.stage === 'design' ? [FINDING_IMPORTANCE_INSTRUCTION] : []),
     'Use CONTEXT_APPLICABILITY to distinguish a missing required input from an empty optional or not-yet-expected field. Do not request the review you are currently generating as its own prerequisite. Preserve genuinely missing explicit baseline evidence and gaps in the proposed verification strategy; stage timing must not erase real requirements.',
     'risks, missingEvidence, and suggestedTests must be arrays of plain strings, not objects. Before returning, check that no missingEvidence entry contradicts your summary by calling the same item expected, optional, or not a gap.',

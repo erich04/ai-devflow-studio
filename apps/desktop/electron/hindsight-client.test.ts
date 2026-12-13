@@ -289,3 +289,17 @@ it('reads only the effective bank retrieval flags and rejects absent, malformed 
     await expect(client.memoryRetrieval('mem')).rejects.toThrow('protocol')
   }
 })
+
+it('projects only a unique marker across failed children, never arbitrary error content',async()=>{
+  const marker='[dfm:transport:1d47ed65-b74d-4d51-a3af-9cbd1838b950]'
+  const child={status:'failed',error_message:'hidden '+marker+' user data'}
+  let children=[child,child]
+  const output:string[]=[]
+  const client=createHindsightClient({endpoint:'http://127.0.0.1:9999',fetcher:async()=>Response.json({
+    operation_id:'op',status:'failed',error_message:'not for telemetry',child_operations:children
+  })})
+  expect(await client.operation('b','op',v=>output.push(v))).toBe('failed')
+  children.push({...child,error_message:marker.replace('transport','timeout')})
+  await client.operation('b','op',v=>output.push(v))
+  expect(output).toEqual([marker])
+})

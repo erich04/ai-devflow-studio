@@ -621,3 +621,36 @@ it.each([{offset:2600,limit:11}, {needle:'middle',limit:30}])('reopens the exact
     expect(recovered).not.toContain('thinking:archived')
   } finally { contextEngineeringState.setContextCollapseEnabled(previous) }
 })
+
+it('keeps an HTTP 200 review rejection traceable to the same draft across manual retry (#324)',async()=>{
+ vi.stubEnv('DEVFLOW_STEP_RECOVERY_ENABLED','0')
+ const {buildConversationDiagnostics}=await import('./conversation-diagnostics')
+ let index=0
+ const content='本轮的候选提案不得写入诊断。'.repeat(740)
+ const h=setup(async input=>{
+  if(++index===1)return call('prepare','prepare_revision',target)
+  if(index===2)return call('draft','propose_revision',{...target,title:'复核',content})
+  const rows=JSON.parse(input.messages[0]!.content!).criticalProposalInput.criteria.map((c:{id:string})=>({criterionId:c.id,status:'covered',reason:'说明'}))
+  if(index===3)rows[0]={criterionId:'PRIVATE_UNKNOWN_ID',status:'missing',reason:'PRIVATE_DETAIL'}
+  return {...call('review-'+index,'report_proposal_review',{coverageReview:rows}),responseMetadata:{httpStatus:200,finishReason:'tool_calls'}}
+ })
+ const id=await create(h.service)
+ const lost=await send(h.service,id)
+ expect(lost.status).toBe('failed')
+ const draft=lost.messages.find(m=>m.draft)!
+ const attempt=lost.messages.find(m=>m.failure?.phase==='native_proposal_review')!
+ expect(attempt.failure).toMatchObject({reason:'review_unknown_id',httpStatus:200})
+ expect(attempt.attempt?.status).toEqual('failed')
+ expect(draft.draft?.review).toMatchObject({status:'unavailable',attemptId:attempt.id,error:expect.stringContaining('未知的条件')})
+ const report=buildConversationDiagnostics(lost)
+ expect(report.calls.find(c=>c.id===attempt.id)?.failure).toMatchObject({reason:'review_unknown_id',httpStatus:200})
+ expect(JSON.stringify(report)).not.toMatch(/PRIVATE_|本轮的候选提案/)
+ await h.service.command({type:'retry_review',projectId,conversationId:id,providerId:'deepseek',messageId:draft.id})
+ await h.service.settled(id)
+ const final=(await store.listWorkbenchConversations(projectId))[0]!
+ const same=final.messages.filter(m=>m.draft)
+ expect(same).toHaveLength(1)
+ expect(same[0]).toMatchObject({id:draft.id,draft:{content,review:{status:'passed',attemptId:expect.any(String)}}})
+ expect(same[0]!.draft!.review!.attemptId).not.toBe(attempt.id)
+ expect(h.fn).toHaveBeenCalledTimes(4)
+},20000)

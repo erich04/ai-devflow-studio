@@ -5,6 +5,7 @@
 | 要验证的事 | 入口 | 需要的环境 |
 | --- | --- | --- |
 | 阅读成功、失败、开销和限制 | [完整实验记录](../validation/2026-12-12-lifecycle/README.md) | 无 |
+| 查看 Studio 处理自身 12 个问题的记录 | [按模块复核候选和测试质量](../validation/2026-12-12-studio-cases/README.md) | 无 |
 | 复算已归档的数字 | `corepack pnpm report:lifecycle` | Node 24，仓库依赖 |
 | 亲自走一遍交付与回归 | 下方的 `test:task-lifecycle --browser` | Mac、Docker、Chromium，默认使用固定模型回放 |
 | 在桌面已有仓库做同类验收 | [桌面计划、权限、复查](devflow-tested-delivery.md#让桌面编码项目命令和验收使用同一份计划) | Electron、Git、适用的隔离环境 |

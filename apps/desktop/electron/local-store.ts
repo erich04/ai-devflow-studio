@@ -847,6 +847,7 @@ export type LocalStore = {
   configureProjectMemory(input: projectMemory.ProjectMemoryConfigurationInput): Promise<ProjectMemoryConfiguration>
   recordProjectMemoryDocument(config: ProjectMemoryConfiguration, input: ProjectMemoryDocumentInput): Promise<ProjectMemoryDocument | null>
   listProjectMemoryDocuments(projectId?: string): Promise<ProjectMemoryDocument[]>
+  discussionSearchSources(projectId:string,bankId:string,needle:string): Promise<ReturnType<typeof projectMemory.discussionSearchSources>>
   claimProjectMemoryDocument(now: string, options?: { submit?: boolean }): Promise<projectMemory.ProjectMemoryClaim | null>
   settleProjectMemoryDocument(id: string, leaseToken: string, result: projectMemory.ProjectMemorySettlement, now: string, error?: string): Promise<void>
   forgetProjectMemoryDocument(projectId: string, id: string): Promise<ProjectMemoryDocument>
@@ -4669,6 +4670,9 @@ class SqlJsLocalStore implements LocalStore {
     const document = projectMemory.upsertProjectMemoryDocument(this.db, current, input, new Date().toISOString())
     await this.persist()
     return document
+  }
+  async discussionSearchSources(projectId:string,bankId:string,needle:string) {
+    return projectMemory.discussionSearchSources(this.db, projectId, bankId, needle)
   }
   async listProjectMemoryDocuments(projectId?: string) { return projectMemory.listProjectMemoryDocuments(this.db, projectId) }
   async claimProjectMemoryDocument(now: string, options?: { submit?: boolean }) {
@@ -14483,6 +14487,7 @@ const LOCAL_STORE_METHOD_EXECUTION = {
   configureProjectMemory: 'durable',
   recordProjectMemoryDocument: 'durable',
   listProjectMemoryDocuments: 'direct',
+  discussionSearchSources: 'direct',
   claimProjectMemoryDocument: 'durable',
   settleProjectMemoryDocument: 'durable',
   forgetProjectMemoryDocument: 'durable',

@@ -1,3 +1,4 @@
+import { failedRelayMarker } from './memory-relay-diagnostic.js'
 import { isDeepStrictEqual } from 'node:util'
 
 /** HTTP contract pinned to vectorize-io/hindsight v1.0.0, commit below.
@@ -82,7 +83,28 @@ export function createHindsightClient(input: {
     } catch (error) { throw error instanceof HindsightError ? error : new HindsightError('transport') }
     finally { clearTimeout(timer); if (onAbort) signal?.removeEventListener('abort', onAbort) }
   }
+  function count(value:unknown) {
+    if(typeof value!=='number' || !Number.isSafeInteger(value) || value<0)throw new HindsightError('protocol')
+    return value
+  }
   return {
+    async consolidationStats(bank:string) {
+      // Cached counts can predate an application restart or a previous reset.
+      const stats=await request('GET',bankPath(bank)+'/stats?refresh=true')
+      if(stats.bank_id!==bank)throw new HindsightError('protocol')
+      const states=object(stats.operations_by_status)
+      const active=count(stats.pending_operations)+count(states.processing??0)+count(states.running??0)
+      return {failed:count(stats.failed_consolidation),pending:count(stats.pending_consolidation),active:count(active)}
+    },
+    async recoverConsolidation(bank:string) {
+      const reply=await request('POST',bankPath(bank)+'/consolidation/recover')
+      return count(reply.retried_count)
+    },
+    async startConsolidation(bank:string) {
+      const reply=await request('POST',bankPath(bank)+'/consolidate')
+      if(typeof reply.operation_id!=='string'||!reply.operation_id.trim())throw new HindsightError('protocol')
+      return reply.operation_id
+    },
     async configureBank(bank: string, labels: readonly unknown[], mode: 'concise' | 'verbatim' | 'chunks') {
       const version = await request('GET', '/version')
       if (version.api_version !== HINDSIGHT_PROTOCOL.version) throw new HindsightError('protocol')
@@ -158,7 +180,7 @@ export function createHindsightClient(input: {
         throw new HindsightError('protocol')
       }
     },
-    async operation(bank: string, operationId: string): Promise<HindsightOperation> {
+    async operation(bank: string, operationId: string, report?: (marker:string)=>void): Promise<HindsightOperation> {
       let response: Record<string, unknown>
       try { response = await request('GET', `${bankPath(bank)}/operations/${encodeURIComponent(operationId)}`) }
       catch (error) { if (error instanceof HindsightError && error.status === 404) return 'not_found'; throw error }
@@ -169,6 +191,10 @@ export function createHindsightClient(input: {
       // A non-completed retry or live child can still write, so cannot settle deletion.
       if ((response.status !== 'completed' && response.next_retry_at) || (Array.isArray(response.child_operations) &&
           response.child_operations.some((child) => !['completed', 'failed'].includes(String(object(child).status))))) return 'processing'
+      if(response.status==='failed' && report) {
+        const marker=failedRelayMarker(response)
+        if(marker)report(marker)
+      }
       return response.status as HindsightOperation
     },
     async deleteDocument(bank: string, documentId: string): Promise<void> {
@@ -204,13 +230,13 @@ export function createHindsightClient(input: {
       })
     },
     /** One page of valid memories of one type, for the memory page. */
-    async listMemories(bank: string, input: { type: HindsightMemory['type']; query?: string; offset: number; limit: number }) {
+    async listMemories(bank: string, input: { type: HindsightMemory['type']; query?: string; offset: number; limit: number; signal?: AbortSignal }) {
       if (!Number.isSafeInteger(input.offset) || input.offset < 0 || !Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100) {
         throw new HindsightError('protocol')
       }
       const query = new URLSearchParams({ type: input.type, state: 'valid', limit: String(input.limit), offset: String(input.offset),
         ...(input.query?.trim() ? { q: input.query.trim() } : {}) })
-      const page = await request('GET', `${bankPath(bank)}/memories/list?${query}`, undefined, undefined, 5_000)
+      const page = await request('GET', `${bankPath(bank)}/memories/list?${query}`, undefined, input.signal, 5_000)
       if (!Array.isArray(page.items) || page.items.length > input.limit || !Number.isSafeInteger(page.total) || Number(page.total) < 0) {
         throw new HindsightError('protocol')
       }

@@ -132,4 +132,5 @@ it('distinguishes measured overflow from an impossible handoff and lets settings
   expect(button(view,'returnToDesign')?.confirmBefore).toContain('重新确认')
   expect(button(view,'startCoding')).toBeDefined()
   expect(view.bar.notes.map(n => n.text).join('')).toContain('25,004')
+  expect(view.bar.notes.map(n => n.text).join('')).toContain('至少腾出 1,004 字节')
 })
