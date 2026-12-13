@@ -1,5 +1,5 @@
 import {
-  deepSeekToolHistory, nextHarnessTurn, nativeCallEnvelope, type DeliveryHistory, type ExecutionJob,
+  challengeRequirements, decideDevelopment, deepSeekToolHistory, nextHarnessTurn, nativeCallEnvelope, type DeliveryHistory, type ExecutionJob,
   classifyToolSideEffect, digestExecutionJson, evaluateToolTimeoutDecision, executionRecord,
   redactSensitiveText, type ExecutionObject, type NativeToolMessage, type NativeToolCall,
 } from '@ai-devflow/shared'
@@ -208,17 +208,19 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
     const system = { role: 'system', content: ctx.sandbox.kind === 'local_readonly' ? 'Inspect the assigned read-only workspace using the available tools.' :
       'Perform the requested task in the assigned sandbox. Use the tools to inspect files, apply edits and verify the result.' }
     const history = ctx.sandbox.kind === 'docker' ? new CloudContext(options.contextTokens ?? 65536, maxOutputTokens) : null
+    const probes = delivery ? challengeRequirements([prompt, delivery.brief]) : []
     const callIds = new Set<string>()
     let messages: NativeToolMessage[] = [
       { role: 'user', content: delivery ? prompt + '\nApproved delivery requirements:\n' + delivery.brief + (recall?.text ?? '') : prompt },
     ]
+    if (probes.length) messages.push({ role: 'user', content: 'Check these possible edge cases against the approved requirements. Discard inapplicable cases. ' + JSON.stringify(probes.map(p => p.example)) })
     const samples: ModelUsage[] = []
     const changed = new Set<string>()
     let before: Map<string, string> | null | undefined
     let ranCommand = false
     const reads = new ReadProgress()
     const toolCounts: Record<string,number> = {}
-    let toolCalls = 0, rejectedPlans = 0
+    let toolCalls = 0, rejectedPlans = 0, failedVerifications = 0
     const metrics = (turns:number) => ({usage:summarizeUsage(samples),turns,toolCalls,toolCounts,rejectedPlans,
       ...(history && { context:history.summary() }),...(recall && {recall:recall.report})})
     let overflow: 'ready' | 'fold' | 'retried' = 'ready'
@@ -276,9 +278,11 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
           const review = await trace.step('acceptance',()=>progress.verify(files, turn.phase === 'submit', metrics(turns)),r=>r.status!=='repair')
           signal.throwIfAborted()
           if (review.status === 'repair') {
+            const advice = decideDevelopment({ failure: 'assertion', repeats: ++failedVerifications,
+              reads: toolCounts.read_file ?? 0, writes: changed.size, consecutiveReads: 0, remaining: turn.remaining - 1 })
             messages.push({ role:'assistant', content:message.content,
               ...(typeof message.reasoning_content==='string' && {reasoning_content:message.reasoning_content}) },
-              { role:'user', content:review.feedback })
+              { role:'user', content:review.feedback + '\n' + advice.action })
             continue
           }
           // Only the independently checked files are delivered. Free-form model text can contain source.

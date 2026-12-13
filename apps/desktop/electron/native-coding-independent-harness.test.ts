@@ -299,3 +299,29 @@ it('binds author tools to approved IDs even when a repository ships its own sepa
   const { independentVerification } = (await fixture.store.getNativeCodingSession('native-coding'))!
   expect(independentVerification?.plans[0]?.checks.map(row => row.criterionId)).toEqual(['objective'])
 })
+
+it('changes the private test authoring approach on successive output caps while preserving source and criteria', async () => {
+  const requests: NativeConversationRequest[] = []
+  const author = async (request: NativeConversationRequest) => {
+    requests.push(request)
+    if (requests.length < 3) throw new AgentProviderRequestError({
+      code: 'invalid_model_output', httpStatus: 200, deliveryState: 'response_received', billingState: 'confirmed', retryable: false, sanitizedCause: 'output_length',
+    })
+    return planReply()
+  }
+  const fixture = await codingHarnessFixture(async () => codingToolReply('review', 'propose_changeset', { summary: 'Review' }),
+    undefined, {}, author, { userInstruction: '旧的异步搜索结果不得覆盖新的结果' })
+  fixtures.push(fixture)
+  await fixture.authorize()
+  await fixture.executor.settled('coding')
+  const briefs = requests.map(r => JSON.parse(r.messages[0]!.content!))
+  expect(briefs.map(b => b.recovery?.mode)).toEqual([undefined, 'minimal_trace', 'direct_assertions'])
+  expect(briefs[1].recovery.example).toContain('Promise.withResolvers')
+  for (const b of briefs.slice(1)) {
+    expect(b.source).toEqual(briefs[0].source)
+    expect(b.requiredCheckIds).toEqual(briefs[0].requiredCheckIds)
+  }
+  const session = (await fixture.store.getNativeCodingSession('native-coding'))!
+  expect(session.independentVerification?.plans).toHaveLength(1)
+  expect(JSON.stringify(session.transcript)).not.toContain('Promise.withResolvers')
+})

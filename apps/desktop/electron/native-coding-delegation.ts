@@ -67,6 +67,7 @@ const investigation = new Set([
   'read_file',
   'read_ranges',
   'search_text',
+  'trace_impact',
   'find_symbol',
   'find_references',
   'repo_status',

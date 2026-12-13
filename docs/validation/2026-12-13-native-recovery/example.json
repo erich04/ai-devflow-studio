@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "model": "deepseek-flash",
+  "effort": "high",
+  "mode": "agent",
+  "maxOutputTokens": 8192,
+  "instruction": "让搜索面板能正确处理连续发起的搜索。最新查询发出后立即显示新的 query 和 loading=true，并清空旧的 labels 与 error。只允许最新请求更新界面，旧请求的成功或失败都不得覆盖新结果。最新请求成功后显示结果，loading=false、error=null。最新请求失败后显示 error.message 字符串、loading=false、labels 为空，调用 search 不抛异常。保留已有导出和单次查询行为，无需添加依赖。请在新文件中补充回归测试，用实际可控的异步顺序验证这些行为，并运行项目测试。",
+  "baseline": {
+    "package.json": "{\"name\":\"search-list\",\"type\":\"module\",\"private\":true,\"scripts\":{\"test\":\"node --test\"}}\n",
+    "src/search.js": "export function createSearch(fetchRows, render) {\n  return async function search(query) {\n    const rows = await fetchRows(query)\n    render({ query, rows })\n  }\n}\n",
+    "src/panel.js": "import { createSearch } from './search.js'\n\nexport function createPanel(fetchRows) {\n  let view = { query: '', labels: [] }\n  const search = createSearch(fetchRows, ({ query, rows }) => {\n    view = { query, labels: rows.map(row => row.label) }\n  })\n  return { search, view: () => view }\n}\n",
+    "test/panel.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { createPanel } from '../src/panel.js'\n\ntest('a single search shows result labels', async () => {\n  const panel = createPanel(async query => [{ label: query.toUpperCase() }])\n  await panel.search('one')\n  assert.deepEqual(panel.view().labels, ['ONE'])\n})\n"
+  },
+  "judge": "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\nimport { createPanel } from './src/panel.js'\n\nfor (const settleNew of ['resolve', 'reject']) {\n  for (const settleOld of ['resolve', 'reject']) {\n    for (const olderFirst of [true, false]) {\n      test([settleOld, settleNew, olderFirst ? 'old first' : 'new first'].join(' / '), async () => {\n        const jobs = [Promise.withResolvers(), Promise.withResolvers()]\n        const panel = createPanel(q => jobs[q === 'a' ? 0 : 1].promise)\n        const a = panel.search('a')\n        const b = panel.search('b')\n        const state = () => {\n          const { loading, error, query, labels } = panel.view()\n          return { loading, error, query, labels }\n        }\n        const waiting = { loading:true, error:null, query:'b', labels:[] }\n        const final = { loading:false, error:settleNew === 'reject' ? 'new error' : null, query:'b', labels:settleNew === 'reject' ? [] : ['new'] }\n        const old = async () => {\n          jobs[0][settleOld](settleOld === 'reject' ? new Error('old error') : [{label:'old'}])\n          await a\n        }\n        const current = async () => {\n          jobs[1][settleNew](settleNew === 'reject' ? new Error('new error') : [{label:'new'}])\n          await b\n        }\n        assert.deepEqual(state(), waiting)\n        if (olderFirst) { await old(); assert.deepEqual(state(), waiting); await current() }\n        else { await current(); assert.deepEqual(state(), final); await old() }\n        assert.deepEqual(state(), final)\n      })\n    }\n  }\n}\ntest('starting another search clears an old error and an old result', async () => {\n  const panel = createPanel(async q => {\n    if (q === 'bad') throw new Error('offline')\n    return [{label:q}]\n  })\n  await panel.search('bad')\n  assert.equal(panel.view().error,'offline')\n  const good = panel.search('ok')\n  assert.equal(panel.view().error,null)\n  await good\n  assert.deepEqual(panel.view().labels,['ok'])\n  const fresh = panel.search('next')\n  assert.deepEqual(panel.view().labels,[])\n  await fresh\n  assert.deepEqual(panel.view().labels,['next'])\n})",
+  "trials": [
+    {
+      "status": "paused",
+      "delivery": false,
+      "durationMs": 100162,
+      "maxCalls": 24,
+      "stepsLimit": 22,
+      "calls": 13,
+      "estimatedCny": 0.297964,
+      "unknownCostCalls": 0,
+      "inputTokens": 118683,
+      "outputTokens": 30938,
+      "replies": 0,
+      "extraPermissionCards": 1,
+      "authorResults": [
+        "output_length",
+        "output_length",
+        "output_length"
+      ],
+      "publicChecks": [
+        "passed"
+      ],
+      "frozenRevisions": 0,
+      "independentResult": null,
+      "sources": {
+        "search.js": "export function createSearch(fetchRows, render) {\n  return async function search(query) {\n    const rows = await fetchRows(query)\n    render({ query, rows })\n  }\n}\n",
+        "panel.js": "export function createPanel(fetchRows) {\n  let view = { query: '', labels: [], loading: false, error: null }\n  let latestRequest = 0\n\n  async function search(query) {\n    const request = ++latestRequest\n    view = { query, labels: [], loading: true, error: null }\n\n    let rows\n    try {\n      rows = await fetchRows(query)\n    } catch (error) {\n      if (request !== latestRequest) return\n      view = { query, labels: [], loading: false, error: error.message }\n      return\n    }\n\n    if (request !== latestRequest) return\n    view = {\n      query,\n      labels: rows.map(row => row.label),\n      loading: false,\n      error: null\n    }\n  }\n\n  return { search, view: () => view }\n}\n"
+      },
+      "test": "import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { createPanel } from '../src/panel.js'\n\nfunction deferred() {\n  let resolve\n  let reject\n  const promise = new Promise((res, rej) => {\n    resolve = res\n    reject = rej\n  })\n  return { promise, resolve, reject }\n}\n\nfunction controlledFetch() {\n  const calls = []\n  function fetchRows(query) {\n    const call = deferred()\n    calls.push({ query, ...call })\n    return call.promise\n  }\n  return { calls, fetchRows }\n}\n\ntest('the newest query is shown as loading immediately', async () => {\n  const { calls, fetchRows } = controlledFetch()\n  const panel = createPanel(fetchRows)\n\n  const first = panel.search('alpha')\n  calls[0].resolve([{ label: 'ALPHA' }])\n  await first\n  assert.deepEqual(panel.view(), {\n    query: 'alpha',\n    labels: ['ALPHA'],\n    loading: false,\n    error: null\n  })\n\n  const second = panel.search('beta')\n  assert.deepEqual(panel.view(), {\n    query: 'beta',\n    labels: [],\n    loading: true,\n    error: null\n  })\n\n  calls[1].resolve([{ label: 'BETA' }])\n  await second\n  assert.deepEqual(panel.view(), {\n    query: 'beta',\n    labels: ['BETA'],\n    loading: false,\n    error: null\n  })\n})\n\ntest('a new query clears an error from the previous query', async () => {\n  const { calls, fetchRows } = controlledFetch()\n  const panel = createPanel(fetchRows)\n\n  const first = panel.search('alpha')\n  calls[0].reject(new Error('alpha failed'))\n  await first\n  assert.equal(panel.view().error, 'alpha failed')\n\n  const second = panel.search('beta')\n  assert.deepEqual(panel.view(), {\n    query: 'beta',\n    labels: [],\n    loading: true,\n    error: null\n  })\n\n  calls[1].resolve([{ label: 'BETA' }])\n  await second\n})\n\ntest('a stale success cannot overwrite the newest result', async () => {\n  const { calls, fetchRows } = controlledFetch()\n  const panel = createPanel(fetchRows)\n\n  const first = panel.search('alpha')\n  const second = panel.search('beta')\n\n  calls[1].resolve([{ label: 'BETA' }])\n  await second\n  assert.deepEqual(panel.view(), {\n    query: 'beta',\n    labels: ['BETA'],\n    loading: false,\n    error: null\n  })\n\n  calls[0].resolve([{ label: 'ALPHA' }])\n  await first\n  assert.deepEqual(panel.view(), {\n    query: 'beta',\n    labels: ['BETA'],\n    loading: false,\n    error: null\n  })\n})\n\ntest('a stale success cannot overwrite the newest error', async () => {\n  const { calls, fetchRows } = controlledFetch()\n  const panel = createPanel(fetchRows)\n\n  const first = panel.search('alpha')\n  const second = panel.search('beta')\n\n  calls[1].reject(new Error('beta failed'))\n  await second\n  assert.deepEqual(panel.view(), {\n    query: 'beta',\n    labels: [],\n    loading: false,\n    error: 'beta failed'\n  })\n\n  calls[0].resolve([{ label: 'ALPHA' }])\n  await first\n  assert.deepEqual(panel.view(), {\n    query: 'beta',\n    labels: [],\n    loading: false,\n    error: 'beta failed'\n  })\n})\n\ntest('a stale failure cannot overwrite the newest result', async () => {\n  const { calls, fetchRows } = controlledFetch()\n  const panel = createPanel(fetchRows)\n\n  const first = panel.search('alpha')\n  const second = panel.search('beta')\n\n  calls[1].resolve([{ label: 'BETA' }])\n  await second\n\n  calls[0].reject(new Error('alpha failed'))\n  await first\n  assert.deepEqual(panel.view(), {\n    query: 'beta',\n    labels: ['BETA'],\n    loading: false,\n    error: null\n  })\n})\n\ntest('a stale failure while the newest query is pending keeps it loading', async () => {\n  const { calls, fetchRows } = controlledFetch()\n  const panel = createPanel(fetchRows)\n\n  const first = panel.search('alpha')\n  const second = panel.search('beta')\n\n  calls[0].reject(new Error('alpha failed'))\n  await first\n  assert.deepEqual(panel.view(), {\n    query: 'beta',\n    labels: [],\n    loading: true,\n    error: null\n  })\n\n  calls[1].resolve([{ label: 'BETA' }])\n  await second\n  assert.deepEqual(panel.view(), {\n    query: 'beta',\n    labels: ['BETA'],\n    loading: false,\n    error: null\n  })\n})\n\ntest('the newest failure reports error.message without throwing', async () => {\n  const { calls, fetchRows } = controlledFetch()\n  const panel = createPanel(fetchRows)\n\n  const search = panel.search('alpha')\n  assert.equal(calls.length, 1)\n  assert.equal(calls[0].query, 'alpha')\n\n  calls[0].reject(new Error('network down'))\n  await search\n\n  assert.deepEqual(panel.view(), {\n    query: 'alpha',\n    labels: [],\n    loading: false,\n    error: 'network down'\n  })\n})\n\ntest('a single successful search keeps the existing behavior', async () => {\n  const panel = createPanel(async query => [{ label: query.toUpperCase() }])\n  await panel.search('one')\n  assert.deepEqual(panel.view(), {\n    query: 'one',\n    labels: ['ONE'],\n    loading: false,\n    error: null\n  })\n})\n",
+      "fileName": "test/panel.consecutive.test.js",
+      "expect": [
+        {
+          "state": "failed",
+          "passed": 0,
+          "failed": 8,
+          "assertions": 3
+        },
+        {
+          "state": "passed",
+          "passed": 8,
+          "failed": 0,
+          "assertions": 0
+        },
+        {
+          "state": "failed",
+          "passed": 4,
+          "failed": 4,
+          "assertions": 4
+        },
+        {
+          "state": "passed",
+          "passed": 9,
+          "failed": 0,
+          "assertions": 0
+        }
+      ]
+    },
+    {
+      "status": "completed",
+      "delivery": true,
+      "durationMs": 55337,
+      "maxCalls": 24,
+      "stepsLimit": 22,
+      "calls": 17,
+      "estimatedCny": 0.201221,
+      "unknownCostCalls": 0,
+      "inputTokens": 182239,
+      "outputTokens": 18981,
+      "replies": 0,
+      "extraPermissionCards": 0,
+      "authorResults": [
+        "output_length",
+        "tool_call"
+      ],
+      "publicChecks": [
+        "passed",
+        "failed",
+        "passed"
+      ],
+      "frozenRevisions": 1,
+      "independentResult": "passed",
+      "sources": {
+        "search.js": "export function createSearch(fetchRows, render) {\n  let latestRequest = 0\n\n  return async function search(query) {\n    const requestId = ++latestRequest\n\n    render({ query, rows: [], loading: true, error: null })\n\n    let rows\n    try {\n      rows = await fetchRows(query)\n    } catch (error) {\n      if (requestId !== latestRequest) return\n      render({\n        query,\n        rows: [],\n        loading: false,\n        error: error && error.message !== undefined ? String(error.message) : String(error),\n      })\n      return\n    }\n\n    if (requestId !== latestRequest) return\n    render({ query, rows, loading: false, error: null })\n  }\n}\n",
+        "panel.js": "import { createSearch } from './search.js'\n\nexport function createPanel(fetchRows) {\n  let view = { query: '', labels: [], loading: false, error: null }\n  const search = createSearch(fetchRows, ({ query, rows, loading, error }) => {\n    view = { query, labels: rows.map(row => row.label), loading, error }\n  })\n  return { search, view: () => view }\n}\n"
+      },
+      "test": "import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { createPanel } from '../src/panel.js'\n\nfunction deferred() {\n  const box = {}\n  box.promise = new Promise((resolve, reject) => {\n    box.resolve = resolve\n    box.reject = reject\n  })\n  return box\n}\n\nfunction controlledPanel(queries) {\n  const requests = new Map()\n  for (const query of queries) requests.set(query, deferred())\n  const panel = createPanel(query => {\n    const request = requests.get(query)\n    assert.ok(request, `unexpected query: ${query}`)\n    return request.promise\n  })\n  return { panel, request: query => requests.get(query) }\n}\n\ntest('issuing the latest query immediately clears labels and error and sets loading', async () => {\n  const { panel, request } = controlledPanel(['one', 'two'])\n\n  const failedRun = panel.search('one')\n  request('one').reject(new Error('first failure'))\n  await failedRun\n  assert.equal(panel.view().error, 'first failure')\n\n  const pendingRun = panel.search('two')\n  assert.deepEqual(panel.view(), { query: 'two', labels: [], loading: true, error: null })\n\n  request('two').resolve([{ label: 'TWO' }])\n  await pendingRun\n  assert.deepEqual(panel.view(), { query: 'two', labels: ['TWO'], loading: false, error: null })\n})\n\ntest('a stale success never overwrites the newer result', async () => {\n  const { panel, request } = controlledPanel(['slow', 'fast'])\n\n  const slowRun = panel.search('slow')\n  const fastRun = panel.search('fast')\n\n  request('fast').resolve([{ label: 'FAST' }])\n  await fastRun\n  assert.deepEqual(panel.view(), { query: 'fast', labels: ['FAST'], loading: false, error: null })\n\n  request('slow').resolve([{ label: 'SLOW' }])\n  await slowRun\n  assert.deepEqual(panel.view(), { query: 'fast', labels: ['FAST'], loading: false, error: null })\n})\n\ntest('a failure of the latest query while it is pending keeps loading and empty labels', async () => {\n  const { panel, request } = controlledPanel(['slow', 'fast'])\n\n  const slowRun = panel.search('slow')\n  const fastRun = panel.search('fast')\n\n  request('slow').reject(new Error('stale boom'))\n  await slowRun\n  assert.deepEqual(panel.view(), { query: 'fast', labels: [], loading: true, error: null })\n\n  request('fast').resolve([{ label: 'FAST' }])\n  await fastRun\n  assert.deepEqual(panel.view(), { query: 'fast', labels: ['FAST'], loading: false, error: null })\n})\n\ntest('a stale failure never overwrites the newer result or sets an error', async () => {\n  const { panel, request } = controlledPanel(['slow', 'fast'])\n\n  const slowRun = panel.search('slow')\n  const fastRun = panel.search('fast')\n\n  request('fast').resolve([{ label: 'FAST' }])\n  await fastRun\n\n  request('slow').reject(new Error('stale boom'))\n  await slowRun\n  assert.deepEqual(panel.view(), { query: 'fast', labels: ['FAST'], loading: false, error: null })\n})\n\ntest('a failing latest query resolves without throwing and reports error.message', async () => {\n  const { panel, request } = controlledPanel(['broken'])\n\n  const run = panel.search('broken')\n  request('broken').reject(new Error('network down'))\n\n  await assert.doesNotReject(run)\n  assert.deepEqual(panel.view(), {\n    query: 'broken',\n    labels: [],\n    loading: false,\n    error: 'network down',\n  })\n})\n\ntest('a stale failure after a newer failure does not replace the reported error', async () => {\n  const { panel, request } = controlledPanel(['slow', 'fast'])\n\n  const slowRun = panel.search('slow')\n  const fastRun = panel.search('fast')\n\n  request('fast').reject(new Error('fast boom'))\n  await fastRun\n  assert.deepEqual(panel.view(), { query: 'fast', labels: [], loading: false, error: 'fast boom' })\n\n  request('slow').resolve([{ label: 'SLOW' }])\n  await slowRun\n  assert.deepEqual(panel.view(), { query: 'fast', labels: [], loading: false, error: 'fast boom' })\n})\n\ntest('a single query still shows its labels', async () => {\n  const panel = createPanel(async query => [{ label: query.toUpperCase() }])\n\n  await panel.search('one')\n  assert.deepEqual(panel.view(), { query: 'one', labels: ['ONE'], loading: false, error: null })\n})\n",
+      "fileName": "test/concurrent-search.test.js",
+      "expect": [
+        {
+          "state": "failed",
+          "passed": 0,
+          "failed": 7,
+          "assertions": 3
+        },
+        {
+          "state": "passed",
+          "passed": 7,
+          "failed": 0,
+          "assertions": 0
+        },
+        {
+          "state": "failed",
+          "passed": 3,
+          "failed": 4,
+          "assertions": 4
+        },
+        {
+          "state": "passed",
+          "passed": 9,
+          "failed": 0,
+          "assertions": 0
+        }
+      ]
+    }
+  ]
+}
