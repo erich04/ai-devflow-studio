@@ -1,0 +1,106 @@
+{
+  "live": true,
+  "model": "deepseek-flash",
+  "totalBytes": 26603,
+  "report": [
+    {
+      "id": "english",
+      "tokens": 27,
+      "contentTokens": 22,
+      "schemaTokens": 0,
+      "protocolTokens": 5,
+      "model": "deepseek-flash",
+      "prompt": 27,
+      "output": 1,
+      "error": 0
+    },
+    {
+      "id": "chinese",
+      "tokens": 27,
+      "contentTokens": 22,
+      "schemaTokens": 0,
+      "protocolTokens": 5,
+      "model": "deepseek-flash",
+      "prompt": 27,
+      "output": 1,
+      "error": 0
+    },
+    {
+      "id": "code",
+      "tokens": 299,
+      "contentTokens": 294,
+      "schemaTokens": 0,
+      "protocolTokens": 5,
+      "model": "deepseek-flash",
+      "prompt": 299,
+      "output": 1,
+      "error": 0
+    },
+    {
+      "id": "emoji",
+      "tokens": 35,
+      "contentTokens": 30,
+      "schemaTokens": 0,
+      "protocolTokens": 5,
+      "model": "deepseek-flash",
+      "prompt": 35,
+      "output": 1,
+      "error": 0
+    },
+    {
+      "id": "tools",
+      "tokens": 276,
+      "contentTokens": 16,
+      "schemaTokens": 44,
+      "protocolTokens": 216,
+      "model": "deepseek-flash",
+      "prompt": 276,
+      "output": 1,
+      "error": 0
+    },
+    {
+      "id": "history",
+      "tokens": 336,
+      "contentTokens": 26,
+      "schemaTokens": 44,
+      "protocolTokens": 266,
+      "model": "deepseek-flash",
+      "prompt": 336,
+      "output": 1,
+      "error": 0
+    },
+    {
+      "id": "readonly",
+      "tokens": 2249,
+      "contentTokens": 16,
+      "schemaTokens": 2017,
+      "protocolTokens": 216,
+      "model": "deepseek-flash",
+      "prompt": 2250,
+      "output": 1,
+      "error": -1
+    },
+    {
+      "id": "thinking",
+      "tokens": 302,
+      "contentTokens": 17,
+      "schemaTokens": 44,
+      "protocolTokens": 241,
+      "model": "deepseek-flash",
+      "prompt": 302,
+      "output": 16,
+      "error": 0
+    },
+    {
+      "id": "long",
+      "tokens": 5019,
+      "contentTokens": 5014,
+      "schemaTokens": 0,
+      "protocolTokens": 5,
+      "model": "deepseek-flash",
+      "prompt": 5019,
+      "output": 1,
+      "error": 0
+    }
+  ]
+}

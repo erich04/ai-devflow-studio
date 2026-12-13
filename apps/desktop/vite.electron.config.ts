@@ -9,8 +9,12 @@ export default defineConfig({
   // these globals. Electron's Node 24 main entry is ESM, including in packages.
   define: { __filename: 'import.meta.filename', __dirname: 'import.meta.dirname' },
   plugins: [{
-    name: 'document-schema-license',
+    name: 'desktop-runtime-assets',
     generateBundle() {
+      for (const file of ['deepseek-v4.bpe.br', 'deepseek-v4.LICENSE.txt']) {
+        this.emitFile({ type: 'asset', fileName: 'tokenizers/' + file,
+          source: readFileSync(new URL('./electron/tokenizers/' + file, import.meta.url)) })
+      }
       this.emitFile({ type: 'asset', fileName: 'opencode-document-schema.LICENSE.txt',
         source: readFileSync(new URL('./node_modules/zod/LICENSE', import.meta.url)) })
     },
