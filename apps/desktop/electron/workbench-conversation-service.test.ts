@@ -1925,3 +1925,16 @@ describe('display text and per-turn material versions (FR-13.2, FR-13.6)', () =>
     expect(JSON.parse(calls[1]!).latestWorkflow.materials).toHaveLength(1)
   })
 })
+
+it('projects only a server-authorized subtotal for the stored conversation and rejects renderer-selected attempt ids',async()=>{
+  const readCost=vi.fn(async()=>({confirmedUsd:.001554,confirmed:1,pending:0,unlinked:0}))
+  const {service}=harness(async()=>({value:{text:'已回答。'},usage:{budgetAttemptIds:['id-a'],inputTokens:4,outputTokens:1}}),true,{readCost})
+  const conversationId=await create(service)
+  const saved=await send(service,conversationId)
+  const request={type:'conversation_cost',projectId,conversationId}
+  await expect(service.command({...request,budgetAttemptIds:['other']})).rejects.toThrow()
+  await expect(service.command({...request,conversationId:'missing'})).rejects.toThrow()
+  expect(readCost).not.toHaveBeenCalled()
+  expect(await service.command(request)).toEqual({conversations:[],cost:{confirmedUsd:.001554,confirmed:1,pending:0,unlinked:0}})
+  expect(readCost).toHaveBeenCalledWith(saved)
+})

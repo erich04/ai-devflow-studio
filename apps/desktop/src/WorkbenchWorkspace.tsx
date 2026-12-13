@@ -366,7 +366,7 @@ export function WorkbenchWorkspace({ codingSessionId, providerModel = '', buildT
           }}><X size={13} /></button>
         </div>)}
       </div>
-      {session && <ConversationUsage key={session.id} session={session} />}
+      {session && <ConversationUsage key={session.id} session={session} load={api?.workbenchConversation} />}
       <button className="workspace-icon" aria-label="新建对话" title="新建独立对话，可以询问整个项目" disabled={!projectId || !api?.workbenchConversation || creating || Boolean(pendingDraft)} onClick={() => beginCreate()}><Plus size={19} /></button>
       <button className="workspace-icon" aria-label="会话历史" title="会话历史" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}><History size={18} /></button>
       {splitDetails && <button className="workspace-icon" aria-label="收起答疑" title="收起答疑；会话、草稿与阅读位置都会保留" onClick={() => rememberDiscussion('closed')}><PanelRightClose size={18} /></button>}

@@ -130,12 +130,14 @@ export type ConversationCommand = { projectId: string } & (
   | { type: 'retry'; conversationId: string; providerId: string }
   | { type: 'read_content'; conversationId: string; messageId: string; field: 'text' | 'draft' | 'reasoning'; offset: number }
   | { type: 'configure_investigation'; conversationId: string; maxSteps: number; maxDurationMs: number }
+  | { type: 'conversation_cost'; conversationId: string }
   | { type: 'export_diagnostics'; conversationId: string }
   | { type: 'cancel'; conversationId: string }
   | { type: 'publish'; conversationId: string; messageId: string; acknowledgeUnverified?: boolean }
   | { type: 'retry_review'; conversationId: string; messageId: string; providerId: string }
 )
 export type ConversationResponse = {
+  cost?: import('./conversation-cost').ConversationCost
   diagnostics?: import('./conversation-diagnostics').ConversationDiagnostics
   nativeConversationsEnabled?: boolean
   nativeReadOnlyPilotEnabled?: boolean
@@ -166,7 +168,7 @@ export function parseConversationCommand(value: unknown): ConversationCommand {
   const fields: Record<string, string[]> = {
     list: [], create: ['title', 'inputDraft', 'executor'], update: ['conversationId', 'title', 'isOpen', 'inputDraft'],
     send: ['conversationId', 'text', 'providerId', 'answerToMessageId', 'display', 'focus'], retry: ['conversationId', 'providerId'],
-    configure_investigation: ['conversationId', 'maxSteps', 'maxDurationMs'], export_diagnostics: ['conversationId'],
+    configure_investigation: ['conversationId', 'maxSteps', 'maxDurationMs'], export_diagnostics: ['conversationId'], conversation_cost: ['conversationId'],
     read_content: ['conversationId', 'messageId', 'field', 'offset'],
     cancel: ['conversationId'], publish: ['conversationId', 'messageId', 'acknowledgeUnverified'], retry_review: ['conversationId', 'messageId', 'providerId'],
   }

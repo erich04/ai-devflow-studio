@@ -24,6 +24,7 @@ import { buildRequirementContext, conversationContentPage, type RequirementConte
 
 type Store = Pick<LocalStore, 'appendWorkbenchResponseChunk' | 'readWorkbenchResponseContent' | 'readWorkbenchResponseReasoning' | 'listProjects' | 'listRuns' | 'listArtifacts' | 'listEvents' | 'listTestEvidence' | 'loadState' | 'listWorkbenchConversations' | 'saveWorkbenchConversation'> & Partial<Pick<LocalStore, 'listCodingChangeSets'>>
 type Dependencies = {
+  readCost?(session: WorkbenchConversation): Promise<import('./conversation-cost').ConversationCost>
   store: Store
   nativeReadOnlyPilotEnabled?: boolean
   nativeConversationsEnabled?: boolean
@@ -432,6 +433,10 @@ export class WorkbenchConversationService {
           if (this.controllers.has(session.id) || session.status === 'running') throw new Error('调查运行中不能修改范围；请先停止或等待完成。')
           await this.update(input.projectId, session.id, current => ({ ...current, investigationPolicy: { maxSteps: input.maxSteps, maxDurationMs: input.maxDurationMs } }))
           break
+        case 'conversation_cost': {
+          if (!this.deps.readCost) return {conversations:[]}
+          return {conversations:[],cost:await this.deps.readCost(session)}
+        }
         case 'export_diagnostics':
           return { conversations: [], diagnostics: buildConversationDiagnostics(session) }
         case 'read_content': {

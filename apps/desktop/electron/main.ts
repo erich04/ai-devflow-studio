@@ -27,6 +27,8 @@ import { commitDesignRevision } from './design-revision-completion.js'
 import { StageAgentOperations } from './stage-agent-operations.js'
 import { requireCurrentClarificationRevision } from './gate-approval-revision.js'
 import { designApprovalEvent, isDesignReviewGate, requireCurrentDesignRevision, unexpectedDesignRevisionMessage } from './gate-approval-design.js'
+import { withRelayUsage } from './conversation-relay-usage.js'
+import { conversationCost } from './conversation-cost.js'
 import { WorkbenchConversationService } from './workbench-conversation-service.js'
 import { createWorkbenchOpencodeExecutor } from './workbench-opencode-executor.js'
 import { parseAgentReviewFeedbackInput } from './agent-review-feedback.js'
@@ -2768,6 +2770,15 @@ let workbenchConversationService: Promise<WorkbenchConversationService> | undefi
 async function getWorkbenchConversationService() {
   workbenchConversationService ??= getStore().then(async (store) => {
     const service = new WorkbenchConversationService({
+      readCost: async session => {
+        const scope = await modelCallAccountingScope(store)
+        if (session.localProjectId !== scope.localProjectId) throw new Error('请切换到已配对的项目。')
+        const records = await nativeCodingCostRecords(store, session.localProjectId)
+        if (canonicalFinancialValue(scope) !== canonicalFinancialValue(await modelCallAccountingScope(store))) {
+          throw new Error('团队绑定已更新，请刷新费用。')
+        }
+        return conversationCost(session, records, scope.teamProjectId, scope.userId)
+      },
       nativeReadOnlyPilotEnabled: process.env.DEVFLOW_NATIVE_READONLY_PILOT_ENABLED === '1',
       nativeConversationsEnabled: process.env.DEVFLOW_NATIVE_CONVERSATIONS_ENABLED !== '0',
       store,
@@ -2788,11 +2799,7 @@ async function getWorkbenchConversationService() {
         const budgetProxy=await createGovernedOpencodeProxy({binding,projectId:project.id,governance:await modelCallGovernance(store)})
         try {
           const harness=await createWorkbenchOpencodeExecutor({binaryPath:candidate.binaryPath,binding:budgetProxy.binding,signal,query,...(investigationBudget?{investigationBudget}:{})})
-          return {...harness,completeStructuredJson:async(input)=>{
-            const since=new Date().toISOString()
-            const result=await harness.completeStructuredJson!(input)
-            return {...result,usage:{...result.usage,...budgetProxy.usageSince(since)}}
-          },close:async()=>{try{await harness.close?.()}finally{await budgetProxy.close()}}}
+          return {...harness,completeStructuredJson:withRelayUsage(harness.completeStructuredJson!, budgetProxy),close:async()=>{try{await harness.close?.()}finally{await budgetProxy.close()}}}
         } catch(error){await budgetProxy.close();throw error}
       },
       loadKnowledge: (projectId) => loadTrustedRepositoryKnowledge(projectId, { refresh: true }),
