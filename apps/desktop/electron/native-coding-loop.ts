@@ -25,6 +25,7 @@ import { codingContext, codingHistory, codingProjection, codingSummaryFallback }
 import { IndependentCoverageMismatch, fixtureSelectionFromResponse, fixtureChecksFromResponse, independentCheckRequest, independentCheckSourceDigest, independentChecksFromResponse, currentIndependentChecks, currentApprovedVerification, needsIndependentChecks, type FrozenIndependentChecks } from './native-coding-independent-verification'
 import { NoFixtureChangeWitness, FixtureCaseCorrection, InvalidFixtureDraft } from './native-coding-fixture-cases'
 import type { IndependentPreflight } from './native-coding-check-preflight'
+import { developmentState, focusDevelopment } from './harness/development'
 import { codingRepairBudget } from './harness/repair-budget'
 
 export type CodingLoopTools = {
@@ -216,7 +217,7 @@ export class NativeCodingLoop {
       session.transcript.push({ role: 'tool', tool_call_id: session.question.toolCallId, content: JSON.stringify({ answer: command.text, source: 'human' }) })
       if (session.binding?.independentVerificationRequired && !session.parent) {
         session.independentVerification ??= { plans: [], humanInputs: [] }
-        session.independentVerification.humanInputs.push({ id: command.id, text: `澄清问题：${session.question.text}\n用户回答：${command.text}`, objectiveVersion: session.objectiveVersion })
+        session.independentVerification.humanInputs.push({ id: command.id, answer: command.text, text: `澄清问题：${session.question.text}\n用户回答：${command.text}`, objectiveVersion: session.objectiveVersion })
       }
       session.commands.push({ id: command.id, digest }); delete session.question; session.status = 'ready'
     })
@@ -417,7 +418,9 @@ export class NativeCodingLoop {
           milliseconds: Math.min(session.limits.maxActiveMilliseconds - elapsed, wallClock?.remainingMilliseconds ?? Infinity),
           now: this.now(), verified: defaultPolicy?.capability === 'deepseek-2026-10-10',
         })
-        const runtimeState = { steps: { usedBeforeThisCall: usedSteps, remainingIncludingThisCall: turnBudget.remaining, maximum: session.limits.maxSteps },
+        const development = session.binding && !session.parent && !session.privateAcceptanceFor && !this.host.stopAfterIndependentChecks
+          ? developmentState(session, turnBudget.remaining) : undefined
+        const runtimeState = { ...(development && { development }), steps: { usedBeforeThisCall: usedSteps, remainingIncludingThisCall: turnBudget.remaining, maximum: session.limits.maxSteps },
           activeMilliseconds: { usedBeforeThisCall: elapsed, remaining: Math.max(0, session.limits.maxActiveMilliseconds - elapsed) },
           ...(wallClock ? { wallClock } : {}), ...(acceptanceSchedule ? { acceptanceSchedule: { ...acceptanceSchedule, ...(approved ? { repairRoundsRemaining: null } : {}) } } : {}),
           ...(approved ? { approvedAcceptance: { sourceRef: approved.tests.sourceRef, testFiles: approved.tests.files.map(file => file.path), expectedTests: approved.tests.expectedTests,
@@ -451,7 +454,7 @@ export class NativeCodingLoop {
         const focused =
           session.parent?.role === 'reviewer'
             ? focusReviewTurn(session, turn, runtimeState.steps.remainingIncludingThisCall)
-            : focusDelegatedEdit(session, focusSearchTurn(session, turn))
+            : focusDevelopment(session, focusDelegatedEdit(session, focusSearchTurn(session, turn)), development)
         const normalInput = { ...focused, messages: session.transcript, ...requestOptions }
         const previousAttempt = session.attempts.at(-1)
         const idleMs = previousAttempt ? Date.parse(this.now()) - Date.parse(previousAttempt.completedAt ?? previousAttempt.createdAt) : 0
@@ -699,6 +702,7 @@ export class NativeCodingLoop {
               draft.independentVerification ??= { plans: [], humanInputs: [] }
               draft.independentVerification.drafts ??= []
               draft.independentVerification.drafts.push({ attemptId, ...(receivedTurn ? {authorTurn:receivedTurn} : {}), objectiveVersion: planning.source.objectiveVersion, sourceDigest: planning.source.sourceDigest,
+                ...(outputTruncated && { truncated: true as const }),
                 ...(error instanceof FixtureCaseCorrection ? {partial:error.partial} : {}),
                 ...(error instanceof NoFixtureChangeWitness ? {reselect:true} : {}),
                 feedback: `${invalidEnvelope ? `Invalid tool call envelope: ${invalidEnvelope}. ` : ''}${outputTruncated ? `The prior reply reached its ${request.maxOutputTokens} token output limit before completing a tool call. Keep the analysis concise and emit the requested structured result within that limit. ` : ''}` + (planning.phase ? `${error instanceof InvalidFixtureDraft ? error.message + '. ' : ''}Return one valid ${planning.request.tools[0]!.function.name} call. Use the exact listed IDs and return a single well-formed JSON object. ${planning.phase === 'cases' ? 'Return only the displayed pending batch. Other valid cases stay retained, and the host checks full coverage before freezing.' : 'Cover every approved source unit in the selection.'} No private checks have run in this attempt.` : error instanceof IndependentCoverageMismatch ? error.feedback : 'The last response did not contain one valid submit_independent_checks call with exactly the approved criteria. Return concise executable checks using valid JSON string escaping. Ordinary text, truncated output, empty checks and invalid JSON are not acceptance plans.') })

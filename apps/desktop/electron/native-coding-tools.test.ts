@@ -88,6 +88,44 @@ it('lets a task stop its running command while denying another task command and 
   } finally { await commands.cancelAll(); await store.close() }
 })
 
+it('traces imports, reexports and indirect consumers from current, authorized source files', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-impact-')); directories.push(root)
+  const delivery = path.join(root, 'delivery'); await mkdir(path.join(delivery, 'src'), { recursive: true })
+  const workspace = await CodingCandidateWorkspace.create({ root: path.join(root, 'private'), delivery, baseCommitSha: 'a'.repeat(40), excludedPaths: [] })
+  const store = await createLocalStore({ dbPath: path.join(root, 'local.sqlite') }), now = new Date().toISOString()
+  try {
+    await store.upsertProject({ id: 'project', name: 'test', path: delivery, packageManager: 'npm', testCommand: '', createdAt: now, updatedAt: now })
+    const session = createNativeCodingSession({ id: 'search-session', localProjectId: 'project', codingRunId: 'coding', workflowRunId: 'run', nodeId: 'build', objective: 'Find source', providerId: 'fake', model: 'test', now })
+    session.status = 'running'; await store.saveNativeCodingSession(session, 0)
+    const tools = createNativeCodingTools({ store, sessionId: session.id, workspace, commands: new CodingCommandRunner(path.join(root, 'commands')),
+      authority: { scope: { kind: 'local', organizationId: null, projectId: null, userId: 'user', sessionId: 'auth', localProjectId: 'project' }, runVersion: 1, policyVersion: 1, expiresAt: new Date(Date.now() + 60000).toISOString(), allowCandidateEdits: true, commands: [] }, assertAuthority: async () => {}, sources: [], testPlanDigest: 'b'.repeat(64) })
+    const call = (name: string, input: Record<string, unknown>, operationId: string) => tools.execute(name, input, { session, operationId, signal: new AbortController().signal })
+    const source = 'export const value = 12'
+    await workspace.write('src/example.ts', source, null, 0o644)
+    await workspace.write('src/index.ts', "export * from './example.js'", null, 0o644)
+    await workspace.write('module.ts', "// import './src/example'\nimport {value} from './src'", null, 0o644)
+    await workspace.write('module.test.ts', "import './module'", null, 0o644)
+    const trace = { path: 'src/example.ts', expectedHash: codingDigest(source) }
+    expect(await call('trace_impact', trace, 'impact-edited')).toMatchObject({
+      revision: (await workspace.inspect()).digest,
+      importers: [
+        { path: 'src/index.ts', line: 1, depth: 1 },
+        { path: 'module.ts', via: 'src/index.ts', line: 2, depth: 2 },
+        { path: 'module.test.ts', via: 'module.ts', line: 1, depth: 3, test: true },
+      ],
+    })
+    expect(await call('trace_impact', { path: 'src/index.ts', expectedHash: codingDigest("export * from './example.js'") }, 'impact-down')).toMatchObject({
+      imports: [{ path: 'src/example.ts', hash: trace.expectedHash, line: 1 }],
+    })
+    expect(await call('trace_impact', { ...trace, expectedHash: 'a'.repeat(64) }, 'stale-impact')).toMatchObject({ error: 'source_changed' })
+    await mkdir(path.join(workspace.candidatePath, 'credentials'))
+    await writeFile(path.join(workspace.candidatePath, 'credentials', 'hidden.test.ts'), "import '../src/example'")
+    const after = await call('trace_impact', trace, 'after-hidden')
+    expect(JSON.stringify(after)).not.toContain('hidden')
+    expect(after).toMatchObject({ scanned: 4 })
+  } finally { await store.close() }
+})
+
 it('distinguishes an empty file scope from no text matches and exposes the actual search page limit', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-search-scope-')); directories.push(root)
   const delivery = path.join(root, 'delivery'); await mkdir(path.join(delivery, 'src'), { recursive: true })

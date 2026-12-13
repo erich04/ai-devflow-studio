@@ -2,6 +2,7 @@ import { comparisonOffer, visibleComparison } from './native-coding-regression-h
 import { reviewSource } from './coding-review-source'
 import { peerReview, reviewOffer } from './native-coding-peer-review'
 import { activeDelegation, childFindings, childRole } from './native-coding-delegation'
+import { developmentState } from './harness/development'
 import { currentCodingPlan } from './harness/plan'
 import { projectMemoryChecks } from './native-coding-memory-check'
 import { codingPolicy } from './harness/policy'
@@ -83,6 +84,8 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     const plan = currentCodingPlan(session)
     const memoryChecks = projectMemoryChecks(session)
     const requestBudget = latestCodingRequest(session)
+    const advice = !session.parent && !session.privateAcceptanceFor && ['running', 'ready', 'waiting_input', 'paused'].includes(session.status)
+      ? developmentState(session, session.limits.maxSteps - (session.rootStepAttempts?.length ?? session.steps)) : undefined
     const result: CodingHarnessSnapshot = { protocolVersion: 2, ...(requestBudget && { requestBudget }), ...(session.mode ? { policy: codingPolicy(session) } : {}), sessionId: session.id, codingRunId: session.codingRunId, status: session.status, version: session.version,
       ...(review && { peerReview: review }),
       ...(offer && { reviewOffer: offer }),
@@ -94,6 +97,7 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       historyPage: { offset: historyOffset, total: session.transcript.length, previous: historyOffset > 0 ? Math.max(0, historyOffset - 40) : null, next: historyOffset + 40 < session.transcript.length ? historyOffset + 40 : null },
       limits: { maxSteps: session.limits.maxSteps, maxActiveMilliseconds: session.limits.maxActiveMilliseconds },
       ...(plan ? { plan } : {}),
+      ...(advice && { development: { next: advice.next, reads: advice.reads, changedFiles: advice.changedFiles, risks: advice.counterexamples?.length ?? 0 } }),
       ...(memoryChecks && { memoryChecks }),
       acceptance: session.acceptance.map(({ id, text, sourceRef, resolution }) => ({ id, text, sourceRef, resolution })),
       ...(binding.manualValidationPlan ? { manualValidationPlan: binding.manualValidationPlan } : {}),

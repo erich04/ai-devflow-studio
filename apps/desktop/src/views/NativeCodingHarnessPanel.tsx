@@ -10,6 +10,13 @@ import './NativeCodingHarnessPanel.css'
 
 type Action<T> = T extends CodingHarnessCommand ? Omit<T, 'protocolVersion' | 'codingRunId' | 'commandId' | 'expectedVersion'> : never
 const labels: Record<CodingHarnessStatus, string> = { ready: '准备继续', running: '正在调查与实现', waiting_input: '等待你的回答', waiting_task: '等待子任务（可在下方回答其问题）', waiting_permission: '等待执行授权', review: '等待最终改动审查', paused: '已暂停', reconciling: '需要核对中断的操作', applying: '正在应用已批准修订', verifying: '正在独立验证', completed: '技术验证完成', cancelled: '已取消', failed: '执行失败', delivery_conflict: '交付内容有冲突' }
+const stepAdvice: Record<NonNullable<CodingHarnessSnapshot['development']>['next'], string> = {
+  clarify: '确认互相冲突的要求', investigate: '定位入口、调用方和用例', implement: '依据已读代码开始修改',
+  verify: '检查调用方并运行回归测试', propose: '核对遗漏后提交审查', refresh: '重新读取文件，再应用修改',
+  repair_syntax: '检查报错行附近的语法', repair_behavior: '追踪失败断言对应的调用', inspect_environment: '核对依赖和执行环境',
+  narrow_check: '缩小超时检查的范围', diagnose: '从失败日志定位原因', add_regression: '补充能复现问题的测试',
+  replan: '换一个假设核对重复失败的原因', reconcile: '先核对上次命令的状态',
+}
 const escalationReasons: Record<NativeCodingEscalation['reason'], string> = {
   multi_file: '需要同时修改多个文件',
   multiple_sources: '已读取多个文件，需要核对它们之间的关系',
@@ -142,6 +149,10 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
       {snapshot.independentVerification.baseline.failed
         ? `原始代码预检有 ${snapshot.independentVerification.baseline.failed} 项未通过，另有 ${snapshot.independentVerification.baseline.passed} 项通过。已核对每项的预期结果，仍需验证最终修订。`
         : '这些检查在原始代码上全部通过，可以发现已有行为的回归，无法单独证明新增要求已实现。'}
+    </p>}
+    {snapshot.development && <p aria-label="开发建议">
+      下一步建议先{stepAdvice[snapshot.development.next]}。已读 {snapshot.development.reads} 个文件，编辑涉及 {snapshot.development.changedFiles} 个文件。
+      {snapshot.development.risks > 0 && <>有 {snapshot.development.risks} 个边界场景可供核对。</>}
     </p>}
     {snapshot.plan ? <section aria-label="任务计划">
       <h4>任务计划</h4>

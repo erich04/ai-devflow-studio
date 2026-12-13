@@ -21,6 +21,8 @@ import { restoreCodingDependencySeed } from './coding-dependency-seed'
 import { codingTestInputUpdate, codingTestInputPermissionDetails, visibleTestScope } from './coding-test-inputs'
 import { requireCodingPermission } from './harness/permissions'
 import { codingMatchingLines, queryCodingSymbols } from './coding-repository-query'
+import { inspectProposal, ProposalRepair } from './harness/proposal'
+import { initialImpact, traceImpact } from './harness/impact'
 import { codingSourceDiagnostics } from './coding-source-diagnostics'
 import { codingExtensionNames, type createCodingExtensions } from './native-coding-extensions'
 
@@ -28,7 +30,8 @@ import { codingExtensionNames, type createCodingExtensions } from './native-codi
 // in the local command store, including when reconciling a crashed session.
 function commandResult(receipt: CodingCommandReceipt) {
   const { id, status, exitCode, startedAt, completedAt, planDigest, outputBytes, phase, preparationExitCode, temporaryCleanupStatus, sandbox } = receipt
-  return { id, status, exitCode, startedAt, completedAt, planDigest, outputBytes, phase, preparationExitCode, temporaryCleanupStatus, sandbox }
+  return { id, status, exitCode, startedAt, completedAt, planDigest, outputBytes, phase, preparationExitCode, temporaryCleanupStatus, sandbox,
+    ...(receipt.plan.startRevision && { startRevision: receipt.plan.startRevision }) }
 }
 
 export type CodingTaskAuthority = { scope: AgentRuntimeScope; runVersion: number; policyVersion: number; expiresAt: string; allowCandidateEdits: boolean; commands: CodingCommandPlan[] }
@@ -61,6 +64,7 @@ const builtinDefinitions = [
   definition('read_file', '从仓库根目录读取相对路径，如 README.md 或 src/index.ts，不加 ./、绝对路径或工作区前缀。按行读取文本，默认 100 行，最多 400 行；用 nextLine 续读。返回文件摘要供编辑校验；二进制不冒充文本。persisted-output 的 path 可直接读取，用 nextOffset 续读超长行。', { path: string(1000), startLine: integer(10000000), limit: integer(400), offset: integer(100000000) }, ['path']),
   definition('read_ranges', '使用仓库相对路径（无 ./ 或工作区前缀），一次读取同一文件的多组行范围，返回当前内容身份。', { path: string(1000), ranges: { type: 'array', maxItems: 16, items: { type: 'object', properties: { startLine: integer(10000000), limit: integer(400) }, required: ['startLine', 'limit'], additionalProperties: false } } }, ['path', 'ranges']),
   definition('search_text', '检索文字（默认）或 regex=true 的正则。glob 按仓库相对路径匹配，**/*.ts 包含子目录；单页最多 30 个命中，每行展示最多 500 字，返回总数、扫描范围及 nextOffset。完整内容用 read_file 读取。', { query: string(2000), regex: { type: 'boolean' }, contextLines: integer(5), glob: string(1000), offset: integer(200000), limit: integer(200) }, ['query']),
+  definition('trace_impact', '根据已读 JS/TS 文件的哈希查找依赖、引用方及关联测试。返回相对导入的文件、行号和哈希。用 read_ranges 核对实际调用。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash']),
   definition('find_symbol', '查询带版本的 TypeScript/JavaScript 语义索引；其他语言会说明不可用。', { query: string(500), offset: integer(200000), limit: integer(100) }, ['query']),
   definition('find_references', '按已读文件摘要及行列定位 TypeScript/JavaScript 符号引用。', { path: string(1000), expectedHash: string(64), line: integer(10000000), column: integer(10000000), offset: integer(200000), limit: integer(100) }, ['path', 'expectedHash', 'line', 'column']),
   definition('repo_status', '读取当前候选的真实内容身份和变化。', {}, []),
@@ -77,7 +81,7 @@ const builtinDefinitions = [
   definition('cancel_command', '停止本任务已启动的指定命令并等待进程退出；保留实际取消/完成结果，不代表测试通过。不能停止其他任务的命令。', { id: string(200) }, ['id'], 'command'),
   definition('inspect_diff', '列出变化；提供 path 时分页回读该文件变更前后的真实内容。', { path: string(1000), offset: integer(200000), limit: integer(16000) }, []),
   definition('read_evidence', '分页读取本次任务调查测试、最终验证和已冻结修订；记录不代表自动验收。', { offset: integer(100000000), limit: integer(16000) }, []),
-  definition('propose_changeset', '宿主冻结真实文件供人审查。必须单独调用。memoryRefs 仅填写实际影响这版修改的 memory_search 结果 id，最多 8 个。', { summary: string(4000), memoryRefs:{type:'array',items:string(104),maxItems:8} }, ['summary'], 'write'),
+  definition('propose_changeset', '宿主冻结真实文件供人审查。必须单独调用。自定义测试位置可通过 regressionPaths 指向变更的测试。memoryRefs 仅填写实际影响这版修改的 memory_search 结果 id，最多 8 个。', { summary: string(4000), regressionPaths: { type: 'array', items: string(1000), maxItems: 8 }, memoryRefs:{type:'array',items:string(104),maxItems:8} }, ['summary'], 'write'),
   definition('delegate_task', '只传所需问题，禁止复制私有上下文。只读角色 planner、explorer、verifier、memory_curator 用 read_only。developer 或 test_author 用 isolated_coding 和明确路径，测试作者只能新建 .test/.spec 或 Python/Go 测试文件。深度 1，同时最多 3 个，共享根额度。', { role: {type:'string',enum:[...codingDelegateRoles]}, title: string(300), prompt: string(16000), mode: { type: 'string', enum: ['read_only', 'isolated_coding'] }, paths: { type: 'array', items: string(1000), maxItems: 100 }, maxTokens: integer(10000000), maxCostUsd: { type: 'number', minimum: 0, maximum: 1000000 } }, ['title', 'prompt', 'mode', 'paths', 'maxTokens', 'maxCostUsd'], 'command'),
   definition('await_task', '等待子任务至多 5 秒，返回实际状态与有来源的结果；必须单独调用。问题必须交给人回答。', { codingRunId: string(200) }, ['codingRunId']),
   definition('cancel_task', '取消未收取的子任务，保留历史。已合并的修改需在父候选中显式撤回。', { codingRunId: string(200) }, ['codingRunId'], 'command'),
@@ -208,6 +212,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     const defaultPageSize = name === 'read_command' ? 4096 : 100
     const offset = Number(input.offset ?? 0),
       limit = Math.max(1, Number(input.limit ?? defaultPageSize))
+    if (name === 'trace_impact') return traceImpact(workspace, readable, String(input.path), String(input.expectedHash), ctx.signal)
     if (name === 'find_symbol' || name === 'find_references') return queryCodingSymbols(workspace, readable, name, input)
     if (name === 'read_evidence') {
       const session = (await host.store.getNativeCodingSession(host.sessionId))!
@@ -270,15 +275,16 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       if (file.bytes.includes(0)) return { path: relative, hash: file.hash, binary: true, bytes: file.bytes.length }
       const text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes), lines = text.split('\n'), start = Math.max(1, Number(input.startLine ?? 1))
       const count = Math.min(limit, 400)
+      const impact = await initialImpact(workspace, readable, ctx, relative, file.hash)
       if (name === 'read_ranges') {
         const ranges = (input.ranges as Array<{ startLine: number; limit: number }>).map(range => ({ startLine: Math.max(1, range.startLine), content: lines.slice(Math.max(0, range.startLine - 1), Math.max(0, range.startLine - 1) + range.limit).join('\n') }))
         if (Buffer.byteLength(JSON.stringify(ranges)) > 120000) throw new Error('Read ranges exceed one page; request smaller ranges')
-        return { path: relative, hash: file.hash, mode: file.mode, ranges, revision: (await workspace.inspectCached()).digest }
+        return { path: relative, hash: file.hash, mode: file.mode, ranges, ...(impact && { impact }), revision: (await workspace.inspectCached()).digest }
       }
       const content = lines.slice(start - 1, start - 1 + count).join('\n')
       if (Buffer.byteLength(content) > 120000) throw new Error('Read page too large; request fewer lines')
       const initialMemoryCheck = host.checkInitialMemory?.(content, start, relative, start === 1 && count >= lines.length)
-      return { path: relative, hash: file.hash, mode: file.mode, startLine: start, content,
+      return { path: relative, hash: file.hash, mode: file.mode, startLine: start, content, ...(impact && { impact }),
         ...(initialMemoryCheck && { initialMemoryCheck }), nextLine: start - 1 + count < lines.length ? start + count : null, revision: (await workspace.inspectCached()).digest }
     }
     if (['write_file', 'apply_patch', 'delete_file', 'rename_file'].includes(name)) {
@@ -327,6 +333,8 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         plan = codingCommandWithDependencyCache(plan, dependencies)
         if (dependencies.plan) plan = { ...plan, preparation: { executable: dependencies.plan.executable, args: dependencies.plan.args, timeoutMs: dependencies.plan.timeoutMs } }
       }
+      // The durable command owns the start identity, including after recovery.
+      if (name === 'run_test_plan' || input.planIndex === 0) plan = { ...plan, startRevision: (await workspace.inspect()).digest }
       const started = await host.commands.start(
         `${host.sessionId}:${ctx.operationId}`,
         plan,
@@ -372,7 +380,8 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           throw new Error('Child command changed a file outside delegated scope')
       }
       const dependencies = await codingDependencyPlan(workspace.candidatePath, current.binding?.profile ?? { kind: 'trusted_local' }, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(current.binding?.dependencyCacheVersion))
-      const revision = await workspace.freeze({ id: `changeset-${codingDigest(`${host.sessionId}:${ctx.operationId}`)}`, sessionId: host.sessionId, codingRunId: current.codingRunId, objectiveVersion: current.objectiveVersion, policyVersion: host.authority.policyVersion, testPlanDigest: codingDigest(JSON.stringify({ testPlan: current.binding?.testPlanDigest ?? host.testPlanDigest, dependencies: dependencies.digest })), summary: String(input.summary), now: new Date().toISOString() })
+      const revision = await workspace.freeze({ id: `changeset-${codingDigest(`${host.sessionId}:${ctx.operationId}`)}`, sessionId: host.sessionId, codingRunId: current.codingRunId, objectiveVersion: current.objectiveVersion, policyVersion: host.authority.policyVersion, testPlanDigest: codingDigest(JSON.stringify({ testPlan: current.binding?.testPlanDigest ?? host.testPlanDigest, dependencies: dependencies.digest })), summary: String(input.summary), now: new Date().toISOString() },
+        (changes, target) => inspectProposal(workspace, current, changes, target.digest, host.commands, ctx.signal, input.regressionPaths as string[] | undefined))
       await change(draft => { if (!draft.revisions.some(item => item.id === revision.id)) draft.revisions.push(revision) })
       return { revisionId: revision.id, digest: revision.digest, summary: revision.summary, fileCount: revision.operations.length }
     }
@@ -431,7 +440,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     try { return { data: JSON.stringify(await invocation) } }
     catch (error) {
       const context = runtime.activeAction && contexts.get(runtime.activeAction.id)
-      if (context && error instanceof CodingEditPreconditionError) context.safeFailure = error
+      if (context && (error instanceof CodingEditPreconditionError || error instanceof ProposalRepair)) context.safeFailure = error
       throw error
     } finally { handlers.delete(invocation) }
   } }))
@@ -532,7 +541,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     definitions: definitions.map(item => ({ type: 'function', function: { name: item.id, description: item.description, parameters: structuredClone(item.inputSchema) } })),
     effects: Object.fromEntries(definitions.map(item => [item.id, item.permissionClass === 'read' ? 'read' : item.permissionClass === 'edit' ? 'write' : 'command'])),
     // Declared reads may share a group, except those that can pause for a network permission.
-    parallel: definitions.filter(item => item.permissionClass === 'read' && !['web_search', 'fetch_document', 'memory_search'].includes(item.id)).map(item => item.id),
+    parallel: definitions.filter(item => item.permissionClass === 'read' && !['web_search', 'fetch_document', 'memory_search', 'trace_impact'].includes(item.id)).map(item => item.id),
     async drain() { await queue.catch(() => undefined); await Promise.allSettled([...handlers]) },
     authorize,
     execute(name, input, context) {

@@ -1,0 +1,84 @@
+export type DevelopmentFailure = 'syntax' | 'assertion' | 'test_design' | 'preparation' | 'timeout' | 'stale' | 'interrupted' | 'command'
+
+interface DevelopmentFacts {
+  remaining: number
+  reads: number
+  writes: number
+  consecutiveReads: number
+  repeats: number
+  checked?: boolean
+  failure?: DevelopmentFailure
+}
+
+/** Deterministic from public receipts. This can guide a turn, never accept
+ * delivery, authorize a command, or request extra tokens. */
+export type DevelopmentStep = 'clarify' | 'investigate' | 'implement' | 'verify' | 'propose' | 'refresh' | 'repair_syntax' |
+  'repair_behavior' | 'inspect_environment' | 'narrow_check' | 'diagnose' | 'add_regression' | 'replan' | 'reconcile'
+
+export function decideDevelopment(facts: DevelopmentFacts): { next: DevelopmentStep; action: string } {
+  const { failure, reads, writes, remaining, consecutiveReads, repeats } = facts
+  if (failure && repeats >= 2) return {
+    next: 'replan', action: 'Same failure again. Discard the failed assumption, inspect the caller or contract and try a smaller different change. Keep the failing case.',
+  }
+  switch (failure) {
+    case 'syntax': return { next: 'repair_syntax', action: 'Read both sides of the reported location. Fix unmatched tokens before a new run.' }
+    case 'assertion': return { next: 'repair_behavior', action: 'Trace the failing input from its public call site. Compare expected and observed behavior. Preserve the failing assertion.' }
+    case 'test_design': return { next: 'add_regression', action: 'Exercise the changed public route. Include an input distinguishing the old behavior. Assert an observable output.' }
+    case 'preparation': return { next: 'inspect_environment', action: 'The suite did not run. Check dependencies, runner and working directory. Avoid speculative product changes.' }
+    case 'timeout': return { next: 'narrow_check', action: 'Check whether a process is still running. Isolate a single failing case within existing limits.' }
+    case 'stale': return { next: 'refresh', action: 'Read current bytes and hash, then rebase the intended hunk on them.' }
+    case 'interrupted': return { next: 'reconcile', action: 'Read the pending receipt before starting another command or editing.' }
+    case 'command': return { next: 'diagnose', action: 'Inspect the failure log and locate the first actionable cause before editing.' }
+  }
+  if (writes && (facts.checked || remaining <= 2)) return {
+    next: 'propose', action: 'Check uncovered criteria and propose the exact revision for host verification. State unexecuted checks.',
+  }
+  if (writes) return { next: 'verify', action: 'Finish related call sites and regression coverage, then run the smallest decisive check.' }
+  if (reads && (consecutiveReads >= 3 || remaining <= 4)) return {
+    next: 'implement', action: 'Use observed source to make a minimal coherent edit. If still uncertain, resolve one specific missing fact or ask.',
+  }
+  return { next: 'investigate', action: 'Locate the entry point, its consumers and an existing executable example.' }
+}
+
+export type RequirementProbe = {
+  risk: 'incompatible' | 'target_removed' | 'filtered_total' | 'stale_result' | 'boundary' | 'unspecified'
+  sources: number[]
+  example: string
+}
+
+/** Conservative prompts for constructing counterexamples, scoped to original
+ * source positions. A risk is a question, not an inferred requirement. */
+export function challengeRequirements(source: readonly string[]): RequirementProbe[] {
+  const rows = source.slice(0, 64).map(text => text.slice(0, 4000))
+  const probes: RequirementProbe[] = []
+  const directives = new Map<string, { index: number; negative: boolean }>()
+  for (const [index, row] of rows.entries()) {
+    const match = /^(must not\s+|must\s+|必须|不得|禁止)([^.。!？?\n;；]{2,180})[.。]?$/iu.exec(row.trim())
+    if (!match) continue
+    const key = match[2]!.trim().replace(/\s+/gu, ' ')
+    const negative = /not|不得|禁止/iu.test(match[1]!)
+    const previous = directives.get(key)
+    if (previous && previous.negative !== negative) {
+      probes.push({ risk: 'incompatible', sources: [previous.index + 1, index + 1],
+        example: 'Opposite directives on the same action. Check exceptions, then clarify which instruction applies before an edit.' })
+      break
+    }
+    directives.set(key, { index, negative })
+  }
+  function probe(risk: RequirementProbe['risk'], first: RegExp, second: RegExp | undefined, example: string) {
+    const a = rows.findIndex(text => first.test(text)), b = second ? rows.findIndex(text => second.test(text)) : a
+    if (a !== -1 && b !== -1) probes.push({ risk, sources: a === b ? [a + 1] : [a + 1, b + 1], example })
+  }
+  const filter = /筛选|过滤|\bfilter(?:s|ed|ing)?\b/iu
+  probe('target_removed', /聚焦|焦点|\bfocus/iu, /筛选|过滤|删除|隐藏|移除|\b(?:filter|remove|delete|hide)/iu,
+    'Switch visibility during an edit and cancel it. The original target can be absent. Which remaining element receives focus? Check any specified fallback.')
+  probe('filtered_total', filter, /总数|剩余|计数|统计|全量|\b(?:total|remaining|count)\b/iu,
+    'Use a view hiding one item. Compare the rendered total before and after filtering against the intended population.')
+  probe('stale_result', /异步|请求|搜索|加载|并发|\b(?:async|request|fetch|search|concurrent)/iu, /结果|列表|覆盖|取消|刷新|更新|搜索|\b(?:result|update|cancel|refresh|search)/iu,
+    'Start A, then B. Complete B first, then resolve or reject A. Which value and loading state remain visible?')
+  probe('boundary', /限额|上限|最[大小]|字节|长度|超时|\b(?:limit|maximum|minimum|bytes?|timeout)\b/iu, undefined,
+    'Compare just below, at, and above the bound. Check units and the outcome on rejection.')
+  probe('unspecified', /待定|待确认|尚未确定|\b(?:TBD|undecided)\b/iu, undefined,
+    'Find an existing contract for the undecided behavior. Ask for a decision only if it changes a user-visible outcome.')
+  return probes
+}

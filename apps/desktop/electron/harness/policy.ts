@@ -1,4 +1,5 @@
 import type { NativeCodingPolicy, NativeToolCall, ReadOnlyFunctionDefinition } from '@ai-devflow/shared'
+import { needsRegression, relevantProbes } from './instructions'
 import { codingDigest } from '../coding-candidate-workspace'
 import type { NativeCodingSession } from '../native-coding-session'
 
@@ -60,6 +61,7 @@ export function fastRound(session: NativeCodingSession) {
  * retries are governed by the shared budget but never consume the Fast read allowance. */
 export function fastBoundary(session: NativeCodingSession) {
   if (codingPolicy(session).strategy !== 'fast' || session.pendingInput.length) return
+  if (session.mode === 'auto' && needsRegression(session)) return 'needs_tools'
   if (latestEdit(session)?.failed) return 'edit_failed'
   const paths = readSources(session)
   // Two related files may need a coordinated edit. Do not let the first
@@ -76,6 +78,10 @@ export function fastBoundary(session: NativeCodingSession) {
 
 export function codingTurn(session: NativeCodingSession, tools: ReadOnlyFunctionDefinition[], systemPrompt: string) {
   const policy = codingPolicy(session)
+  if (relevantProbes(session).some(p => p.risk === 'incompatible')) {
+    return { tools: tools.filter(t => controls.has(t.function.name) || inspect.has(t.function.name)),
+      systemPrompt: systemPrompt + '\n发现字面互斥的要求。先查明是否有明确例外，向用户确认适用规则后再继续修改。' }
+  }
   if (policy.strategy === 'agent') return { tools, systemPrompt }
   const edits = new Set<string>(readSources(session).values())
   const allowed = tools.filter(({ function: { name } }) => controls.has(name) || inspect.has(name) || edits.has(name))

@@ -271,7 +271,8 @@ export class CodingCandidateWorkspace {
       if ((await snapshotCodingTree(destination, manifest.excludedPaths)).digest !== manifest.digest) throw new Error('Existing delegated base differs from its durable intent')
     } finally { await rm(staging, { recursive: true, force: true }) }
   }
-  async freeze(input: Pick<CodingRevision, 'sessionId' | 'codingRunId' | 'objectiveVersion' | 'policyVersion' | 'testPlanDigest' | 'summary'> & { now: string; id?: string }): Promise<CodingRevision> {
+  async freeze(input: Pick<CodingRevision, 'sessionId' | 'codingRunId' | 'objectiveVersion' | 'policyVersion' | 'testPlanDigest' | 'summary'> & { now: string; id?: string },
+    beforePublish?: (changes: CodingFileOperation[], target: CodingManifest) => Promise<void>): Promise<CodingRevision> {
     if (input.id && !/^[a-zA-Z0-9_-]{1,160}$/u.test(input.id)) throw new Error('Invalid revision identity')
     const target = await snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths, bytes => this.storeBlob(bytes))
     const before = new Map(this.identity.base.files.map(file => [file.path, file])), after = new Map(target.files.map(file => [file.path, file]))
@@ -282,6 +283,7 @@ export class CodingCandidateWorkspace {
       operations.push({ kind: !from ? 'create' : !to ? 'delete' : from.hash === to.hash ? 'mode_change' : 'update', path: relative, before: from, after: to })
     }
     operations.sort((a, b) => Number(a.after !== null) - Number(b.after !== null) || (a.after === null ? b.path.length - a.path.length : a.path.length - b.path.length) || a.path.localeCompare(b.path))
+    await beforePublish?.(operations, target)
     const deletes = operations.filter(operation => operation.kind === 'delete'), creates = operations.filter(operation => operation.kind === 'create')
     const renames = deletes.flatMap(source => {
       const targets = creates.filter(target => target.after!.hash === source.before!.hash)

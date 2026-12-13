@@ -420,3 +420,15 @@ it('shows both first attempts without turning an old setup error into a successf
   fireEvent.click(screen.getByRole('checkbox'))
   expect((screen.getByRole('button', { name: '批准最终改动' }) as HTMLButtonElement).disabled).toBe(true)
 })
+
+it('displays the host-directed recovery step without claiming completion', async () => {
+  const snapshot: CodingHarnessSnapshot = {
+    protocolVersion: 2, codingRunId: 'coding', sessionId: 'session', status: 'running', version: 1, objectiveVersion: 1,
+    steps: 6, activeMilliseconds: 50, messages: [], evidence: [], children: [],
+    development: { next: 'repair_behavior', reads: 3, changedFiles: 2, risks: 1 },
+    cost: { inputTokens: 0, outputTokens: 0, costUsd: 0, unknownAttempts: 0, pendingSettlements: 0 },
+  }
+  render(<NativeCodingHarnessPanel codingRunId="coding" api={{ codingHarness: async () => snapshot }} />)
+  expect((await screen.findByLabelText('开发建议')).textContent).toContain('追踪失败断言对应的调用')
+  expect(screen.getByLabelText('开发建议').textContent).toContain('1 个边界场景')
+})
