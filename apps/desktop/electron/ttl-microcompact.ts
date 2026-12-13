@@ -12,7 +12,7 @@ function receipt(before: NativeToolMessage[], after: NativeToolMessage[], mode: 
     compactedToolResults, collapsedSpansCommitted: collapse?.committedSpans ?? 0, ...(telemetry ? { collapse: telemetry } : {}), sourceDigest: sourceDigest(before), createdAt: new Date().toISOString() } }
 }
 type BoundaryEngine = Pick<ContextCollapseEngine, 'enabled' | 'commitAtBoundary'>
-export function compactAtBoundary(messages: NativeToolMessage[], boundary: CollapseCommitBoundary | 'transport_budget', config: TtlMicrocompactConfig = {}, engine?: BoundaryEngine): CompactedContext {
+export function compactAtBoundary(messages: NativeToolMessage[], boundary: CollapseCommitBoundary | 'transport_budget', config: TtlMicrocompactConfig = {}, engine?: BoundaryEngine, protectedCalls?: ReadonlySet<string>): CompactedContext {
   const mode = boundary === 'manual_compact' ? 'manual' : boundary === 'cold_ttl' ? 'ttl_microcompact' : 'collapse'
   if (!messages.length) return receipt(messages, messages, mode, boundary, 'empty_history')
   validateNativeHistory(messages)
@@ -27,13 +27,13 @@ export function compactAtBoundary(messages: NativeToolMessage[], boundary: Colla
       cutoff = i
     }
   }
-  const collapse = engine?.enabled && boundary !== 'transport_budget' ? engine.commitAtBoundary(messages, boundary, cutoff) : undefined
+  const collapse = engine?.enabled && boundary !== 'transport_budget' ? engine.commitAtBoundary(messages, boundary, cutoff, protectedCalls) : undefined
   const active = collapse?.messages ?? messages
   const names = new Map(active.flatMap(m => m.role === 'assistant' ? (m.tool_calls ?? []).map(call => [call.id, call.function.name] as const) : []))
   const recent = new Set(messages.slice(cutoff).flatMap(m => m.role === 'tool' ? [m.tool_call_id] : []))
   let compacted = 0
   const mapped = active.map(m => {
-    if (m.role !== 'tool' || recent.has(m.tool_call_id) || names.get(m.tool_call_id) === 'request_user_input') return m
+    if (m.role !== 'tool' || recent.has(m.tool_call_id) || protectedCalls?.has(m.tool_call_id) || names.get(m.tool_call_id) === 'request_user_input') return m
     if (m.content.startsWith('{"historyTool":')) {
       try { if (JSON.parse(m.content).toolCallId === m.tool_call_id) return m } catch { /* ordinary tool output */ }
     }
@@ -47,9 +47,9 @@ export function compactAtBoundary(messages: NativeToolMessage[], boundary: Colla
   })
   return receipt(messages, compacted ? mapped : active, mode, boundary, 'closed_tool_history', compacted, collapse)
 }
-export function applyTtlMicrocompact(messages: NativeToolMessage[], elapsedMs: number, config: TtlMicrocompactConfig = {}, engine?: ContextCollapseEngine) {
+export function applyTtlMicrocompact(messages: NativeToolMessage[], elapsedMs: number, config: TtlMicrocompactConfig = {}, engine?: ContextCollapseEngine, protectedCalls?: ReadonlySet<string>) {
   if (!(elapsedMs >= (config.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS))) return receipt(messages, messages, 'ttl_microcompact', 'warm_cache', 'skipped_warm_cache')
-  return compactAtBoundary(messages, 'cold_ttl', config, engine)
+  return compactAtBoundary(messages, 'cold_ttl', config, engine, protectedCalls)
 }
 export function runManualCompact(messages: NativeToolMessage[], engine?: BoundaryEngine, config: TtlMicrocompactConfig = {}) {
   return compactAtBoundary(messages, 'manual_compact', { keepRecentToolResults: 0, ...config }, engine)

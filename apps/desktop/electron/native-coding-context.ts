@@ -4,6 +4,7 @@ import { sourceDigest } from './context-collapse'
 import { codingRequestBudget, assertCodingCapacity, type CodingCapacityEvidence } from './native-coding-capacity'
 import { codingOmissions, prepareCodingSummary, type SummaryPrefix } from './native-coding-summary'
 import { codingDigest } from './coding-candidate-workspace'
+import { deferCodingSummary, preserveCodingResults } from './native-coding-context-priority'
 import { discoveryGuidance } from './native-coding-progress'
 import type { NativeCodingSession } from './native-coding-session'
 
@@ -136,7 +137,7 @@ function dispatchGuidance(provider: AgentProvider, request: NativeConversationRe
 
 // A transport limit never asks a model for a summary. At most, replace old
 // closed results by reversible pointers. Keep the entire latest parallel batch.
-function transportView(provider: AgentProvider, request: NativeConversationRequest, active: NativeToolMessage[],
+function transportView(session: NativeCodingSession, provider: AgentProvider, request: NativeConversationRequest, active: NativeToolMessage[],
   runtimeState: string | undefined, budget: CodingCapacityEvidence): CodingContext {
   const { remainingCalls, remainingBytes } = budget
   // A task-wide cap can leave a reader with no room for the edit and submission.
@@ -144,7 +145,9 @@ function transportView(provider: AgentProvider, request: NativeConversationReque
   const reserve = remainingBytes !== null && remainingCalls !== null &&
     remainingBytes < budget.bytes * Math.min(3, remainingCalls)
   if ((budget.blockedBy || reserve) && request.tools.some(t => t.function.name === 'read_history')) {
-    const reduced = compactAtBoundary(active, 'transport_budget', { keepRecentToolResults: 1 })
+    const preferred = preserveCodingResults(session, active)
+    const reduced = compactAtBoundary(active, 'transport_budget', { keepRecentToolResults: 1 }, undefined,
+      budget.blockedBy ? undefined : preferred)
     if (reduced.messages !== active) {
       const smaller = { ...request, messages: withRuntimeState(reduced.messages, runtimeState) }
       const measured = codingRequestBudget(provider, smaller)
@@ -159,7 +162,8 @@ function transportView(provider: AgentProvider, request: NativeConversationReque
 }
 
 export function codingContext(session: NativeCodingSession, provider: AgentProvider, input: NativeConversationRequest, runtimeState?: string,
-  delivery?: ReturnType<typeof import('./native-coding-delivery-budget').planDelivery>['advice']): CodingContext {
+  scheduling: { delivery?: ReturnType<typeof import('./native-coding-delivery-budget').planDelivery>['advice']; warm?: boolean } = {}): CodingContext {
+  const { delivery, warm = false } = scheduling
   const { prior, pinned, active, omitted } = codingHistoryParts(session), from = prior?.through ?? 1
   const request = { ...input, messages: withRuntimeState(active, runtimeState) }
   const budget = codingRequestBudget(provider, request)
@@ -168,8 +172,8 @@ export function codingContext(session: NativeCodingSession, provider: AgentProvi
   // leaving the model a chance to act. After a summary allow up to three
   // admitted turns for inspection, editing and submission. Hard limits always win.
   const justSummarized = prior && !budget.blockedBy && session.attempts.slice(-3).some(a => a.id === prior.attemptId)
-  if (budget.tokenPressure === 'normal' || justSummarized) {
-    const projected = transportView(provider, request, active, runtimeState, budget)
+  if (budget.tokenPressure === 'normal' || justSummarized || deferCodingSummary(budget, warm)) {
+    const projected = transportView(session, provider, request, active, runtimeState, budget)
     const visible = projected.local?.messages ?? active
     // Advisory counters never trigger compaction or make a fitting body fail.
     const discovery = runtimeState && discoveryGuidance(session, visible)

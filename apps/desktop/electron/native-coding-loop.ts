@@ -1,4 +1,5 @@
 import { requestInputTokenBound } from '@ai-devflow/shared'
+import { deferCodingSummary, preserveCodingResults, warmCodingPrefix } from './native-coding-context-priority'
 import { planDelivery, fitCodingOutput } from './native-coding-delivery-budget'
 import { pendingCodingPermission } from './native-coding-permissions'
 import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './native-coding-policy'
@@ -443,12 +444,14 @@ export class NativeCodingLoop {
         const previousAttempt = session.attempts.at(-1)
         const idleMs = previousAttempt ? Date.parse(this.now()) - Date.parse(previousAttempt.completedAt ?? previousAttempt.createdAt) : 0
         const cold = idleMs >= (this.host.ttl?.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS)
+        const warm = warmCodingPrefix(session, cold)
         if (!planning && (cold || collapse.enabled)) {
           const active = codingHistory(session)
           const budget = collapse.enabled ? codingRequestBudget(provider, { ...normalInput, messages: active }) : undefined
-          const atWindow = budget && budget.tokenPressure !== 'normal'
-          const reduced = cold ? applyTtlMicrocompact(active, idleMs, this.host.ttl, collapse)
-            : atWindow ? compactAtBoundary(active, 'window_threshold', this.host.ttl, collapse) : undefined
+          const atWindow = budget && budget.tokenPressure !== 'normal' && !deferCodingSummary(budget, warm)
+          const keep = cold || atWindow ? preserveCodingResults(session, active) : undefined
+          const reduced = cold ? applyTtlMicrocompact(active, idleMs, this.host.ttl, collapse, keep)
+            : atWindow ? compactAtBoundary(active, 'window_threshold', this.host.ttl, collapse, keep) : undefined
           if (reduced && reduced.messages !== active) {
             const projection = codingProjection(session, reduced, attemptId)
             session = await this.change(id, draft => {
@@ -460,7 +463,7 @@ export class NativeCodingLoop {
         }
         const context = planning ? { request: { ...planning.request, messages: continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions }, compact: undefined, local: undefined }
           : codingContext(session, provider, normalInput, JSON.stringify(runtimeState),
-            session.parent || session.privateAcceptanceFor ? undefined : delivery.advice)
+            { warm, delivery: session.parent || session.privateAcceptanceFor ? undefined : delivery.advice })
         const request: NativeConversationRequest = context.request
         const maxOutput = provider.resolveRequestPolicy?.(request).maxOutputTokens ?? request.maxOutputTokens ?? 8192
         request.maxOutputTokens = context.compact ? Math.min(maxOutput, request.maxOutputTokens ?? 4096) : maxOutput
