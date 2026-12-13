@@ -505,6 +505,9 @@ async function taskEnvironment(input: EnsureManagedOpencodeServerInput, runtimeR
     // 1.18.15 waits for a background SDK install before loading local plugins.
     // The private profile never needs to fetch packages. Host tests run separately.
     npm_config_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false',
+    // The governed binding supplies every allowed model. A cold CLI must
+    // not wait for a remote catalog before serving local permission checks.
+    OPENCODE_DISABLE_MODELS_FETCH: 'true',
     OPENCODE_DISABLE_PROJECT_CONFIG: 'true', OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'false',
     OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...config, plugin: [pathToFileURL(pluginPath).href],
       model, small_model: model, default_agent: 'devflow-coding', subagent_depth: 1,

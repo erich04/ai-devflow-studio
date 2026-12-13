@@ -43,7 +43,8 @@ describe('opencode process manager', () => {
     try {
       const server = await manager.ensure(input)
       const env = spawnProcess.mock.calls[0]![2]!.env!
-      expect(env).toMatchObject({ OPENCODE_DISABLE_PROJECT_CONFIG: 'true', OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'false' })
+      expect(env).toMatchObject({ OPENCODE_DISABLE_PROJECT_CONFIG: 'true', OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'false',
+        OPENCODE_DISABLE_MODELS_FETCH: 'true' })
       expect(env.HOME).not.toBe('/personal')
       expect(env.OPENCODE_CONFIG).toBeUndefined()
       expect(env.OPENCODE_CONFIG_DIR).toBeUndefined()
