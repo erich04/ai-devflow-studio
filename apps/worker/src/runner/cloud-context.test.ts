@@ -29,6 +29,24 @@ describe('bounded lease context', () => {
       validateNativeHistory(pressure.messages)
     }
   })
+  it.each([false,true])('preserves the newest exchange across trailing host hints (overflow=%s)', overflow => {
+    const view = new CloudContext(12288,8192)
+    const recent: NativeToolMessage[] = [
+      ...turn('b','current '.repeat(750)),
+      {role:'user',content:'Three replies left.'},
+      {role:'user',content:'Avoid rereading unchanged files.'},
+    ]
+    const projected = view.project([
+      {role:'user',content:'Approved task'}, ...turn('a','old '.repeat(1750)), ...recent,
+    ],serialize,overflow)
+    validateNativeHistory(projected.messages)
+    expect(projected.messages.slice(-recent.length)).toEqual(recent)
+    expect(projected.body).not.toContain('old '.repeat(500))
+    expect(view.summary().collapsedSpans).toBe(1)
+    expect(() => new CloudContext(12288,8192).project([
+      {role:'user',content:'Approved task'},...recent,
+    ],serialize,true)).toThrow('context exceeds size limit')
+  })
   it('keeps archives local to a lease, redacts before paging and reports evictions without switching sources', () => {
     const view = new CloudContext(12288,8192)
     const read = historyAction({toolCallId:'a',offset:0,limit:500})

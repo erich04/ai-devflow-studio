@@ -80,7 +80,32 @@ function modelUsage(value: unknown, provider: CloudModelProvider) {
   return parseOpenAiCompatibleProviderUsage(stats, { providerId: provider })
 }
 
-class ContextRejected extends Error {}
+type ModelUsage = ReturnType<typeof modelUsage>
+
+class ContextRejected extends Error {
+  constructor(readonly usage: ModelUsage) { super('Model context rejected') }
+}
+
+/** Never present a subtotal as a measurement of the entire run. A known
+ * zero is a valid measurement, including for reads from a cold cache. */
+function summarizeUsage(samples: readonly ModelUsage[]) {
+  const calls = samples.length
+  function counts(key: 'inputTokens' | 'outputTokens' | 'cacheReadTokens') {
+    const observed = samples.map(sample => sample?.[key]).filter((value): value is number => value !== undefined)
+    const sum = observed.reduce((result, value) => result + value, 0)
+    const reported = observed.length && Number.isSafeInteger(sum) ? sum : null
+    const missing = calls - observed.length
+    return { missing, reported, total: missing ? null : reported }
+  }
+  const input = counts('inputTokens'), output = counts('outputTokens'), cache = counts('cacheReadTokens')
+  const missingCalls = samples.filter(row => row?.inputTokens === undefined && row?.outputTokens === undefined).length
+  const partialCalls = samples.filter(row => (row?.inputTokens === undefined) !== (row?.outputTokens === undefined)).length
+  return {
+    calls, missingCalls, partialCalls, missingCacheCalls: cache.missing,
+    promptTokens: input.total, completionTokens: output.total, cacheHitTokens: cache.total,
+    reported: { promptTokens: input.reported, completionTokens: output.reported, cacheHitTokens: cache.reported },
+  }
+}
 const maxOutputTokens = 8192
 const maxWireBytes = 2 * 1024 * 1024
 // Preserve the full byte-based reservation, including the template margin, within parseModelCallQuote's cap.
@@ -127,7 +152,7 @@ async function callModel(ctx: TaskExecutionContext, provider: CloudModelProvider
       const detail = result.error
       if ((response.status === 400 || response.status === 413) && detail && typeof detail === 'object' &&
           (('code' in detail && detail.code === 'context_length_exceeded') ||
-           ('type' in detail && detail.type === 'context_length_exceeded'))) throw new ContextRejected()
+           ('type' in detail && detail.type === 'context_length_exceeded'))) throw new ContextRejected(usage)
       const blocked = settlement.state === 'not_sent'
       const allowed = ['ssrf_dns_blocked','ssrf_host_blocked','credential_unavailable','invalid_run_token','scope_denied',
         'host_denied','route_denied','body_too_large','request_aborted']
@@ -286,14 +311,14 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
     let messages: NativeToolMessage[] = [
       { role: 'user', content: delivery ? prompt + '\nApproved delivery requirements:\n' + delivery.brief + (recall?.text ?? '') : prompt },
     ]
-    const usage = { promptTokens: 0, completionTokens: 0, cacheHitTokens: 0 }
+    const samples: ModelUsage[] = []
     const changed = new Set<string>()
     let before: Map<string, string> | null | undefined
     let ranCommand = false
     const reads = new ReadProgress()
     const toolCounts: Record<string,number> = {}
     let toolCalls = 0, rejectedPlans = 0
-    const metrics = (turns:number) => ({usage,turns,toolCalls,toolCounts,rejectedPlans,
+    const metrics = (turns:number) => ({usage:summarizeUsage(samples),turns,toolCalls,toolCounts,rejectedPlans,
       ...(history && { context:history.summary() }),...(recall && {recall:recall.report})})
     let overflow: 'ready' | 'fold' | 'retried' = 'ready'
     for (let turns = 1; turns <= maxTurns; turns++) {
@@ -319,18 +344,17 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
       try { response = await call }
       catch (error) {
         if (!(error instanceof ContextRejected)) throw error
+        samples.push(error.usage)
         // Only a classified rejection with settled accounting gets another turn.
         if (!history || overflow !== 'ready' || turns === maxTurns)
-          throw new DeliveryError('CONTEXT_LIMIT', 'Provider rejected this context', history ? { context:history.summary() } : {})
+          throw new DeliveryError('CONTEXT_LIMIT', 'Provider rejected this context', { usage:summarizeUsage(samples), ...(history && { context:history.summary() }) })
         overflow = 'fold'
         continue
       }
       const { result, usage: stats } = response
       signal.throwIfAborted()
       history?.observe(stats?.inputTokens, stats?.cacheReadTokens)
-      usage.promptTokens += stats?.inputTokens ?? 0
-      usage.completionTokens += stats?.outputTokens ?? 0
-      usage.cacheHitTokens += stats?.cacheReadTokens ?? 0
+      samples.push(stats)
       const choice = executionRecord(Array.isArray(result.choices) && result.choices[0])
       const message = executionRecord(choice.message)
       if (message.role !== 'assistant') throw new Error('Invalid assistant message')
@@ -368,7 +392,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         const resultSummary = { provider, model, turns, toolCalls, changedFiles, ...trace.summary(), toolTimeoutDecisions,
           ...(history && { context:history.summary() }),
           ...(!after && ranCommand && ctx.sandbox.kind !== 'local_readonly' && { changedFilesCoverage: 'write_file_calls' }),
-          finalMessage: preview(scrub(message.content, runToken), 65536), usage } satisfies ExecutionObject
+          finalMessage: preview(scrub(message.content, runToken), 65536), usage:summarizeUsage(samples) } satisfies ExecutionObject
         return { resultSummary, resultDigest: await digestExecutionJson(resultSummary) }
       }
       if (choice.finish_reason !== 'tool_calls') throw new Error('Unexpected tool-call finish reason')
@@ -399,7 +423,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
       if (delivery && batch.some(item=>!item.action)) {
         // A malformed plan invalidates the whole batch, including any edits.
         if (++rejectedPlans > 2) throw new DeliveryError('VERIFICATION_FAILED','Invalid plan repeated',
-          {stopReason:'invalid_plan',rejectedPlans,turns,usage})
+          {stopReason:'invalid_plan',rejectedPlans,turns,usage:summarizeUsage(samples)})
         const correction = 'No action in this batch ran. Retry set_plan using each criterion once: ' +
           delivery.steps.map(row=>row.criterionId).join(', ') + '. Allowed paths: ' + Object.keys(delivery.files).join(', ')
         for (const {id} of batch) messages.push({role:'tool',tool_call_id:id,content:correction})

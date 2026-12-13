@@ -190,6 +190,17 @@ describe('cloud native coding executor', () => {
     await expect(createCloudNativeExecutor({provider:'openai',model:'mock'})(await context(url,sandbox))).rejects.toThrow('inventory failed')
     expect(sandbox.writeFile).not.toHaveBeenCalled()
   })
+  it('distinguishes missing completion counts and unreported cache reads from measured zeros', async () => {
+    const responses = [
+      reply([tool('files','list_files',{})], {prompt_tokens:10,completion_tokens:0,prompt_tokens_details:{cached_tokens:0}}),
+      reply([], {prompt_tokens:11}),
+    ]
+    const url = await proxy((_,res) => res.end(JSON.stringify(responses.shift())))
+    const result = await createCloudNativeExecutor({provider:'openai',model:'mock'})(await context(url,fixtureSandbox()))
+    expect(result.resultSummary.usage).toEqual({calls:2,missingCalls:0,partialCalls:1,missingCacheCalls:1,
+      promptTokens:21,completionTokens:null,cacheHitTokens:null,
+      reported:{promptTokens:21,completionTokens:0,cacheHitTokens:0}})
+  })
   it('runs sandbox tools, sends only scoped credentials and hashes the actual multi-turn result', async () => {
     const sandbox = fixtureSandbox()
     const responses = [
@@ -208,7 +219,9 @@ describe('cloud native coding executor', () => {
     expect(result.resultSummary).toEqual({provider:'openai',model:'mock',turns:4,toolCalls:4,changedFiles:['hello.txt','verification.log'],
       traceId:expect.any(String), timing:expect.objectContaining({activeRatioPct:expect.any(Number)}), toolTimeoutDecisions:[],
       context:expect.objectContaining({windowTokens:65536, collapsedSpans:0}),
-      usage:{promptTokens:30,completionTokens:14,cacheHitTokens:11},finalMessage:'Verified the edit.'})
+      usage:{calls:4,missingCalls:2,partialCalls:0,missingCacheCalls:2,
+        promptTokens:null,completionTokens:null,cacheHitTokens:null,
+        reported:{promptTokens:30,completionTokens:14,cacheHitTokens:11}},finalMessage:'Verified the edit.'})
     expect(result.resultDigest).toBe(await digestExecutionJson(result.resultSummary))
     expect(sandbox.readFile).toHaveBeenCalledOnce()
     expect(sandbox.writeFile).toHaveBeenCalledWith({id:'sandbox'},'hello.txt','hola',expect.any(Object))
@@ -381,7 +394,9 @@ describe('per-turn cloud accounting', () => {
       res.end(JSON.stringify(reply([])))
     })
     const result = createCloudNativeExecutor({ provider:'openai', model:'mock', budgetClient:budget })(await context(url,sandbox))
-    if (scenario === 'recovered') await expect(result).resolves.toMatchObject({resultSummary:{context:{reactiveRetries:1}}})
+    if (scenario === 'recovered') await expect(result).resolves.toMatchObject({resultSummary:{context:{reactiveRetries:1},
+      usage:{calls:4,missingCalls:4,partialCalls:0,promptTokens:null,completionTokens:null,cacheHitTokens:null,
+        reported:{promptTokens:null,completionTokens:null,cacheHitTokens:null}}}})
     else await expect(result).rejects.toThrow()
     expect(wire).toHaveLength(scenario === 'other' ? 3 : 4)
     if (wire.length === 4) expect(wire[3]).toContain('Historical tool evidence')

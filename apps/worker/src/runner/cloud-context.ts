@@ -89,10 +89,11 @@ export class CloudContext {
       let before = messages.length
       // Protect the most recent complete tool exchange. Pinned requests and
       // repair instructions are never replaced by summaries.
-      if (messages.at(-1)?.role === 'tool') {
-        while (before > 0 && messages[before-1]?.role === 'tool') before--
-        before--
-      }
+      // Host reminders (including repair notes) can follow the latest result.
+      // Walk back to its assistant request before selecting closed older spans.
+      while (before > 0 && messages[before-1]?.role !== 'tool') before--
+      while (before > 0 && messages[before-1]?.role === 'tool') before--
+      before = Math.max(0, before - 1)
       const folded = this.collapse.commitAtBoundary(messages, overflow ? 'reactive_overflow' : 'window_threshold', before)
       if (folded.committedSpans) {
         messages = folded.messages.filter(message=>message!==this.checkpoint)
