@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
-  ExecutionJobError, deliveryReceipt, executionChoice, executionDigest, executionExecutorKinds, executionIdentifier, executionInteger,
+  ExecutionJobError, gatewayOutcomes, parseModelCapability, deliveryReceipt, executionChoice, executionDigest, executionExecutorKinds, executionIdentifier, executionInteger,
   executionObject, executionRecord, isTenantIdentifier, parseExecutionJobSubmission, sandboxProviderKinds, executionJobStatuses, type ExecutionJobFilter,
   DEVFLOW_TRACE_HEADER, resolveOrCreateTraceId, digestExecutionJson, executionJobBudgetActor,
   parseModelCallQuote, parseModelCallSettlement, type ExecutionJob, type ExecutionRejectionCode,
@@ -35,8 +35,8 @@ export function createWorkerBudgetAdapter(
   repository: Pick<TeamRepository, 'reserveModelCall' | 'settleModelCall' | 'security'>,
 ): NonNullable<WorkerJobRouteOptions['budget']> {
   return {
-    reserveModelCall: (input, context) => repository.reserveModelCall(input, context),
-    settleModelCall: (input, context) => repository.settleModelCall(input, context),
+    reserveModelCall: (input, context, lease) => repository.reserveModelCall(input, context, lease),
+    settleModelCall: (input, context, lease) => repository.settleModelCall(input, context, lease),
     async authorizeReserve(orgId, projectId, userId) {
       if (repository.security.activeProjectAccess) {
         return repository.security.activeProjectAccess(orgId, projectId, userId)
@@ -91,6 +91,14 @@ function filterFromBody(body: Record<string, unknown>, worker: WorkerPrincipal):
     const requested = filter.allowedOrgIds.map(org => executionIdentifier(org, 'orgId'))
     if (!requested.every(org => worker.orgIds.includes(org))) forbidden()
     scoped.allowedOrgIds = requested
+  }
+  if (filter.modelCapability !== undefined) {
+    try { scoped.modelCapability = parseModelCapability(filter.modelCapability) }
+    catch { throw new ExecutionJobError('INVALID_INPUT') }
+  }
+  if (filter.excludeDelivery !== undefined) {
+    if (filter.excludeDelivery !== true) throw new ExecutionJobError('INVALID_INPUT')
+    scoped.excludeDelivery = true
   }
   const org = filter.orgId ?? body.orgId
   if (org !== undefined) {
@@ -189,10 +197,10 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
         // also binds the server's authenticated actor, including on replay.
         const { inputDigest, ...submission } = input
         if (inputDigest !== undefined && inputDigest !== await digestExecutionJson(input.payload)) throw new ExecutionJobError('INVALID_INPUT')
-        const result = await repo.enqueueExecutionJob({ ...submission, requestedByUserId: user.session.userId }, user.session.userId)
+        const result = await repo.enqueueExecutionJob({ ...submission, requestedByUserId: user.session.userId }, user.session.userId, resolveOrCreateTraceId(traceId))
         return { status: result.created ? 201 : 200, body: result }
       }
-      const result = await repo.enqueueExecutionJob(input, user.session.userId)
+      const result = await repo.enqueueExecutionJob(input, user.session.userId,resolveOrCreateTraceId(traceId))
       return { status: result.created ? 201 : 200, body: result }
     }
     const action = reading ? 'read' : globalAction === 'demand' || verb === 'context' ? 'claim' : globalAction ?? verb
@@ -206,7 +214,7 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
       const filter = filterFromBody(body, worker)
       if (globalAction === 'demand') {
         if (!repo.claimableExecutionJobs) return { status: 503, body: { error: 'queue_unavailable' } }
-        return { status: 200, body: { claimable: await repo.claimableExecutionJobs(filter) } }
+        return { status: 200, body: { claimable: await repo.claimableExecutionJobs(filter, worker.workerId) } }
       }
       if (globalAction === 'reconcile') {
         return { status: 200, body: await repo.reconcileExpiredLeases(new Date(), filter.orgId ? [filter.orgId] : filter.allowedOrgIds!) }
@@ -279,6 +287,10 @@ async function handleBudget(verb: 'budget/reserve' | 'budget/settle', repo: Exec
   const callId = executionIdentifier(data.id, 'call id')
   const id = createHash('sha256').update(JSON.stringify([job.id, job.leaseEpoch, callId])).digest('hex')
   const scoped = { ...data, id, projectId: job.projectId }
+  if (body.gatewayVersion !== undefined && body.gatewayVersion !== 1) throw new ExecutionJobError('INVALID_INPUT')
+  const lease = {jobId:job.id, workerId, leaseEpoch:job.leaseEpoch,
+    ...(body.gatewayVersion===1&&{gatewayVersion:1 as const}),
+    ...(body.gatewayOutcome!==undefined&&{gatewayOutcome:executionChoice(body.gatewayOutcome,gatewayOutcomes,'gatewayOutcome')})}
   if (verb === 'budget/reserve') {
     let quote
     try { quote = parseModelCallQuote({ ...scoped, createdAt: new Date().toISOString() }) }
@@ -294,13 +306,13 @@ async function handleBudget(verb: 'budget/reserve' | 'budget/settle', repo: Exec
       requireBudgetLease(await repo.getExecutionJob(job.id, job.orgId), workerId, body.leaseEpoch)
     }
     let admission
-    try { admission = await budget.reserveModelCall(quote, context) }
+    try { admission = await budget.reserveModelCall(quote, context, lease) }
     catch (error) {
       if (error instanceof Error && error.message === '这次模型调用已登记，不能重复发送；请核对调用记录。')
         throw new ExecutionJobError('INVALID_STATE')
       throw error
     }
-    return { status: admission.accepted ? 200 : 402, body: admission }
+    return { status: admission.accepted ? 200 : admission.gatewayBlock ? 503 : 402, body: admission }
   }
   let settlement
   try { settlement = parseModelCallSettlement(scoped) }
@@ -308,7 +320,7 @@ async function handleBudget(verb: 'budget/reserve' | 'budget/settle', repo: Exec
   if (settlement.state === 'cancelled' || (settlement.state === 'not_sent' && settlement.usage !== undefined))
     throw new ExecutionJobError('INVALID_INPUT')
   let receipt
-  try { receipt = await budget.settleModelCall(settlement, context) }
+  try { receipt = await budget.settleModelCall(settlement, context, lease) }
   catch (error) {
     // Missing and out-of-scope attempts share the repository's lookup error.
     if (error instanceof Error && error.message === 'Model call accounting scope mismatch') throw new ExecutionJobError('NOT_FOUND')

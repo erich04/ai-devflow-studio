@@ -1,17 +1,17 @@
 import {
   deepSeekToolHistory, type DeliveryHistory, type ExecutionJob,
-  DEVFLOW_TRACE_HEADER, classifyToolSideEffect, digestExecutionJson, evaluateToolTimeoutDecision, executionRecord, parseOpenAiCompatibleProviderUsage,
-  redactSensitiveText, requestInputTokenBound, REQUEST_TEMPLATE_TOKEN_MARGIN, type ExecutionObject, type ModelCallSettlement, type NativeToolMessage, type NativeToolCall,
+  classifyToolSideEffect, digestExecutionJson, evaluateToolTimeoutDecision, executionRecord,
+  redactSensitiveText, type ExecutionObject, type NativeToolMessage, type NativeToolCall,
 } from '@ai-devflow/shared'
 import { boundedInteger, safeRelativePath, SandboxDeliveryError } from '../sandbox/sandbox-provider'
 import type { TaskExecutionContext } from './job-runner'
-import { CloudBudgetError, settleCloudModelCall, type CloudBudgetClient } from './cloud-budget'
+import type { CloudBudgetClient } from './cloud-budget'
 import { untilAborted } from './abortable-operation'
 import { DeliveryError, type DeliveryAttempt, type FileSet } from './verified-delivery'
 import { DeliveryProgress, planAction, planTool } from './delivery-progress'
 import { CloudContext, ReadProgress, historyAction, historyTool } from './cloud-context'
 import { RunTrace } from './run-trace'
-import { EGRESS_DELIVERY_HEADER } from '../proxy/egress-credential-proxy'
+import {callModel, ContextRejected, type ModelUsage, maxOutputTokens, maxWireBytes, maxBudgetedOpenAiBytes} from './cloud-model-request'
 
 export type CloudModelProvider = 'openai' | 'deepseek'
 export interface CloudNativeOptions {
@@ -49,43 +49,6 @@ function preview(value: string | Buffer, maxBytes: number) {
   return data.length <= maxBytes ? data.toString() : data.subarray(0, maxBytes).toString() + truncated
 }
 
-async function responseJson(response: Response) {
-  const parts: Uint8Array[] = []
-  let size = 0
-  if (!response.body) {
-    throw new Error('Model request failed (' + response.status + ')')
-  }
-  const reader = response.body.getReader()
-  try {
-    for (;;) {
-      const { value, done } = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > 512 * 1024) {
-        await reader.cancel()
-        throw new Error('Model response exceeds size limit')
-      }
-      parts.push(value)
-    }
-  } finally { reader.releaseLock() }
-  return executionRecord(JSON.parse(Buffer.concat(parts).toString('utf8')))
-}
-
-function modelUsage(value: unknown, provider: CloudModelProvider) {
-  if (value == null) return undefined
-  const stats = executionRecord(value)
-  // Some compatible endpoints report just the hit count. It is a subset of prompt_tokens.
-  if (typeof stats.prompt_cache_hit_tokens === 'number' && typeof stats.prompt_tokens === 'number' && stats.prompt_cache_miss_tokens === undefined)
-    return parseOpenAiCompatibleProviderUsage({ ...stats, prompt_cache_miss_tokens: stats.prompt_tokens - stats.prompt_cache_hit_tokens }, { providerId: provider })
-  return parseOpenAiCompatibleProviderUsage(stats, { providerId: provider })
-}
-
-type ModelUsage = ReturnType<typeof modelUsage>
-
-class ContextRejected extends Error {
-  constructor(readonly usage: ModelUsage) { super('Model context rejected') }
-}
-
 /** Never present a subtotal as a measurement of the entire run. A known
  * zero is a valid measurement, including for reads from a cold cache. */
 function summarizeUsage(samples: readonly ModelUsage[]) {
@@ -106,68 +69,6 @@ function summarizeUsage(samples: readonly ModelUsage[]) {
     reported: { promptTokens: input.reported, completionTokens: output.reported, cacheHitTokens: cache.reported },
   }
 }
-const maxOutputTokens = 8192
-const maxWireBytes = 2 * 1024 * 1024
-// Preserve the full byte-based reservation, including the template margin, within parseModelCallQuote's cap.
-const maxBudgetedOpenAiBytes = 2_000_000 - REQUEST_TEMPLATE_TOKEN_MARGIN
-async function callModel(ctx: TaskExecutionContext, provider: CloudModelProvider, model: string, body: string,
-  trace: RunTrace, budget: CloudBudgetClient | undefined) {
-  const id = crypto.randomUUID()
-  const projectId = ctx.job.projectId
-  const settlement: ModelCallSettlement = { id, projectId, state: 'not_sent' }
-  if (budget) {
-    const deepseek = provider === 'deepseek'
-    let admission
-    try {
-      admission = await budget.reserve({ id, projectId, model, providerId: provider, createdAt: new Date().toISOString(),
-        billingProvider: deepseek ? 'deepseek' : 'openai_compatible', maxOutputTokens,
-        inputTokens: deepseek ? requestInputTokenBound(body) : Buffer.byteLength(body) + REQUEST_TEMPLATE_TOKEN_MARGIN,
-        ...(deepseek && { boundBasis: 'deepseek-request-bytes-v1' }) })
-    } catch (error) {
-      // Admission may have committed before its response was lost. Nothing reached the model.
-      try { await settleCloudModelCall(budget, settlement) }
-      catch (cleanupError) { throw new CloudBudgetError('BUDGET_BLOCKED', cleanupError, settlement) }
-      throw new CloudBudgetError('BUDGET_BLOCKED', error)
-    }
-    if (admission?.orgQuota && admission.orgQuota.reason !== 'allowed') throw new CloudBudgetError('ORG_QUOTA_BLOCKED')
-    if (admission?.accepted !== true || admission.decision?.blocksRun) throw new CloudBudgetError('BUDGET_BLOCKED')
-  }
-  trace.enter('model_io')
-  try {
-    const url = new URL('/v1/llm/' + provider + '/chat/completions', ctx.proxyUrl)
-    const request = new Request(url, { method: 'POST', signal: ctx.signal, redirect: 'error',
-      headers: { 'content-type': 'application/json', 'x-devflow-run-token': ctx.runToken, [DEVFLOW_TRACE_HEADER]: trace.traceId }, body })
-    ctx.signal.throwIfAborted()
-    settlement.state = 'failed' // From dispatch onward delivery may be unknown.
-    const response = await fetch(request)
-    if (!response.ok && response.headers.get(EGRESS_DELIVERY_HEADER) === 'not_sent') settlement.state = 'not_sent'
-    const result = await responseJson(response)
-    const usage = modelUsage(result.usage, provider)
-    if (usage) {
-      settlement.state = 'failed'
-      settlement.usage = { ...usage, usageCompleteness:
-        usage.inputTokens !== undefined && usage.outputTokens !== undefined ? 'final' : 'partial' }
-    }
-    if (!response.ok) {
-      const detail = result.error
-      if ((response.status === 400 || response.status === 413) && detail && typeof detail === 'object' &&
-          (('code' in detail && detail.code === 'context_length_exceeded') ||
-           ('type' in detail && detail.type === 'context_length_exceeded'))) throw new ContextRejected(usage)
-      const blocked = settlement.state === 'not_sent'
-      const allowed = ['ssrf_dns_blocked','ssrf_host_blocked','credential_unavailable','invalid_run_token','scope_denied',
-        'host_denied','route_denied','body_too_large','request_aborted']
-      const reason = blocked && typeof detail === 'string' && allowed.includes(detail) ? detail : 'request_failed'
-      throw new DeliveryError(blocked ? 'MODEL_NOT_SENT' : 'MODEL_REQUEST_FAILED',
-        'Model request failed (' + response.status + ')', { httpStatus:response.status,reason })
-    }
-    settlement.state = 'completed'
-    return { result, usage }
-  } finally {
-    trace.enter('active_execution', settlement.state === 'completed' ? 'ok' : 'error')
-    if (budget) await settleCloudModelCall(budget, settlement)
-  }
-}
-
 // DockerSandboxProvider guarantees this isolated Python interpreter. Keep file
 // metadata on the worker so command-created, deleted and renamed paths can be
 // reported without adding file contents to the model conversation.
@@ -288,7 +189,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
       if (!options.delivery || ctx.sandbox.kind !== 'docker' || typeof deliveryDigest !== 'string')
         throw new DeliveryError('PLAN_UNAVAILABLE', 'No operator plan configured')
       try {
-        delivery = await options.delivery(ctx, deliveryDigest)
+        delivery = await trace.step('prepare_delivery',()=>options.delivery!({...ctx,trace},deliveryDigest))
         for (const [name, content] of Object.entries(delivery.files)) {
           signal.throwIfAborted()
           await ctx.sandbox.writeFile(ctx.handle, name, content)
@@ -299,7 +200,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
       }
     }
     const loadHistory = options.deliveryHistory
-    const recall = await delivery?.recall(prompt, loadHistory && (()=>loadHistory(job,trace.traceId)))
+    const recall = delivery ? await trace.step('recall',()=>delivery!.recall(prompt, loadHistory && (()=>loadHistory(job,trace.traceId)))) : undefined
     signal.throwIfAborted()
     const progress = delivery && new DeliveryProgress(delivery)
     const tools = delivery ? [...dockerTools, planTool(delivery)] : ctx.sandbox.kind === 'docker' ? dockerTools :
@@ -370,7 +271,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
             const bytes = await ctx.sandbox.readFile(ctx.handle, name, { maxBytes: 128 * 1024, encoding: 'buffer' })
             files[name] = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(bytes))
           }
-          const review = await progress.verify(files, turns === maxTurns, metrics(turns))
+          const review = await trace.step('acceptance',()=>progress.verify(files, turns === maxTurns, metrics(turns)),r=>r.status!=='repair')
           signal.throwIfAborted()
           if (review.status === 'repair') {
             messages.push({ role:'assistant', content:message.content,
@@ -380,7 +281,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
           }
           // Only the independently checked files are delivered. Free-form model text can contain source.
           const { verification, executionPlan } = review
-          const resultSummary = { provider, model, ...metrics(turns),changedFiles:verification.changedFiles,executionPlan,
+          const resultSummary = { provider, model:response.model, ...metrics(turns),changedFiles:verification.changedFiles,executionPlan,
             verification, finalMessage: 'Independent acceptance passed', ...trace.summary(), toolTimeoutDecisions } satisfies ExecutionObject
           return { resultSummary, resultDigest: await digestExecutionJson(resultSummary) }
         }
@@ -389,7 +290,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         const after = baseline && await inventory(ctx)
         if (baseline && after) changedFiles = [...new Set([...baseline.keys(), ...after.keys()])]
           .filter(path => baseline.get(path) !== after.get(path)).sort()
-        const resultSummary = { provider, model, turns, toolCalls, changedFiles, ...trace.summary(), toolTimeoutDecisions,
+        const resultSummary = { provider, model:response.model, turns, toolCalls, changedFiles, ...trace.summary(), toolTimeoutDecisions,
           ...(history && { context:history.summary() }),
           ...(!after && ranCommand && ctx.sandbox.kind !== 'local_readonly' && { changedFilesCoverage: 'write_file_calls' }),
           finalMessage: preview(scrub(message.content, runToken), 65536), usage:summarizeUsage(samples) } satisfies ExecutionObject
@@ -439,9 +340,9 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         if (!delivery && before === undefined && ctx.sandbox.kind === 'docker' && (action.name === 'write_file' || action.name === 'run_command'))
           before = await inventory(ctx)
         ranCommand ||= action.name === 'run_command'
-        const output = action.name === 'set_plan' ? progress!.setPlan(action.steps)
+        const output = await trace.step(action.name,async()=>action.name === 'set_plan' ? progress!.setPlan(action.steps)
           : action.name === 'read_history' ? history!.recover(action)
-          : await executeWithTimeoutPolicy(ctx, action, changed, limit, toolTimeoutDecisions)
+          : executeWithTimeoutPolicy(ctx, action, changed, limit, toolTimeoutDecisions))
         observations?.push([action,output])
         if (action.name !== 'read_history') history?.remember(id, output)
         signal.throwIfAborted()

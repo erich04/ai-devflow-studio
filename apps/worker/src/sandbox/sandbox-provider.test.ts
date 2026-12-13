@@ -88,7 +88,7 @@ describe('Docker isolation',()=>{
     const handle=await docker.acquire({workspacePath,env})
     const [,args,options]=run.mock.calls[0]!
     expect(args).toEqual(expect.arrayContaining(['--detach','--rm','--cap-drop=ALL','--security-opt=no-new-privileges','--read-only',
-      '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=64m','--pids-limit=128','--memory=512m','--cpus=1','--network=none',
+      '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=64m','--pids-limit=128','--memory=512m','--memory-swap=512m','--ipc=none','--log-driver=none','--cpus=1','--network=none',
       '--mount',expect.stringContaining('target=/workspace'),'--env','DEVFLOW_RUN_TOKEN','DEVFLOW_PROXY_URL=http://proxy:8080']))
     expect(options.env?.DEVFLOW_RUN_TOKEN).toBe(env.DEVFLOW_RUN_TOKEN)
     expect(args.join(' ')).not.toContain(env.DEVFLOW_RUN_TOKEN)
@@ -267,3 +267,67 @@ it('detects invalid UTF-8 before the verifier can compare replacement characters
     expect(valid.result().invalidUtf8).toBeFalsy()
   }
 })
+it.runIf(cloudImage)(
+  'bounds storage, network, identity and memory on a live disposable Docker lease',
+  async () => {
+    const instanceId = '00000000-0000-4000-8000-000000000001'
+    const provider = new DockerSandboxProvider({ image: cloudImage!, instanceId, ephemeralWorkspace: true })
+    const h = await provider.acquire({ workspacePath })
+    try {
+      const cli = { env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' } }
+      const inspect = await runCommand('docker', ['inspect', '--format', '{{json .HostConfig}}', h.id], cli)
+      expect(inspect.exitCode).toBe(0)
+      expect(JSON.parse(inspect.stdout)).toMatchObject({
+        Memory: 512 * 1024 * 1024,
+        MemorySwap: 512 * 1024 * 1024,
+        NanoCpus: 1000000000,
+        PidsLimit: 128,
+        NetworkMode: 'none',
+        LogConfig: { Type: 'none' },
+        IpcMode: 'none',
+        AutoRemove: true,
+        ReadonlyRootfs: true,
+        SecurityOpt: expect.arrayContaining([expect.stringMatching(/^no-new-privileges/)]),
+      })
+      const label = await runCommand(
+        'docker',
+        ['inspect', '--format', '{{index .Config.Labels "io.devflow.instance"}}', h.id],
+        cli,
+      )
+      expect(label.stdout.trim()).toBe(instanceId)
+      const result = await provider.exec(h, {
+        argv: [
+          '/usr/local/bin/python3',
+          '-I',
+          '-S',
+          '-c',
+          `
+import errno, json, os, socket
+def size(path):
+  stat=os.statvfs(path)
+  return stat.f_blocks*stat.f_frsize
+assert os.getuid()==os.getgid()==65534
+assert not any(k in os.environ for k in ['DEVFLOW_RUN_TOKEN','DEVFLOW_WORKER_TOKEN','DEEPSEEK_API_KEY','OPENAI_API_KEY','DATABASE_URL'])
+assert not os.path.exists('/var/run/docker.sock')
+assert os.statvfs('/').f_flag & os.ST_RDONLY
+for interface in os.listdir('/sys/class/net'):
+  path='/sys/class/net/'+interface
+  if interface!='lo' and os.path.isdir(path):
+    assert open(path+'/operstate').read().strip()=='down'
+assert len(open('/proc/net/route').read().splitlines())==1
+# UDP connect performs a route lookup without transmitting a packet.
+with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as probe:
+  assert probe.connect_ex(('192.0.2.1',9)) in (errno.ENETUNREACH,errno.EHOSTUNREACH)
+assert not os.path.ismount('/dev/shm')
+print(json.dumps([size('/tmp'),size('/workspace')]))
+`,
+        ],
+      })
+      expect(result.exitCode, result.stderr).toBe(0)
+      expect(JSON.parse(result.stdout)).toEqual([64 * 1024 * 1024, 64 * 1024 * 1024])
+    } finally {
+      await provider.release(h)
+    }
+  },
+  30000,
+)

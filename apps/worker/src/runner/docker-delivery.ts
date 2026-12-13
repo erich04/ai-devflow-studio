@@ -8,10 +8,10 @@ import type { TaskExecutionContext } from './job-runner'
 
 // This directory is built only from validated, frozen text blobs. The candidate never
 // sees the verification root. Each case gets a fresh process, filesystem and tmpfs.
-export function dockerDelivery(root: string, workspaceRoot: string, image?: string, browser?: ServiceBrowser) {
-  const verifier = new DockerSandboxProvider({ readOnlyWorkspace: true, ...(image && { image }) })
+export function dockerDelivery(root: string, workspaceRoot: string, image?: string, browser?: ServiceBrowser, instanceId?:string) {
+  const verifier = new DockerSandboxProvider({ readOnlyWorkspace: true, ...(image && { image }), ...(instanceId&&{instanceId}) })
   return (
-    ctx: Pick<TaskExecutionContext, 'signal' | 'timeoutMs' | 'recordContainer'> & { job: Binding },
+    ctx: Pick<TaskExecutionContext, 'signal' | 'timeoutMs' | 'recordContainer'|'trace'> & { job: Binding },
     digest: string,
   ) => {
     return prepareDelivery(root, ctx.job, digest, snapshotRunner(verifier, ctx, workspaceRoot, browser))
@@ -34,7 +34,7 @@ export function draftDockerService(
 
 function snapshotRunner(
   verifier: DockerSandboxProvider,
-  ctx: Pick<TaskExecutionContext, 'signal' | 'timeoutMs' | 'recordContainer'>,
+  ctx: Pick<TaskExecutionContext, 'signal' | 'timeoutMs' | 'recordContainer'|'trace'>,
   workspaceRoot: string,
   browser?: ServiceBrowser,
 ): RunExample {
@@ -59,7 +59,7 @@ function snapshotRunner(
         await writeFile(file, content, { flag: 'wx' })
         await chmod(file, 0o444)
       }
-      const launch = async (args: string[]) => {
+      const runVerifier = async (args: string[]) => {
         const handle = await verifier.acquire({ workspacePath: dir, signal })
         try {
           return await verifier.exec(handle, {
@@ -76,6 +76,9 @@ function snapshotRunner(
           }
         }
       }
+      const launch = (args:string[]) => ctx.trace
+        ? ctx.trace.step('verify_container',()=>runVerifier(args),r=>!r.timedOut && r.exitCode===0)
+        : runVerifier(args)
       if (probe) return await serviceObservation(files, entry, probe, launch, signal, browser)
       return await launch([
         '/usr/local/bin/python3',

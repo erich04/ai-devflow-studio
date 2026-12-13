@@ -31,7 +31,7 @@ export type ModelCallAttempt = ModelCallQuote & {
   pendingSettlementFinal?: boolean
 }
 export type VerifiedModelCallBound = { costUsd: number; inputTokenBound: number; maxOutputTokens: number; priceVersion: string; basis: ModelCallBoundBasis }
-const DEEPSEEK_CONTEXT_TOKENS = 1048576
+export const DEEPSEEK_CONTEXT_TOKENS = 1048576
 /** Room for the chat-template tokens DeepSeek adds around the serialized messages and tools. */
 export const REQUEST_TEMPLATE_TOKEN_MARGIN = 8192
 /**
@@ -53,7 +53,11 @@ export function verifiedModelCallBound(quote: ModelCallQuote): VerifiedModelCall
     costUsd: (inputTokenBound * price.cacheMissInputUsdPerMillion + quote.maxOutputTokens * price.outputUsdPerMillion) / 1_000_000 }
 }
 
-export type ModelCallAdmission = { accepted: boolean; decision: BudgetGuardDecision; orgQuota?: OrgQuotaDecision }
+export type ModelCallAdmission = {
+  accepted: boolean; decision: BudgetGuardDecision; orgQuota?: OrgQuotaDecision
+  route?: import('./model-gateway').GatewayRoute
+  gatewayBlock?: 'circuit_open'
+}
 
 /** Older failed/no-usage entries can be pre-dispatch markers, not final failures. */
 export function isFinalModelCallSettlement(settlement: ModelCallSettlement | undefined, final?: boolean): settlement is ModelCallSettlement {

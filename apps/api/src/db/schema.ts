@@ -1,4 +1,4 @@
-export const TEAM_SCHEMA_VERSION = 37
+export const TEAM_SCHEMA_VERSION = 40
 
 export const requiredTeamTableNames = [
   'team_schema_migrations',
@@ -63,6 +63,10 @@ export const requiredTeamTableNames = [
   'execution_job_events',
   'github_webhook_deliveries',
   'execution_queue_limits',
+  'execution_worker_nodes',
+  'execution_model_dispatches',
+  'execution_model_routes',
+  'execution_model_circuits',
 ] as const
 
 export type TeamTableName = (typeof requiredTeamTableNames)[number]
@@ -1100,6 +1104,8 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('status', 'text'),
       column('lease_epoch', 'integer'),
       column('lease_owner', 'text', { nullable: true }),
+      column('trace_id', 'text', { nullable: true }),
+      column('untracked_model_epoch', 'integer', { nullable: true }),
       column('lease_expires_at', 'timestamptz', { nullable: true }),
       column('input_digest', 'text'),
       column('payload_json', 'jsonb'),
@@ -1151,6 +1157,58 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('max_outstanding', 'integer'),
       column('max_active', 'integer'),
       column('last_claimed_at', 'timestamptz', { nullable: true }),
+      column('managed_workers_only', 'boolean'),
+    ],
+  },
+  {
+    name: 'execution_worker_nodes',
+    columns: [
+      column('worker_id', 'text', { primaryKey: true }),
+      column('cpu_millis', 'integer'),
+      column('memory_mib', 'integer'),
+      column('scratch_mib', 'integer'),
+      column('max_leases', 'integer'),
+      column('allow_command', 'boolean'),
+      column('allow_native', 'boolean'),
+      column('allow_delivery', 'boolean'),
+      column('draining', 'boolean'),
+      column('last_seen_at', 'timestamptz', { nullable: true }),
+      column('updated_at', 'timestamptz'),
+    ],
+  },
+  {
+    name: 'execution_model_dispatches',
+    columns: [
+      column('call_id', 'text', { primaryKey: true }),
+      column('job_id', 'text', { references: 'execution_jobs.id' }),
+      column('org_id', 'text', { references: 'organizations.id' }),
+      column('lease_epoch', 'integer'),
+      column('state', 'text'),
+      column('created_at', 'timestamptz'),
+      column('settled_at', 'timestamptz', { nullable: true }),
+      column('route_json', 'jsonb', { nullable: true }),
+      column('outcome', 'text', { nullable: true }),
+    ],
+  },
+  {
+    name: 'execution_model_routes',
+    columns: [
+      column('org_id', 'text', { primaryKey: true, references: 'organizations.id' }),
+      column('revision', 'text'),
+      column('policy_json', 'jsonb'),
+      column('updated_at', 'timestamptz'),
+    ],
+  },
+  {
+    name: 'execution_model_circuits',
+    columns: [
+      column('org_id', 'text', { references: 'execution_model_routes.org_id' }),
+      column('model', 'text'),
+      column('generation', 'integer'),
+      column('failures', 'integer'),
+      column('open_until', 'timestamptz', { nullable: true }),
+      column('probe_id', 'text', { nullable: true }),
+      column('probe_until', 'timestamptz', { nullable: true }),
     ],
   },
 ]

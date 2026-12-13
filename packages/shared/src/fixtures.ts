@@ -794,7 +794,7 @@ category: review_checklist
 stages: [test, accept]
 ownerId: u-erich
 tags: postgres, api, smoke, policy, github-delivery
-summary: Postgres 冒烟测试应证明 Team schema v37、数据保留迁移、有界本地开发身份与原生编码摘要引擎、受控 GitHub 交付、运行时/记忆/协作投影、策略、同步与脱敏。
+summary: Postgres 冒烟测试应证明 Team schema v40、数据保留迁移、有界本地开发身份与原生编码摘要引擎、受控 GitHub 交付、运行时/记忆/协作投影、策略、同步与脱敏。
 ---
 
 <a id="postgres-smoke-readiness-checklist"></a>
@@ -804,7 +804,7 @@ summary: Postgres 冒烟测试应证明 Team schema v37、数据保留迁移、�
 当 API、仓储层、迁移、策略、例外审批、同步、GitHub 交付或管理摘要代码变化时，使用本清单。
 
 - 运行 Postgres 冒烟测试前，显式设置 \`DEVFLOW_DATABASE_URL\`。
-- 证明可丢弃的新数据库达到 Team schema v37，版本与 \`apps/api/src/db/schema.ts\` 一致。
+- 证明可丢弃的新数据库达到 Team schema v40，版本与 \`apps/api/src/db/schema.ts\` 一致。
 - 证明包含数据的 v11-to-v12 迁移完整保留仓库绑定、交付请求、审批、发布、恢复和审计数据。
 - 证明失败的 v11-to-v12 迁移事务性回滚，显式重试后成功一次且不产生重复行。
 - 证明包含数据的 v12-to-v13 迁移将每个旧版已签发凭据的契约版本保留为 \`0\`，\`provider_credential_expires_at\` 与 \`provider_expiry_observed_at\` 均为 NULL；因此在无法确认时拒绝放行，不伪造由提供方确认的过期时间。
@@ -817,6 +817,7 @@ summary: Postgres 冒烟测试应证明 Team schema v37、数据保留迁移、�
 - 证明 v19-to-v20 保留已有 GitHub 认证账号、接受 \`local-development\` 并拒绝所有未知认证提供方。
 - 证明 v20-to-v21 保留已有编码摘要、接受 \`native\` 并继续拒绝所有未知编码引擎。
 - 升级到当前版本时，核对既有任务、租约和事件仍可读。迁移 0036 应补齐已有任务组织的容量行，0037 应允许隔离和恢复经验事件，不改写旧验收。
+- 迁移 0038 增加节点容量和追踪编号，0039 将模型调用绑定到租约，0040 增加组织模型路由和熔断状态。核对旧版在途 Native 任务仍可正常完成，异常中断时先核对费用。
 - 变更涉及调度时，用 \`corepack pnpm bench:queue\` 在临时数据库验证共享额度、跨副本重放与过期接管。该实验与常规 Postgres 冒烟分别记录。
 - 运行 \`DEVFLOW_DATABASE_URL=postgres://... corepack pnpm test:local-auth-postgres-smoke\`，在隔离的数据库结构中证明固定本地 Owner 登录、空团队概览、团队项目和预算写入、仅可复制一次的配对码，以及已配对桌面 Bearer 读取。
 - 验证预置团队数据可经 API 仓储边界读取。

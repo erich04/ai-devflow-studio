@@ -4,6 +4,8 @@ import { prepareModelBudgetContinuation, confirmModelBudgetContinuation } from '
 import type { ModelBudgetContinuation, ConfirmModelBudgetContinuation } from '@ai-devflow/shared'
 import { isFinalModelCallSettlement } from '@ai-devflow/shared'
 import { modelCallActualUsage, modelBudgetUsageWithRuntime, modelCallBudgetRollup, type HistoricalModelCall, type ModelCallAttempt } from '@ai-devflow/shared'
+import {chooseRoute,routedQuote} from './model-gateway'
+import {lockWorkerCharge,reserveDispatch,settleDispatch} from './worker-model-dispatch'
 import { OrgQuotaUnavailable, blockOrgQuota, lockReservationBudget, admitModelCall, finishModelCall, queueModelCallSettlement } from './model-call-budget'
 import { modelCostRecoveryOverview, type ModelCostEvent } from '@ai-devflow/shared'
 import { reconcileModelCostRecord, settleModelCallWithRecovery } from './model-cost-recovery'
@@ -1961,190 +1963,493 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
 
   return {
     organizations: createOrganizationRepository(db),
-    security: createTenantSecurityRepository(db, principal => principal.session.source === 'authenticated'
-      ? loadBrowserSession(principal.session.authAccountId, principal.session.organizationId) : Promise.resolve(null)),
-    async importHistoricalModelCall(input,context) {
+    security: createTenantSecurityRepository(db, (principal) =>
+      principal.session.source === 'authenticated'
+        ? loadBrowserSession(principal.session.authAccountId, principal.session.organizationId)
+        : Promise.resolve(null),
+    ),
+    async importHistoricalModelCall(input, context) {
       const db = scoped(context.organizationId)
-      return withTeamDbTransaction(db,async(tx)=>{
-        await tx.query('SELECT organization_id FROM org_quotas WHERE organization_id=$1 FOR UPDATE', [context.organizationId])
-        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`model-budget:${context.organizationId}:${input.quote.projectId}`])
-        const existing = (await tx.query<{ organization_id: string; json: ModelCallAttempt }>('SELECT organization_id,json FROM model_call_attempts WHERE id=$1',[input.quote.id]))[0]
+      return withTeamDbTransaction(db, async (tx) => {
+        await tx.query('SELECT organization_id FROM org_quotas WHERE organization_id=$1 FOR UPDATE', [
+          context.organizationId,
+        ])
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+          `model-budget:${context.organizationId}:${input.quote.projectId}`,
+        ])
+        const existing = (
+          await tx.query<{ organization_id: string; json: ModelCallAttempt }>(
+            'SELECT organization_id,json FROM model_call_attempts WHERE id=$1',
+            [input.quote.id],
+          )
+        )[0]
         if (existing) {
-          if (existing.organization_id !== context.organizationId || existing.json.projectId !== input.quote.projectId) throw new Error('Model call accounting scope mismatch')
-          return settleModelCallWithRecovery({ settlement: input.settlement, context, previous: existing.json,
-            events: (await tx.query<{json:ModelCostEvent}>('SELECT json FROM model_cost_events WHERE organization_id=$1 AND project_id=$2 ORDER BY sequence', [context.organizationId, input.quote.projectId])).map(row => row.json),
-            write: async value => { await tx.query('UPDATE model_call_attempts SET json=$1::jsonb WHERE id=$2 AND organization_id=$3', [JSON.stringify(value), value.id, context.organizationId]) },
-            append: event => appendModelCostEvent(tx, context.organizationId, event) })
+          if (existing.organization_id !== context.organizationId || existing.json.projectId !== input.quote.projectId)
+            throw new Error('Model call accounting scope mismatch')
+          return settleModelCallWithRecovery({
+            settlement: input.settlement,
+            context,
+            previous: existing.json,
+            events: (
+              await tx.query<{ json: ModelCostEvent }>(
+                'SELECT json FROM model_cost_events WHERE organization_id=$1 AND project_id=$2 ORDER BY sequence',
+                [context.organizationId, input.quote.projectId],
+              )
+            ).map((row) => row.json),
+            write: async (value) => {
+              await tx.query('UPDATE model_call_attempts SET json=$1::jsonb WHERE id=$2 AND organization_id=$3', [
+                JSON.stringify(value),
+                value.id,
+                context.organizationId,
+              ])
+            },
+            append: (event) => appendModelCostEvent(tx, context.organizationId, event),
+          })
         }
-        if(!(await tx.query('SELECT id FROM projects WHERE id=$1 AND organization_id=$2',[input.quote.projectId,context.organizationId])).length)throw new Error('Project scope mismatch')
-        const row={...input.quote,userId:context.userId,state:'reserved' as const,projectedCostUsd:null,costUsd:null}
-        await finishModelCall(input.settlement,context,async()=>row,async(value)=>{await tx.query('INSERT INTO model_call_attempts (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6)',[value.id,context.organizationId,value.projectId,context.userId,JSON.stringify(value),value.createdAt])})
+        if (
+          !(
+            await tx.query('SELECT id FROM projects WHERE id=$1 AND organization_id=$2', [
+              input.quote.projectId,
+              context.organizationId,
+            ])
+          ).length
+        )
+          throw new Error('Project scope mismatch')
+        const row = {
+          ...input.quote,
+          userId: context.userId,
+          state: 'reserved' as const,
+          projectedCostUsd: null,
+          costUsd: null,
+        }
+        await finishModelCall(
+          input.settlement,
+          context,
+          async () => row,
+          async (value) => {
+            await tx.query(
+              'INSERT INTO model_call_attempts (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6)',
+              [
+                value.id,
+                context.organizationId,
+                value.projectId,
+                context.userId,
+                JSON.stringify(value),
+                value.createdAt,
+              ],
+            )
+          },
+        )
         return { status: 'settled', id: row.id, projectId: row.projectId }
       })
     },
     async prepareModelBudgetContinuation(input, context) {
       const db = scoped(context.organizationId)
-      return withTeamDbTransaction(db, async tx => {
-        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`model-budget:${context.organizationId}:${input.projectId}`])
-        const scopedDb: TeamDbRepositoryClient = { ...tx, async close() {}, async checkout() { throw new Error('Nested budget transaction') } }
-        return prepareModelBudgetContinuation(buildPostgresTeamRepository(scopedDb, options, context.organizationId), input, context,
-          async id => (await tx.query<{ json: ModelBudgetContinuation }>('SELECT json FROM model_budget_continuations WHERE id=$1 AND organization_id=$2', [id, context.organizationId]))[0]?.json ?? null,
-          async card => { await tx.query('INSERT INTO model_budget_continuations (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT (id) DO UPDATE SET json=EXCLUDED.json WHERE model_budget_continuations.organization_id=EXCLUDED.organization_id', [card.id, context.organizationId, card.projectId, context.userId, JSON.stringify(card), card.createdAt]) })
+      return withTeamDbTransaction(db, async (tx) => {
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+          `model-budget:${context.organizationId}:${input.projectId}`,
+        ])
+        const scopedDb: TeamDbRepositoryClient = {
+          ...tx,
+          async close() {},
+          async checkout() {
+            throw new Error('Nested budget transaction')
+          },
+        }
+        return prepareModelBudgetContinuation(
+          buildPostgresTeamRepository(scopedDb, options, context.organizationId),
+          input,
+          context,
+          async (id) =>
+            (
+              await tx.query<{ json: ModelBudgetContinuation }>(
+                'SELECT json FROM model_budget_continuations WHERE id=$1 AND organization_id=$2',
+                [id, context.organizationId],
+              )
+            )[0]?.json ?? null,
+          async (card) => {
+            await tx.query(
+              'INSERT INTO model_budget_continuations (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT (id) DO UPDATE SET json=EXCLUDED.json WHERE model_budget_continuations.organization_id=EXCLUDED.organization_id',
+              [card.id, context.organizationId, card.projectId, context.userId, JSON.stringify(card), card.createdAt],
+            )
+          },
+        )
       })
     },
     async confirmModelBudgetContinuation(input, context) {
       const db = scoped(context.organizationId)
-      return withTeamDbTransaction(db, async tx => {
-        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`model-budget:${context.organizationId}:${input.projectId}`])
-        const scopedDb: TeamDbRepositoryClient = { ...tx, async close() {}, async checkout() { throw new Error('Nested budget transaction') } }
-        return confirmModelBudgetContinuation(buildPostgresTeamRepository(scopedDb, options, context.organizationId), input, context,
-          async id => (await tx.query<{ json: ModelBudgetContinuation }>('SELECT json FROM model_budget_continuations WHERE id=$1 AND organization_id=$2', [id, context.organizationId]))[0]?.json ?? null,
-          async card => { await tx.query('INSERT INTO model_budget_continuations (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT (id) DO UPDATE SET json=EXCLUDED.json WHERE model_budget_continuations.organization_id=EXCLUDED.organization_id', [card.id, context.organizationId, card.projectId, context.userId, JSON.stringify(card), card.createdAt]) })
+      return withTeamDbTransaction(db, async (tx) => {
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+          `model-budget:${context.organizationId}:${input.projectId}`,
+        ])
+        const scopedDb: TeamDbRepositoryClient = {
+          ...tx,
+          async close() {},
+          async checkout() {
+            throw new Error('Nested budget transaction')
+          },
+        }
+        return confirmModelBudgetContinuation(
+          buildPostgresTeamRepository(scopedDb, options, context.organizationId),
+          input,
+          context,
+          async (id) =>
+            (
+              await tx.query<{ json: ModelBudgetContinuation }>(
+                'SELECT json FROM model_budget_continuations WHERE id=$1 AND organization_id=$2',
+                [id, context.organizationId],
+              )
+            )[0]?.json ?? null,
+          async (card) => {
+            await tx.query(
+              'INSERT INTO model_budget_continuations (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT (id) DO UPDATE SET json=EXCLUDED.json WHERE model_budget_continuations.organization_id=EXCLUDED.organization_id',
+              [card.id, context.organizationId, card.projectId, context.userId, JSON.stringify(card), card.createdAt],
+            )
+          },
+        )
       })
     },
-    async reserveModelCall(input, context) {
-      return withTenantTransaction(pool, context.organizationId, async tx => {
+    async reserveModelCall(input, context, lease) {
+      return withTenantTransaction(pool, context.organizationId, async (tx) => {
         const quota = await lockReservationBudget(tx, context.organizationId, input)
-        const scopedDb:TeamDbRepositoryClient={...tx,async close(){},async checkout(){throw new Error('Nested budget transaction')}}
-        const repo=buildPostgresTeamRepository(scopedDb,options,context.organizationId)
-        return admitModelCall({ ...repo, security: { ...repo.security, recordSecurityEvent: event => insertSecurityEvent(tx, event) } },input,context,async()=> (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE id=$1',[input.id]))[0]?.json??null,
-          async(value)=>{await tx.query('INSERT INTO model_call_attempts (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6)',[value.id,context.organizationId,value.projectId,context.userId,JSON.stringify(value),value.createdAt])}, (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE organization_id=$1',[context.organizationId])).map((row)=>row.json), (await tx.query<{json:ModelBudgetContinuation}>('SELECT json FROM model_budget_continuations WHERE organization_id=$1 AND project_id=$2', [context.organizationId, input.projectId])).map(row => row.json), quota)
-      }).catch(error => {
+        if (lease) await lockWorkerCharge(tx, lease, context, input.projectId, true)
+        const binding = lease ? await chooseRoute(tx, context.organizationId, lease, input) : null
+        if (binding === 'open')
+          return {
+            accepted: false,
+            gatewayBlock: 'circuit_open' as const,
+            decision: {
+              status: 'unavailable' as const,
+              blocksRun: true,
+              currentSpendUsd: 0,
+              projectedCostUsd: 0,
+              reason: '模型通道暂不可用，尚未预留费用。',
+            },
+          }
+        const quote = binding ? routedQuote(input, binding.route) : input
+        const scopedDb: TeamDbRepositoryClient = {
+          ...tx,
+          async close() {},
+          async checkout() {
+            throw new Error('Nested budget transaction')
+          },
+        }
+        const repo = buildPostgresTeamRepository(scopedDb, options, context.organizationId)
+        const decision = await admitModelCall(
+          { ...repo, security: { ...repo.security, recordSecurityEvent: (event) => insertSecurityEvent(tx, event) } },
+          quote,
+          context,
+          async () =>
+            (
+              await tx.query<{ json: ModelCallAttempt }>('SELECT json FROM model_call_attempts WHERE id=$1', [input.id])
+            )[0]?.json ?? null,
+          async (value) => {
+            await tx.query(
+              'INSERT INTO model_call_attempts (id,organization_id,project_id,user_id,json,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6)',
+              [
+                value.id,
+                context.organizationId,
+                value.projectId,
+                context.userId,
+                JSON.stringify(value),
+                value.createdAt,
+              ],
+            )
+          },
+          (
+            await tx.query<{ json: ModelCallAttempt }>(
+              'SELECT json FROM model_call_attempts WHERE organization_id=$1',
+              [context.organizationId],
+            )
+          ).map((row) => row.json),
+          (
+            await tx.query<{ json: ModelBudgetContinuation }>(
+              'SELECT json FROM model_budget_continuations WHERE organization_id=$1 AND project_id=$2',
+              [context.organizationId, input.projectId],
+            )
+          ).map((row) => row.json),
+          quota,
+        )
+        if (lease && decision.accepted) await reserveDispatch(tx, lease, context.organizationId, quote, binding)
+        return binding && decision.accepted ? { ...decision, route: binding.route } : decision
+      }).catch((error) => {
         if (!(error instanceof OrgQuotaUnavailable)) throw error
         return blockOrgQuota(this.security, context, input.projectId, { reason: 'quota_unavailable', warning: false })
       })
     },
-    async settleModelCall(input, context) {
+    async settleModelCall(input, context, lease) {
       const db = scoped(context.organizationId)
-      return withTeamDbTransaction(db,async(tx)=>{
-        await tx.query('SELECT organization_id FROM org_quotas WHERE organization_id=$1 FOR UPDATE', [context.organizationId])
-        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`model-budget:${context.organizationId}:${input.projectId}`])
-        return settleModelCallWithRecovery({ settlement: input, context,
-          previous: (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE id=$1 AND organization_id=$2 FOR UPDATE',[input.id,context.organizationId]))[0]?.json ?? null,
-          events: (await tx.query<{json:ModelCostEvent}>('SELECT json FROM model_cost_events WHERE organization_id=$1 AND project_id=$2 ORDER BY sequence',[context.organizationId,input.projectId])).map(row => row.json),
-          write: async value => { await tx.query('UPDATE model_call_attempts SET json=$1::jsonb WHERE id=$2 AND organization_id=$3',[JSON.stringify(value),value.id,context.organizationId]) },
-          append: event => appendModelCostEvent(tx, context.organizationId, event) })
+      return withTeamDbTransaction(db, async (tx) => {
+        await tx.query('SELECT organization_id FROM org_quotas WHERE organization_id=$1 FOR UPDATE', [
+          context.organizationId,
+        ])
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+          `model-budget:${context.organizationId}:${input.projectId}`,
+        ])
+        if (lease) await lockWorkerCharge(tx, lease, context, input.projectId, false)
+        const result = await settleModelCallWithRecovery({
+          settlement: input,
+          context,
+          previous:
+            (
+              await tx.query<{ json: ModelCallAttempt }>(
+                'SELECT json FROM model_call_attempts WHERE id=$1 AND organization_id=$2 FOR UPDATE',
+                [input.id, context.organizationId],
+              )
+            )[0]?.json ?? null,
+          events: (
+            await tx.query<{ json: ModelCostEvent }>(
+              'SELECT json FROM model_cost_events WHERE organization_id=$1 AND project_id=$2 ORDER BY sequence',
+              [context.organizationId, input.projectId],
+            )
+          ).map((row) => row.json),
+          write: async (value) => {
+            await tx.query('UPDATE model_call_attempts SET json=$1::jsonb WHERE id=$2 AND organization_id=$3', [
+              JSON.stringify(value),
+              value.id,
+              context.organizationId,
+            ])
+          },
+          append: (event) => appendModelCostEvent(tx, context.organizationId, event),
+        })
+        if (lease && result.status !== 'conflict_recorded')
+          await settleDispatch(tx, lease, context.organizationId, input)
+        return result
       })
     },
     async reconcileModelCost(input, context) {
       const db = scoped(context.organizationId)
-      return withTeamDbTransaction(db, async tx => {
-        await tx.query('SELECT organization_id FROM org_quotas WHERE organization_id=$1 FOR UPDATE', [context.organizationId])
-        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`model-budget:${context.organizationId}:${input.projectId}`])
-        const scopedDb: TeamDbRepositoryClient = { ...tx, async close() {}, async checkout() { throw new Error('Nested budget transaction') } }
+      return withTeamDbTransaction(db, async (tx) => {
+        await tx.query('SELECT organization_id FROM org_quotas WHERE organization_id=$1 FOR UPDATE', [
+          context.organizationId,
+        ])
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+          `model-budget:${context.organizationId}:${input.projectId}`,
+        ])
+        const scopedDb: TeamDbRepositoryClient = {
+          ...tx,
+          async close() {},
+          async checkout() {
+            throw new Error('Nested budget transaction')
+          },
+        }
         const repo = buildPostgresTeamRepository(scopedDb, options, context.organizationId)
         const overview = await repo.getTeamOverview(context)
-        const record = overview.modelCostRecovery?.find(row => row.projectId === input.projectId)?.records.find(row => row.sourceKind === input.sourceKind && row.sourceId === input.sourceId)
-        const events = (await tx.query<{json:ModelCostEvent}>('SELECT json FROM model_cost_events WHERE organization_id=$1 AND project_id=$2 ORDER BY sequence', [context.organizationId, input.projectId])).map(row => row.json)
-        const attempt = (await tx.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE id=$1 AND organization_id=$2 AND project_id=$3', [input.sourceId, context.organizationId, input.projectId]))[0]?.json
-        const event = reconcileModelCostRecord({ command: input, session: context, record, events, ...(attempt ? { attempt } : {}) })
-        if (!events.some(row => row.id === event.id)) await appendModelCostEvent(tx, context.organizationId, event)
-        return (await repo.getTeamOverview(context)).modelCostRecovery!.find(row => row.projectId === input.projectId)!.records.find(row => row.sourceKind === input.sourceKind && row.sourceId === input.sourceId)!
+        const record = overview.modelCostRecovery
+          ?.find((row) => row.projectId === input.projectId)
+          ?.records.find((row) => row.sourceKind === input.sourceKind && row.sourceId === input.sourceId)
+        const events = (
+          await tx.query<{ json: ModelCostEvent }>(
+            'SELECT json FROM model_cost_events WHERE organization_id=$1 AND project_id=$2 ORDER BY sequence',
+            [context.organizationId, input.projectId],
+          )
+        ).map((row) => row.json)
+        const attempt = (
+          await tx.query<{ json: ModelCallAttempt }>(
+            'SELECT json FROM model_call_attempts WHERE id=$1 AND organization_id=$2 AND project_id=$3',
+            [input.sourceId, context.organizationId, input.projectId],
+          )
+        )[0]?.json
+        const event = reconcileModelCostRecord({
+          command: input,
+          session: context,
+          record,
+          events,
+          ...(attempt ? { attempt } : {}),
+        })
+        if (!events.some((row) => row.id === event.id)) await appendModelCostEvent(tx, context.organizationId, event)
+        return (await repo.getTeamOverview(context))
+          .modelCostRecovery!.find((row) => row.projectId === input.projectId)!
+          .records.find((row) => row.sourceKind === input.sourceKind && row.sourceId === input.sourceId)!
       })
     },
     async persistModelCallSettlement(input, context, isFinal) {
       const db = scoped(context.organizationId)
       return withTeamDbTransaction(db, async (tx) => {
-        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`model-budget:${context.organizationId}:${input.projectId}`])
-        return queueModelCallSettlement(input, context,
-          async () => (await tx.query<{json: ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE id=$1 AND organization_id=$2 FOR UPDATE', [input.id, context.organizationId]))[0]?.json ?? null,
-          async (value) => { await tx.query('UPDATE model_call_attempts SET json=$1::jsonb WHERE id=$2 AND organization_id=$3', [JSON.stringify(value), value.id, context.organizationId]) }, isFinal)
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+          `model-budget:${context.organizationId}:${input.projectId}`,
+        ])
+        return queueModelCallSettlement(
+          input,
+          context,
+          async () =>
+            (
+              await tx.query<{ json: ModelCallAttempt }>(
+                'SELECT json FROM model_call_attempts WHERE id=$1 AND organization_id=$2 FOR UPDATE',
+                [input.id, context.organizationId],
+              )
+            )[0]?.json ?? null,
+          async (value) => {
+            await tx.query('UPDATE model_call_attempts SET json=$1::jsonb WHERE id=$2 AND organization_id=$3', [
+              JSON.stringify(value),
+              value.id,
+              context.organizationId,
+            ])
+          },
+          isFinal,
+        )
       })
     },
     async listPendingModelCallSettlements(projectId, context) {
       const db = scoped(context.organizationId)
-      const rows = await db.query<{json: ModelCallAttempt}>("SELECT json FROM model_call_attempts WHERE organization_id=$1 AND project_id=$2 AND user_id=$3 AND json->>'state'='reserved' AND json ? 'pendingSettlement'", [context.organizationId, projectId, context.userId])
-      return rows.flatMap((row) => isFinalModelCallSettlement(row.json.pendingSettlement, row.json.pendingSettlementFinal) ? [row.json.pendingSettlement] : [])
+      const rows = await db.query<{ json: ModelCallAttempt }>(
+        "SELECT json FROM model_call_attempts WHERE organization_id=$1 AND project_id=$2 AND user_id=$3 AND json->>'state'='reserved' AND json ? 'pendingSettlement'",
+        [context.organizationId, projectId, context.userId],
+      )
+      return rows.flatMap((row) =>
+        isFinalModelCallSettlement(row.json.pendingSettlement, row.json.pendingSettlementFinal)
+          ? [row.json.pendingSettlement]
+          : [],
+      )
     },
     ...workRequestRepository,
     listGateCommands(projectId, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => gateCommandRepository.listGateCommands(projectId, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        gateCommandRepository.listGateCommands(projectId, principal),
+      )
     },
     createGateCommand(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => gateCommandRepository.createGateCommand(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        gateCommandRepository.createGateCommand(input, principal),
+      )
     },
     listGateCommandInbox(projectId, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => gateCommandRepository.listGateCommandInbox(projectId, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        gateCommandRepository.listGateCommandInbox(projectId, principal),
+      )
     },
     createGateCommandReceipt(commandId, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => gateCommandRepository.createGateCommandReceipt(commandId, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        gateCommandRepository.createGateCommandReceipt(commandId, principal),
+      )
     },
     acknowledgeGateCommand(receiptId, input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => gateCommandRepository.acknowledgeGateCommand(receiptId, input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        gateCommandRepository.acknowledgeGateCommand(receiptId, input, principal),
+      )
     },
     getGitHubRepositoryBinding(projectId, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.getGitHubRepositoryBinding(projectId, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.getGitHubRepositoryBinding(projectId, principal),
+      )
     },
     upsertGitHubRepositoryBinding(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.upsertGitHubRepositoryBinding(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.upsertGitHubRepositoryBinding(input, principal),
+      )
     },
     revokeGitHubRepositoryBinding(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.revokeGitHubRepositoryBinding(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.revokeGitHubRepositoryBinding(input, principal),
+      )
     },
     createOrReviseGitHubDeliveryRequest(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.createOrReviseGitHubDeliveryRequest(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.createOrReviseGitHubDeliveryRequest(input, principal),
+      )
     },
     listGitHubDeliveryInbox(projectId, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.listGitHubDeliveryInbox(projectId, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.listGitHubDeliveryInbox(projectId, principal),
+      )
     },
     getGitHubDeliveryRecoverySnapshot(projectId, requestId, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.getGitHubDeliveryRecoverySnapshot(projectId, requestId, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.getGitHubDeliveryRecoverySnapshot(projectId, requestId, principal),
+      )
     },
     authorizeGitHubDeliveryRecoveryLookup(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.authorizeGitHubDeliveryRecoveryLookup(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.authorizeGitHubDeliveryRecoveryLookup(input, principal),
+      )
     },
     listGitHubDeliveryRequests(projectId, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.listGitHubDeliveryRequests(projectId, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.listGitHubDeliveryRequests(projectId, principal),
+      )
     },
     decideGitHubDeliveryRequest(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.decideGitHubDeliveryRequest(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.decideGitHubDeliveryRequest(input, principal),
+      )
     },
     reserveGitHubCredentialGrant(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.reserveGitHubCredentialGrant(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.reserveGitHubCredentialGrant(input, principal),
+      )
     },
     finalizeGitHubCredentialGrant(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.finalizeGitHubCredentialGrant(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.finalizeGitHubCredentialGrant(input, principal),
+      )
     },
     confirmGitHubCredentialClearance(input, authority) {
-      return deliveryTenant.run(input.organizationId, () => githubDeliveryRepository.confirmGitHubCredentialClearance(input, authority))
+      return deliveryTenant.run(input.organizationId, () =>
+        githubDeliveryRepository.confirmGitHubCredentialClearance(input, authority),
+      )
     },
     confirmGitHubCredentialProviderExpiry(input, authority) {
-      return deliveryTenant.run(input.organizationId, () => githubDeliveryRepository.confirmGitHubCredentialProviderExpiry(input, authority))
+      return deliveryTenant.run(input.organizationId, () =>
+        githubDeliveryRepository.confirmGitHubCredentialProviderExpiry(input, authority),
+      )
     },
     recordGitHubBranchPublicationReport(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.recordGitHubBranchPublicationReport(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.recordGitHubBranchPublicationReport(input, principal),
+      )
     },
     finalizeGitHubBranchPublication(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.finalizeGitHubBranchPublication(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.finalizeGitHubBranchPublication(input, principal),
+      )
     },
     adoptGitHubVerifiedBranchPublication(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.adoptGitHubVerifiedBranchPublication(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.adoptGitHubVerifiedBranchPublication(input, principal),
+      )
     },
     reserveGitHubDraftPullRequest(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.reserveGitHubDraftPullRequest(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.reserveGitHubDraftPullRequest(input, principal),
+      )
     },
     finalizeGitHubDraftPullRequest(input, principal) {
-      return deliveryTenant.run(principal.session.organizationId, () => githubDeliveryRepository.finalizeGitHubDraftPullRequest(input, principal))
+      return deliveryTenant.run(principal.session.organizationId, () =>
+        githubDeliveryRepository.finalizeGitHubDraftPullRequest(input, principal),
+      )
     },
 
     async authorizeGitHubRepository(input, principal) {
       const organizationId = principal.session.organizationId
       const db = scoped(organizationId)
-      const projects = await db.query<{ id: string }>(`SELECT projects.id FROM projects JOIN organizations ON organizations.id = projects.organization_id
-        WHERE projects.id = $1 AND projects.organization_id = $2 AND organizations.status = 'active'`, [input.projectId, organizationId])
+      const projects = await db.query<{ id: string }>(
+        `SELECT projects.id FROM projects JOIN organizations ON organizations.id = projects.organization_id
+        WHERE projects.id = $1 AND projects.organization_id = $2 AND organizations.status = 'active'`,
+        [input.projectId, organizationId],
+      )
       if (!projects.length) return false
       const assignments = options.githubRepositoryAssignments ?? []
       // Turning onboarding off cannot restore the old global App authority after
       // independent organizations have been created (including archived ones).
       if (!options.multiOrganizationEnabled && assignments.length === 0) {
-        const others = await db.query('SELECT 1 FROM tenant_registry_count WHERE total > 1 AND $1::text IS NOT NULL', [organizationId])
+        const others = await db.query('SELECT 1 FROM tenant_registry_count WHERE total > 1 AND $1::text IS NOT NULL', [
+          organizationId,
+        ])
         if (!others.length) return true
       }
-      return assignments.some(a => a.organizationId === organizationId && a.installationId === input.installationId && a.repositoryId === input.repositoryId)
+      return assignments.some(
+        (a) =>
+          a.organizationId === organizationId &&
+          a.installationId === input.installationId &&
+          a.repositoryId === input.repositoryId,
+      )
     },
     async getAuthenticatedIdentity(input) {
-      return withTeamDbTransaction(pool, async tx => {
-        const [account] = await tx.query<{ user_id: string }>('SELECT user_id FROM auth_accounts WHERE provider=$1 AND provider_account_id=$2', [input.provider, input.providerAccountId])
+      return withTeamDbTransaction(pool, async (tx) => {
+        const [account] = await tx.query<{ user_id: string }>(
+          'SELECT user_id FROM auth_accounts WHERE provider=$1 AND provider_account_id=$2',
+          [input.provider, input.providerAccountId],
+        )
         const [home] = account ? await lookupTenantRoutes(tx, 'user', account.user_id) : []
         if (!home) return null
         await setTenantContext(tx, home.organization_id)
@@ -2173,9 +2478,12 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
       const now = new Date().toISOString()
       // Closing onboarding must not restore globally colliding p-{slug} IDs
       // after a deployment has already admitted multiple organizations.
-      const otherOrganizations = options.multiOrganizationEnabled ? [] : await db.query<{ id: string }>(
-        'SELECT 1 FROM tenant_registry_count WHERE total > 1 AND $1::text IS NOT NULL', [context.organizationId],
-      )
+      const otherOrganizations = options.multiOrganizationEnabled
+        ? []
+        : await db.query<{ id: string }>(
+            'SELECT 1 FROM tenant_registry_count WHERE total > 1 AND $1::text IS NOT NULL',
+            [context.organizationId],
+          )
       const project: Project = {
         id: options.multiOrganizationEnabled || otherOrganizations.length ? `p-${randomUUID()}` : `p-${slug}`,
         name: input.name,
@@ -2272,16 +2580,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
             AND projects.organization_id = $2
           RETURNING id, issued_role
         `,
-        [
-          id,
-          context.organizationId,
-          input.projectId,
-          context.userId,
-          hashSecret(secret),
-          expiresAt,
-          0,
-          createdAt,
-        ],
+        [id, context.organizationId, input.projectId, context.userId, hashSecret(secret), expiresAt, 0, createdAt],
       )
       if (!acceptedPairingCode) {
         throw new TeamProjectScopeError()
@@ -2424,7 +2723,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
     async resolveDesktopTokenSession(token): Promise<ResolvedDesktopTokenSession | null> {
       const parsed = parseCopyOnceSecret(token)
       if (!parsed) return null
-      return withTeamDbTransaction(pool, async tx => {
+      return withTeamDbTransaction(pool, async (tx) => {
         const [destination] = await lookupTenantRoutes(tx, 'desktop', parsed.id)
         if (!destination) return null
         await setTenantContext(tx, destination.organization_id)
@@ -2447,13 +2746,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
             AND revoked_at IS NULL
           RETURNING id
         `,
-        [
-          input.pairingCodeId,
-          context.organizationId,
-          input.projectId,
-          context.userId,
-          revokedAt,
-        ],
+        [input.pairingCodeId, context.organizationId, input.projectId, context.userId, revokedAt],
       )
       return Boolean(revoked)
     },
@@ -2478,7 +2771,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
     },
 
     async getRunsBundle(context) {
-      return inTenant(context.organizationId, tx => loadRunsBundle(tx, context))
+      return inTenant(context.organizationId, (tx) => loadRunsBundle(tx, context))
     },
 
     getTeamOverview: transactional(async (db, context): Promise<TeamOverviewPayload> => {
@@ -2501,14 +2794,10 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
         runtimeBudgetPolicyRows,
         runtimeBudgetApprovalRows,
       ] = await Promise.all([
-        db.query<ProjectRow>(
-          'SELECT * FROM projects WHERE organization_id = $1 ORDER BY name ASC',
-          [context.organizationId],
-        ),
-        db.query<UserRow>(
-          'SELECT * FROM users WHERE organization_id = $1 ORDER BY name ASC',
-          [context.organizationId],
-        ),
+        db.query<ProjectRow>('SELECT * FROM projects WHERE organization_id = $1 ORDER BY name ASC', [
+          context.organizationId,
+        ]),
+        db.query<UserRow>('SELECT * FROM users WHERE organization_id = $1 ORDER BY name ASC', [context.organizationId]),
         loadRunsBundle(db, context),
         db.query<TokenUsageRow>(
           `
@@ -2530,14 +2819,12 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
           `,
           [context.organizationId],
         ),
-        db.query<AgentReviewRow>(
-          'SELECT * FROM agent_reviews WHERE organization_id = $1 ORDER BY created_at DESC',
-          [context.organizationId],
-        ),
-        db.query<AgentTraceRow>(
-          'SELECT * FROM agent_traces WHERE organization_id = $1 ORDER BY created_at DESC',
-          [context.organizationId],
-        ),
+        db.query<AgentReviewRow>('SELECT * FROM agent_reviews WHERE organization_id = $1 ORDER BY created_at DESC', [
+          context.organizationId,
+        ]),
+        db.query<AgentTraceRow>('SELECT * FROM agent_traces WHERE organization_id = $1 ORDER BY created_at DESC', [
+          context.organizationId,
+        ]),
         db.query<AgentTokenUsageRow>(
           'SELECT * FROM agent_token_usage WHERE organization_id = $1 ORDER BY timestamp DESC',
           [context.organizationId],
@@ -2639,20 +2926,24 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
       const codingAgentSummaries = codingSummaryRows.map(mapCodingAgentSummary)
       const agentRuntimeSummaries = agentRuntimeSummaryRows.map(mapAgentRuntimeSummary)
       const agentMemorySummaries = agentMemorySummaryRows.map(mapAgentMemorySummary)
-      const agentCoordinationSummaries = agentCoordinationSummaryRows.map(
-        mapAgentCoordinationSummary,
-      )
+      const agentCoordinationSummaries = agentCoordinationSummaryRows.map(mapAgentCoordinationSummary)
       const codingTokenUsage = codingAgentSummaries
         .map((summary) => summary.costSummary)
         .filter((summary): summary is NonNullable<RemoteCodingAgentSummary['costSummary']> => Boolean(summary))
         .map(runtimeCostSummaryToTokenUsage)
         .filter((usage): usage is TokenUsage => usage !== null)
       const stageUsageRows = await db.query<{ stage_agent_usage: Record<string, AgentTokenUsage> }>(
-        'SELECT stage_agent_usage FROM workflow_runs WHERE organization_id = $1', [context.organizationId],
+        'SELECT stage_agent_usage FROM workflow_runs WHERE organization_id = $1',
+        [context.organizationId],
       )
       const stageUsage = stageUsageRows.flatMap((row) => Object.values(row.stage_agent_usage ?? {}))
-      const modelCalls=await db.query<{json:ModelCallAttempt}>('SELECT json FROM model_call_attempts WHERE organization_id=$1',[context.organizationId])
-      const allTokenUsage = [...new Map([...tokenUsage, ...codingTokenUsage, ...stageUsage].map((usage) => [usage.id, usage])).values()]
+      const modelCalls = await db.query<{ json: ModelCallAttempt }>(
+        'SELECT json FROM model_call_attempts WHERE organization_id=$1',
+        [context.organizationId],
+      )
+      const allTokenUsage = [
+        ...new Map([...tokenUsage, ...codingTokenUsage, ...stageUsage].map((usage) => [usage.id, usage])).values(),
+      ]
       const codingCostSummaries = codingAgentSummaries
         .map((summary) => summary.costSummary)
         .filter((summary): summary is NonNullable<RemoteCodingAgentSummary['costSummary']> => Boolean(summary))
@@ -2661,12 +2952,19 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
       const runtimeBudgetApprovals = runtimeBudgetApprovalRows.map(mapRuntimeBudgetApproval)
 
       const accountingRows = modelBudgetUsageWithRuntime(allTokenUsage, codingCostSummaries)
-      const attempts = modelCalls.map((row)=>row.json)
-      const costEvents = (await db.query<{json:ModelCostEvent}>('SELECT json FROM model_cost_events WHERE organization_id=$1 ORDER BY sequence', [context.organizationId])).map(row => row.json)
+      const attempts = modelCalls.map((row) => row.json)
+      const costEvents = (
+        await db.query<{ json: ModelCostEvent }>(
+          'SELECT json FROM model_cost_events WHERE organization_id=$1 ORDER BY sequence',
+          [context.organizationId],
+        )
+      ).map((row) => row.json)
       const actualUsage = modelCallActualUsage(accountingRows, attempts, costEvents)
       return {
         budgetProjectCost: modelCallBudgetRollup(accountingRows, attempts, new Date().toISOString(), costEvents),
-        modelCostRecovery: projectRows.map(project => modelCostRecoveryOverview(accountingRows, attempts, costEvents, project.id, new Date().toISOString())),
+        modelCostRecovery: projectRows.map((project) =>
+          modelCostRecoveryOverview(accountingRows, attempts, costEvents, project.id, new Date().toISOString()),
+        ),
         projects: projectRows.map(mapProject),
         members: memberRows.map(mapMember),
         runs: runsBundle.runs,
@@ -2690,7 +2988,9 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
           updatedAt: new Date().toISOString(),
         }),
         enforcementPolicies: {
-          organizationPolicySource: enforcementPolicyRows.some((row) => row.project_id === null) ? 'persisted' : 'default',
+          organizationPolicySource: enforcementPolicyRows.some((row) => row.project_id === null)
+            ? 'persisted'
+            : 'default',
           organizationPolicy,
           projectOverrides,
           effectivePolicies: projectRows.map((project) => ({
@@ -2713,10 +3013,9 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
 
     async getSkills(context) {
       const db = scoped(context.organizationId)
-      const rows = await db.query<SkillRow>(
-        'SELECT * FROM skills WHERE organization_id = $1 ORDER BY name ASC',
-        [context.organizationId],
-      )
+      const rows = await db.query<SkillRow>('SELECT * FROM skills WHERE organization_id = $1 ORDER BY name ASC', [
+        context.organizationId,
+      ])
       return rows.map(mapSkill)
     },
 
@@ -2780,14 +3079,21 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
       return withTeamDbTransaction(db, async (tx) => {
         const persistReviewSubject = async () => {
           if (!summary.gateReviewSubject) return
-          const [saved] = await tx.query<{ id: string }>(`
+          const [saved] = await tx.query<{ id: string }>(
+            `
             /* run_summary:review-subject */
             UPDATE workflow_runs SET gate_review_subject = $5::jsonb
             WHERE id = $1 AND organization_id = $2 AND project_id = $3 AND run_version = $4
               AND (gate_review_subject IS NULL OR gate_review_subject = $5::jsonb)
             RETURNING id`,
-            [summary.runId, context.organizationId, summary.projectId, summary.version,
-              JSON.stringify(summary.gateReviewSubject)])
+            [
+              summary.runId,
+              context.organizationId,
+              summary.projectId,
+              summary.version,
+              JSON.stringify(summary.gateReviewSubject),
+            ],
+          )
           if (!saved) throw new RemoteRunSummaryConflictError(summary.runId, summary.projectId)
         }
         const persistStageUsage = async () => {
@@ -2795,15 +3101,20 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
           if (summary.stageAgentUsage.some((row) => row.userId !== context.userId)) {
             throw new RemoteRunSummaryConflictError(summary.runId, summary.projectId)
           }
-          const [saved] = await tx.query<{ id: string }>(`
+          const [saved] = await tx.query<{ id: string }>(
+            `
             UPDATE workflow_runs SET stage_agent_usage = stage_agent_usage || $4::jsonb
             WHERE id = $1 AND organization_id = $2 AND project_id = $3
               AND NOT EXISTS (
                 SELECT 1 FROM jsonb_each($4::jsonb) incoming
                 WHERE stage_agent_usage ? incoming.key AND stage_agent_usage -> incoming.key IS DISTINCT FROM incoming.value
               ) RETURNING id`,
-            [summary.runId, context.organizationId, summary.projectId,
-              JSON.stringify(Object.fromEntries(summary.stageAgentUsage.map((row) => [row.id, row])))],
+            [
+              summary.runId,
+              context.organizationId,
+              summary.projectId,
+              JSON.stringify(Object.fromEntries(summary.stageAgentUsage.map((row) => [row.id, row]))),
+            ],
           )
           if (!saved) throw new RemoteRunSummaryConflictError(summary.runId, summary.projectId)
         }
@@ -2848,8 +3159,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
         )
         const hasExactCurrentClaim =
           currentClaim !== undefined &&
-          (currentClaim.status === 'claim_pending' ||
-            currentClaim.status === 'materialized') &&
+          (currentClaim.status === 'claim_pending' || currentClaim.status === 'materialized') &&
           currentClaim.claimed_by_token_id !== null &&
           currentClaim.claimed_by_token_id === context.tokenRecordId
         if (
@@ -2961,11 +3271,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
                 AND id <> $2
                 AND status IN ('running', 'blocked')
             `,
-            [
-              summary.runId,
-              remoteNodeId(summary.runId, summary.currentNode.id),
-              summary.updatedAt,
-            ],
+            [summary.runId, remoteNodeId(summary.runId, summary.currentNode.id), summary.updatedAt],
           )
         }
 
@@ -3070,14 +3376,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
           SET subtitle = excluded.subtitle,
               updated_at = excluded.updated_at
         `,
-        [
-          syncedNodeId,
-          summary.runId,
-          summary.command,
-          nodeStatus,
-          context.userId,
-          summary.createdAt,
-        ],
+        [syncedNodeId, summary.runId, summary.command, nodeStatus, context.userId, summary.createdAt],
       )
       const [acceptedSummary] = await db.query<{ id: string }>(
         `
@@ -3157,11 +3456,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
         organizationId: context.organizationId,
         userId: context.userId,
       })
-      const reviewNodeStatus = materializedChildNodeStatus(
-        'blocked',
-        syncedNodeId,
-        canonicalRun.currentNodeId,
-      )
+      const reviewNodeStatus = materializedChildNodeStatus('blocked', syncedNodeId, canonicalRun.currentNodeId)
       await db.query(
         `
           INSERT INTO workflow_nodes (
@@ -3186,14 +3481,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
           SET subtitle = excluded.subtitle,
               updated_at = excluded.updated_at
         `,
-        [
-          syncedNodeId,
-          summary.runId,
-          summary.conclusion,
-          reviewNodeStatus,
-          context.userId,
-          summary.createdAt,
-        ],
+        [syncedNodeId, summary.runId, summary.conclusion, reviewNodeStatus, context.userId, summary.createdAt],
       )
       const [acceptedSummary] = await db.query<{ id: string }>(
         `
@@ -3390,9 +3678,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
       const db = scoped(context.organizationId)
       summary = parseRemoteAgentRuntimeSummary(summary)
       const syncedNodeId = remoteNodeId(summary.runId, summary.nodeId)
-      const summaryDigest = createHash('sha256')
-        .update(JSON.stringify(summary), 'utf8')
-        .digest('hex')
+      const summaryDigest = createHash('sha256').update(JSON.stringify(summary), 'utf8').digest('hex')
 
       return withTeamDbTransaction(db, async (tx) => {
         await assertCanonicalRunExists(tx, {
@@ -3476,11 +3762,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
           ],
         )
         if (!acceptedSummary) {
-          throw new RemoteChildSummaryConflictError(
-            summary.runtimeId,
-            summary.runId,
-            summary.projectId,
-          )
+          throw new RemoteChildSummaryConflictError(summary.runtimeId, summary.runId, summary.projectId)
         }
         await tx.query(
           `
@@ -3511,16 +3793,11 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
       })
     },
 
-    async uploadAgentCoordinationSummary(
-      summary: RemoteAgentCoordinationSummary,
-      context,
-    ) {
+    async uploadAgentCoordinationSummary(summary: RemoteAgentCoordinationSummary, context) {
       const db = scoped(context.organizationId)
       summary = parseRemoteAgentCoordinationSummary(summary)
       const syncedNodeId = toTeamStoredNodeId(summary.runId, summary.nodeId)
-      const summaryDigest = createHash('sha256')
-        .update(JSON.stringify(summary), 'utf8')
-        .digest('hex')
+      const summaryDigest = createHash('sha256').update(JSON.stringify(summary), 'utf8').digest('hex')
 
       return withTeamDbTransaction(db, async (tx) => {
         const [existingScope] = await tx.query<{
@@ -3544,11 +3821,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
             existingScope.project_id !== summary.projectId ||
             existingScope.run_id !== summary.runId)
         ) {
-          throw new RemoteChildSummaryConflictError(
-            summary.coordinationId,
-            summary.runId,
-            summary.projectId,
-          )
+          throw new RemoteChildSummaryConflictError(summary.coordinationId, summary.runId, summary.projectId)
         }
         await assertCanonicalRunExists(tx, {
           runId: summary.runId,
@@ -3678,11 +3951,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
           ],
         )
         if (!acceptedSummary) {
-          throw new RemoteChildSummaryConflictError(
-            summary.coordinationId,
-            summary.runId,
-            summary.projectId,
-          )
+          throw new RemoteChildSummaryConflictError(summary.coordinationId, summary.runId, summary.projectId)
         }
         await tx.query(
           `
@@ -3717,23 +3986,13 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
       const db = scoped(context.organizationId)
       summary = parseRemoteAgentMemorySummary(summary)
       if (summary.qualityVersion === 0) {
-        throw new RemoteChildSummaryConflictError(
-          summary.memoryId,
-          summary.runId,
-          summary.projectId,
-        )
+        throw new RemoteChildSummaryConflictError(summary.memoryId, summary.runId, summary.projectId)
       }
       if (summary.ownerUserId !== context.userId) {
-        throw new RemoteChildSummaryConflictError(
-          summary.memoryId,
-          summary.runId,
-          summary.projectId,
-        )
+        throw new RemoteChildSummaryConflictError(summary.memoryId, summary.runId, summary.projectId)
       }
       const syncedNodeId = toTeamStoredNodeId(summary.runId, summary.nodeId)
-      const projectionDigest = createHash('sha256')
-        .update(JSON.stringify(summary), 'utf8')
-        .digest('hex')
+      const projectionDigest = createHash('sha256').update(JSON.stringify(summary), 'utf8').digest('hex')
 
       return withTeamDbTransaction(db, async (tx) => {
         await assertCanonicalRunExists(tx, {
@@ -3753,20 +4012,10 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
               AND node_id = $5
             LIMIT 1
           `,
-          [
-            summary.runtimeId,
-            context.organizationId,
-            summary.projectId,
-            summary.runId,
-            syncedNodeId,
-          ],
+          [summary.runtimeId, context.organizationId, summary.projectId, summary.runId, syncedNodeId],
         )
         if (!sourceRuntime) {
-          throw new RemoteChildSummaryConflictError(
-            summary.memoryId,
-            summary.runId,
-            summary.projectId,
-          )
+          throw new RemoteChildSummaryConflictError(summary.memoryId, summary.runId, summary.projectId)
         }
         const [acceptedSummary] = await tx.query<{ memory_id: string }>(
           `
@@ -3888,11 +4137,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
           ],
         )
         if (!acceptedSummary) {
-          throw new RemoteChildSummaryConflictError(
-            summary.memoryId,
-            summary.runId,
-            summary.projectId,
-          )
+          throw new RemoteChildSummaryConflictError(summary.memoryId, summary.runId, summary.projectId)
         }
         await tx.query(
           `
@@ -3938,10 +4183,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
         [context.organizationId],
       )
 
-      return [
-        ...fakeAgentProviderConfigs(options.fakeRuntimeEnabled),
-        ...rows.map(mapProviderConfig),
-      ]
+      return [...fakeAgentProviderConfigs(options.fakeRuntimeEnabled), ...rows.map(mapProviderConfig)]
     },
 
     saveAgentProviderCredential: transactional(async (db, metadata, encryptedSecret, context) => {
@@ -3997,7 +4239,10 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
     },
 
     saveAgentAttemptUsage: transactional(async (db, usage: AgentTokenUsage, context: TeamRepositorySyncContext) => {
-      const owned = await db.query<{ id: string }>('SELECT id FROM workflow_runs WHERE id = $1 AND project_id = $2 AND organization_id = $3', [usage.runId, usage.projectId, context.organizationId])
+      const owned = await db.query<{ id: string }>(
+        'SELECT id FROM workflow_runs WHERE id = $1 AND project_id = $2 AND organization_id = $3',
+        [usage.runId, usage.projectId, context.organizationId],
+      )
       if (!owned.length) throw new CanonicalRunRequiredError(usage.runId, 'unknown')
       await db.query(
         `
@@ -4082,7 +4327,12 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
           usage.timestamp,
         ],
       )
-      if (usage.budgetAttemptIds) await db.query('UPDATE token_usage SET budget_attempt_ids=$1::jsonb WHERE id=$2 AND project_id=$3', [JSON.stringify(usage.budgetAttemptIds),usage.id,usage.projectId])
+      if (usage.budgetAttemptIds)
+        await db.query('UPDATE token_usage SET budget_attempt_ids=$1::jsonb WHERE id=$2 AND project_id=$3', [
+          JSON.stringify(usage.budgetAttemptIds),
+          usage.id,
+          usage.projectId,
+        ])
     }),
 
     saveAgentReviewBundle: transactional(async (db, bundle: AgentReviewBundle, context: TeamRepositorySyncContext) => {
@@ -4362,7 +4612,12 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
         ],
       )
 
-      if (bundle.tokenUsage.budgetAttemptIds) await db.query('UPDATE token_usage SET budget_attempt_ids=$1::jsonb WHERE id=$2 AND project_id=$3', [JSON.stringify(bundle.tokenUsage.budgetAttemptIds),bundle.tokenUsage.id,bundle.tokenUsage.projectId])
+      if (bundle.tokenUsage.budgetAttemptIds)
+        await db.query('UPDATE token_usage SET budget_attempt_ids=$1::jsonb WHERE id=$2 AND project_id=$3', [
+          JSON.stringify(bundle.tokenUsage.budgetAttemptIds),
+          bundle.tokenUsage.id,
+          bundle.tokenUsage.projectId,
+        ])
 
       return {
         review: bundle.review,
@@ -4371,10 +4626,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
       }
     }),
 
-    async saveAgentEvent(
-      event: AgentEvent,
-      context: TeamRepositorySyncContext,
-    ) {
+    async saveAgentEvent(event: AgentEvent, context: TeamRepositorySyncContext) {
       const db = scoped(context.organizationId)
       const redactedEvent = redactAgentEventForPersistence(event)
       const acceptedEvent = await db.query<{ id: string }>(
@@ -4466,7 +4718,9 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
     async saveEnforcementPolicy(policy, context, expected) {
       const db = scoped(context.organizationId)
       return withTeamDbTransaction(db, async (tx) => {
-        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`enforcement-policy:${context.organizationId}`])
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+          `enforcement-policy:${context.organizationId}`,
+        ])
         const rows = await tx.query<EnforcementPolicyRow>(
           'SELECT * FROM enforcement_policies WHERE organization_id = $1 AND project_id IS NULL ORDER BY updated_at DESC',
           [context.organizationId],
@@ -4493,14 +4747,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
               AND enforcement_policies.project_id IS NULL
             RETURNING id
           `,
-          [
-            policy.id,
-            context.organizationId,
-            policy.name,
-            policy.version,
-            JSON.stringify(policy),
-            policy.updatedAt,
-          ],
+          [policy.id, context.organizationId, policy.name, policy.version, JSON.stringify(policy), policy.updatedAt],
         )
 
         if (!accepted.length) throw new EnforcementPolicyConflictError()

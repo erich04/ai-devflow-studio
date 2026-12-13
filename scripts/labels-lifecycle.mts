@@ -14,6 +14,7 @@ import { publishDeliveryPlan, readDeliveryArtifact } from '../apps/worker/src/ru
 import { verifiedReference } from '../packages/shared/src/delivery-evidence.ts'
 import { sha256Text } from '../packages/shared/src/digest.ts'
 import { deliveryReceipt, executionRecord, parseExecutionJobRecord } from '../packages/shared/src/execution-job.ts'
+import { applyGatewayPolicy, readGatewayHealth } from '../apps/api/src/repositories/model-gateway.ts'
 import { createTenant, secret, startFixtureChild, stopChild, withDatabase } from './disposable-team.mts'
 import { incident, labelsFixture, lifecyclePlan, requestText, followUp } from './labels-lifecycle-fixture.mts'
 import { browserOrigin, openLifecycleWeb } from './lifecycle-web.mts'
@@ -47,6 +48,16 @@ await withDatabase(async ({ db, connectionString }) => {
   const sessionSecret = secret(),
     workerSigningSecret = secret()
   const { owner, cookie, projectId, orgId } = await createTenant(db, sessionSecret, 150)
+  await applyGatewayPolicy(db, {
+    orgId,
+    providerId: 'deepseek',
+    primaryModel: model,
+    fallbackModel: null,
+    failureThreshold: 3,
+    cooldownMs: 15000,
+    timeoutMs: 30000,
+    notSentRetries: 1,
+  })
   const team = createPostgresTeamRepository(db, { multiOrganizationEnabled: true })
   await team.saveRuntimeBudgetPolicy(
     {
@@ -166,6 +177,28 @@ await withDatabase(async ({ db, connectionString }) => {
         throw new Error('Job failed ' + record.failureCode)
       }
       assert(await verifiedReference(record))
+      assert(Array.isArray(summary.gatewayRoutes))
+      assert.equal(summary.gatewayRoutes.length, summary.turns)
+      assert(
+        summary.gatewayRoutes.every(
+          (r) => executionRecord(r).model === model && executionRecord(r).choice === 'primary',
+        ),
+      )
+      assert(record.traceId && record.traceId === summary.traceId && Array.isArray(summary.operations))
+      const operations = summary.operations.map((entry) => {
+        const span = executionRecord(entry)
+        assert(span.traceId === record.traceId && span.leaseEpoch === record.leaseEpoch)
+        return span.operation
+      })
+      for (const name of [
+        'container_acquire',
+        'recall',
+        'model_request',
+        'verify_container',
+        'acceptance',
+        'container_release',
+      ])
+        assert(operations.includes(name), 'Missing trace operation ' + name)
       const receipt = deliveryReceipt(summary.verification, deliveryDigest, record.leaseEpoch)
       const artifact = await readDeliveryArtifact(catalog, receipt.artifactDigest)
       const exported = catalogAction('export', record.id, root)
@@ -300,6 +333,9 @@ await withDatabase(async ({ db, connectionString }) => {
       [projectId],
     )
     assert.equal(calls.length, modelCalls)
+    const routing = await readGatewayHealth(db, orgId)
+    assert.equal(routing.dispatches, modelCalls)
+    assert.equal(routing.circuits[0]?.state, 'closed')
     log({
       backend,
       image,

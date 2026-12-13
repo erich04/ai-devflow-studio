@@ -1,3 +1,5 @@
+import {watchDockerInstance} from './sandbox/docker-instance'
+import {randomUUID} from 'node:crypto'
 import { constants } from 'node:fs'
 import { mkdir, open, realpath, rm } from 'node:fs/promises'
 import path from 'node:path'
@@ -50,24 +52,26 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
   const token = config.workerToken
   if (Buffer.byteLength(signingSecret) < 32 || (typeof token !== 'function' && !token?.trim()) ||
       !['docker', 'local_readonly'].includes(sandboxMode) || !path.isAbsolute(config.workspaceRoot)) throw new Error('Invalid worker configuration')
-  const root = await realpath(config.workspaceRoot)
+  const instanceId = randomUUID()
+  const base = await realpath(config.workspaceRoot)
+  const root = sandboxMode==='docker'?path.join(base,'worker-'+instanceId):base
   if (config.deliveryRoot && !path.isAbsolute(config.deliveryRoot)) throw new Error('Use an absolute delivery catalog path')
   if (config.sandboxImage && !/^[a-z0-9][a-zA-Z0-9._:/-]*@sha256:[0-9a-f]{64}$/.test(config.sandboxImage))
     throw new Error('Pin the configured sandbox image by digest')
   const catalog = config.deliveryRoot && await realpath(config.deliveryRoot)
-  if (catalog && (sandboxMode !== 'docker' || !config.sandboxImage || catalog === root ||
-      catalog.startsWith(root + path.sep) || root.startsWith(catalog + path.sep)))
+  if (catalog && (sandboxMode !== 'docker' || !config.sandboxImage || catalog === base ||
+      catalog.startsWith(base + path.sep) || base.startsWith(catalog + path.sep)))
     throw new Error('Delivery requires a separate private catalog and pinned Docker image')
   const queue = new HttpExecutionJobQueue(config.apiBaseUrl, typeof token === 'function' ? token : () => token)
   const native = createCloudNativeExecutor({ provider, model,
     ...(catalog && { deliveryHistory:(job,traceId)=>queue.deliveryHistory(job,traceId),
-      delivery: dockerDelivery(catalog, root, config.sandboxImage, config.browserCheck) }),
+      delivery: dockerDelivery(catalog, root, config.sandboxImage, config.browserCheck, instanceId) }),
     ...(config.contextTokens !== undefined && { contextTokens: config.contextTokens }),
     ...(config.maxTurns !== undefined && { maxTurns: config.maxTurns }),
     ...(config.maxToolOutputBytes !== undefined && { maxToolOutputBytes: config.maxToolOutputBytes }) })
   const providerSandbox = sandboxMode === 'docker' ? new DockerSandboxProvider({
     // Worker leases start empty. Only verifier inputs use read-only bind mounts.
-    ephemeralWorkspace: true,
+    ephemeralWorkspace: true, instanceId,
     ...(config.sandboxImage && { image: config.sandboxImage }),
     ...(config.internalProxyNetwork && { internalProxyNetwork: config.internalProxyNetwork }),
   }) : new LocalReadOnlySandboxProvider()
@@ -118,11 +122,13 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
     ...(config.testUpstreamOverrides && { testUpstreamOverrides: config.testUpstreamOverrides, allowLoopbackTestUpstreams: true }),
     allowTunFakeIp: config.allowTunFakeIp === true })
   const address = await proxy.listen(config.proxyPort, config.proxyHost)
+  let guard: Awaited<ReturnType<typeof watchDockerInstance>>|undefined
   try {
     const url = new URL(config.proxyUrl ?? address)
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/')
       throw new Error('Invalid worker proxy URL')
     if (url.hostname === '0.0.0.0' || url.hostname === '[::]') url.hostname = url.hostname === '[::]' ? '[::1]' : '127.0.0.1'
+    if(sandboxMode==='docker')guard=await watchDockerInstance(base,instanceId)
     const common = { queue, workerId, sandbox, proxyUrl: url.origin, signingSecret, workspaceFor,
       ...(config.leaseDurationMs !== undefined && { leaseDurationMs: config.leaseDurationMs }),
       ...(config.pollIntervalMs !== undefined && { pollIntervalMs: config.pollIntervalMs }),
@@ -130,7 +136,8 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
       ...(config.onEvent && { onEvent: config.onEvent }) } satisfies Omit<JobRunnerOptions, 'egressFor'>
     const runners = [
       new JobRunner({ ...common, maxConcurrency: config.maxCommandSlots ?? 1, filter: { executorKind: 'command' }, egressFor: () => ({ allowedHosts: [], allowedScopes: [] }) }),
-      new JobRunner({ ...common, maxConcurrency: config.maxNativeSlots ?? 1, filter: { executorKind: 'native' },
+      new JobRunner({ ...common, maxConcurrency: config.maxNativeSlots ?? 1, filter: { executorKind: 'native',
+          ...(config.budgetEnabled && {modelCapability:{providerId:provider,model}}), ...(!catalog && {excludeDelivery:true as const}) },
         ...(config.budgetEnabled && { budgetClient: queue.budgetClient }),
         egressFor: () => ({ allowedHosts: [host], allowedScopes: [modelScope] }),
         taskExecutor: async context => (await native(context)).resultSummary }),
@@ -148,16 +155,20 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
         const active = new Set(handles.values())
         const removals = await Promise.allSettled([...workspaces].filter(lease => !active.has(lease)).map(removeAttempt))
         const errors = [...shutdown, ...releases, ...removals].flatMap(r => r.status === 'rejected' ? [r.reason] : [])
+        await guard?.close(errors.length===0)
         if (errors.length) throw new AggregateError(errors, 'Worker sandbox cleanup failed')
       }).finally(() => proxy.close())
       return stopping
     }
+    guard?.onLoss(()=>{void stop().catch(()=>config.onEvent?.({outcome:'worker_error'}))})
     // Both runners use the same credential and tenant scope. One reconciler suffices.
     runners.forEach((runner, index) => runner.start({ reconcile: index === 0 }))
-    return { proxyUrl: url.origin, stop }
+    return { proxyUrl: url.origin, stop, instanceId }
   } catch (error) {
     try { if (providerSandbox.kind === 'docker') await providerSandbox.closePool() }
-    finally { await proxy.close() }
+    finally {
+      try{await guard?.close(false)}finally{await proxy.close()}
+    }
     throw error
   }
 }

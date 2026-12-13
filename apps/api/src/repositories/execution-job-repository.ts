@@ -14,7 +14,7 @@ export interface ExecutionJobRepository extends ExecutionJobQueue {
   deliveryHistory?(input: HistoryQuery): Promise<DeliveryHistory>
   reviewLesson?(input: LessonReview): Promise<ReturnType<typeof import('./delivery-lessons').reviewChange>>
   executionUsage?(scope: UsageScope): Promise<ProjectCompute>
-  enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?: string): Promise<{ job: ExecutionJob; created: boolean }>
+  enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?: string, traceId?:string): Promise<{ job: ExecutionJob; created: boolean }>
   getExecutionJob(jobId: string, orgId?: string): Promise<ExecutionJob | null>
   listExecutionJobEvents(jobId: string, orgId?: string): Promise<ExecutionJobEvent[]>
 }

@@ -241,24 +241,35 @@ export async function readOrgQuota(tx: TeamDbTransactionClient, orgId: string, l
     updatedAt: new Date(row.updatedAt).toISOString() }
 }
 
+export async function lockActiveProjectAccess(
+  tx: TeamDbTransactionClient,
+  orgId: string,
+  projectId: string,
+  userId: string,
+) {
+  if (![orgId, projectId, userId].every(isTenantIdentifier)) return false
+  const [allowed] = await tx.query(
+    `SELECT 1 FROM projects p
+      JOIN organizations o ON o.id=p.organization_id
+      JOIN users u ON u.organization_id=o.id
+      JOIN organization_memberships m ON m.user_id=u.id AND m.organization_id=o.id
+      WHERE o.id=$1 AND p.id=$2 AND u.id=$3 AND o.status='active' AND m.status='active'
+      AND u.role IN ('owner','lead','member')
+      AND (u.role='owner' OR EXISTS (SELECT 1 FROM project_members pm
+        WHERE pm.project_id=p.id AND pm.user_id=u.id AND pm.role IN ('owner','lead','member') FOR SHARE OF pm))
+      FOR SHARE OF p,o,u,m`,
+    [orgId, projectId, userId],
+  )
+  return Boolean(allowed)
+}
+
 export function createTenantSecurityRepository(db: TeamDbRepositoryClient,
   activeMember: TenantSecurityRepository['activeMember']): TenantSecurityRepository {
   return {
     activeMember,
     async activeProjectAccess(orgId, projectId, userId) {
       if (![orgId, projectId, userId].every(isTenantIdentifier)) return false
-      return withTenantTransaction(db, orgId, async tx => {
-        const [allowed] = await tx.query(`SELECT 1 FROM projects p
-          JOIN organizations o ON o.id=p.organization_id
-          JOIN users u ON u.organization_id=o.id
-          JOIN organization_memberships m ON m.user_id=u.id AND m.organization_id=o.id
-          WHERE o.id=$1 AND p.id=$2 AND u.id=$3 AND o.status='active' AND m.status='active'
-          AND u.role IN ('owner','lead','member')
-          AND (u.role='owner' OR EXISTS (SELECT 1 FROM project_members pm
-            WHERE pm.project_id=p.id AND pm.user_id=u.id AND pm.role IN ('owner','lead','member') FOR SHARE OF pm))
-          FOR SHARE OF p,o,u,m`, [orgId, projectId, userId])
-        return Boolean(allowed)
-      })
+      return withTenantTransaction(db, orgId, tx => lockActiveProjectAccess(tx, orgId, projectId, userId))
     },
     projectOrganization(orgId, id) {
       return withTenantTransaction(db, orgId, async tx => {

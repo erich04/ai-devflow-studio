@@ -1,3 +1,4 @@
+import {isValidTraceId} from './distributed-trace'
 import { sha256Text } from './digest'
 
 export const executionJobStatuses = ['queued', 'leased', 'completed', 'failed', 'failed_timeout', 'cancelled'] as const
@@ -135,6 +136,8 @@ export async function parseExecutionJobInput(value: unknown) {
 }
 export type ExecutionJob = Awaited<ReturnType<typeof parseExecutionJobInput>> & {
   id: string
+  /** Assigned by ingress, never copied from the submission payload. */
+  traceId?: string
   status: ExecutionJobStatus
   leaseEpoch: number
   leaseOwner: string | null
@@ -158,6 +161,10 @@ export interface ExecutionJobEvent {
   createdAt: string
 }
 export interface ExecutionJobFilter {
+  /** Only metered workers can claim Native jobs governed by a model policy. */
+  modelCapability?: import('./model-gateway').ModelCapability
+  /** A daemon without a delivery catalog can only narrow its assignment. */
+  excludeDelivery?: true
   orgId?: string
   projectId?: string
   executorKind?: ExecutionExecutorKind
@@ -189,7 +196,7 @@ export interface LeaseReconciliation {
 }
 export interface ExecutionJobQueue {
   /** Advisory demand for one worker poll, saturated at 32. Claims still enforce capacity. */
-  claimableExecutionJobs?(filter: ExecutionJobFilter): Promise<number>
+  claimableExecutionJobs?(filter: ExecutionJobFilter, workerId?: string): Promise<number>
   claimNextExecutionJob(workerId: string, leaseDurationMs: number, filter?: ExecutionJobFilter, traceId?: string): Promise<ExecutionJob | null>
   heartbeatExecutionJob(jobId: string, workerId: string, leaseEpoch: number, leaseDurationMs: number, now?: Date, traceId?: string): Promise<ExecutionJob>
   reconcileExpiredLeases(now: Date, allowedOrgIds?: readonly string[]): Promise<LeaseReconciliation>
@@ -217,7 +224,8 @@ export async function parseExecutionJobRecord(value: unknown): Promise<Execution
   const failureCode = data.failureCode === null ? null : executionIdentifier(data.failureCode, 'failureCode')
   const failureMessage = data.failureMessage
   if (failureMessage !== null && typeof failureMessage !== 'string') invalid('failureMessage')
-  return { ...input, id: executionIdentifier(data.id, 'jobId'), status, attemptCount, leaseEpoch: attemptCount,
+  if(data.traceId!==undefined && !isValidTraceId(data.traceId)) invalid('traceId')
+  return { ...input, ...(data.traceId && {traceId:data.traceId}), id: executionIdentifier(data.id, 'jobId'), status, attemptCount, leaseEpoch: attemptCount,
     leaseOwner, leaseExpiresAt, resultDigest, resultSummary: data.resultSummary === null ? null : executionObject(data.resultSummary),
     failureCode, failureMessage, createdAt: timestamp(data.createdAt), updatedAt: timestamp(data.updatedAt) }
 }

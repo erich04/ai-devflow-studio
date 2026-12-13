@@ -2,7 +2,7 @@ import { lessonHistory, requireDelivery, reviewChange, type HistoryQuery, type L
 import { summarizeUsage, usageEvents, usageLimit, type UsageScope, type Attempt } from './execution-usage'
 import { randomUUID } from 'node:crypto'
 import {
-  ExecutionJobError, deliveryHistoryLimit, verifiedReference, type ExecutionJob, type ExecutionJobEvent,
+  ExecutionJobError, resolveOrCreateTraceId, deliveryHistoryLimit, verifiedReference, type ExecutionJob, type ExecutionJobEvent,
   type ExecutionObject, type ExecutionJobFilter, type EnqueueExecutionJobInput, type ExecutionEventType,
   type CompleteExecutionJobInput, type FailExecutionJobInput, type LeaseReconciliation,
 } from '@ai-devflow/shared'
@@ -79,10 +79,10 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
 
   private record(job: ExecutionJob, eventType: ExecutionEventType, workerId: string | null, now: Date, detail: ExecutionObject = {}) {
     this.events.push({ id: String(this.events.length + 1), jobId: job.id, orgId: job.orgId, eventType,
-      leaseEpoch: job.leaseEpoch, workerId, detail, createdAt: now.toISOString() })
+      leaseEpoch: job.leaseEpoch, workerId, detail: job.traceId ? {...detail,traceId:job.traceId}:detail, createdAt: now.toISOString() })
   }
 
-  async enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?: string) {
+  async enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?: string, traceId?:string) {
     const { parsed, digestMismatch } = await prepareEnqueue(input)
     if (!await this.options.projectExists(parsed.orgId, parsed.projectId) ||
         (parsed.workRequestId && !await this.options.workRequestExists?.(parsed.orgId, parsed.projectId, parsed.workRequestId))) {
@@ -93,7 +93,7 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
     if (existing) return replayJob(structuredClone(this.jobs.get(existing)!), parsed, digestMismatch)
     if (digestMismatch) throw new ExecutionJobError('INVALID_INPUT')
     const now = this.now()
-    const job: ExecutionJob = { ...parsed, id: randomUUID(), status: 'queued', attemptCount: 0, leaseEpoch: 0,
+    const job: ExecutionJob = { ...parsed,...(traceId && {traceId:resolveOrCreateTraceId(traceId)}), id: randomUUID(), status: 'queued', attemptCount: 0, leaseEpoch: 0,
       leaseOwner: null, leaseExpiresAt: null, resultSummary: null, resultDigest: null, failureCode: null,
       failureMessage: null, createdAt: now.toISOString(), updatedAt: now.toISOString() }
     this.keys.set(key, job.id)
@@ -108,6 +108,7 @@ export class SeedExecutionJobRepository implements ExecutionJobRepository {
       (filter.projectId === undefined || filter.projectId === job.projectId) &&
       (filter.sandboxMode === undefined || filter.sandboxMode === job.sandboxMode) &&
       (filter.executorKind === undefined || filter.executorKind === job.executorKind) &&
+      (!filter.excludeDelivery || job.payload.deliveryDigest === undefined) &&
       (!filter.allowedOrgIds || filter.allowedOrgIds.includes(job.orgId)))
   }
 

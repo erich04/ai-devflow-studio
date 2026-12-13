@@ -1,6 +1,7 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { ExecutionTrace } from './ExecutionTrace'
 import { DeliveryOutcome, LessonReview } from './DeliveryEvidence'
 import { executionCompute, executionJobStatuses, type ExecutionJob, type ExecutionJobStatus, type ExecutionObject, type WorkRequest, type ProjectCompute } from '@ai-devflow/shared'
 import { DevFlowApiError, enqueueExecutionJob, fetchExecutionJobEvents, fetchExecutionJobs, fetchProjectCompute, fetchWorkRequests } from './lib/devflow-api'
@@ -112,12 +113,22 @@ function Timeline({ job, revision, canReview, refresh }: { job:ExecutionJob; rev
   const events = usePanelQuery(load, revision)
   return <div className="control-history">
     {events.state==='ready' && <LessonReview job={job} events={events.data} canReview={canReview} refresh={refresh} />}
+    {job.failureCode === 'MODEL_REVIEW_REQUIRED' && <p role="status">
+      任务中断时已有模型调用可能计费，系统已停止自动重试。请先核对模型账单，再决定是否重新提交。
+    </p>}
+    {job.failureCode === 'MODEL_ID_MISMATCH' && <p role="status">服务商返回的模型与获准模型不符。费用待核对，已停止任务。</p>}
+    {job.failureCode === 'MODEL_CIRCUIT_OPEN' && <p role="status">可用模型均处于熔断或恢复探测中。本次请求未发出。</p>}
+    {job.failureCode === 'MODEL_RESPONSE_TIMEOUT' && <p role="status">模型响应超时，请核对费用后再重试。</p>}
+    <ExecutionTrace job={job} />
     <h3>执行事件 · 仅追加</h3>
     {events.state === 'loading' ? <p>正在读取执行事件…</p> : events.state === 'error' ? <p role="alert">无法读取当前任务的事件。</p> :
       events.data.length ? <ol>{events.data.map(event => <li key={event.id}>
         <time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString()}</time>
         <strong>{event.eventType}</strong><span>Epoch {event.leaseEpoch}</span>{event.workerId && <code>{event.workerId}</code>}
         <Measurement value={event.detail?.compute} />
+        {event.leaseEpoch === job.leaseEpoch && job.failureCode === 'MODEL_REVIEW_REQUIRED' &&
+          typeof event.detail?.reviewCallId === 'string' && /^[a-f0-9]{64}$/.test(event.detail.reviewCallId) &&
+          <span>最近一次待核对的调用 <code style={{overflowWrap:'anywhere'}}>{event.detail.reviewCallId}</code></span>}
       </li>)}</ol> : <p>暂无执行事件。</p>}
   </div>
 }

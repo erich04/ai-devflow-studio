@@ -1,5 +1,5 @@
 import {
-  type ExecutionJob, parseDeliveryHistory, ExecutionJobError, executionChoice, executionRecord, executionRejectionCodes, parseExecutionJobRecord,
+  type ExecutionJob, parseGatewayRoute, parseDeliveryHistory, ExecutionJobError, executionChoice, executionRecord, executionRejectionCodes, parseExecutionJobRecord,
   type CompleteExecutionJobInput, type ExecutionJobFilter, type ExecutionJobQueue, type FailExecutionJobInput,
   DEVFLOW_TRACE_HEADER, resolveOrCreateTraceId, type LeaseReconciliation,
 } from '@ai-devflow/shared'
@@ -28,6 +28,11 @@ export class HttpExecutionJobQueue implements ExecutionJobQueue {
     if (response.ok) return response.json().then(executionRecord).catch(cause => {
       throw new Error('Invalid worker API acknowledgement', { cause })
     })
+    if(allowBudgetBlock&&response.status===503){
+      const data=await response.json().then(executionRecord).catch(()=>null)
+      if(data?.gatewayBlock==='circuit_open'&&data.accepted===false)return {accepted:false,gatewayBlock:'circuit_open'}
+      throw new Error('Worker API temporarily unavailable (503)')
+    }
     if (response.status >= 500 || [408, 425, 429].includes(response.status)) {
       await response.body?.cancel()
       throw new Error('Worker API temporarily unavailable (' + response.status + ')')
@@ -79,16 +84,18 @@ export class HttpExecutionJobQueue implements ExecutionJobQueue {
     const path = encodeURIComponent(jobId) + '/budget/'
     return {
       reserve: async quote => {
-        const data = await this.post(path + 'reserve', { workerId, leaseEpoch, quote }, traceId, true)
+        const data = await this.post(path + 'reserve', { workerId, leaseEpoch, quote, gatewayVersion:1 }, traceId, true)
+        if(data.gatewayBlock==='circuit_open'&&data.accepted===false)return {accepted:false,gatewayBlock:'circuit_open'}
         const orgQuota = readOrgQuota(data.orgQuota)
         if (data.accepted === false) return { accepted: false, decision: { blocksRun: true }, ...(orgQuota && { orgQuota }) }
         const decision = executionRecord(data.decision)
         if (data.accepted !== true || decision.blocksRun !== false || (data.orgQuota !== undefined && orgQuota?.reason !== 'allowed'))
           throw new Error('Invalid budget admission')
-        return { accepted: true, decision: { blocksRun: false }, ...(orgQuota && { orgQuota }) }
+        return { accepted: true, decision: { blocksRun: false }, ...(orgQuota && { orgQuota }),
+          ...(data.route!==undefined&&{route:parseGatewayRoute(data.route,quote)}) }
       },
-      settle: async settlement => {
-        const data = await this.post(path + 'settle', { workerId, leaseEpoch, settlement }, traceId)
+      settle: async (settlement,gatewayOutcome) => {
+        const data = await this.post(path + 'settle', { workerId, leaseEpoch, settlement, gatewayOutcome }, traceId)
         if (data.ok !== true) throw new Error('Settlement was not acknowledged')
       },
     }

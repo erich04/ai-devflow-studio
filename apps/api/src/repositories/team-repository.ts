@@ -144,6 +144,15 @@ export type TeamOverviewPayload = {
 
 export type TeamRepositoryReadContext = Pick<TeamSession, 'organizationId'>
 
+/** Set only by the authenticated worker transport, never from a desktop request. */
+export type WorkerModelLease = {
+  jobId:string
+  workerId:string
+  leaseEpoch:number
+  gatewayVersion?:1
+  gatewayOutcome?:import('@ai-devflow/shared').GatewayOutcome
+}
+
 export type TeamRepositorySyncContext = TeamRepositoryReadContext &
   Pick<TeamSession, 'userId'> & {
     tokenRecordId?: string | null
@@ -228,8 +237,8 @@ export type TeamRepository = WorkRequestRepository &
   importHistoricalModelCall(input:HistoricalModelCall,context:TeamRepositorySyncContext):Promise<ModelCallSettlementReceipt>
   prepareModelBudgetContinuation(input: ModelCallQuote, context: TeamSession): Promise<ModelBudgetContinuation>
   confirmModelBudgetContinuation(input: ConfirmModelBudgetContinuation, context: TeamSession): Promise<ModelBudgetContinuation>
-  reserveModelCall(input: ModelCallQuote, context: TeamRepositorySyncContext): Promise<ModelCallAdmission>
-  settleModelCall(input: ModelCallSettlement, context: TeamRepositorySyncContext): Promise<ModelCallSettlementReceipt>
+  reserveModelCall(input: ModelCallQuote, context: TeamRepositorySyncContext, lease?: WorkerModelLease): Promise<ModelCallAdmission>
+  settleModelCall(input: ModelCallSettlement, context: TeamRepositorySyncContext, lease?: WorkerModelLease): Promise<ModelCallSettlementReceipt>
   persistModelCallSettlement(input: ModelCallSettlement, context: TeamRepositorySyncContext, isFinal?: boolean): Promise<void>
   reconcileModelCost(input: ModelCostReconciliationInput, context: TeamSession): Promise<ModelCostRecord>
   listPendingModelCallSettlements(projectId: string, context: TeamRepositorySyncContext): Promise<ModelCallSettlement[]>

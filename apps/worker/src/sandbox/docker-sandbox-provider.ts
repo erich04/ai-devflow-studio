@@ -7,6 +7,8 @@ import { boundedInteger, fileLimit, safeRelativePath, sandboxEnvironment, Sandbo
   type SandboxAcquireOptions, type SandboxExecRequest, type SandboxFileOptions, type SandboxHandle, type SandboxProvider } from './sandbox-provider'
 
 export interface DockerSandboxOptions {
+  /** Unique to a single daemon process. Never derived from users, tokens or leases. */
+  instanceId?:string
   image?: string
   readOnlyWorkspace?: boolean
   /** Start with an empty, private workspace and destroy it with the attempt. */
@@ -43,12 +45,17 @@ export function buildDockerRunArgs(options: DockerSandboxOptions, name: string, 
   const workspace = options.ephemeralWorkspace
     ? ['--tmpfs', '/workspace:rw,noexec,nosuid,nodev,size=64m,uid=65534,gid=65534,mode=0700']
     : ['--mount', `type=bind,source=${root},target=/workspace${options.readOnlyWorkspace ? ',readonly' : ''},bind-recursive=disabled`]
+  if(options.instanceId!==undefined&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(options.instanceId))
+    throw new SandboxSecurityError('Invalid worker instance')
+  const memory=size(options.memory ?? '512m')
   const cpus = options.cpus ?? 1
   if (!Number.isFinite(cpus) || cpus <= 0 || cpus > 128) throw new SandboxSecurityError('Invalid CPU limit')
   return ['run', '--detach', '--rm', '--init', '--name', name, '--cap-drop=ALL', '--security-opt=no-new-privileges',
     '--read-only', '--user=65534:65534', '--tmpfs', `/tmp:rw,noexec,nosuid,nodev,size=${size(options.tmpfsSize ?? '64m')}`,
-    `--pids-limit=${boundedInteger(options.pidsLimit ?? 128, 65535, 'PID limit')}`, `--memory=${size(options.memory ?? '512m')}`,
+    `--pids-limit=${boundedInteger(options.pidsLimit ?? 128, 65535, 'PID limit')}`, `--memory=${memory}`, `--memory-swap=${memory}`,
+    '--ipc=none','--log-driver=none',
     `--cpus=${cpus}`, `--network=${options.internalProxyNetwork ? verifiedNetworkId : 'none'}`,
+    ...(options.instanceId?['--label','io.devflow.instance='+options.instanceId]:[]),
     ...workspace, '--workdir', '/workspace',
     ...Object.entries(env).flatMap(([key, value]) => ['--env', key === 'DEVFLOW_RUN_TOKEN' ? key : key + '=' + value]), '--entrypoint', '/usr/local/bin/python3',
     // --rm also reaps an orphan if its worker dies. Covers 5m standby + 15m task + cleanup.

@@ -39,3 +39,11 @@ export function summarizeTraceTiming(spans: readonly TraceSpan[]) {
     queuedMs: phases.queued, modelIoMs: phases.model_io,
     activeRatioPct: totalMs ? phases.active_execution / totalMs * 100 : 0 }
 }
+
+export const executionOperations = [
+  'container_acquire', 'container_release', 'run_command', 'model_request', 'acceptance',
+  'prepare_delivery', 'recall', 'read_file', 'write_file', 'list_files', 'read_history',
+  'set_plan', 'verify_container', 'model_route', 'model_backoff',
+] as const
+export type ExecutionOperation = typeof executionOperations[number]
+export const maxTraceOperations = 64

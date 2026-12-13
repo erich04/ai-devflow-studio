@@ -217,7 +217,10 @@ describe('cloud native coding executor', () => {
     })
     const result = await createCloudNativeExecutor({provider:'openai',model:'mock'})(await context(url,sandbox))
     expect(result.resultSummary).toEqual({provider:'openai',model:'mock',turns:4,toolCalls:4,changedFiles:['hello.txt','verification.log'],
-      traceId:expect.any(String), timing:expect.objectContaining({activeRatioPct:expect.any(Number)}), toolTimeoutDecisions:[],
+      traceId:expect.any(String), omittedOperations:0,
+      operations:['model_request','list_files','read_file','model_request','write_file','model_request','run_command','model_request']
+        .map(operation=>expect.objectContaining({operation,traceId:result.resultSummary.traceId,status:'ok'})),
+      timing:expect.objectContaining({activeRatioPct:expect.any(Number)}), toolTimeoutDecisions:[],
       context:expect.objectContaining({windowTokens:65536, collapsedSpans:0}),
       usage:{calls:4,missingCalls:2,partialCalls:0,missingCacheCalls:2,
         promptTokens:null,completionTokens:null,cacheHitTokens:null,
@@ -376,6 +379,145 @@ describe('per-turn cloud accounting', () => {
     return { reserve:vi.fn<CloudBudgetClient['reserve']>().mockResolvedValue({accepted:true}),
       settle:vi.fn<CloudBudgetClient['settle']>().mockResolvedValue(undefined) }
   }
+  const route = {
+    providerId: 'deepseek',
+    model: 'deepseek-v4-pro',
+    choice: 'fallback',
+    probe: false,
+    timeoutMs: 500,
+    notSentRetries: 2,
+  } as const
+  const modelOptions = { provider: 'deepseek', model: 'deepseek-flash' } as const
+
+  it('uses a fresh priced reservation on each proven pre-dispatch retry and preserves the actual routes', async () => {
+    const budget = client()
+    budget.reserve.mockResolvedValue({ accepted: true, route })
+    const bodies: string[] = []
+    const url = await proxy(async (req, res) => {
+      const chunks = []
+      for await (const part of req) chunks.push(part)
+      bodies.push(Buffer.concat(chunks).toString())
+      if (bodies.length <= 2) {
+        res.writeHead(502, { 'x-devflow-egress-delivery': 'not_sent' })
+        return res.end(JSON.stringify({ error: 'credential_unavailable' }))
+      }
+      res.end(JSON.stringify(reply([], { prompt_tokens: 20, completion_tokens: 3 })))
+    })
+    const run = createCloudNativeExecutor({ ...modelOptions, budgetClient: budget })
+    const { resultSummary } = await run(await context(url, fixtureSandbox()))
+    expect(bodies.map((body) => JSON.parse(body).model)).toEqual([route.model, route.model, route.model])
+    expect(new Set(budget.reserve.mock.calls.map(([q]) => q.id)).size).toBe(3)
+    expect(budget.settle.mock.calls.map(([s, outcome]) => [s.state, outcome])).toEqual([
+      ['not_sent', 'ignored'],
+      ['not_sent', 'ignored'],
+      ['completed', 'ok'],
+    ])
+    expect(resultSummary).toMatchObject({
+      model: route.model,
+      usage: { calls: 1 },
+      gatewayRoutes: [
+        { choice: 'fallback', outcome: 'ignored' },
+        { choice: 'fallback', outcome: 'ignored' },
+        { choice: 'fallback', model: route.model, outcome: 'ok' },
+      ],
+    })
+    expect(
+      (resultSummary.operations as { operation: string }[]).filter((op) => op.operation === 'model_backoff'),
+    ).toHaveLength(2)
+  })
+  it.each([
+    'dropped',
+    'stall',
+    'provider_error',
+    'throttled',
+    'denied',
+    'malformed',
+    'cancel',
+    'usage',
+    'limit',
+  ] as const)('does not replay an ambiguous or disallowed dispatch (%s)', async (scenario) => {
+    const budget = client()
+    const controller = new AbortController()
+    budget.reserve.mockResolvedValue({ accepted: true, route: { ...route, timeoutMs: 250 } })
+    const handler = vi.fn<http.RequestListener>((req, res) => {
+      if (scenario === 'dropped') return req.socket.destroy()
+      if (scenario === 'stall') return
+      if (scenario === 'cancel') {
+        controller.abort()
+        return
+      }
+      if (scenario === 'malformed') return res.end('{')
+      if (scenario === 'throttled' || scenario === 'provider_error') {
+        res.statusCode = scenario === 'throttled' ? 429 : 503
+        return res.end(JSON.stringify({ error: 'credential_unavailable' }))
+      }
+      res.writeHead(scenario === 'denied' ? 403 : 502, { 'x-devflow-egress-delivery': 'not_sent' })
+      res.end(
+        JSON.stringify({
+          error: scenario === 'denied' ? 'host_denied' : 'credential_unavailable',
+          ...(scenario === 'usage' && { usage: { prompt_tokens: 16, completion_tokens: 2 } }),
+        }),
+      )
+    })
+    const run = createCloudNativeExecutor({ ...modelOptions, budgetClient: budget })
+    const ctx = await context(await proxy(handler), fixtureSandbox(), controller.signal)
+    await expect(run(ctx)).rejects.toThrow()
+    expect(handler).toHaveBeenCalledTimes(scenario === 'limit' ? 3 : 1)
+    const outcome = {
+      dropped: 'unavailable',
+      stall: 'timeout',
+      provider_error: 'unavailable',
+      throttled: 'throttled',
+      denied: 'ignored',
+      malformed: 'invalid_response',
+      cancel: 'ignored',
+      usage: 'ignored',
+      limit: 'ignored',
+    }[scenario]
+    expect(budget.settle.mock.calls.at(-1)?.[1]).toBe(outcome)
+    expect(budget.settle.mock.calls.at(-1)?.[0].state).toBe(
+      ['limit', 'denied'].includes(scenario) ? 'not_sent' : 'failed',
+    )
+  })
+  it('blocks provider tier substitution without attaching usage to the wrong tariff', async () => {
+    const budget = client()
+    budget.reserve.mockResolvedValue({ accepted: true, route })
+    const handler = vi.fn<http.RequestListener>((_, res) =>
+      res.end(JSON.stringify({ ...reply([], { prompt_tokens: 20, completion_tokens: 4 }), model: modelOptions.model })),
+    )
+    const run = createCloudNativeExecutor({ ...modelOptions, budgetClient: budget })
+    await expect(run(await context(await proxy(handler), fixtureSandbox()))).rejects.toMatchObject({
+      code: 'MODEL_ID_MISMATCH',
+    })
+    expect(handler).toHaveBeenCalledOnce()
+    expect(budget.settle).toHaveBeenCalledWith(expect.objectContaining({ state: 'failed' }), 'invalid_response')
+    expect(budget.settle.mock.calls[0]![0].usage).toBeUndefined()
+  })
+  it('honors an open circuit without settling an unreserved call', async () => {
+    const budget = client()
+    budget.reserve.mockResolvedValue({ accepted: false, gatewayBlock: 'circuit_open' })
+    const handler = vi.fn<http.RequestListener>((_, res) => res.end('unexpected'))
+    const run = createCloudNativeExecutor({ ...modelOptions, budgetClient: budget })
+    await expect(run(await context(await proxy(handler), fixtureSandbox()))).rejects.toMatchObject({
+      code: 'MODEL_CIRCUIT_OPEN',
+    })
+    expect(handler).not.toHaveBeenCalled()
+    expect(budget.settle).not.toHaveBeenCalled()
+  })
+  it('does not send or retry after a denied backoff reservation', async () => {
+    const budget = client()
+    budget.reserve.mockResolvedValueOnce({ accepted: true, route }).mockResolvedValue({ accepted: false })
+    const handler = vi.fn<http.RequestListener>((_, res) => {
+      res.writeHead(502, { 'x-devflow-egress-delivery': 'not_sent' })
+      res.end(JSON.stringify({ error: 'credential_unavailable' }))
+    })
+    const run = createCloudNativeExecutor({ ...modelOptions, budgetClient: budget })
+    await expect(run(await context(await proxy(handler), fixtureSandbox()))).rejects.toMatchObject({
+      code: 'BUDGET_BLOCKED',
+    })
+    expect(handler).toHaveBeenCalledOnce()
+    expect(budget.settle).toHaveBeenCalledOnce()
+  })
   it.each(['recovered', 'twice', 'other'] as const)('retries one explicit overflow without repeating tools (%s)', async scenario => {
     const budget = client()
     const sandbox = fixtureSandbox()

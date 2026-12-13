@@ -163,6 +163,14 @@ jobs:
           corepack pnpm exec vitest run scripts/service-delivery.test.ts
           corepack pnpm test:task-lifecycle --browser
 
+      - name: Recover Docker leases and fence possibly billed requests across two API processes
+        timeout-minutes: 5
+        env:
+          DEVFLOW_TEST_CLOUD_SANDBOX_IMAGE: python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5
+        run: |
+          corepack pnpm --dir apps/worker build
+          corepack pnpm test:worker-faults --built-worker
+
   postgres-integration:
     name: Postgres integration
     runs-on: ubuntu-latest

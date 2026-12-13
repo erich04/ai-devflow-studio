@@ -378,3 +378,89 @@ it('binds a project request only on demand and keeps its text out of the prompt 
   await screen.findByRole('alert')
   expect(screen.queryByRole('option',{name:/Label browser/})).toBeNull()
 })
+
+it('shows bounded operation metadata from this trace and lease without payloads or stale spans', async () => {
+  const traceId = 'ingress-81'
+  const op = {
+    traceId,
+    leaseEpoch: 2,
+    spanId: '2.1',
+    operation: 'model_request',
+    startedAt: job.updatedAt,
+    durationMs: 82,
+    status: 'ok',
+    body: 'private-prompt',
+  }
+  const resultSummary = {
+    traceId,
+    gatewayRoutes: [
+      {
+        traceId,
+        leaseEpoch: 2,
+        providerId: 'deepseek',
+        model: 'deepseek-v4-pro',
+        choice: 'fallback',
+        probe: true,
+        outcome: 'ok',
+      },
+      {
+        traceId,
+        leaseEpoch: 1,
+        model: 'private-scope',
+        providerId: 'deepseek',
+        choice: 'primary',
+        probe: false,
+        outcome: 'ok',
+      },
+      {
+        traceId,
+        leaseEpoch: 2,
+        model: 'sk-not-for-view',
+        providerId: 'openai',
+        choice: 'primary',
+        probe: false,
+        outcome: 'ok',
+      },
+    ],
+    omittedOperations: 5,
+    operations: [
+      op,
+      { ...op, spanId: '2.2', operation: 'verify_container', status: 'error' },
+      { ...op, spanId: '2.3', operation: '__proto__' },
+      { ...op, spanId: '2.4', operation: 'write_file', traceId: 'different' },
+      { ...op, spanId: '1.4', leaseEpoch: 1, operation: 'run_command' },
+      { ...op, spanId: '2.5', operation: 'read_file', durationMs: -1 },
+      null,
+    ],
+  }
+  mockApi((url) =>
+    url.pathname.endsWith('/jobs')
+      ? Response.json({ jobs: [{ ...job, status: 'failed', leaseOwner: null, traceId, resultSummary }] })
+      : undefined,
+  )
+  render(<CloudExecutionJobsPanel {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: job.id }))
+  fireEvent.click(await screen.findByText(/执行追踪/))
+  expect(screen.getByText(traceId)).toBeVisible()
+  expect(screen.getByText('模型请求')).toBeVisible()
+  expect(screen.getByText('deepseek-v4-pro').closest('li')).toHaveTextContent(/备用模型.*恢复探测/)
+  expect(document.body.textContent).not.toMatch(/private-scope|sk-not-for-view/)
+  expect(screen.getByText('容器验证').closest('li')).toHaveTextContent(/82 ms.*失败/)
+  expect(screen.getByText(/已省略 5/)).toBeVisible()
+  expect(document.body.textContent).not.toMatch(/private-prompt|写入文件|执行命令|读取文件|__proto__/)
+})
+
+it('explains why a potentially billed failed lease was held and identifies the last ledger call', async () => {
+  const reviewCallId = 'beef'.repeat(16)
+  mockApi((url) =>
+    url.pathname.endsWith('/jobs')
+      ? Response.json({
+          jobs: [{ ...job, status: 'failed_timeout', leaseOwner: null, failureCode: 'MODEL_REVIEW_REQUIRED' }],
+        })
+      : Response.json({ events: [{ ...event, eventType: 'failed_timeout', leaseEpoch: 2, detail: { reviewCallId } }] }),
+  )
+  render(<CloudExecutionJobsPanel {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: job.id }))
+  expect(await screen.findByText(/请先核对模型账单/)).toBeVisible()
+  expect(await screen.findByText(reviewCallId)).toBeVisible()
+})

@@ -157,17 +157,18 @@ describe('worker budget admission', () => {
   }
 
   it('reserves and settles against the authenticated submitter with an identical trace across admission and audit', async () => {
-    const { budget, call, path, workerForOrg, onAudit, session } = await fixture()
+    const { budget, call, path, workerForOrg, onAudit, session, job } = await fixture()
     const reserve = vi.spyOn(budget, 'reserveModelCall'), settle = vi.spyOn(budget, 'settleModelCall')
     const body = { leaseEpoch: 1, organizationId: 'other', userId: 'forged', quote }
     expect(await call(path + 'reserve', workerForOrg, body)).toMatchObject({ status: 200, body: { accepted: true, traceId: 'trace-1' } })
     const id = reserve.mock.calls[0]![0].id
     expect(reserve).toHaveBeenCalledWith(expect.objectContaining({ id, projectId: 'p-payments' }),
-      { userId: session.userId, organizationId: session.organizationId, traceId: 'trace-1' })
+      { userId: session.userId, organizationId: session.organizationId, traceId: 'trace-1' },
+      {jobId:job.id, workerId:workerForOrg.workerId, leaseEpoch:job.leaseEpoch})
     const settlement = { state: 'completed', id: quote.id, projectId: 'spoof', usage }
     expect(await call(path + 'settle', { ...workerForOrg, permissions: ['complete'] }, { leaseEpoch: 1, settlement }))
       .toEqual({ status: 200, body: { ok: true, traceId: 'trace-1' }, headers: { 'x-devflow-trace-id': 'trace-1' } })
-    expect(settle).toHaveBeenCalledWith({ ...settlement, id, projectId: 'p-payments' }, reserve.mock.calls[0]![1])
+    expect(settle).toHaveBeenCalledWith({ ...settlement, id, projectId: 'p-payments' }, reserve.mock.calls[0]![1], reserve.mock.calls[0]![2])
     expect(onAudit).toHaveBeenCalledWith(expect.objectContaining({ traceId: 'trace-1', workerId: worker.workerId, status: 200 }))
     vi.spyOn(budget.security, 'getQuota').mockRejectedValue(new Error('unavailable'))
     expect(await call(path + 'reserve', workerForOrg, { ...body, quote: { ...quote, id: 'next' } }))

@@ -348,6 +348,8 @@ async function cloudIngressCli() {
     const streams = new AbortController()
     const { createPostgresTeamRepository } = await import('../repositories/postgres-team-repository')
     const { PostgresExecutionJobRepository } = await import('../repositories/postgres-execution-job-repository')
+    const {teamMigrationCatalog}=await import('../db/migrate')
+    const currentMigration=teamMigrationCatalog.at(-1)!
     const githubOAuth = createGitHubOAuthClient.fromEnv()
     const handler = createCloudIngressHandler({ team: createPostgresTeamRepository(db), jobs: new PostgresExecutionJobRepository(db),
       ...(githubOAuth && { githubOAuth }),
@@ -356,7 +358,8 @@ async function cloudIngressCli() {
       signingSecret: process.env.DEVFLOW_GITHUB_WEBHOOK_SECRET ?? '', deliveries: new PostgresGitHubDeliveryStore(db), bus: new TenantEventBus(),
       resolveAssignment: webhookAssignments(process.env.DEVFLOW_GITHUB_WEBHOOK_ASSIGNMENTS ?? '[]'),
       async checkReadiness() {
-        const [ready] = await db.query("SELECT 1 FROM team_schema_migrations WHERE version=37 AND name='0037_delivery_lesson_reviews'")
+        const [ready] = await db.query('SELECT 1 FROM team_schema_migrations WHERE version=$1 AND name=$2',
+          [currentMigration.version,currentMigration.name])
         if (!ready) throw new Error('Cloud schema unavailable')
       } })
     const server = createServer({ ...ingressOptions, cert: await readFile(process.env.DEVFLOW_TLS_CERT ?? '/tls/public/api.crt'),

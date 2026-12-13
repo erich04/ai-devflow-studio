@@ -61,7 +61,7 @@ export async function startDeliveryCompose(input: {
       migrate: { image: tag }, api: { image: tag }, web: { image: webTag },
       worker: { image: tag, volumes: [{ type: 'bind', source: model, target: '/app/scripts/delivery-test-model.mts', read_only: true }] },
     },
-    networks: { probe: {}, 'devflow-sandbox-internal': { name: project + '-internal' } },
+    networks: { probe: {} },
   }), { flag: 'wx', mode: 0o600 })
   function compose(args: string[], timeout?: number) {
     return docker(['compose','--env-file','/dev/null','-p',project,'-f','docker-compose.cloud.yml','-f','docker-compose.delivery.yml','-f',override,...args], timeout)
