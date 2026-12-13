@@ -1,0 +1,215 @@
+[
+  {
+    "apiProcesses": 2,
+    "clients": 24,
+    "fleet": [
+      {
+        "nodes": 2,
+        "leases": [
+          0,
+          0
+        ],
+        "queued": 10000,
+        "eligible": 80,
+        "additional": 8
+      },
+      {
+        "nodes": 2,
+        "leases": [
+          24,
+          24
+        ],
+        "queued": 9952,
+        "eligible": 32,
+        "additional": 8
+      },
+      {
+        "nodes": 3,
+        "leases": [
+          24,
+          24,
+          32
+        ],
+        "queued": 9920,
+        "eligible": 0,
+        "additional": 0
+      }
+    ],
+    "sharedBurst": {
+      "admitted": 2,
+      "denied": 22,
+      "replay": 200
+    },
+    "takeover": {
+      "leaseMs": 750,
+      "takeoverMs": 797,
+      "requeues": 1,
+      "epoch": 2,
+      "staleHeartbeat": "FENCED"
+    },
+    "tenants": 20,
+    "queued": 10000,
+    "elapsedMs": 8399,
+    "acceptedPerSecond": 1191,
+    "enqueue": {
+      "samples": 10000,
+      "p50Ms": 19.5,
+      "p95Ms": 26.8,
+      "p99Ms": 35.8
+    },
+    "claim": {
+      "samples": 80,
+      "p50Ms": 15.2,
+      "p95Ms": 20.1,
+      "p99Ms": 23.4
+    },
+    "firstRotationOrgs": 20,
+    "concurrentLeases": 80,
+    "leasesPerTenant": 4,
+    "duplicateClaims": 0,
+    "saturatedDemand": 0,
+    "modelsCalled": 0
+  },
+  {
+    "apiProcesses": 2,
+    "clients": 24,
+    "fleet": [
+      {
+        "nodes": 2,
+        "leases": [
+          0,
+          0
+        ],
+        "queued": 10000,
+        "eligible": 80,
+        "additional": 8
+      },
+      {
+        "nodes": 2,
+        "leases": [
+          24,
+          24
+        ],
+        "queued": 9952,
+        "eligible": 32,
+        "additional": 8
+      },
+      {
+        "nodes": 3,
+        "leases": [
+          24,
+          24,
+          32
+        ],
+        "queued": 9920,
+        "eligible": 0,
+        "additional": 0
+      }
+    ],
+    "sharedBurst": {
+      "admitted": 2,
+      "denied": 22,
+      "replay": 200
+    },
+    "takeover": {
+      "leaseMs": 750,
+      "takeoverMs": 786,
+      "requeues": 1,
+      "epoch": 2,
+      "staleHeartbeat": "FENCED"
+    },
+    "tenants": 20,
+    "queued": 10000,
+    "elapsedMs": 8596,
+    "acceptedPerSecond": 1163,
+    "enqueue": {
+      "samples": 10000,
+      "p50Ms": 20,
+      "p95Ms": 28.1,
+      "p99Ms": 34.5
+    },
+    "claim": {
+      "samples": 80,
+      "p50Ms": 17.3,
+      "p95Ms": 22.2,
+      "p99Ms": 25.6
+    },
+    "firstRotationOrgs": 20,
+    "concurrentLeases": 80,
+    "leasesPerTenant": 4,
+    "duplicateClaims": 0,
+    "saturatedDemand": 0,
+    "modelsCalled": 0
+  },
+  {
+    "apiProcesses": 2,
+    "clients": 24,
+    "fleet": [
+      {
+        "nodes": 2,
+        "leases": [
+          0,
+          0
+        ],
+        "queued": 10000,
+        "eligible": 80,
+        "additional": 8
+      },
+      {
+        "nodes": 2,
+        "leases": [
+          24,
+          24
+        ],
+        "queued": 9952,
+        "eligible": 32,
+        "additional": 8
+      },
+      {
+        "nodes": 3,
+        "leases": [
+          24,
+          24,
+          32
+        ],
+        "queued": 9920,
+        "eligible": 0,
+        "additional": 0
+      }
+    ],
+    "sharedBurst": {
+      "admitted": 2,
+      "denied": 22,
+      "replay": 200
+    },
+    "takeover": {
+      "leaseMs": 750,
+      "takeoverMs": 792,
+      "requeues": 1,
+      "epoch": 2,
+      "staleHeartbeat": "FENCED"
+    },
+    "tenants": 20,
+    "queued": 10000,
+    "elapsedMs": 8710,
+    "acceptedPerSecond": 1148,
+    "enqueue": {
+      "samples": 10000,
+      "p50Ms": 20.1,
+      "p95Ms": 28.9,
+      "p99Ms": 38.7
+    },
+    "claim": {
+      "samples": 80,
+      "p50Ms": 16.8,
+      "p95Ms": 21,
+      "p99Ms": 23.2
+    },
+    "firstRotationOrgs": 20,
+    "concurrentLeases": 80,
+    "leasesPerTenant": 4,
+    "duplicateClaims": 0,
+    "saturatedDemand": 0,
+    "modelsCalled": 0
+  }
+]

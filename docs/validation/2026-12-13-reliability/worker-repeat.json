@@ -1,0 +1,55 @@
+{
+  "processes": {
+    "api": 2,
+    "worker": 2
+  },
+  "slots": 3,
+  "perTenant": 2,
+  "sampleMs": 25,
+  "first": {
+    "count": 1,
+    "peak": 1,
+    "peakTenant": 1,
+    "peakWorker": 1,
+    "drained": true,
+    "elapsedMs": 855
+  },
+  "burst": {
+    "count": 12,
+    "peak": 4,
+    "peakTenant": 2,
+    "peakWorker": 3,
+    "drained": true,
+    "elapsedMs": 3035
+  },
+  "last": {
+    "count": 1,
+    "peak": 1,
+    "peakTenant": 1,
+    "peakWorker": 1,
+    "drained": true,
+    "elapsedMs": 807
+  },
+  "traced": 14,
+  "claims": [
+    9,
+    5
+  ],
+  "totals": [
+    {
+      "attempts": 7,
+      "incomplete": 0,
+      "cpuUsec": 950584,
+      "elapsedMs": 6321,
+      "memoryPeakBytes": 10616832
+    },
+    {
+      "attempts": 7,
+      "incomplete": 0,
+      "cpuUsec": 978753,
+      "elapsedMs": 6337,
+      "memoryPeakBytes": 10080256
+    }
+  ],
+  "modelsCalled": 0
+}

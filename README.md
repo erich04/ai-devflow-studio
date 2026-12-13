@@ -202,6 +202,7 @@ DevFlow 是采用 TypeScript/pnpm 的单一仓库，围绕**本地执行、团�
 | Web 控制台 | `/organizations` 管理组织配额、安全审计和项目 Bank 标识。在「设置 › 云端执行队列」关联工作请求、派发任务、检查租约、验收和资源用量。组织所有者可以按版本隔离或恢复历史经验。[组织治理面板](apps/web/app/OrgQuotaAuditPanel.tsx) · [执行队列](apps/web/app/CloudExecutionJobsPanel.tsx) |
 | 准入与调度 | HTTP 入口按进程隔离普通请求、事件流和续租等控制请求。Postgres 为多个 API 进程共享[组织级入队额度](apps/api/src/repositories/execution-queue-policy.ts)，在活跃租约上限内轮流领取。每次领取递增 `lease_epoch`，旧租约无法覆盖新结果。[任务与租约](apps/api/src/db/migrations/0034_execution_jobs_and_leases.sql) · [容量](apps/api/src/db/migrations/0036_execution_queue_limits.sql) |
 | 云端执行 | Worker 按命令和 Native 各自的空闲槽位领取任务。`DockerSandboxProvider` 提供隔离工作区和可选的一次性预热。`EgressCredentialProxy` 在出站时注入提供方凭据。`DEVFLOW_WORKER_BUDGET_ENABLED=true` 开启按调用预算和成员权限核验，独立验收配置已开启。参见[分布式追踪](packages/shared/src/distributed-trace.ts)与[工具重试策略](packages/shared/src/tool-side-effect.ts)。 |
+| 调度与恢复 | 按组织并发、节点容量和任务类别领取，跟踪模型、工具与容器验收。可选的[模型网关](docs/guides/devflow-worker-operations.zh-CN.md)按组织共享熔断与受预算约束的备用路由。中断时有可能已计费的任务先核账。[一万条入队与故障演练](docs/validation/2026-12-13-reliability/README.md) |
 | 交付与复用 | 操作员发布按摘要绑定的 CLI 或服务计划。Worker 在独立容器复现基线，按影响范围先验再全验。通过后可导出候选供审查。符合条件的经验供新任务参考，签收和验收仍独立进行。[执行与验收](apps/worker/src/runner/verified-delivery.ts) · [纠正事件](apps/api/src/db/migrations/0037_delivery_lesson_reviews.sql) |
 | 事件入口 | [0035_ingress_webhooks.sql](apps/api/src/db/migrations/0035_ingress_webhooks.sql) 保存 GitHub 投递去重记录。`POST /api/webhooks/github` 验证原始请求签名与仓库分配后创建工作请求。`GET /api/events/stream` 通过 SSE 向已认证用户推送其组织和项目权限范围内的事件。 |
 
@@ -369,6 +370,7 @@ corepack pnpm verify
 | 命令 | 范围 |
 | --- | --- |
 | `corepack pnpm report:lifecycle` | [离线复算](docs/validation/2026-12-12-lifecycle/README.md)两批交付、失败案例、三执行器对照、记忆排名、队列和容器开销。 |
+| `corepack pnpm test:worker-faults` | 强杀 Worker、重启 API、短暂断开数据库并中断模拟模型响应。需 Docker 和[固定镜像](docs/guides/devflow-worker-operations.zh-CN.md#验证)。 |
 | `corepack pnpm test:task-lifecycle --browser` | 使用临时 Postgres、Docker、Chromium 和固定模型回放完成三个任务。[准备镜像与复现步骤](docs/guides/devflow-task-lifecycle.zh-CN.md) |
 | `corepack pnpm test:memory-ranking` / `corepack pnpm test:memory-settings-electron` | 在独立 Hindsight 容器对照召回、延迟与 Electron 重启后的配置。 |
 | `corepack pnpm report:delivery` | 离线核算[早期长任务、摘要、记忆和执行器对照](docs/validation/2026-12-12-devflow/README.md)。 |

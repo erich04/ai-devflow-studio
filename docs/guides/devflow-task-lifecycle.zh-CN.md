@@ -136,12 +136,12 @@ corepack pnpm test:memory-ranking
 
 ### 队列和容器
 
-从团队数据库 v35 升级时先暂停旧版 API 的新写入和任务领取，等待在途写入完成，备份数据库，再运行一次团队迁移。0036 按已有任务的组织补齐队列额度，0037 扩充任务事件和经验审查索引。迁移完成后再启用新版 API 和 Worker。旧版写入端不执行新准入逻辑，混用可能绕过配额或留下没有调度记录的组织。[升级测试](../../apps/api/src/db/execution-queue-live.test.ts)覆盖已有排队和租用任务、幂等重放、续租、不可改写的历史事件和重复迁移。
+从团队数据库 v35 升级时先暂停旧版 API 的新写入和任务领取，等待在途写入完成，备份数据库，再运行一次团队迁移。0036 按已有任务的组织补齐队列额度，0037 扩充任务事件和经验审查索引。0038 至 0040 加入节点容量、跨租约追踪、模型调用关联和组织级路由。参阅[容量、网关和中断处理](devflow-worker-operations.zh-CN.md)。迁移完成后再启用新版 API 和 Worker。旧版写入端不执行新准入逻辑，混用可能绕过配额或留下没有调度记录的组织。[升级测试](../../apps/api/src/db/execution-queue-live.test.ts)覆盖已有排队和租用任务、幂等重放、续租、不可改写的历史事件和重复迁移。
 
 每条命令独立运行。避免同时跑全量测试或其他负载，以免把机器争抢计入延迟基线。
 
 ```sh
-corepack pnpm bench:queue 10000 24
+corepack pnpm bench:queue 10000 24 --managed
 corepack pnpm bench:workers
 corepack pnpm bench:sandbox 15 1
 corepack pnpm bench:sandbox 15 2

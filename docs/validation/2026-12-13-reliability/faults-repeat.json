@@ -1,0 +1,77 @@
+{
+  "built": true,
+  "recovery": {
+    "apiRestartMs": 240,
+    "replay": "same_job",
+    "outageMs": 168,
+    "replicas": 2,
+    "ready": [
+      200,
+      503,
+      200
+    ],
+    "health": 200
+  },
+  "gateway": {
+    "provider": "loopback fixture",
+    "missingPolicyBlocked": true,
+    "credentialMissRetries": 1,
+    "upstreamRequests": 6,
+    "firstCalls": [
+      "deepseek-flash",
+      "deepseek-flash",
+      "deepseek-v4-pro",
+      "deepseek-v4-pro"
+    ],
+    "beforeOutage": [
+      {
+        "model": "deepseek-flash",
+        "state": "completed",
+        "outcome": "ok",
+        "count": 1
+      },
+      {
+        "model": "deepseek-flash",
+        "state": "failed",
+        "outcome": "unavailable",
+        "count": 1
+      },
+      {
+        "model": "deepseek-flash",
+        "state": "not_sent",
+        "outcome": "ignored",
+        "count": 1
+      },
+      {
+        "model": "deepseek-v4-pro",
+        "state": "completed",
+        "outcome": "ok",
+        "count": 1
+      },
+      {
+        "model": "deepseek-v4-pro",
+        "state": "failed",
+        "outcome": "unavailable",
+        "count": 1
+      }
+    ],
+    "openRejectedWithoutCharge": true,
+    "timeoutMs": 650,
+    "timeoutJobMs": 1112,
+    "upstreamCancelled": true,
+    "killedCleanupMs": 3233,
+    "interrupted": {
+      "attempts": 1,
+      "settlement": "reserved",
+      "resolution": "MODEL_REVIEW_REQUIRED",
+      "earlyReview": "rejected"
+    }
+  },
+  "command": {
+    "orphanRemovedMs": 3281,
+    "takeoverMs": 5396,
+    "epochs": 2,
+    "completions": 1,
+    "staleWrite": "FENCED"
+  }
+}
