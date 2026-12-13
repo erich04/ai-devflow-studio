@@ -509,7 +509,7 @@ function ConversationView({ providerModel, focus, buildTestChat, session, runs, 
       {sendError && <p className="conversation-error" role="alert">{sendError}</p>}
       <label className="sr-only" htmlFor={`compose-${session.id}`}>对话内容</label>
       <textarea ref={textarea} id={`compose-${session.id}`} aria-label="对话内容" value={input} maxLength={12000} onChange={(event) => updateInput(event.target.value)} placeholder={discussionPlaceholder(references) ?? "问进度、查代码、讨论需求或回答问题…"} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
-      <div className="conversation-composer-footer"><span title="本会话所选模型；调用可能产生费用，用量可在顶栏查看">{providerName || '未配置模型'} · {questionCost === null ? '每问费用未知' : questionCost < .001 ? '预计每问不到 $0.001' : `预计每问 $${questionCost.toFixed(3)}`}</span>
+      <div className="conversation-composer-footer"><span title="按当前模型最近最多五轮完整回答的用量估算下次提问。已结算费用请查看顶部会话用量。">{providerName || '未配置模型'} · {questionCost === null ? '下次提问暂无估价' : questionCost < .001 ? '下次提问预计不到 $0.001' : `下次提问预计 $${questionCost.toFixed(3)}`}</span>
         {busy ? <button type="button" className="ghost-button" aria-label="停止调查" onClick={() => void command({ type: 'cancel', ...scope })}><Square size={15} />停止</button> : <button className="primary-button" type="submit" aria-label="发送消息" title="Enter 发送 · Shift+Enter 换行" aria-description="Enter 发送；Shift+Enter 换行" disabled={!input.trim() || !providerId || sending || Boolean(modelReadinessError)}><ArrowUp size={18} /></button>}
       </div>
     </form>

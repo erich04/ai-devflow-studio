@@ -125,11 +125,13 @@ export function ConversationUsage({
     <DetailPopover
       className="conversation-usage-button"
       title={`当前会话用量 · ${usage.status}`}
+      triggerLabel={`当前会话用量 · ${usage.status} · 用量 ${usage.reported ? short : '—'} · ${settlement.label}`}
       label={
         <>
           <Gauge size={16} />
           <span className="usage-label">
-            用量 {usage.reported ? short : '—'} · {settlement.label}
+            用量 {usage.reported ? short : '—'}
+            <span className="usage-charge"> · {settlement.label}</span>
           </span>
           {usage.partial && <small>{usage.reported ? '部分' : '未返回'}</small>}
         </>
@@ -137,6 +139,8 @@ export function ConversationUsage({
     >
       <p>当前会话累计的模型用量；不代表上下文窗口占用。答疑的费用不计入本任务。</p>
       <dl className="detail-values">
+        <dt>会话费用</dt>
+        <dd>{settlement.label}</dd>
         <dt>累计 Token</dt>
         <dd>{usage.reported ? usage.total.toLocaleString() : '未提供'}</dd>
         <dt>输入 Token</dt>

@@ -318,6 +318,7 @@ try {
   await expect(page.getByRole('button', { name: '停止调查', exact: true })).toBeVisible()
   releaseReasoning()
   await readyText('这是独立展示的最终回答。')
+  await expect(page.getByTestId('workbench-workspace').locator('.conversation-composer-footer')).toContainText('下次提问预计')
   // The model got the reference block; the bubble shows only the chip line and the typed text (AC43).
   expect(JSON.stringify(requests.slice(callsBeforeChip))).toContain('【引用材料】')
   const firstBubble = page.locator('.conversation-message--user').first()
@@ -511,6 +512,17 @@ try {
   await readyText('已停止调查')
   await page.getByRole('textbox', { name: '对话内容' }).fill('重启后继续输入')
   await page.getByTestId('node-inspector').getByRole('tab', { name: '当前工作', exact: true }).click()
+  // Long settled and pending amounts must fit beside tabs even when a wide
+  // window has a 320px discussion pane. Exercise actual hit testing.
+  const strip = page.getByTestId('workbench-workspace').locator('.workspace-tab-strip')
+  expect(await strip.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  expect(await strip.getByRole('tablist').evaluate(el => el.clientWidth)).toBeGreaterThanOrEqual(94)
+  await strip.getByRole('button', { name: '会话历史' }).click({ trial: true })
+  await strip.getByRole('button', { name: /当前会话用量/ }).click()
+  const ledger = page.getByRole('dialog', { name: /当前会话用量/ })
+  await expect(ledger).toContainText(/已确认 \$[\d.]+/)
+  await page.keyboard.press('Escape')
+  await expect(ledger).toHaveCount(0)
   await secondTab.click()
   const persisted = await page.evaluate((projectId) => window.aiDevFlowDesktop.workbenchConversation({ type: 'list', projectId }), project.id)
   expect(persisted.conversations).toHaveLength(2)

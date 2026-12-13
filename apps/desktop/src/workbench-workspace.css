@@ -50,7 +50,7 @@
 .unified-workflow.workflow-view--list .stage-grid { grid-template-columns: minmax(0, 1fr); }
 .unified-workflow.workflow-view--list .stage-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); align-items: start; }
 .workbench-workspace { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-.workspace-tab-strip { flex: 0 0 47px; display: flex; align-items: stretch; border-bottom: 1px solid var(--border); min-width: 0; }
+.workspace-tab-strip { container: conversation-bar / inline-size; flex: 0 0 47px; display: flex; align-items: stretch; border-bottom: 1px solid var(--border); min-width: 0; }
 .conversation-dialog { display: flex; flex-direction: column; width: min(680px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); min-height: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 .conversation-dialog-header, .conversation-dialog-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 16px 20px; }
 .conversation-dialog-header { justify-content: space-between; border-bottom: 1px solid var(--border); }
@@ -281,6 +281,18 @@
 .detail-values dd { margin: 0; text-align: right; }
 .conversation-usage-button { display: flex; align-items: center; gap: 5px; flex: none; background: transparent; border: 0; border-left: 1px solid var(--border); color: var(--text-muted); cursor: pointer; padding: 8px; font: inherit; font-size: var(--font-size-xs); }
 .conversation-usage-button small { color: var(--accent); }
+.conversation-usage-button .usage-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conversation-usage-button { max-width: 50%; }
+.conversation-usage-button svg { flex-shrink: 0; }
+/* The split pane can be narrow even on a wide display. Preserve a tab and
+   three actions. The gauge always opens the complete cost and token ledger. */
+@container conversation-bar (max-width: 620px) {
+  .conversation-usage-button .usage-charge, .conversation-usage-button small { display: none; }
+}
+@container conversation-bar (max-width: 410px) {
+  .conversation-usage-button .usage-label { display: none; }
+  .workspace-tabs [role='tab'] { max-width: clamp(94px, 100cqi - 152px, 190px); }
+}
 .app-shell > .status-strip.grouped-status { display: flex; flex-wrap: wrap; align-items: stretch; gap: 4px 12px; overflow: visible; padding: 4px 20px; height: auto; min-width: 0; }
 .global-status-trigger { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; background: transparent; color: var(--text-muted); border: 0; border-radius: 5px; font: inherit; font-size: var(--font-size-xs); text-align: left; padding: 6px 8px; cursor: pointer; overflow-wrap: anywhere; }
 .global-status-trigger strong { color: var(--text); }

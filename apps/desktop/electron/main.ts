@@ -2804,6 +2804,8 @@ let workbenchConversationService: Promise<WorkbenchConversationService> | undefi
 async function getWorkbenchConversationService() {
   workbenchConversationService ??= getStore().then(async (store) => {
     const service = new WorkbenchConversationService({
+      store,
+      memory: store,
       readCost: async session => {
         const scope = await modelCallAccountingScope(store)
         if (session.localProjectId !== scope.localProjectId) throw new Error('请切换到已配对的项目。')
@@ -2815,8 +2817,6 @@ async function getWorkbenchConversationService() {
       },
       nativeReadOnlyPilotEnabled: process.env.DEVFLOW_NATIVE_READONLY_PILOT_ENABLED === '1',
       nativeConversationsEnabled: process.env.DEVFLOW_NATIVE_CONVERSATIONS_ENABLED !== '0',
-      store,
-      memory: store,
       resolveProvider: (id, projectId) => resolveAgentProvider(store, id, projectId),
       openHarness: async ({ project, providerId, signal, query, investigationBudget }) => {
         const metadata = (await store.listProviderCredentials()).find((item) => item.providerId === providerId)
