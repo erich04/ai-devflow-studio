@@ -180,11 +180,15 @@ const modelServer = createServer(async (request, response) => {
       response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: null, reasoning_content: 'Freeze behavioral acceptance before implementation.', tool_calls }, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 120, completion_tokens: 30, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 120 } }))
       return
     }
-    if (!legacyFixture && body.tools?.some(tool => tool.function.name === 'read_file')) {
+    const peer = body.tools?.some(tool => tool.function.name === 'report_findings')
+    if (!legacyFixture && (peer || body.tools?.some(tool => tool.function.name === 'read_file'))) {
       const results = body.messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content))
       const read = ['read_file', { path: 'src/message.js' }]
       const write = ['write_file', { path: 'src/message.js', expectedHash: results[auto || fast ? 0 : 1]?.hash, content: 'export const message = "new"\n' }]
-      const operations = fast ? [read, write] : [
+      const operations = peer ? [
+        ['inspect_diff', { path: 'src/message.js' }],
+        ['report_findings', { summary: '已查看消息导出，修改与确认的目标一致。', verdict: 'ready', sources: ['src/message.js'] }],
+      ] : fast ? [read, write] : [
         ...(auto ? [read, ['request_agent', { reason: 'more_context' }]] : [['glob_files', { pattern: 'src/**' }], read]),
         ['update_plan', { objectiveVersion: 1, expectedVersion: 0, id: 'edit-message', kind: 'implement', title: '更新消息导出', status: 'in_progress', writeScope: ['src/message.js'] }],
         ['request_user_input', { text: 'Should the message become new?', options: ['Yes'] }],
@@ -193,6 +197,11 @@ const modelServer = createServer(async (request, response) => {
         ['propose_changeset', { summary: 'Updated the human-confirmed message using source evidence.' }],
       ]
       if (results.some(result => result.error) || results.length >= operations.length) throw new Error(`Unexpected tool history: ${JSON.stringify(results)}`)
+      if (peer && results.length) {
+        expect(results[0].content).toContain('old')
+        expect(results[0].content).toContain('new')
+        expect(body.tools.map((tool) => tool.function.name)).not.toContain('write_file')
+      }
       const [name, input] = operations[results.length]
       const args = JSON.stringify(input), half = Math.floor(args.length / 2)
       response.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -614,7 +623,7 @@ try {
     }
     expect(review.revision.files.map(file => file.path)).toEqual(['src/message.js'])
     expect(await readFile(path.join(repositoryPath, 'src/message.js'), 'utf8')).toBe('export const message = "old"\n')
-    const panel = page.getByRole('region', { name: 'Native 编码任务', exact: true })
+    const panel = page.getByRole('region', { name: 'Native 编码任务', exact: true }).first()
     const reviewHeading = panel.getByText(/等待最终改动审查/)
     await expect(reviewHeading).toBeVisible()
     await expect(page.getByText('等待你审查改动', { exact: true })).toBeVisible()
@@ -626,12 +635,36 @@ try {
       await reviewHeading.evaluate(element => element.scrollIntoView({ block: 'start' }))
       await page.screenshot({ path: path.join(output, (manualAcceptance ? 'manual' : nativeMode) + '-review.png'), fullPage: true })
     }
+    if (auto && !liveRoot) {
+      const ask = panel.getByRole('button', { name: '请求独立审查', exact: true })
+      await ask.click()
+      await expect(panel.getByText('独立审查 · 未发现阻塞问题', { exact: true })).toBeVisible({ timeout: 30000 })
+      const audited = await get()
+      expect(audited.peerReview).toMatchObject({
+        revisionDigest: review.revision.digest,
+        verdict: 'ready',
+        sources: ['src/message.js'],
+      })
+      expect(audited.children).toHaveLength(1)
+      expect(audited.children[0]).toMatchObject({ role: 'reviewer', attempts: 2, inputTokens: 240, outputTokens: 60 })
+      const result = panel.getByRole('region', { name: '独立审查结论' })
+      if (process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT) {
+        await result.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+        await result.screenshot({ path: path.join(process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT, 'review-opinion.png') })
+        await page.setViewportSize({ width: 1000, height: 820 })
+        await result.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+        expect(await result.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+        await result.screenshot({ path: path.join(process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT, 'review-narrow.png') })
+        await page.setViewportSize({ width: 1440, height: 900 })
+      }
+    }
     for (const checkbox of await panel.getByRole('checkbox').all()) await checkbox.check()
     if (manualAcceptance) await panel.getByRole('textbox', { name: '实际人工检查依据', exact: true }).fill('Checked the exact frozen diff: message is exported as new. No automated test was performed.')
     await panel.getByRole('button', { name: manualAcceptance ? '确认人工验收并批准' : '批准最终改动', exact: true }).click()
     await expect.poll(async () => (await get()).status, { timeout: 30000 }).toBe('completed')
     const approved = await get()
     expect(approved.status).toBe('completed')
+    if (auto && !liveRoot) expect(approved.peerReview.decision).toBe('accepted')
     if (!liveRoot && !fast) expect(approved.plan.nodes[1]).toMatchObject({ kind: 'verify', status: 'done', evidenceRefs: [approved.evidence.at(-1).id] })
     await expect.poll(async () => {
       const state = await page.evaluate(() => window.aiDevFlowDesktop.loadState())
@@ -657,7 +690,7 @@ try {
     if (liveRoot) {
       await page.screenshot({ path: path.join(liveRelay.directory, 'completed.png'), fullPage: true })
       liveEvidence = { model: 'deepseek-flash', realElectron: true, backend: 'isolated demo team; real SQLite and Git; no claim of PostgreSQL end-to-end coverage', review, approved, codingRun: saved, testEvidence: state.testEvidence.find(item => item.id === saved.testEvidenceId), deliveredContent: await readFile(path.join(workspace.worktreePath, 'src/message.js'), 'utf8') }
-    } else expect(modelRequests.filter(request => request.tools?.some(tool => tool.function.name === 'read_file'))).toHaveLength(fast ? 2 : 7)
+    } else expect(modelRequests.filter(request => request.tools?.some(tool => tool.function.name === 'read_file') && !request.tools?.some(tool => tool.function.name === 'report_findings'))).toHaveLength(fast ? 2 : 7)
     const migrated = await page.evaluate(input => window.aiDevFlowDesktop.saveCodingRuntimeConfiguration(input), { projectId: project.id, executor: 'native-model', providerId: 'deepseek-native-smoke', nativeVersion: 2 })
     expect(migrated.nativeMode).toBe('fast')
     expect(migrated.nativeVersion).toBeUndefined()

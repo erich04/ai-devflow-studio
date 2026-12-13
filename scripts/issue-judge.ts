@@ -11,7 +11,8 @@ import { referenceFiles, type IssueFiles, type IssueWorkload } from './issue-wor
 
 // Only the host sees the expected rows and pass criteria. Each run receives a
 // bounded text snapshot, never a real checkout, credentials or the Docker socket.
-async function observe(files: IssueFiles, argv: string[], image: string) {
+export async function observe(files: IssueFiles, argv: string[], image: string) {
+  assert(/^node@sha256:[a-f0-9]{64}$/u.test(image),'Expected an immutable Node image')
   const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'devflow-issue-')))
   try {
     await chmod(dir, 0o755)

@@ -1,3 +1,4 @@
+import { validateChildScope } from './native-coding-delegation'
 import { validateCapacityEvidence, type CodingCapacityEvidence } from './native-coding-capacity'
 import { validateCodingPlanHistory } from './native-coding-plan'
 import { isDeepStrictEqual } from 'node:util'
@@ -95,8 +96,8 @@ export type NativeCodingSession = {
   permissions: CodingOperationPermission[]
   compactions: CodingCompaction[]
   taskBudget?: import('@ai-devflow/shared').ModelTaskBudget
-  parent?: { sessionId: string; codingRunId: string; objectiveVersion: number; baseDigest: string; mode: 'read_only' | 'isolated_coding'; paths: string[] }
-  children: Array<{ sessionId: string; codingRunId: string; title: string; state: 'active' | 'included' | 'excluded'; mergedChangeSetId?: string }>
+  parent?: { sessionId: string; codingRunId: string; objectiveVersion: number; baseDigest: string; role?: import('@ai-devflow/shared').CodingChildRole; reviewRevision?: string; mode: 'read_only' | 'isolated_coding'; paths: string[] }
+  children: Array<{ sessionId: string; codingRunId: string; title: string; state: 'active' | 'included' | 'excluded'; stale?: boolean; mergedChangeSetId?: string; reviewRevision?: string; reviewDecisions?: import('@ai-devflow/shared').CodingPeerDecision[] }>
   /** Private preparation is accounted with the root, but is not a callable child. */
   acceptanceWorkers?: CodingAcceptanceWorker[]
   privateAcceptanceFor?: { rootSessionId: string; rootCodingRunId: string; objectiveVersion: number; sourceDigest: string; baselineDigest: string }
@@ -228,6 +229,31 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
   for (const interval of session.activity) if (typeof interval.unitId !== 'string' || !natural(interval.startedAt) || (interval.endedAt !== undefined && (!natural(interval.endedAt) || interval.endedAt < interval.startedAt))) throw new Error('Invalid coding activity')
   for (const compaction of session.compactions) if (!natural(compaction.through) || compaction.through < 1 || compaction.through > session.transcript.length || !digest(compaction.sourceDigest) || typeof compaction.summary !== 'string' || compaction.summary.length > 16000 || !identifier(compaction.attemptId)) throw new Error('Invalid coding compaction')
   if (session.parent && (!identifier(session.parent.sessionId) || !identifier(session.parent.codingRunId) || !digest(session.parent.baseDigest) || !['read_only', 'isolated_coding'].includes(session.parent.mode) || !Array.isArray(session.parent.paths))) throw new Error('Invalid coding delegation')
+  if (session.parent) {
+    validateChildScope(session.parent)
+    if (
+      session.parent.role === 'reviewer'
+        ? !digest(session.parent.reviewRevision)
+        : session.parent.reviewRevision !== undefined
+    )
+      throw new Error('Invalid reviewer binding')
+  }
+  for (const entry of session.children) {
+    if (entry.reviewRevision !== undefined && !digest(entry.reviewRevision)) throw new Error('Invalid peer revision')
+    if (entry.reviewDecisions !== undefined && !Array.isArray(entry.reviewDecisions))
+      throw new Error('Invalid peer decision history')
+    for (const decision of entry.reviewDecisions ?? []) {
+      if (
+        !decision ||
+        !entry.reviewRevision ||
+        !['accepted', 'overridden', 'returned'].includes(decision.decision) ||
+        !decision.actorId ||
+        !Number.isFinite(Date.parse(decision.at)) ||
+        (decision.decision === 'overridden' && !decision.reason?.trim())
+      )
+        throw new Error('Invalid peer decision')
+    }
+  }
   if (session.question && (!identifier(session.question.id) || !identifier(session.question.toolCallId) || typeof session.question.text !== 'string' || !session.question.text.trim() ||
     !Array.isArray(session.question.options) || session.question.options.some(option => typeof option !== 'string') || session.question.objectiveVersion !== session.objectiveVersion)) throw new Error('Invalid coding question')
   if (session.binding?.permissionPolicy) {
@@ -237,6 +263,26 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
   }
   validateCodingPlanHistory(session, previous)
   if (previous) {
+    if (
+      !isDeepStrictEqual(previous.parent, session.parent) ||
+      (previous.parent && !isDeepStrictEqual(previous.taskBudget, session.taskBudget))
+    )
+      throw new Error('Child task authority is immutable')
+    for (const [i, entry] of previous.children.entries()) {
+      const next = session.children[i]
+      if (
+        !next ||
+        entry.codingRunId !== next.codingRunId ||
+        entry.sessionId !== next.sessionId ||
+        entry.reviewRevision !== next.reviewRevision ||
+        (entry.reviewDecisions &&
+          !isDeepStrictEqual(entry.reviewDecisions, next.reviewDecisions?.slice(0, entry.reviewDecisions.length))) ||
+        (entry.mergedChangeSetId &&
+          (entry.mergedChangeSetId !== next.mergedChangeSetId || entry.state !== next.state)) ||
+        (entry.state === 'excluded' && next.state !== 'excluded')
+      )
+        throw new Error('Child task history cannot be rebound')
+    }
     if (!isDeepStrictEqual(previous.binding?.approvedVerification, session.binding?.approvedVerification)) throw new Error('Approved verification is immutable')
     if (!isDeepStrictEqual(previous.privateAcceptanceFor, session.privateAcceptanceFor)) throw new Error('Private acceptance ownership is immutable')
     if (previous.acceptanceWorkers && !isDeepStrictEqual(session.acceptanceWorkers?.slice(0, previous.acceptanceWorkers.length), previous.acceptanceWorkers))

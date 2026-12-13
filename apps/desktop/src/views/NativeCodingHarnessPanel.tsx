@@ -1,3 +1,4 @@
+import { DelegateSummary, DelegateDetails, IndependentReview } from './NativeCodingCollaboration'
 import { useCallback, useEffect, useState } from 'react'
 import { nativePolicyLabel } from '@ai-devflow/shared'
 import type { NativeCodingEscalation, CodingHarnessCommand, CodingHarnessSnapshot, CodingHarnessStatus, CodingHarnessDetail, CodingModelRetryReason, CodingPermissionMode } from '@ai-devflow/shared'
@@ -30,6 +31,7 @@ const pauseReasons: Record<string, string> = {
   provider_authentication_failed: '模型服务拒绝了当前 API Key（HTTP 401），任务已暂停。请在「设置／模型与执行方式」中检查这个 Provider 的 API Key，更新后重启应用，再点“继续”。',
   provider_unavailable: '模型服务暂时不可用（限流、过载或服务出错），自动重试已用完或服务端要求等待更久，任务已暂停。请稍后点“继续”。',
   invalid_tool_batch: '模型连续两轮返回无效的工具调用，任务已暂停。可以补充说明后点“继续”。',
+  output_length: '最近一次输出超长被截断，未执行残缺的调用。可补充说明，要求缩小单次编辑或分批补充测试，再点“继续”。',
   no_progress: '提醒过一次之后，模型仍在重复相同的操作且没有新结果，任务已暂停。可以补充说明后点“继续”。',
   independent_verification_plan_invalid: '未能生成有效的独立验收检查，编码尚未继续。请核对需求是否明确、能否自动验证，再补充说明或继续尝试。',
   independent_verification_preflight_unavailable: '独立验收的预检环境未能运行，编码尚未继续。请检查依赖安装和执行记录。',
@@ -120,13 +122,13 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
   if (!snapshot) return <div aria-live="polite">{error || '正在读取 Native 任务…'}</div>
   const finished = ['completed', 'cancelled', 'failed'].includes(snapshot.status)
   const policy = snapshot.policy
-  const title = policy ? nativePolicyLabel(policy) : 'v3'
+  const title = snapshot.parent ? (snapshot.parent.mode==='read_only'?'只读子任务':'隔离编码子任务') : policy ? nativePolicyLabel(policy) : 'v3'
   const pendingRetry = snapshot.modelRetries?.recent.find(item => item.pending)
   const viewingMemoryCheck = snapshot.detail?.kind === 'message' &&
     snapshot.memoryChecks?.items.some(item => item.messageId === snapshot.detail?.id)
   const detailPanel = snapshot.detail ? <section aria-label="完整内容分页"><h4>{snapshot.detail.kind === 'diff' ? '改动全文' : '记录全文'} · {snapshot.detail.id}</h4><pre>{snapshot.detail.text}</pre><p>字符 {snapshot.detail.offset}–{snapshot.detail.offset + snapshot.detail.text.length} / {snapshot.detail.total}</p><button disabled={snapshot.detail.previous === null} onClick={() => void detail({ ...snapshot.detail!, offset: snapshot.detail!.previous! })}>上页内容</button><button disabled={snapshot.detail.next === null} onClick={() => void detail({ ...snapshot.detail!, offset: snapshot.detail!.next! })}>下页内容</button></section> : null
   return <section className="agent-evidence-card native-coding-harness" aria-label="Native 编码任务">
-    <div className="section-heading"><strong>Native {title} · {snapshot.status === 'completed' && snapshot.manualValidationPlan ? '人工验收完成（无自动测试）' : labels[snapshot.status]}</strong><span>{snapshot.steps} 轮 · 活跃 {Math.ceil(snapshot.activeMilliseconds / 1000)} 秒</span></div>
+    <div className="section-heading"><strong>Native {title} · {snapshot.status === 'completed' && snapshot.manualValidationPlan ? '人工验收完成（无自动测试）' : snapshot.parent && snapshot.status==='review'?'已返回结果':labels[snapshot.status]}</strong><span>{snapshot.steps} 轮 · 活跃 {Math.ceil(snapshot.activeMilliseconds / 1000)} 秒</span></div>
     {error ? <p role="alert">{error}</p> : null}
     {policy?.mode === 'auto' && !policy.escalation && snapshot.status === 'waiting_permission' && !snapshot.permission
       ? <p>先用 Fast 做局部修改。需要更多调查时可转入 Agent，命令、网络和费用仍受本次授权限制。</p> : null}
@@ -200,16 +202,17 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
     </section> : null}
     {snapshot.revision ? <div className="coding-changeset-review"><h4>候选修订 · {snapshot.revision.summary}</h4><p className="meta revision-digest">{snapshot.revision.digest}</p>
       {snapshot.revision.files.length ? snapshot.revision.files.map(file => <details key={file.path}><summary>{file.kind} · {file.sourcePath ? `${file.sourcePath} → ` : ''}{file.path}{file.binary ? ' · 二进制' : ''}</summary><pre>{file.diff}</pre>{file.truncated ? <button onClick={() => void detail({ kind: 'diff', id: file.path, revisionDigest: snapshot.revision!.digest, offset: 0 })}>改动较长，逐页查看全文</button> : null}</details>) : <p>无需代码变更，仍需批准并运行验证。</p>}
+      {snapshot.peerReview && <IndependentReview review={snapshot.peerReview}/>}
       {!snapshot.controlUnavailableReason && snapshot.status === 'review' && !snapshot.parent ?
         <RevisionApproval
           key={JSON.stringify([snapshot.sessionId, snapshot.objectiveVersion, snapshot.revision.digest,
-            snapshot.acceptance, snapshot.manualValidationPlan, snapshot.memoryChecks])}
+            snapshot.acceptance, snapshot.manualValidationPlan, snapshot.memoryChecks, snapshot.peerReview])}
           snapshot={snapshot} digest={snapshot.revision.digest} busy={busy} command={command} /> : null}
       {snapshot.revisionPage && snapshot.revisionPage.total > 30 ? <p>文件 {snapshot.revisionPage.offset + 1}–{snapshot.revisionPage.offset + snapshot.revision.files.length} / {snapshot.revisionPage.total} <button disabled={snapshot.revisionPage.previous === null} onClick={() => void page('revisionOffset', snapshot.revisionPage!.previous)}>上一页文件</button><button disabled={snapshot.revisionPage.next === null} onClick={() => void page('revisionOffset', snapshot.revisionPage!.next)}>下一页文件</button></p> : null}
     </div> : null}
     {snapshot.evidence.map(evidence => <p key={evidence.id}>{evidence.status} · {evidence.summary}</p>)}
     {snapshot.children.some(child => child.status === 'waiting_permission') ? <p role="status">子任务需要授权，请在下方核对并处理。</p> : null}
-    {snapshot.children.map(child => <details key={child.id} open={child.status === 'waiting_permission' || child.status === 'waiting_input'}><summary>{child.title} · {child.status}</summary><NativeCodingHarnessPanel codingRunId={child.id} api={api} /></details>)}
+    {snapshot.children.map(child => <details key={child.id} open={child.status === 'waiting_permission' || child.status === 'waiting_input'}><DelegateSummary child={child}/><DelegateDetails child={child}/><NativeCodingHarnessPanel codingRunId={child.id} api={api} /></details>)}
     {snapshot.permissionPolicy ? <details><summary>权限规则与记录 · 已询问 {snapshot.permissionPolicy.humanPrompts} 次，自动判定 {snapshot.permissionPolicy.automaticDecisions} 次</summary><p>{snapshot.permissionPolicy.mode === 'ask' ? '逐条确认' : snapshot.permissionPolicy.mode === 'sandbox_rules' ? '沙箱内按规则放行' : '无人值守'}。拒绝优先于询问，询问优先于允许。任务授权在修改目标或到期后失效。</p>{snapshot.permissionPolicy.rules.length ? snapshot.permissionPolicy.rules.map((rule, index) => <p key={index}>{rule.decision} · <code>{JSON.stringify(rule.prefix)}</code></p>) : <p>尚未配置命令规则，额外操作默认需要确认。</p>}</details> : null}
     {snapshot.modelRetries ? <details><summary>模型请求自动重试（{snapshot.modelRetries.total} 次）</summary>{snapshot.modelRetries.recent.map(item => <p key={item.attemptId}>第 {item.step} 步 · {retryReasons[item.reason]} · 第 {item.number}/{item.limit} 次 · 等待 {Math.ceil(item.delayMs / 1000)} 秒{item.retryAfterMs !== undefined ? '（模型服务指定）' : ''}</p>)}</details> : null}
     {snapshot.diagnostics ? <details><summary>恢复诊断与资料保留</summary><p>检查点 {snapshot.diagnostics.checkpoint} · 目标版本 {snapshot.diagnostics.objectiveVersion} · {snapshot.diagnostics.profile === 'os_sandbox' ? '系统沙箱' : snapshot.diagnostics.profile === 'container' ? '受管容器' : '本机可信执行'} · {snapshot.diagnostics.writerActive ? '执行单元尚未退出' : '当前无执行单元'}</p><p>未确定操作：{snapshot.diagnostics.uncertainTotal}。未知请求不会自动重发，未知工具效果须先对账。</p>{snapshot.diagnostics.uncertainOperations.map(item => <p key={item.id}>{item.kind} · {item.id} · {item.status}</p>)}<p>{snapshot.storage?.reason}</p>{!snapshot.controlUnavailableReason && snapshot.storage?.cleanupAllowed ? <button disabled={busy} onClick={() => void command({ type: 'cleanup_scratch' })}>清理可重建工作副本，保留全部证据</button> : null}</details> : null}
@@ -217,7 +220,9 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
       {snapshot.historyPage ? <p><button disabled={snapshot.historyPage.previous === null} onClick={() => void page('historyOffset', snapshot.historyPage!.previous)}>更早记录</button><button disabled={snapshot.historyPage.next === null} onClick={() => void page('historyOffset', snapshot.historyPage!.next)}>后续记录</button></p> : null}
     </details>
     {!viewingMemoryCheck && detailPanel}
-    {snapshot.controlUnavailableReason ? null : !finished ? <>
+    {snapshot.controlUnavailableReason ? null : snapshot.parent?.role==='reviewer' ? (
+      ['ready','running'].includes(snapshot.status)?<button disabled={busy} onClick={()=>void command({type:'cancel'})}>停止本次审查</button>:null
+    ) : !finished ? <>
       <label>补充说明或回答<textarea aria-label="补充说明或回答" value={text} onChange={event => setText(event.target.value)} /></label>
       {snapshot.status === 'reconciling' && snapshot.pauseReason === 'model_delivery_unknown' ? <p>上一次请求可能已经产生费用，无法确认是否收到完整结果。<button disabled={busy} onClick={() => void command({ type: 'retry_unknown' })}>知情授权一次新请求（可能重复计费）</button></p> : null}
       {snapshot.status === 'paused' && snapshot.pauseReason === 'task_limit' && snapshot.limits && !snapshot.parent ? <p>金额与 token 总额度保持原授权。<button disabled={busy} onClick={() => void command({ type: 'extend_limits', maxSteps: Math.min(10000, snapshot.limits!.maxSteps + 40), maxActiveMilliseconds: Math.min(24 * 60 * 60_000, snapshot.limits!.maxActiveMilliseconds + 30 * 60_000) })}>增加 40 步与 30 分钟</button></p> : null}
@@ -241,7 +246,22 @@ function RevisionApproval({ snapshot, digest, busy, command }: {
   const complete = snapshot.acceptance?.every(c => confirmedCriteria.includes(c.id)) ?? true
   const identity = { revisionDigest:digest, objectiveVersion:snapshot.objectiveVersion }
   const proof = manualEvidence.trim()
+  const [override, setOverride] = useState('')
+  const offer = snapshot.reviewOffer
+  const review = snapshot.peerReview
+  const waiting = review?.verdict === 'pending'
+  const needsReason = Boolean(review && !waiting && review.verdict !== 'ready')
   return <div className="revision-approval">
+    {offer && !review && <div className="native-peer-review">
+      <h4>需要第二份意见？</h4>
+      <p>让同一模型用独立会话只读核对任务、验收条目和这版代码。最多 {offer.maxSteps} 步、{offer.maxTokens} tokens、${offer.maxCostUsd}，共用剩余额度。</p>
+      {!!offer.reservedSteps && <p>为可能的返修预留 {offer.reservedSteps} 步，实际仍受总额度限制。</p>}
+      <button disabled={busy} onClick={()=>void command({type:'request_review',...identity})}>请求独立审查</button>
+    </div>}
+    {needsReason&&<label>保留当前修改的依据
+      <textarea aria-label="保留当前修改的依据" value={override} maxLength={2000} onChange={event=>setOverride(event.target.value)}/>
+      <small>可以直接退回修改。若决定批准，请说明如何核对审查意见或弥补缺失的证据。</small>
+    </label>}
     {snapshot.acceptance?.length ? <fieldset>
       <legend>核对已确认需求中的验收条目</legend>
       {snapshot.acceptance.map(criterion => <label key={criterion.id}>
@@ -260,12 +280,12 @@ function RevisionApproval({ snapshot, digest, busy, command }: {
       <p>请确认已检查这份冻结修订。宿主会核对交付字节，不运行自动测试。</p>
     </div> : null}
     <div className="revision-actions">
-      <button className="confirm-revision" disabled={busy || !complete || Boolean(snapshot.manualValidationPlan && !proof)}
-        onClick={() => void command({ type:'approve', ...identity, confirmedCriteria,
+      <button className="confirm-revision" disabled={busy || waiting || (needsReason&&!override.trim()) || !complete || Boolean(snapshot.manualValidationPlan && !proof)}
+        onClick={() => void command({ type:'approve', ...identity, confirmedCriteria,...(needsReason&&{reviewOverride:override.trim()}),
           ...(snapshot.manualValidationPlan ? { manualValidationEvidence: proof } : {}) })}>
         {snapshot.manualValidationPlan ? '确认人工验收并批准' : '批准最终改动'}
       </button>
-      <button disabled={busy} onClick={() => void command({type:'reject',...identity})}>退回继续改进</button>
+      <button disabled={busy||waiting} onClick={() => void command({type:'reject',...identity})}>退回继续改进</button>
     </div>
   </div>
 }

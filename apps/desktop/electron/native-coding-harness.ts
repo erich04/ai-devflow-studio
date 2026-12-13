@@ -1,3 +1,6 @@
+import { activeDelegation, childWriteAllowed } from './native-coding-delegation'
+import { childRunId, prepareChild } from './native-coding-child-session'
+import { currentReviewAuthority, openReviewSource, peerReview, reviewOffer, settleReview } from './native-coding-peer-review'
 import { locateCodingIdentifiers, rankCodingPaths } from './coding-repository-focus'
 import { initialCodingCriteria, independentReceipt } from './native-coding-criteria'
 import { assertCodingMemoryReadsCurrent, bindCodingMemorySearch } from './native-coding-memory'
@@ -6,7 +9,7 @@ import { registeredProjectMemory } from './coding-context'
 import { codingPolicy } from './native-coding-policy'
 import { completeCodingPlan } from './native-coding-plan'
 import { codingHarnessSnapshot, markCodingDeliveryConflict, currentCodingDeliveryDigest } from './native-coding-projection'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { nativePolicyLabel, parseCodingHarnessCommand, parseCodingCommandRules, decideCodingCommand, sanitizeCodingDiffArtifact, redactSensitiveText, type AgentProvider, type CodingAgentRun, type CodingHarnessCommand, type CodingHarnessSnapshot, type CodingHarnessPage, type TestEvidence, type ModelCostRecord } from '@ai-devflow/shared'
@@ -16,7 +19,7 @@ import { loadBaseAcceptance, prepareAcceptance, verifyAcceptance } from './accep
 import { createNativeCodingSession, mutateNativeCodingSession, type NativeCodingSession } from './native-coding-session'
 import { NativeCodingLoop } from './native-coding-loop'
 import { createNativeCodingTools } from './native-coding-tools'
-import { CodingCandidateWorkspace, atomicCodingFile, codingDigest, snapshotCodingTree, type CodingRevision, type CodingManifest } from './coding-candidate-workspace'
+import { CodingCandidateWorkspace, codingDigest, snapshotCodingTree, type CodingRevision } from './coding-candidate-workspace'
 import { CodingCommandRunner, type CodingCommandPlan, type CodingExecutionProfile } from './coding-command-runner'
 import { codingCommandFeedback } from './coding-command-feedback'
 import { applyAndVerifyCodingRevision, recoverCodingDelivery, type CodingVerificationResult } from './coding-evidence-v3'
@@ -117,7 +120,17 @@ function createHarnessService(host: HarnessHost): Harness {
       await commandQueues.get(id)?.catch(() => undefined)
       const sessions = [root, ...await Promise.all(root.children.filter(child => child.state === 'active').map(child => read(child.codingRunId))), ...await codingAcceptanceWorkers(host.store, root)]
       for (const session of sessions) {
-        if (terminal(await read(session.codingRunId))) continue
+        const latest = await read(session.codingRunId)
+        if (terminal(latest)) continue
+        // A time limit can interrupt a reviewer, but must not reopen the
+        // author loop or discard the operator's gate on the frozen version.
+        if (
+          reason === 'task_limit' &&
+          session.codingRunId === id &&
+          latest.status === 'review' &&
+          latest.children.some((entry) => entry.reviewRevision && entry.state === 'active')
+        )
+          continue
         if (!session.binding?.executionGranted) continue
         const core = await loadCore(session, async () => {})
         const durableWait = ['waiting_input', 'waiting_permission', 'waiting_task', 'review'].includes(session.status)
@@ -148,10 +161,19 @@ function createHarnessService(host: HarnessHost): Harness {
   }
   async function assertGrantCurrent(session: NativeCodingSession) {
     await checkMemory(session)
-    if (!(Date.parse(session.binding!.authorizationExpiresAt ?? session.createdAt) > Date.now())) throw new Error('authorization_expired')
+    if (!(Date.parse(session.binding!.authorizationExpiresAt ?? session.createdAt) > Date.now()))
+      throw new Error('authorization_expired')
     if (session.parent) {
       const parent = await read(session.parent.codingRunId)
-      if (parent.objectiveVersion !== session.parent.objectiveVersion || parent.pendingInput.length || !['ready', 'running', 'waiting_input', 'waiting_task', 'waiting_permission'].includes(parent.status) || parent.children.find(child => child.codingRunId === session.codingRunId)?.state !== 'active') throw new Error('Delegated authority is no longer current')
+      if (session.parent.role === 'reviewer') {
+        if (!currentReviewAuthority(parent, session)) throw new Error('Independent review is no longer current')
+        return
+      }
+      if (
+        !activeDelegation(parent, session) ||
+        !['ready', 'running', 'waiting_input', 'waiting_task', 'waiting_permission'].includes(parent.status)
+      )
+        throw new Error('Delegated authority is no longer current')
     }
     if (session.privateAcceptanceFor) {
       const owner = session.privateAcceptanceFor
@@ -195,6 +217,7 @@ function createHarnessService(host: HarnessHost): Harness {
     const tools: CodingLoopTools = session.privateAcceptanceFor
       ? { definitions: [], effects: {}, execute: async () => { throw new Error('Private acceptance workers cannot execute candidate tools') } }
       : createNativeCodingTools({ store: host.store, sessionId: session.id, workspace, commands, assertAuthority: checkedAuthority, sources, testPlanDigest: binding.testPlanDigest,
+      ...(session.parent?.role==='reviewer'&&{reviewSource:await openReviewSource(await read(session.parent.codingRunId),session)}),
       ...(memorySearch && { memorySearch }),
       ...(checkInitialMemory && { checkInitialMemory }),
       ...(concurrentCodingAcceptance(session) ? { beforeSubmission: context => waitForAcceptance(session.codingRunId, context.session.objectiveVersion, context.signal, checkedAuthority) } : {}),
@@ -220,11 +243,11 @@ function createHarnessService(host: HarnessHost): Harness {
         },
       } : {}),
       extensions: createCodingExtensions({ store: host.store, sessionId: session.id, workspace, commands, authority, ...(host.network ? { network: host.network } : {}), assertAuthority: checkedAuthority }),
-      ...(session.parent ? { child: { mode: session.parent.mode, paths: session.parent.paths } } : { delegation: {
+      ...(session.parent ? { child: session.parent } : { delegation: {
         execute: (name, input, context) => childOperation(name, input, context, workspace, assertAuthority),
         reconcile: async receipt => {
           if (receipt.name === 'delegate_task') {
-            const childId = `child-${codingDigest(`${session.id}:${receipt.id}`).slice(0, 40)}`, child = await host.store.getNativeCodingSession(sessionId(childId))
+            const childId = childRunId(session.id,receipt.id), child = await host.store.getNativeCodingSession(sessionId(childId))
             if (child) {
               await mutate(session.codingRunId, draft => { if (!draft.children.some(entry => entry.codingRunId === childId)) draft.children.push({ sessionId: child.id, codingRunId: childId, title: String(receipt.input.title), state: 'active' }) })
               schedule(childId, assertAuthority); return { state: 'completed' as const, result: { codingRunId: childId, baseDigest: child.parent!.baseDigest } }
@@ -270,7 +293,7 @@ function createHarnessService(host: HarnessHost): Harness {
         const rootId = codingRootRunId(session)
         const root = await mutate(rootId, draft => {
           draft.rootStepAttempts ??= draft.attempts.map(attempt => attempt.id)
-          if (!draft.rootStepAttempts.includes(attemptId) && draft.rootStepAttempts.length < draft.limits.maxSteps && !terminal(draft) && ['ready', 'running', 'waiting_input', 'waiting_task', 'waiting_permission'].includes(draft.status)) draft.rootStepAttempts.push(attemptId)
+          if (!draft.rootStepAttempts.includes(attemptId) && draft.rootStepAttempts.length < draft.limits.maxSteps && !terminal(draft) && (session.parent?.role==='reviewer' ? currentReviewAuthority(draft,session):['ready', 'running', 'waiting_input', 'waiting_task', 'waiting_permission'].includes(draft.status))) draft.rootStepAttempts.push(attemptId)
         })
         return root.rootStepAttempts!.includes(attemptId)
       },
@@ -368,71 +391,185 @@ function createHarnessService(host: HarnessHost): Harness {
       if (cancel) await core.loop.cancel(child.id)
     }
   }
-  const childOperation = async (name: string, input: Record<string, unknown>, context: Parameters<CodingLoopTools['execute']>[2], workspace: CodingCandidateWorkspace, assertAuthority: () => Promise<void>): Promise<unknown> => {
+  const childOperation = async (
+    name: string,
+    input: Record<string, unknown>,
+    context: Parameters<CodingLoopTools['execute']>[2],
+    workspace: CodingCandidateWorkspace,
+    assertAuthority: () => Promise<void>,
+  ): Promise<unknown> => {
     const parent = await read(context.session.codingRunId)
-    if (parent.parent || parent.status !== 'running' || parent.objectiveVersion !== context.session.objectiveVersion) throw new Error('Delegation requires the current root writer')
+    if (parent.parent || parent.status !== 'running' || parent.objectiveVersion !== context.session.objectiveVersion)
+      throw new Error('Delegation requires the current root writer')
     if (name === 'delegate_task') {
-      if (parent.children.filter(child => child.state === 'active').length >= 3) throw new Error('Three child tasks are already active; collect or exclude one first')
-      if (!parent.taskBudget || Number(input.maxTokens) < 1 || Number(input.maxTokens) > parent.taskBudget.maxTokens || Number(input.maxCostUsd) > parent.taskBudget.maxCostUsd) throw new Error('Child budget must be a subset of root authorization')
-      if (input.mode === 'isolated_coding' && !(input.paths as string[]).length) throw new Error('Coding child requires explicit writable paths')
-      const childId = `child-${codingDigest(`${parent.id}:${context.operationId}`).slice(0, 40)}`
-      let child = await host.store.getNativeCodingSession(sessionId(childId))
-      if (!child) {
-        const directory = path.join(workspace.root, 'children'); await mkdir(directory, { recursive: true, mode: 0o700 })
-        const intentFile = path.join(directory, `${childId}.intent.json`), inputDigest = codingDigest(JSON.stringify({ input, objectiveVersion: parent.objectiveVersion }))
-        let intent: { inputDigest: string; base: CodingManifest }
-        try { intent = JSON.parse(await readFile(intentFile, 'utf8')) as typeof intent }
-        catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-          intent = { inputDigest, base: await workspace.capture() }
-          await atomicCodingFile(intentFile, Buffer.from(JSON.stringify(intent)))
-        }
-        if (intent.inputDigest !== inputDigest) throw new Error('Delegation identity changed during recovery')
-        const base = intent.base
-        // Keep executable working directories as shallow as root sessions.
-        // Deep parent/children nesting exceeds Windows' process-cwd limit.
-        // Existing sessions still reopen the exact path in their saved binding.
-        const view = path.join(host.root, `${childId}-base`), root = path.join(host.root, codingDigest(sessionId(childId)))
-        await workspace.materializeAtomic(base, view)
-        let childWorkspace: CodingCandidateWorkspace
-        try { childWorkspace = await CodingCandidateWorkspace.open(root) } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-          childWorkspace = await CodingCandidateWorkspace.create({ root, delivery: view, baseCommitSha: workspace.identity.baseCommitSha, excludedPaths: base.excludedPaths })
-        }
-        if (childWorkspace.identity.base.digest !== base.digest) throw new Error('Child workspace differs from its frozen delegation input')
-        child = createNativeCodingSession({ id: sessionId(childId), codingRunId: childId, workflowRunId: parent.workflowRunId, nodeId: parent.nodeId, localProjectId: parent.localProjectId, providerId: parent.providerId, model: parent.model, objective: String(input.prompt), now: new Date().toISOString() })
-        if (parent.operatorDeadlineAt) child.operatorDeadlineAt = parent.operatorDeadlineAt
-        child.binding = { ...structuredClone(parent.binding!), workspaceRoot: root, context: { ...structuredClone(parent.binding!.context), id: childId, userInstruction: String(input.prompt) } }
-        delete child.binding.approvedVerification
-        child.parent = { sessionId: parent.id, codingRunId: parent.codingRunId, objectiveVersion: parent.objectiveVersion, baseDigest: childWorkspace.identity.base.digest, mode: input.mode as 'read_only' | 'isolated_coding', paths: input.paths as string[] }
-        child.taskBudget = { ...parent.taskBudget, taskId: `coding-task-${codingDigest(child.id)}`, parentTaskId: parent.taskBudget.rootId, maxTokens: Number(input.maxTokens), maxCostUsd: Number(input.maxCostUsd) }
-        child.transcript[0] = { role: 'user', content: JSON.stringify({ task: child.objective, rootObjective: parent.objective, sourceDigest: child.parent.baseDigest, writablePaths: child.parent.paths, mode: child.parent.mode, context: parent.binding!.context.brief.prompt }) }
-        if (!await host.store.saveNativeCodingSession(child, 0)) throw new Error('Child task was concurrently created')
-      }
-      await mutate(parent.codingRunId, draft => { if (!draft.children.some(entry => entry.codingRunId === childId)) draft.children.push({ sessionId: child!.id, codingRunId: childId, title: String(input.title), state: 'active' }) })
-      schedule(childId, assertAuthority); return { codingRunId: childId, baseDigest: child.parent!.baseDigest }
+      if (parent.children.filter((child) => child.state === 'active').length >= 3)
+        throw new Error('Three child tasks are already active; collect or exclude one first')
+      const child = await prepareChild(host, parent, workspace, context.operationId, input),
+        childId = child.codingRunId
+      await mutate(parent.codingRunId, (draft) => {
+        if (!draft.children.some((entry) => entry.codingRunId === childId))
+          draft.children.push({
+            sessionId: child!.id,
+            codingRunId: childId,
+            title: String(input.title),
+            state: 'active',
+          })
+      })
+      schedule(childId, assertAuthority)
+      return { codingRunId: childId, baseDigest: child.parent!.baseDigest }
     }
-    const entry = parent.children.find(child => child.codingRunId === input.codingRunId)
-    if (!entry) throw new Error('Child task is outside this root')
+    const entry = parent.children.find((child) => child.codingRunId === input.codingRunId)
+    if (!entry || entry.reviewRevision || entry.state === 'excluded')
+      throw new Error('Child task is outside this delegation')
     let child = await read(entry.codingRunId)
+    if (
+      !child.parent ||
+      child.parent.sessionId !== parent.id ||
+      child.parent.codingRunId !== parent.codingRunId ||
+      child.parent.objectiveVersion !== parent.objectiveVersion ||
+      child.id !== entry.sessionId
+    )
+      throw new Error('Stale child delegation')
+    // Cancelling an assignment cannot undo a merge. Only the original operation
+    // may need to recover its journal after a crash. New repeats see the live digest.
+    if (name === 'cancel_task' && entry.state === 'included') {
+      return {
+        excluded: false,
+        alreadyMerged: !!entry.mergedChangeSetId,
+        instruction: 'Already collected. To undo edits, explicitly edit the parent candidate.',
+      }
+    }
+    if (
+      name === 'merge_task' &&
+      entry.mergedChangeSetId &&
+      parent.toolReceipts.some(
+        (r) =>
+          r.name === 'merge_task' &&
+          r.id !== context.operationId &&
+          r.status === 'completed' &&
+          !r.error &&
+          r.input.codingRunId === entry.codingRunId &&
+          r.input.childChangeSetId === entry.mergedChangeSetId &&
+          (r.result as { childChangeSetId?: string })?.childChangeSetId === entry.mergedChangeSetId,
+      )
+    ) {
+      if (entry.mergedChangeSetId !== input.childChangeSetId) throw new Error('Child revision is stale or excluded')
+      return {
+        alreadyMerged: true,
+        childChangeSetId: entry.mergedChangeSetId,
+        changedPaths: [],
+        parentRevision: (await workspace.inspect()).digest,
+      }
+    }
     const core = await loadCore(child, assertAuthority)
     if (name === 'cancel_task') {
-      if (!terminal(child)) { await core.loop.pause(child.id); await core.commands.cancelAll(); await jobs.get(child.codingRunId); await core.loop.cancel(child.id) }
-      await mutate(parent.codingRunId, draft => { draft.children.find(item => item.codingRunId === child.codingRunId)!.state = 'excluded' }); return { excluded: child.codingRunId }
+      if (!terminal(child)) {
+        await core.loop.pause(child.id)
+        await core.commands.cancelAll()
+        await jobs.get(child.codingRunId)
+        await core.loop.cancel(child.id)
+      }
+      await mutate(parent.codingRunId, (draft) => {
+        draft.children.find((item) => item.codingRunId === child.codingRunId)!.state = 'excluded'
+      })
+      return { excluded: child.codingRunId }
     }
     if (name === 'await_task') {
       const end = Date.now() + 5000
-      while (['ready', 'running'].includes(child.status) && Date.now() < end) { context.signal.throwIfAborted(); await new Promise(resolve => setTimeout(resolve, 100)); child = await read(child.codingRunId) }
-      const findings = child.toolReceipts.filter(receipt => receipt.name === 'report_findings' && receipt.status === 'completed').at(-1)?.result
-      if (findings && child.status === 'review') await mutate(parent.codingRunId, draft => { draft.children.find(item => item.codingRunId === child.codingRunId)!.state = 'included' })
-      return { codingRunId: child.codingRunId, status: child.status, ...(['ready', 'running', 'waiting_input', 'waiting_permission'].includes(child.status) ? { pendingChild: child.codingRunId } : {}), sourceDigest: child.parent!.baseDigest, findings, ...(revisionFor(child) ? { revision: { id: revisionFor(child)!.id, digest: revisionFor(child)!.digest } } : {}), question: child.question ? { text: child.question.text, requiresHuman: true } : undefined }
+      while (['ready', 'running'].includes(child.status) && Date.now() < end) {
+        context.signal.throwIfAborted()
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        child = await read(child.codingRunId)
+      }
+      const findings =
+        child.status === 'review'
+          ? child.toolReceipts
+              .filter(
+                (receipt) =>
+                  receipt.name === 'report_findings' &&
+                  receipt.status === 'completed' &&
+                  receipt.objectiveVersion === child.objectiveVersion &&
+                  !receipt.error,
+              )
+              .at(-1)?.result
+          : undefined
+      if (findings) {
+        const currentDigest = (await workspace.inspect()).digest
+        const stale = currentDigest !== child.parent!.baseDigest
+        await mutate(parent.codingRunId, (draft) => {
+          const current = draft.children.find((item) => item.codingRunId === child.codingRunId)!
+          if (
+            draft.status !== 'running' ||
+            draft.pendingInput.length ||
+            draft.objectiveVersion !== parent.objectiveVersion ||
+            current.state === 'excluded'
+          )
+            throw new Error('Stale child collection')
+          current.state = stale ? 'excluded' : 'included'
+          if (stale) current.stale = true
+        })
+        if (stale)
+          return {
+            codingRunId: child.codingRunId,
+            status: child.status,
+            sourceDigest: child.parent!.baseDigest,
+            currentDigest,
+            stale: true,
+            instruction: 'Source changed. The old report was excluded. Recheck on the current candidate.',
+          }
+      }
+      return {
+        codingRunId: child.codingRunId,
+        status: child.status,
+        ...(['ready', 'running', 'waiting_input', 'waiting_permission'].includes(child.status)
+          ? { pendingChild: child.codingRunId }
+          : {}),
+        sourceDigest: child.parent!.baseDigest,
+        findings,
+        ...(revisionFor(child) ? { revision: { id: revisionFor(child)!.id, digest: revisionFor(child)!.digest } } : {}),
+        question: child.question ? { text: child.question.text, requiresHuman: true } : undefined,
+      }
     }
     if (name === 'merge_task') {
       const revision = revisionFor(child)
-      if (!revision || revision.id !== input.childChangeSetId || child.parent?.objectiveVersion !== parent.objectiveVersion || entry.state === 'excluded') throw new Error('Child revision is stale or excluded')
-      const result = await mergeCodingChild({ parent: workspace, child: core.workspace, revision, expectedParentRevision: String(input.expectedParentRevision), objectiveVersion: parent.objectiveVersion, assertWriter: async () => { await assertAuthority(); const current = await read(parent.codingRunId); if (current.status !== 'running' || current.objectiveVersion !== parent.objectiveVersion || context.signal.aborted) throw new Error('Parent writer was revoked') } })
-      if ('childChangeSetId' in result) await mutate(parent.codingRunId, draft => { const record = draft.children.find(item => item.codingRunId === child.codingRunId)!; record.state = 'included'; record.mergedChangeSetId = revision.id })
-      return result
+      if (
+        child.status !== 'review' ||
+        child.pendingInput.length ||
+        !revision ||
+        revision.id !== input.childChangeSetId ||
+        revision.sessionId !== child.id ||
+        revision.codingRunId !== child.codingRunId ||
+        revision.base.digest !== child.parent.baseDigest ||
+        child.parent.mode !== 'isolated_coding' ||
+        revision.operations.some((op) => !childWriteAllowed(child.parent!, op.path, revision.base))
+      )
+        throw new Error('Child revision is stale or excluded')
+      const result = await mergeCodingChild({
+        parent: workspace,
+        child: core.workspace,
+        revision,
+        expectedParentRevision: String(input.expectedParentRevision),
+        objectiveVersion: parent.objectiveVersion,
+        assertWriter: async () => {
+          await assertAuthority()
+          const current = await read(parent.codingRunId)
+          if (
+            current.status !== 'running' ||
+            current.objectiveVersion !== parent.objectiveVersion ||
+            context.signal.aborted
+          )
+            throw new Error('Parent writer was revoked')
+        },
+      })
+      if ('childChangeSetId' in result)
+        await mutate(parent.codingRunId, (draft) => {
+          const record = draft.children.find((item) => item.codingRunId === child.codingRunId)!
+          record.state = 'included'
+          record.mergedChangeSetId = revision.id
+        })
+      return 'childChangeSetId' in result && child.parent.role === 'test_author'
+        ? { ...result, role: 'test_author' }
+        : result
     }
     throw new Error('Unknown child operation')
   }
@@ -559,6 +696,15 @@ function createHarnessService(host: HarnessHost): Harness {
     if (replay) { if (replay.digest !== fingerprint) throw new Error('Conflicting coding command'); return result(id) }
     if (!acceptedInterruption && session.version !== command.expectedVersion) throw new Error('任务已更新，请刷新后重试。')
     await assertAuthority()
+    if (
+      session.parent?.role === 'reviewer' &&
+      (command.type !== 'cancel' || !['ready', 'running'].includes(session.status))
+    )
+      throw new Error('Independent reviewers only accept cancellation while active')
+    if (session.parent && !activeDelegation(await read(session.parent.codingRunId), session))
+      throw new Error('Child delegation is closed')
+    if (session.status === 'review' && command.type === 'pause' && !acceptedInterruption)
+      throw new Error('The revision is frozen. Stop the reviewer separately or decide on the revision.')
     if (command.type !== 'pause' && command.type !== 'cancel') await checkMemory(session)
     if (!session.binding!.executionGranted && command.type !== 'authorize') {
       if (command.type === 'cancel') await mutate(id, draft => { draft.status = 'cancelled'; draft.commands.push({ id: command.commandId, digest: fingerprint }) })
@@ -644,7 +790,54 @@ function createHarnessService(host: HarnessHost): Harness {
       schedule(id, assertAuthority)
     } else {
       const core = await loadCore(session, assertAuthority)
-      if (command.type === 'reply') {
+      const reviewEntry =
+        (command.type === 'approve' || command.type === 'reject') &&
+        session.children.find((c) => c.reviewRevision === command.revisionDigest)
+      const review = reviewEntry ? peerReview(session, [await read(reviewEntry.codingRunId)]) : undefined
+      if (command.type === 'request_review') {
+        const revision = revisionFor(session)
+        if (
+          session.status !== 'review' ||
+          session.parent ||
+          session.pendingInput.length ||
+          !revision ||
+          revision.digest !== command.revisionDigest ||
+          command.objectiveVersion !== session.objectiveVersion
+        )
+          throw new Error('Stale peer review request')
+        if (session.children.some((c) => c.reviewRevision === revision.digest))
+          throw new Error('Review already requested for this revision')
+        const offer = reviewOffer(session)
+        if (!offer || core.commands.hasActiveCommands)
+          throw new Error('No independent review budget or eligible revision')
+        await assertGrantCurrent(session)
+        const child = await prepareChild(
+          host,
+          session,
+          core.workspace,
+          'review-' + revision.digest,
+          { ...offer, revisionDigest: revision.digest },
+          { revision, maxSteps: offer.maxSteps },
+        )
+        await assertAuthority()
+        await mutate(id, (draft) => {
+          if (
+            !reviewOffer(draft) ||
+            draft.version !== command.expectedVersion ||
+            revisionFor(draft)?.digest !== revision.digest
+          )
+            throw new Error('Stale peer review request')
+          draft.children.push({
+            sessionId: child.id,
+            codingRunId: child.codingRunId,
+            title: '独立代码审查',
+            state: 'active',
+            reviewRevision: revision.digest,
+          })
+          draft.commands.push({ id: command.commandId, digest: fingerprint })
+        })
+        schedule(child.codingRunId, assertAuthority)
+      } else if (command.type === 'reply') {
         await core.loop.replyInput(session.id, { id: `reply-${command.commandId}`, questionId: command.questionId, objectiveVersion: command.objectiveVersion, text: command.text }); schedule(id, assertAuthority)
       } else if (command.type === 'steer') {
         // Persist the human boundary before awaiting child cancellation so no
@@ -725,6 +918,8 @@ function createHarnessService(host: HarnessHost): Harness {
         if (session.status !== 'review' || session.pendingInput.length || revisionFor(session)?.digest !== command.revisionDigest) throw new Error('Stale revision')
         await mutate(id, draft => {
           if (draft.status !== 'review' || draft.pendingInput.length || draft.objectiveVersion !== command.objectiveVersion || revisionFor(draft)?.digest !== command.revisionDigest) throw new Error('Stale revision')
+          settleReview(draft, review, 'reject')
+          draft.commands.push({ id: command.commandId, digest: fingerprint })
           draft.status = 'ready'; draft.transcript.push({ role: 'user', content: '用户拒绝这份修订，请继续调查和改进；不能再次提交相同内容作为成功。' })
         }); schedule(id, assertAuthority)
       } else if (command.type === 'approve') {
@@ -739,6 +934,7 @@ function createHarnessService(host: HarnessHost): Harness {
         const examples = await baseAcceptanceFor(session, session.binding!.profile, !!session.binding!.manualValidationPlan)
         await mutate(id, draft => {
           if (draft.status !== 'review' || draft.pendingInput.length || draft.objectiveVersion !== command.objectiveVersion || revisionFor(draft)?.digest !== command.revisionDigest) throw new Error('Stale coding approval')
+          settleReview(draft, review, 'approve', command.reviewOverride)
           const confirmed = new Set(command.confirmedCriteria ?? [])
           if (draft.acceptance.some(criterion => !confirmed.has(criterion.id)) || [...confirmed].some(id => !draft.acceptance.some(criterion => criterion.id === id))) throw new Error('Explicitly review every sourced acceptance criterion before final approval')
           for (const criterion of draft.acceptance) { criterion.resolution = 'human_confirmed'; criterion.objectiveVersion = draft.objectiveVersion; criterion.revisionDigest = command.revisionDigest }

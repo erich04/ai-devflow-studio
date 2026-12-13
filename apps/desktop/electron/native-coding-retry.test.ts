@@ -550,7 +550,8 @@ it('charges an output stop, discards every partial call, and allows one fresh, b
 
 it('does not loop on repeated output stops or attempt to work around a provider filter', async () => {
   const { session, sent } = await runWith([stoppedTool('length'), stoppedTool('length'), blocked()])
-  expect(session).toMatchObject({ status: 'paused', pauseReason: 'invalid_tool_batch', steps: 2 })
+  expect(session).toMatchObject({ status: 'paused', pauseReason: 'output_length', steps: 2 })
+  expect(JSON.stringify(session.transcript)).toContain('未执行任何残缺调用')
   expect(sent).toBe(2)
   expect(session.toolReceipts).toHaveLength(0)
   const filtered = await runWith([stoppedTool('content_filter'), blocked()])

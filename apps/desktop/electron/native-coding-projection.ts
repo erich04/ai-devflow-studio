@@ -1,3 +1,6 @@
+import { reviewSource } from './coding-review-source'
+import { peerReview, reviewOffer } from './native-coding-peer-review'
+import { activeDelegation, childFindings, childRole } from './native-coding-delegation'
 import { currentCodingPlan } from './native-coding-plan'
 import { projectMemoryChecks } from './native-coding-memory-check'
 import { codingPolicy } from './native-coding-policy'
@@ -59,6 +62,8 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     const objectiveEvidence = session.deliveryEvidence.filter(item => objectiveRevisions.has(item.revisionDigest))
     const repairLimit = session.mode === 'fast' ? 1 : 2
     const childSessions = await Promise.all(session.children.map(async child => { const found = await host.store.getNativeCodingSession(child.sessionId); if (!found) throw new Error('Missing delegated session'); return found }))
+    const review=peerReview(session,childSessions)
+    const offer=reviewOffer(session)
     const acceptanceWorkers = await codingAcceptanceWorkers(host.store, session)
     const attempts = [...session.attempts, ...childSessions.flatMap(child => child.attempts), ...acceptanceWorkers.flatMap(worker => worker.attempts)].filter(attempt => attempt.status !== 'not_sent')
     const sum = (field: 'inputTokens' | 'outputTokens') => attempts.every(attempt => typeof attempt.usage?.[field] === 'number') ? attempts.reduce((total, attempt) => total + attempt.usage![field]!, 0) : null
@@ -76,8 +81,9 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     const memoryChecks = projectMemoryChecks(session)
     const requestBudget = latestCodingRequest(session)
     const result: CodingHarnessSnapshot = { protocolVersion: 2, ...(requestBudget && { requestBudget }), ...(session.mode ? { policy: codingPolicy(session) } : {}), sessionId: session.id, codingRunId: session.codingRunId, status: session.status, version: session.version,
+      ...(review&&{peerReview:review}),...(offer&&{reviewOffer:offer}),
       objectiveVersion: session.objectiveVersion, ...(session.pauseReason ? { pauseReason: session.pauseReason } : {}), steps: session.rootStepAttempts?.length ?? session.steps, activeMilliseconds: session.parent ? session.activeMilliseconds : codingActiveMilliseconds(session.activity),
-      ...(session.parent ? { parent: { codingRunId: session.parent.codingRunId, mode: session.parent.mode } } : {}),
+      ...(session.parent ? { parent: { codingRunId: session.parent.codingRunId, mode: session.parent.mode, role: childRole(session.parent) } } : {}),
       messages: session.transcript.slice(historyOffset, historyOffset + 40).map((message, index) => ({ id: `message-${historyOffset + index}`, role: message.role, text: messageText(message).slice(0, 16000), truncated: messageText(message).length > 16000 })),
       historyPage: { offset: historyOffset, total: session.transcript.length, previous: historyOffset > 0 ? Math.max(0, historyOffset - 40) : null, next: historyOffset + 40 < session.transcript.length ? historyOffset + 40 : null },
       limits: { maxSteps: session.limits.maxSteps, maxActiveMilliseconds: session.limits.maxActiveMilliseconds },
@@ -104,7 +110,40 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       cost: { inputTokens: sum('inputTokens'), outputTokens: sum('outputTokens'), costUsd: costs.every(cost => cost !== null) ? costs.reduce<number>((sum, cost) => sum + cost!, 0) : null,
         knownCostUsd: costs.reduce<number>((sum, cost) => sum + (cost ?? 0), 0), unknownCostCount: costs.filter(cost => cost === null).length,
         unknownAttempts: attempts.filter(attempt => !attempt.usage || attempt.status === 'unknown' || attempt.status === 'started').length,
-        pendingSettlements: attempts.filter(attempt => attempt.usage?.settlementStatus === 'pending').length }, children: childSessions.map(child => ({ id: child.codingRunId, title: session.children.find(entry => entry.codingRunId === child.codingRunId)!.title, status: child.status })) }
+        pendingSettlements: attempts.filter(attempt => attempt.usage?.settlementStatus === 'pending').length }, children: childSessions.map(child => {
+        const entry = session.children.find((item) => item.codingRunId === child.codingRunId)!
+        const own = child.attempts.filter((attempt) => attempt.status !== 'not_sent')
+        const tokens = (field: 'inputTokens' | 'outputTokens') =>
+          own.every((a) => typeof a.usage?.[field] === 'number')
+            ? own.reduce((total, a) => total + a.usage![field]!, 0)
+            : null
+        const charges = own.map(
+          (a) => ledger?.find((row) => row.sourceKind === 'model_call' && row.sourceId === a.id)?.costUsd ?? null,
+        )
+        const findings = childFindings(child)
+        return {
+          id: child.codingRunId,
+          title: redactSensitiveText(entry.title).value,
+          status: child.status,
+          state: entry.state,
+          ...(entry.reviewRevision && { reviewRevision: entry.reviewRevision }),
+          ...(entry.reviewDecisions?.length && { reviewDecision: entry.reviewDecisions.at(-1)! }),
+          ...(entry.stale && { stale: true }),
+          ...(entry.mergedChangeSetId && { mergedChangeSetId: entry.mergedChangeSetId }),
+          ...(child.parent && { role: childRole(child.parent), sourceDigest: child.parent.baseDigest }),
+          attempts: own.length,
+          inputTokens: tokens('inputTokens'),
+          outputTokens: tokens('outputTokens'),
+          costUsd: charges.every((c) => c !== null) ? charges.reduce<number>((t, c) => t + c!, 0) : null,
+          ...(child.taskBudget && { maxTokens: child.taskBudget.maxTokens, maxCostUsd: child.taskBudget.maxCostUsd }),
+          ...(findings && {
+            findings: {
+              summary: redactSensitiveText(findings.summary).value,
+              sources: findings.sources.map((p) => redactSensitiveText(p).value),
+            },
+          }),
+        }
+      }) }
     const setDetail = (text: string) => { const detail = page!.detail!; const offset = Math.min(detail.offset, text.length); result.detail = { ...detail, offset, text: text.slice(offset, offset + 16000), total: text.length, previous: offset > 0 ? Math.max(0, offset - 16000) : null, next: offset + 16000 < text.length ? offset + 16000 : null } }
     if (page?.detail?.kind === 'message') { const message = session.transcript[Number(page.detail.id.slice(8))]; if (!message) throw new Error('Message not found'); setDetail(messageText(message)) }
     const revision = session.revisions.filter(revision => revision.objectiveVersion === session.objectiveVersion).at(-1)
@@ -117,7 +156,10 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
         const rename = renames.find(rename => rename.path === operation.path), beforeHash = rename?.hash ?? operation.before?.hash
         const before = beforeHash ? await workspace.blob(beforeHash) : Buffer.alloc(0), after = operation.after ? await workspace.blob(operation.after.hash) : Buffer.alloc(0)
         const binary = before.includes(0) || after.includes(0)
-        const text = binary ? `二进制：${before.length} → ${after.length} 字节` : redactSensitiveText(`--- ${operation.path}\n${before.toString().split('\n').map(line => `-${line}`).join('\n')}\n+++ ${operation.path}\n${after.toString().split('\n').map(line => `+${line}`).join('\n')}`).value
+        const left=binary?undefined:reviewSource(rename?.sourcePath??operation.path,before.toString())
+        const right=binary?undefined:reviewSource(operation.path,after.toString())
+        const notation=left?.regexLiterals||right?.regexLiterals?'正则表达式以 ⟦RegExp 模式 · flags=标志⟧ 显示，仅供审查。\n':''
+        const text = binary ? `二进制：${before.length} → ${after.length} 字节` : redactSensitiveText(`${notation}--- ${operation.path}\n${left!.value.split('\n').map(line => `-${line}`).join('\n')}\n+++ ${operation.path}\n${right!.value.split('\n').map(line => `+${line}`).join('\n')}`).value
         if (page?.detail?.kind === 'diff' && page.detail.id === operation.path) { if (page.detail.revisionDigest !== revision.digest) throw new Error('Revision changed'); setDetail(text) }
         return { path: operation.path, kind: rename ? 'rename' : operation.kind, ...(rename ? { sourcePath: rename.sourcePath } : {}), beforeHash: beforeHash ?? null, afterHash: operation.after?.hash ?? null, binary,
           diff: text.slice(0, 64000), truncated: text.length > 64000 }
@@ -134,6 +176,8 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
         if (pendingSettlement) markCodingDeliveryConflict(result)
       }
     }
+    if (session.parent && !activeDelegation(await host.store.getNativeCodingSession(session.parent.sessionId),session))
+      result.controlUnavailableReason = '委派已结束，这里仅保留历史记录。'
     if (pendingSettlement && host.runtimeUnavailableReason) {
       result.controlUnavailableReason = [result.controlUnavailableReason, host.runtimeUnavailableReason].filter(Boolean).join('\n')
       if (result.status !== 'delivery_conflict') result.status = 'paused'

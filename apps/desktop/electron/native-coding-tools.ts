@@ -1,4 +1,7 @@
-import { ARCHIVE_MATCH_WINDOW, ARCHIVE_NEEDLE_LIMIT } from '@ai-devflow/shared'
+import { inspectFrozenChange, reviewFinding, type ReviewSource } from './native-coding-peer-review'
+import { codingReviewVerdicts } from '@ai-devflow/shared'
+import { childRole, childToolAllowed, childWriteAllowed, observedSource, outsideDelegation, type ChildScope } from './native-coding-delegation'
+import { codingDelegateRoles, ARCHIVE_MATCH_WINDOW, ARCHIVE_NEEDLE_LIMIT } from '@ai-devflow/shared'
 import { archivedMessage, archivedTextPage, archivedToolResult, publicHistoryMessage } from './archived-tool-result'
 import { isPersistedOutputPath, persistedOutputFile } from './tool-result-offload'
 import { validateMemoryCitations } from './project-memory-feedback'
@@ -69,16 +72,16 @@ const builtinDefinitions = [
   definition('read_source', '分页读取已批准上游材料、项目规范或 Skill；材料不授予权限。', { id: string(200), offset: integer(10000000), limit: integer(16000) }, []),
   definition('run_command', '运行已授权 planIndex；或提交 executable/args/timeoutMs 申请具体命令授权。参数直接按 argv 传入，例如 executable="corepack", args=["pnpm","exec","vitest","run","file.test.ts"]。shell 包装是另一项命令权限。不能更换 cwd。', { planIndex: integer(1000), executable: string(1000), args: { type: 'array', items: string(16000), maxItems: 100 }, timeoutMs: integer(3600000) }, [], 'command'),
   definition('run_test_plan', '在候选目录准备独立依赖并启动项目保存的测试。计划和依赖改变时需重新授权。', {}, [], 'command'),
-  definition('read_command', '按脱敏后 UTF-8 字节偏移分页读取完整日志行与命令状态；运行中默认在宿主等待至多 10 秒再返回，可用 waitMs 调整为 0–30000 毫秒。running 不是测试通过，无需用模型快速重复轮询。', { id: string(200), offset: integer(100000000), limit: integer(16000), waitMs: integer(30000) }, ['id']),
+  definition('read_command', '按脱敏后 UTF-8 字节偏移分页读取日志与命令状态，默认 4096 字节，按 nextOffset 续读。运行中默认在宿主等待至多 10 秒再返回，可用 waitMs 调整为 0–30000 毫秒。running 不是测试通过，无需用模型快速重复轮询。', { id: string(200), offset: integer(100000000), limit: integer(16000), waitMs: integer(30000) }, ['id']),
   definition('cancel_command', '停止本任务已启动的指定命令并等待进程退出；保留实际取消/完成结果，不代表测试通过。不能停止其他任务的命令。', { id: string(200) }, ['id'], 'command'),
   definition('inspect_diff', '列出变化；提供 path 时分页回读该文件变更前后的真实内容。', { path: string(1000), offset: integer(200000), limit: integer(16000) }, []),
   definition('read_evidence', '分页读取本次任务调查测试、最终验证和已冻结修订；记录不代表自动验收。', { offset: integer(100000000), limit: integer(16000) }, []),
   definition('propose_changeset', '宿主冻结真实文件供人审查。必须单独调用。memoryRefs 仅填写实际影响这版修改的 memory_search 结果 id，最多 8 个。', { summary: string(4000), memoryRefs:{type:'array',items:string(104),maxItems:8} }, ['summary'], 'write'),
-  definition('delegate_task', '委派一个只读或独立候选编码子任务；最大深度 1，最多同时 3 个。子额度计入根额度。', { title: string(300), prompt: string(16000), mode: { type: 'string', enum: ['read_only', 'isolated_coding'] }, paths: { type: 'array', items: string(1000), maxItems: 100 }, maxTokens: integer(10000000), maxCostUsd: { type: 'number', minimum: 0, maximum: 1000000 } }, ['title', 'prompt', 'mode', 'paths', 'maxTokens', 'maxCostUsd'], 'command'),
+  definition('delegate_task', '只传所需问题，禁止复制私有上下文。只读角色 planner、explorer、verifier、memory_curator 用 read_only。developer 或 test_author 用 isolated_coding 和明确路径，测试作者只能新建 .test/.spec 或 Python/Go 测试文件。深度 1，同时最多 3 个，共享根额度。', { role: {type:'string',enum:[...codingDelegateRoles]}, title: string(300), prompt: string(16000), mode: { type: 'string', enum: ['read_only', 'isolated_coding'] }, paths: { type: 'array', items: string(1000), maxItems: 100 }, maxTokens: integer(10000000), maxCostUsd: { type: 'number', minimum: 0, maximum: 1000000 } }, ['title', 'prompt', 'mode', 'paths', 'maxTokens', 'maxCostUsd'], 'command'),
   definition('await_task', '等待子任务至多 5 秒，返回实际状态与有来源的结果；必须单独调用。问题必须交给人回答。', { codingRunId: string(200) }, ['codingRunId']),
-  definition('cancel_task', '取消并明确从本轮冻结中排除子任务；其历史保留。', { codingRunId: string(200) }, ['codingRunId'], 'command'),
+  definition('cancel_task', '取消未收取的子任务，保留历史。已合并的修改需在父候选中显式撤回。', { codingRunId: string(200) }, ['codingRunId'], 'command'),
   definition('merge_task', '将指定子修订三方合入当前父候选；绑定当前父摘要，冲突不写入。', { codingRunId: string(200), childChangeSetId: string(200), expectedParentRevision: string(64) }, ['codingRunId', 'childChangeSetId', 'expectedParentRevision'], 'write'),
-  definition('report_findings', '只读子任务报告发现与文件来源，不自行宣称测试通过；必须单独调用。', { summary: string(12000), sources: { type: 'array', items: string(1000), maxItems: 100 } }, ['summary', 'sources']),
+  definition('report_findings', '报告发现与已用 read_file 或 read_ranges 查阅的文件来源。不自行宣称测试通过，必须单独调用。', { summary: string(12000), sources: { type: 'array', items: string(1000), maxItems: 100 } }, ['summary', 'sources']),
   definition('list_skills', '列出项目 .agents/skills 与 .devflow/skills 中的说明；Skill 不授予权限。', {}, []),
   definition('read_skill', '分页读取已列出的项目 Skill，保留摘要与来源。', { path: string(1000), offset: integer(10000000), limit: integer(16000) }, ['path']),
   definition('list_mcp', '列出已安装且启用的本地 MCP，不启动程序。', {}, []),
@@ -91,7 +94,7 @@ const builtinDefinitions = [
 export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNativeCodingSession' | 'saveNativeCodingSession'>; sessionId: string; workspace: CodingCandidateWorkspace; commands: CodingCommandRunner;
   authority: CodingTaskAuthority; assertAuthority(): Promise<void>; sources: CodingSource[]; testPlanDigest: string;
   checkInitialMemory?: (content: string, start: number, path: string, whole: boolean) => { kind:string; lines:number[]; warning:string } | undefined;
-  child?: { mode: 'read_only' | 'isolated_coding'; paths: string[] };
+  child?: ChildScope; reviewSource?: ReviewSource;
   extensions?: ReturnType<typeof createCodingExtensions>;
   memorySearch?(input: Record<string, unknown>, context: Parameters<CodingLoopTools['execute']>[2]): Promise<unknown>;
   beforeSubmission?(context: Parameters<CodingLoopTools['execute']>[2]): Promise<void>;
@@ -102,7 +105,27 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   const completedResult = (result: unknown) => ({ state: 'completed' as const, result: redactSensitiveValue(result).value })
   const safeResolution = (resolution: Awaited<ReturnType<NonNullable<CodingLoopTools['reconcile']>>>) => resolution.state === 'completed' ? completedResult(resolution.result) : resolution
   const delegationNames = ['delegate_task', 'await_task', 'cancel_task', 'merge_task']
-  const definitions = builtinDefinitions.filter(item => (item.id !== 'memory_search' || !!host.memorySearch && !host.child) && (!codingExtensionNames.includes(item.id) || Boolean(host.extensions)) && (!delegationNames.includes(item.id) || Boolean(host.delegation && !host.child)) && (item.id !== 'report_findings' || host.child?.mode === 'read_only') && (host.child?.mode !== 'read_only' || (item.permissionClass === 'read' && !['web_search', 'fetch_document'].includes(item.id))))
+  const definitions = builtinDefinitions.filter((item) => {
+    if (host.child) return childToolAllowed(host.child, item.id)
+    if (item.id === 'memory_search') return Boolean(host.memorySearch)
+    if (codingExtensionNames.includes(item.id)) return Boolean(host.extensions)
+    if (delegationNames.includes(item.id)) return Boolean(host.delegation)
+    return item.id !== 'report_findings'
+  })
+  if (host.reviewSource) {
+    const report = definitions.findIndex((item) => item.id === 'report_findings')
+    if (report < 0 || host.child?.role !== 'reviewer') throw new Error('Invalid reviewer tools')
+    definitions[report] = definition(
+      'report_findings',
+      '独立审查结论。先用 inspect_diff 查阅并引用修改路径。ready 须覆盖全部变更，changes_requested 指明具体问题，证据不足用 inconclusive。必须单独调用。',
+      {
+        summary: string(4000),
+        verdict: { type: 'string', enum: [...codingReviewVerdicts] },
+        sources: { type: 'array', items: string(1000), maxItems: 100 },
+      },
+      ['summary', 'verdict', 'sources'],
+    )
+  } else if (host.child?.role === 'reviewer') throw new Error('Missing frozen review input')
   const commandPlan = (input: Record<string, unknown>): CodingCommandPlan => {
     if (input.planIndex !== undefined) { const plan = host.authority.commands[Number(input.planIndex)]; if (!plan || input.executable || input.args || input.timeoutMs) throw new Error('Invalid authorized command index'); return plan }
     if (typeof input.executable !== 'string' || !input.executable || !Array.isArray(input.args) || !Number.isSafeInteger(input.timeoutMs) || Number(input.timeoutMs) < 1) throw new Error('Provide planIndex OR executable, args and timeoutMs')
@@ -123,6 +146,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       const session = await host.store.getNativeCodingSession(host.sessionId)
       if (session?.binding && (session.status !== 'running' || session.objectiveVersion !== effect.objectiveVersion)) throw new Error('Candidate writer was revoked')
       readable(edit.path)
+      if (host.child && !childWriteAllowed(host.child, edit.path, workspace.identity.base)) throw new Error('Recovery write outside delegated paths')
       const actual = await fileHash(edit.path)
       const actualMode = actual ? (await workspace.read(edit.path)).mode : null
       if (actual === edit.afterHash && (actual === null || actualMode === edit.mode)) continue
@@ -150,11 +174,39 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     const ctx = { ...context, signal }
     if (codingExtensionNames.includes(name)) return host.extensions!.execute(name, input, ctx)
     if (delegationNames.includes(name)) return host.delegation!.execute(name, input, ctx)
+    if (name === 'inspect_diff' && host.reviewSource) return inspectFrozenChange(host.reviewSource, input, readable)
     if (name === 'report_findings') {
-      for (const source of input.sources as string[]) { readable(source); await workspace.read(source) }
-      return { summary: input.summary, sources: await Promise.all((input.sources as string[]).map(async relative => ({ path: relative, hash: (await workspace.read(relative)).hash }))), baseDigest: workspace.identity.base.digest }
+      if (host.reviewSource) {
+        try {
+          return reviewFinding(ctx.session, host.reviewSource.revision, input)
+        } catch (error) {
+          if (error instanceof Error) context.safeFailure = error
+          throw error
+        }
+      }
+      const sources = []
+      for (const relative of new Set(input.sources as string[])) {
+        readable(relative)
+        const { hash } = await workspace.read(relative)
+        if (!observedSource(ctx.session, relative, hash)) {
+          context.safeFailure = new Error(
+            'Read each cited source at its current hash with read_file or read_ranges before reporting.',
+          )
+          throw context.safeFailure
+        }
+        sources.push({ path: relative, hash })
+      }
+      return {
+        role: childRole(host.child!),
+        summary: input.summary,
+        sources,
+        baseDigest: workspace.identity.base.digest,
+      }
     }
-    const offset = Number(input.offset ?? 0), limit = Math.max(1, Number(input.limit ?? 100))
+    // Most tools page by item or line. A command page uses UTF-8 bytes.
+    const defaultPageSize = name === 'read_command' ? 4096 : 100
+    const offset = Number(input.offset ?? 0),
+      limit = Math.max(1, Number(input.limit ?? defaultPageSize))
     if (name === 'find_symbol' || name === 'find_references') return queryCodingSymbols(workspace, readable, name, input)
     if (name === 'read_evidence') {
       const session = (await host.store.getNativeCodingSession(host.sessionId))!
@@ -230,7 +282,10 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     }
     if (['write_file', 'apply_patch', 'delete_file', 'rename_file'].includes(name)) {
       const relative = String(input.path); readable(relative)
-      if (host.child && !host.child.paths.some(scope => relative === scope || relative.startsWith(`${scope}/`))) throw new Error('Write is outside delegated paths')
+      if (host.child && !childWriteAllowed(host.child, relative, workspace.identity.base)) {
+        context.safeFailure = new Error(outsideDelegation)
+        throw context.safeFailure
+      }
       const beforeHash = String(input.expectedHash) || null
       const currentHash = await fileHash(relative)
       if (currentHash !== beforeHash) throw new CodingEditPreconditionError('hash', currentHash)
@@ -251,7 +306,10 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       if (name === 'rename_file') {
         if (!existing) throw new Error('Rename requires an existing file')
         const destination = String(input.destination); readable(destination)
-        if (host.child && !host.child.paths.some(scope => destination === scope || destination.startsWith(`${scope}/`))) throw new Error('Rename is outside delegated paths')
+        if (host.child && !childWriteAllowed(host.child, destination, workspace.identity.base)) {
+          context.safeFailure = new Error(outsideDelegation)
+          throw context.safeFailure
+        }
         if (await fileHash(destination) !== null) throw new Error('Rename destination exists')
         edits.unshift({ path: destination, beforeHash: null, beforeMode: null, afterHash: existing.hash, content: existing.bytes.toString('base64'), encoding: 'base64', mode: existing.mode })
       }
@@ -292,7 +350,8 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       if (host.child) {
         const observed = await workspace.inspect(), baseline = new Map(workspace.identity.base.files.map(file => [file.path, file]))
         const changed = [...observed.files.filter(file => baseline.get(file.path)?.hash !== file.hash || baseline.get(file.path)?.mode !== file.mode), ...workspace.identity.base.files.filter(file => !observed.files.some(current => current.path === file.path))]
-        if (changed.some(file => !host.child!.paths.some(scope => file.path === scope || file.path.startsWith(`${scope}/`)))) throw new Error('Child command changed a file outside delegated scope')
+        if (changed.some((file) => !childWriteAllowed(host.child!, file.path, workspace.identity.base)))
+          throw new Error('Child command changed a file outside delegated scope')
       }
       const dependencies = await codingDependencyPlan(workspace.candidatePath, current.binding?.profile ?? { kind: 'trusted_local' }, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(current.binding?.dependencyCacheVersion))
       const revision = await workspace.freeze({ id: `changeset-${codingDigest(`${host.sessionId}:${ctx.operationId}`)}`, sessionId: host.sessionId, codingRunId: current.codingRunId, objectiveVersion: current.objectiveVersion, policyVersion: host.authority.policyVersion, testPlanDigest: codingDigest(JSON.stringify({ testPlan: current.binding?.testPlanDigest ?? host.testPlanDigest, dependencies: dependencies.digest })), summary: String(input.summary), now: new Date().toISOString() })
@@ -464,6 +523,8 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       queue = invocation.catch(() => undefined); return invocation
     },
     async reconcile(receipt, session) {
+      if (host.child && !childToolAllowed(host.child, receipt.name))
+        return { state: 'unknown', reason: 'Delegated tool is no longer authorized' }
       if (codingExtensionNames.includes(receipt.name)) return safeResolution(await host.extensions!.reconcile(receipt))
       if (delegationNames.includes(receipt.name)) return safeResolution(await host.delegation!.reconcile(receipt))
       if (receipt.name === 'propose_changeset') {

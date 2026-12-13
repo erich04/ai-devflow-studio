@@ -21,7 +21,7 @@ type Consumption = { calls: number; requestBytes: number; previousBytes: number 
 
 // The loop preflights, hashes and validates a request before it calls complete.
 // Use exactly the same restricted tool set and output policy at all four sites.
-export function trialNativeProvider(raw: AgentProvider, consumed?: () => Consumption, profile: 'historic' | 'product' = 'historic'): AgentProvider {
+export function trialNativeProvider(raw: AgentProvider, consumed?: () => Consumption, profile: 'historic' | 'product' | 'collaboration' | 'handoff' = 'historic'): AgentProvider {
   const limits = consumed ? issueLimits : fixtureLimits
   const allowed = new Set([
     'read_file',
@@ -31,6 +31,15 @@ export function trialNativeProvider(raw: AgentProvider, consumed?: () => Consump
     'submit_independent_checks',
     'compact_context',
   ])
+  if (profile === 'handoff') {
+    // Project logs and its fixed test plan only, intersected with role capabilities.
+    allowed.add('read_command')
+    allowed.add('run_test_plan')
+  }
+  if (profile === 'collaboration' || profile === 'handoff') {
+    allowed.add('report_findings')
+    allowed.add('inspect_diff')
+  }
   if (consumed)
     for (const tool of [
       'list_directory',
