@@ -1,12 +1,13 @@
 import { studioWorkload, studioContract } from './catalog'
 
-export type TestPrompt = 'direct' | 'partition' | 'focused'
+export type TestPrompt = 'direct' | 'partition' | 'focused' | 'product'
 export const suiteFile = 'regression.test.mjs'
 
+// Fixed text used in the focused cohort. Retain for historical replay.
 export const focusedAdvice =
   'Start with 2–6 small, independent test cases. Reproduce the most important bug with a minimal counterexample. Include a normal case and a nearby boundary that distinguishes a separate rule. Check explicit input and output types. Use literal expected values verified by hand, not a copy of the algorithm. Assert the result exists before dereferencing it. Avoid assumptions about undocumented fields, invalid inputs or formatting. Give each test a stable, unique name.'
 
-// The only task description supplied to the paid test author. Neither prompt
+// The only task description supplied to the paid test author. No prompt
 // contains setup, reference code, mutation labels, private checks or outcomes.
 export function testPrompt(issue: number, variant: TestPrompt) {
   const task = studioWorkload(issue)

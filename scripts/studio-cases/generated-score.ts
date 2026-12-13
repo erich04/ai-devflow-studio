@@ -7,7 +7,7 @@ import {
   type ObservedSuite,
 } from '../../apps/desktop/electron/native-coding-regression'
 import { studioIssues } from './catalog'
-import { repairAssignment, testPrompt, type TestPrompt } from './generated-prompts'
+import { focusedAdvice, repairAssignment, testPrompt, type TestPrompt } from './generated-prompts'
 import type { Spend } from './peer-provider.mts'
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -47,6 +47,8 @@ type RecordRow = Base &
     repairSpend?: Spend
     observed?: boolean
     plans?: number
+    guidance?: string
+    activity?: { waits: number; inlinePassed: number; inlineFailed: number; reads: number; edits: number }
   }
 type Control = { issue: number; original: string; reviewed: string; rejected: { label: string; digest: string }[] }
 function load<T>(file: string): T[] {
@@ -55,7 +57,7 @@ function load<T>(file: string): T[] {
     .split('\n')
     .map((line) => JSON.parse(line))
 }
-export function readGenerated(name: 'fixed' | 'paired' | 'focused'): RecordRow[] {
+export function readGenerated(name: 'fixed' | 'paired' | 'focused' | 'product'): RecordRow[] {
   return load('2026-12-13-test-comparison/' + name)
 }
 
@@ -226,11 +228,12 @@ export function pairedGenerated(rows: RecordRow[]) {
 
 // Both passes keep the same denominator. An attempted return without a usable
 // new submission counts as missing, never "best of two" with hidden feedback.
-export function focusedGenerated(rows: RecordRow[], paid = true) {
-  assert(rows.length === studioIssues().length && rows.every((row) => row.variant === 'focused'))
+export function focusedGenerated(rows: RecordRow[], paid = true, mode: 'focused' | 'product' = 'focused') {
+  assert(rows.length === studioIssues().length && rows.every((row) => row.variant === mode))
+  const activity = { waits: 0, inlinePassed: 0, inlineFailed: 0, reads: 0, edits: 0 }
   const first = scoreGenerated(
     rows.map((t) => ({ ...t, elapsedMs: t.beforeMs ?? t.elapsedMs })),
-    'focused',
+    mode,
     paid,
   )
   let returns = 0,
@@ -238,13 +241,15 @@ export function focusedGenerated(rows: RecordRow[], paid = true) {
     plans = 0
   const after: RecordRow[] = rows.map((t) => {
     assert.equal(t.assignment, sha(repairAssignment(t.issue)))
+    if (mode === 'product') assert.equal(t.guidance, sha(focusedAdvice))
     if (!t.submitted || t.comparison === 'changed') {
       assert(
         t.retry === undefined &&
           t.repairSpend === undefined &&
           t.beforeMs === undefined &&
           t.observed === undefined &&
-          t.plans === undefined,
+          t.plans === undefined &&
+          t.activity === undefined,
       )
       return t
     }
@@ -269,6 +274,14 @@ export function focusedGenerated(rows: RecordRow[], paid = true) {
     assert(t.plans !== undefined && Number.isSafeInteger(t.plans) && t.plans >= 0)
     assert(Number.isSafeInteger(elapsedMs))
     plans += t.plans
+    if (mode === 'product') {
+      const count = t.activity
+      assert(count && count.waits <= t.plans && count.inlinePassed + count.inlineFailed <= count.waits)
+      for (const key of Object.keys(activity) as Array<keyof typeof activity>) {
+        assert(Number.isSafeInteger(count[key]) && count[key] >= 0)
+        activity[key] += count[key]
+      }
+    }
     if (t.observed) observations++
     checkSpend(a, paid)
     checkSpend(b, paid, true)
@@ -299,13 +312,14 @@ export function focusedGenerated(rows: RecordRow[], paid = true) {
       spend,
     }
   })
-  const final = scoreGenerated(after, 'focused', paid)
+  const final = scoreGenerated(after, mode, paid)
   return {
     first,
     final,
     returns,
     observations,
     plans,
+    ...(mode === 'product' && { activity }),
     repairCalls: final.calls - first.calls,
     extraUsd: final.estimatedUsd - first.estimatedUsd,
   }

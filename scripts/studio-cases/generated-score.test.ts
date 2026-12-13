@@ -136,3 +136,31 @@ it('keeps every paid focused task including the four returns without a replaceme
   a.repairSpend!.bytes = 655360
   expect(() => focusedGenerated(trials)).toThrow()
 })
+
+it('keeps the product trial distinct from a prompt experiment and verifies bounded waits against launches', () => {
+  const rows = readGenerated('product')
+  expect(focusedGenerated(rows, true, 'product')).toMatchObject({
+    first: { delivered: 5 },
+    final: { n: 12, submitted: 9, delivered: 8, killed: 17, calls: 135 },
+    returns: 7,
+    plans: 18,
+    activity: { waits: 18, inlinePassed: 5, inlineFailed: 13, reads: 0 },
+  })
+  expect(() => focusedGenerated(rows)).toThrow()
+  const row = rows.find((r) => r.activity?.waits)!
+  row.activity!.inlinePassed++
+  expect(() => focusedGenerated(rows, true, 'product')).toThrow()
+  row.activity!.inlinePassed--
+  row.guidance = '0'.repeat(64)
+  expect(() => focusedGenerated(rows, true, 'product')).toThrow()
+})
+
+it('holds a weak real test despite a positive peer opinion and rejects edited outcomes', async () => {
+  const { handoffResults, readHandoffs } = await import('./trace-handoff-score')
+  const trials = readHandoffs('handoff-observed')
+  expect(handoffResults(trials)).toMatchObject({ n: 5, completed: 4, repairs: 2, unselective: 1 })
+  const weak = trials.find((row) => row.comparison === 'unchanged')!
+  expect(weak).toMatchObject({ stage: 'reviewed', verdict: 'ready', preflight: 'passed', checks: { baseline: 'pass' } })
+  weak.comparison = 'changed'
+  expect(() => handoffResults(trials)).toThrow()
+})

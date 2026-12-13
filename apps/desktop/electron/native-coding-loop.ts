@@ -442,7 +442,7 @@ export class NativeCodingLoop {
           onUsage: async (usage: AgentProviderUsage) => { await this.change(id, draft => { const attempt = draft.attempts.find(item => item.id === attemptId); if (attempt) attempt.usage = usage }) },
           maxOutputTokens: defaultPolicy?.maxOutputTokens ?? provider.defaultReviewOutputTokens ?? 8192, signal: controller.signal }
         const turn = codingTurn(session, [...this.host.tools.definitions, ...sessionControlTools(session)],
-          session.parent ? childPrompt(session.parent) : systemPrompt)
+          session.parent ? childPrompt(session.parent, session.binding?.context.project.testCommand, session.objective) : systemPrompt)
         const focused =
           session.parent?.role === 'reviewer'
             ? focusReviewTurn(session, turn, runtimeState.steps.remainingIncludingThisCall)

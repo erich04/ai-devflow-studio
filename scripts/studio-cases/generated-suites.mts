@@ -6,11 +6,12 @@ import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { codingDigest, CodingCandidateWorkspace } from '../../apps/desktop/electron/coding-candidate-workspace'
 import { codingHarnessFixture, codingToolReply } from '../../apps/desktop/electron/native-coding-test-fixture'
-import { testObserver } from '../../apps/desktop/electron/native-coding-regression-runner'
+import { probePublicSuite } from './public-probe'
+import { focusedAdvice } from '../../apps/desktop/electron/native-coding-delegation'
 import { studioControls } from './controls'
 import { studioIssues } from './catalog'
 import { peerProvider } from './peer-provider.mts'
-import { judgeIssue, observe } from '../issue-judge'
+import { judgeIssue } from '../issue-judge'
 import type { IssueFiles } from '../issue-workloads'
 import type { CodingHarnessSnapshot } from '../../packages/shared/src/index.ts'
 import { testPrompt, suiteFile, repairAssignment, type TestPrompt } from './generated-prompts'
@@ -23,10 +24,14 @@ const image = process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''
 const issues = studioIssues().filter((n) => !filter || filter === '--issue=' + n)
 assert(
   (paid ? !!apiKey : flag === '--fixture') &&
-    (mode === '--direct' || mode === '--partition' || mode === '--paired' || mode === '--focused') &&
+    (mode === '--direct' ||
+      mode === '--partition' ||
+      mode === '--paired' ||
+      mode === '--focused' ||
+      mode === '--product') &&
     issues.length &&
     !rest.length,
-  'Select --fixture or --deepseek, --direct, --partition, --focused or --paired and optional --issue=N',
+  'Select --fixture or --deepseek, --direct, --partition, --focused, --product or --paired and optional --issue=N',
 )
 assert(/^node@sha256:[a-f0-9]{64}$/u.test(image))
 const controls = (
@@ -90,7 +95,9 @@ async function trial(n: number, variant: TestPrompt, { c, expected }: Awaited<Re
     source = c.task.allowed[0]!,
     started = performance.now()
   const { privatePlan, fixtureSuite } = fixedChecks(c)
-  const focus = variant === 'focused'
+  const product = variant === 'product'
+  const focus = variant === 'focused' || product
+  const activity = { waits: 0, inlinePassed: 0, inlineFailed: 0, reads: 0, edits: 0 }
   const actor = peerProvider(apiKey, focus ? 'handoff' : 'collaboration')
   const userInstruction = focus ? repairAssignment(n) : c.task.objective
   const weak =
@@ -108,6 +115,7 @@ async function trial(n: number, variant: TestPrompt, { c, expected }: Awaited<Re
       const first = request.messages[0]?.content
       if (first?.includes('"rootObjectiveVersion"')) {
         assert.equal(JSON.parse(first).role, 'test_author')
+        if (product) assert(request.systemPrompt?.includes(focusedAdvice) && !first.includes(focusedAdvice))
         assert(
           !request.tools.some((t) =>
             ['run_command', 'run_test_plan', 'delegate_task', 'submit_independent_checks'].includes(t.function.name),
@@ -190,7 +198,18 @@ async function trial(n: number, variant: TestPrompt, { c, expected }: Awaited<Re
       taskTokens: 200000,
       userInstruction,
       onReceipt: (r) => {
-        if (repairing && r.name === 'run_test_plan') plans++
+        if (!repairing) return
+        if (r.name === 'read_command') activity.reads++
+        if (['apply_patch', 'write_file'].includes(r.name) && !r.error) activity.edits++
+        if (r.name === 'run_test_plan') {
+          plans++
+          if (Number(r.input.waitMs) > 0) {
+            activity.waits++
+            const result = r.result as { status?: string; output?: string } | undefined
+            if (result?.status === 'passed') activity.inlinePassed++
+            if (result?.status === 'failed' && typeof result.output === 'string') activity.inlineFailed++
+          }
+        }
       },
       omitSampleSource: true,
       baselineFiles: c.baseline,
@@ -213,6 +232,7 @@ async function trial(n: number, variant: TestPrompt, { c, expected }: Awaited<Re
       paid,
       image,
       prompt: codingDigest(prompt),
+      ...(product && { guidance: codingDigest(focusedAdvice) }),
       before: expected.original,
       reference: expected.reviewed,
       privateAuthors,
@@ -257,28 +277,7 @@ async function trial(n: number, variant: TestPrompt, { c, expected }: Awaited<Re
       const trials = (await session()).comparisons!.at(-1)!.runs!
       assert.equal(await readFile(join(f.delivery, source), 'utf8'), c.baseline[source])
       const outcomes = trials.map((t) => t.suite)
-      const probe = async (files: IssueFiles) => {
-        const output = await observe(
-          { ...files, [suiteFile]: test, 'observer.mjs': testObserver([suiteFile]) },
-          ['--test', '--test-reporter=./observer.mjs', '--', './' + suiteFile],
-          image,
-        )
-        let report
-        try {
-          report = JSON.parse(output.stdout)
-        } catch {
-          return { state: 'invalid' }
-        }
-        if (
-          !report.tests ||
-          report.tests < 1 ||
-          output.syntax ||
-          ![0, 1].includes(output.exit) ||
-          Boolean(output.exit) !== Boolean(report.assertionsFailed)
-        )
-          return { state: 'invalid' }
-        return { ...report, state: output.exit ? 'assertions' : 'passed' }
-      }
+      const probe = (files: IssueFiles) => probePublicSuite(files, suiteFile, test, image)
       const reference = await probe(c.reviewed)
       const variants = []
       for (const [i, bad] of c.mutants.entries())
@@ -344,7 +343,7 @@ async function trial(n: number, variant: TestPrompt, { c, expected }: Awaited<Re
     )
     await f.executor.settled('coding')
     const returned = (await f.get()).snapshot
-    const repeat = { beforeMs, repairSpend: actor.stats.repair, plans, observed }
+    const repeat = { beforeMs, repairSpend: actor.stats.repair, plans, observed, ...(product && { activity }) }
     const files = returned.revision?.files ?? []
     const preserved =
       files.length === 2 &&
@@ -375,5 +374,16 @@ for (const n of issues) {
   if (mode === '--paired') {
     await trial(n, first, data)
     await trial(n, first === 'direct' ? 'partition' : 'direct', data)
-  } else await trial(n, mode === '--direct' ? 'direct' : mode === '--focused' ? 'focused' : 'partition', data)
+  } else
+    await trial(
+      n,
+      mode === '--direct'
+        ? 'direct'
+        : mode === '--focused'
+          ? 'focused'
+          : mode === '--product'
+            ? 'product'
+            : 'partition',
+      data,
+    )
 }

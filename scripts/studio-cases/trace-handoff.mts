@@ -6,19 +6,20 @@ import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { codingHarnessFixture, codingToolReply } from '../../apps/desktop/electron/native-coding-test-fixture.ts'
 import { CodingCandidateWorkspace, codingDigest } from '../../apps/desktop/electron/coding-candidate-workspace.ts'
-import { observe } from '../issue-judge.ts'
+import { probePublicSuite } from './public-probe'
 import { acceptance, baseline, mutants, objective, path, publicRegression, reference, spec } from './trace-contract.ts'
 import { peerProvider } from './peer-provider.mts'
 
 const [flag, ...rest] = process.argv.slice(2)
+const weak = flag === '--fixture-weak'
 const recover = flag === '--deepseek-repair'
 const paid = flag === '--deepseek' || recover
 const key = paid ? process.env.DEEPSEEK_API_KEY : undefined
 delete process.env.DEEPSEEK_API_KEY
 const injectFault = flag === '--fixture-repair' || recover
 assert(
-  !rest.length && (paid ? !!key : flag === '--fixture' || injectFault),
-  'Choose --fixture, --fixture-repair, --deepseek or --deepseek-repair',
+  !rest.length && (paid ? !!key : flag === '--fixture' || weak || injectFault),
+  'Choose --fixture, --fixture-repair, --fixture-weak, --deepseek or --deepseek-repair',
 )
 const image = process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? ''
 assert(/^node@sha256:[a-f0-9]{64}$/u.test(image))
@@ -47,7 +48,11 @@ let count = 0,
   peak = 0,
   privatePlans = 0
 let preflight: string | undefined
-const initialTest = injectFault ? publicRegression.replace('out.length,64', 'out.length,63') : publicRegression
+const initialTest = weak
+  ? publicRegression.replace('[7,11,12,99]', '[99]')
+  : injectFault
+    ? publicRegression.replace('out.length,64', 'out.length,63')
+    : publicRegression
 const started = performance.now()
 const reply = (name: string, args: unknown) => codingToolReply('handoff-' + ++count, name, args)
 async function retry(request: import('../../packages/shared/src/index.ts').NativeConversationRequest) {
@@ -249,18 +254,7 @@ const status = async () => {
     elapsedMs: Math.round(performance.now() - started),
   }
 }
-const probe = async (implementation: string, test: string) => {
-  const result = await observe({ [path]: implementation, [spec]: test }, ['--test', '--test-reporter=tap', spec], image)
-  if (result.exit === 0 && /# pass [1-9]/u.test(result.stdout)) return 'pass'
-  if (
-    result.exit !== 0 &&
-    !result.syntax &&
-    /# fail [1-9]/u.test(result.stdout) &&
-    result.stdout.includes('ERR_ASSERTION')
-  )
-    return 'fail'
-  return 'invalid'
-}
+const probe = (implementation: string, test: string) => probePublicSuite({ [path]: implementation }, spec, test, image)
 try {
   await f.authorize({ profile: 'container' })
   // The parent's current batch can settle while a child is still running.
@@ -307,12 +301,33 @@ try {
   const reviewed = await snapshot()
   assert.equal(reviewed.peerReview!.revisionDigest, revision.digest)
   assert.equal(await readFile(join(f.delivery, path), 'utf8'), baseline)
+  const compared = await f.executor.harness!.command(
+    {
+      protocolVersion: 2,
+      codingRunId: 'coding',
+      commandId: 'test-compare',
+      expectedVersion: reviewed.version,
+      type: 'compare_tests',
+      ...identity,
+    },
+    async () => {},
+  )
+  const result = compared.snapshot.testComparison!
+  assert.equal(result.revisionDigest, revision.digest)
+  const observed = (await root()).comparisons!.at(-1)!.runs!
+  const control = await probe(reference, test)
+  const outcome = (s: typeof control | undefined) =>
+    s && 'tests' in s && 'tests' in control && s.casesDigest === control.casesDigest && s.tests === control.tests
+      ? s.state === 'passed'
+        ? 'pass'
+        : 'fail'
+      : 'invalid'
   const checks = {
-    baseline: await probe(baseline, test),
-    reference: await probe(reference, test),
-    candidate: await probe(impl, test),
-    losesOpening: await probe(mutants.losesOpening, test),
-    losesOutcome: await probe(mutants.losesOutcome, test),
+    baseline: outcome(observed[0]?.suite),
+    reference: outcome(control),
+    candidate: outcome(observed[1]?.suite),
+    losesOpening: outcome(await probe(mutants.losesOpening, test)),
+    losesOutcome: outcome(await probe(mutants.losesOutcome, test)),
   }
   const verdict = reviewed.peerReview!.verdict
   const receipt = {
@@ -324,42 +339,69 @@ try {
     objectiveDigest: codingDigest(objective),
     impl: codingDigest(impl),
     publicTest: codingDigest(test),
+    comparison: result.status,
+    observations: observed.map((t) => t.suite),
     privateCheck: codingDigest(acceptance),
   }
   log({ stage: 'reviewed', ...receipt, ...(await status()) })
-  assert.equal(checks.reference, 'pass')
-  assert.equal(checks.baseline, 'fail')
-  assert.equal(checks.candidate, 'pass')
-  assert.equal(checks.losesOutcome, 'fail')
-  assert.equal(checks.losesOpening, 'fail')
-  assert.equal(verdict, 'ready', 'The demo stops on unresolved review, without an override.')
-  const approval = await f.executor.harness!.command(
-    {
-      protocolVersion: 2,
-      codingRunId: 'coding',
-      commandId: 'approve-demo',
-      expectedVersion: reviewed.version,
-      type: 'approve',
-      ...identity,
-      confirmedCriteria: reviewed.acceptance?.map((c) => c.id) ?? [],
-    },
-    async () => {},
-  )
-  await f.executor.settled('coding')
-  const evidence = (await root()).deliveryEvidence.at(-1)
-  const independent = evidence?.result?.independentVerification
-  log({
-    stage: 'delivered',
-    ...receipt,
-    ...(await status()),
-    evidence: evidence?.status,
-    independent: independent?.status,
-  })
-  assert.equal(approval.snapshot.status, 'completed')
-  assert.equal(evidence?.revisionDigest, revision.digest)
-  assert.equal(independent?.status, 'passed')
-  assert.equal(await readFile(join(f.delivery, path), 'utf8'), impl)
-  assert.equal(await readFile(join(f.delivery, spec), 'utf8'), test)
+  if (weak) {
+    assert.equal(result.status, 'unchanged')
+    assert.equal(verdict, 'ready')
+    assert.deepEqual(Object.values(checks), Array(5).fill('pass'))
+    await assert.rejects(
+      f.executor.harness!.command(
+        {
+          protocolVersion: 2,
+          codingRunId: 'coding',
+          commandId: 'no-override',
+          expectedVersion: compared.snapshot.version,
+          type: 'approve',
+          ...identity,
+          confirmedCriteria: compared.snapshot.acceptance?.map((c) => c.id) ?? [],
+        },
+        async () => {},
+      ),
+      /override this test comparison/,
+    )
+    assert.equal((await snapshot()).status, 'review')
+    assert.equal(await readFile(join(f.delivery, path), 'utf8'), baseline)
+    log({ stage: 'held', ...receipt, ...(await status()) })
+  } else {
+    assert.equal(result.status, 'changed')
+    assert.equal(checks.reference, 'pass')
+    assert.equal(checks.baseline, 'fail')
+    assert.equal(checks.candidate, 'pass')
+    assert.equal(checks.losesOutcome, 'fail')
+    assert.equal(checks.losesOpening, 'fail')
+    assert.equal(verdict, 'ready', 'The demo stops on unresolved review, without an override.')
+    const approval = await f.executor.harness!.command(
+      {
+        protocolVersion: 2,
+        codingRunId: 'coding',
+        commandId: 'approve-demo',
+        expectedVersion: compared.snapshot.version,
+        type: 'approve',
+        ...identity,
+        confirmedCriteria: reviewed.acceptance?.map((c) => c.id) ?? [],
+      },
+      async () => {},
+    )
+    await f.executor.settled('coding')
+    const evidence = (await root()).deliveryEvidence.at(-1)
+    const independent = evidence?.result?.independentVerification
+    log({
+      stage: 'delivered',
+      ...receipt,
+      ...(await status()),
+      evidence: evidence?.status,
+      independent: independent?.status,
+    })
+    assert.equal(approval.snapshot.status, 'completed')
+    assert.equal(evidence?.revisionDigest, revision.digest)
+    assert.equal(independent?.status, 'passed')
+    assert.equal(await readFile(join(f.delivery, path), 'utf8'), impl)
+    assert.equal(await readFile(join(f.delivery, spec), 'utf8'), test)
+  }
 } finally {
   await f.executor.shutdown()
   await f.store.close()
