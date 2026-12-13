@@ -366,6 +366,7 @@ export type DevFlowDesktopApi = Partial<ContextEngineeringApi> & Partial<BuildTe
     input: DeleteAgentMemoryInput,
   ) => Promise<AgentMemoryLifecycleSnapshot>
   inspectProjectMemoryRetrieval?: (input: { projectId: string }) => Promise<ProjectMemoryRetrievalSettings>
+  memoryConsolidation?: import('../electron/memory-consolidation-control').ConsolidationApi
   getProjectMemoryStatus?: (input: { projectId: string }) => Promise<ProjectMemoryStatus>
   configureProjectMemory?: (input: ConfigureProjectMemoryInput) => Promise<ProjectMemoryStatus>
   listProjectMemories?: (input: ListProjectMemoriesInput) => Promise<ProjectMemoryPage>

@@ -346,6 +346,7 @@ import { hindsightPairingMatches } from './hindsight-store'
 import {
   activeProjectMemoryConfiguration, backfillConversationProjectMemory, conversationMemoryDocumentId, migrateLegacyProjectMemory, projectMemoryPairingBinding,
 } from './project-memory-capture'
+import { consolidationControl, parseConsolidationRequest } from './memory-consolidation-control.js'
 import { createMemoryModelRelay, MEMORY_RELAY_DEFAULT_PORT, type MemoryModelRelay, type MemoryRelayRoute } from './memory-model-relay'
 import { parseHindsightSetup, PROJECT_KNOWLEDGE_PAGES, PROJECT_MEMORY_PAGE_SIZE, redactSensitiveText as redactProjectMemoryText, type ProjectKnowledgePages, type ProjectMemoryConfiguration, type ProjectMemoryDocument, type ProjectMemoryPage, type ProjectMemoryStatus, type RetrievedKnowledgeManifest } from '@ai-devflow/shared'
 import {
@@ -786,6 +787,38 @@ function recentProjectMemorySources(documents: readonly ProjectMemoryDocument[])
         updatedAt: document.updatedAt, ...(document.lastRelayFailure ? { lastRelayFailure: document.lastRelayFailure } : {}), ...(document.lastError ? { lastError: document.lastError } : {}) }
     })
 }
+// Hindsight keeps running across desktop restarts. Inspect after reopening
+// and recheck the binding before each operation that could spend team budget.
+const memoryConsolidation = consolidationControl(async projectId => {
+  const {store,configuration,client}=await ownedProjectMemory(projectId)
+  const revision = (config:ProjectMemoryConfiguration) => createHash('sha256')
+    .update(JSON.stringify([config.projectId,config.ownerUserId,config.pairingBinding,config.endpoint,
+      config.bankId,config.generation,config.providerId,config.updatedAt])).digest('hex')
+  const key=revision(configuration)
+  const current = async (expected:string) => {
+    const active=await activeProjectMemoryConfiguration(store,projectId)
+    if(!active || expected!==key || key!==revision(active) || hindsightStopping) throw Error('记忆归属或配置已变更，请刷新。')
+  }
+  const bank=configuration.bankId
+  return {
+    async inspect() {
+      await current(key)
+      const counts=await client.consolidationStats(bank)
+      await current(key)
+      return {...counts,revision:key}
+    },
+    async assertCurrent(expected) {
+      await current(expected)
+      if(!memoryRelay || !(await resolveMemoryRelayBank(bank)))throw Error('记忆中继尚未就绪，暂不重试。')
+      const documents=await store.listProjectMemoryDocuments(projectId)
+      if(documents.some(row=>row.bankId===bank && row.status==='delete_pending'))throw Error('忘记操作尚未完成，请稍后再试。')
+      await current(expected)
+    },
+    recover:()=>client.recoverConsolidation(bank),
+    start:()=>client.startConsolidation(bank),
+  }
+})
+
 async function projectMemoryStatus(projectId: string): Promise<ProjectMemoryStatus> {
   const store = await getStore()
   if (!(await store.listProjects()).some((project) => project.id === projectId)) throw new Error('本地项目不存在。')
@@ -2940,6 +2973,7 @@ function registerIpcHandlers() {
     return status
   })
 
+  ipcMain.handle(ipcChannels.memoryConsolidation, (_,payload:unknown)=>memoryConsolidation(parseConsolidationRequest(payload)))
   ipcMain.handle(ipcChannels.inspectProjectMemoryRetrieval, async (_, payload: unknown) => {
     const { projectId } = parseProjectMemoryProjectInput(payload)
     await getStore()

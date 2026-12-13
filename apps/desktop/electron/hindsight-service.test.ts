@@ -26,6 +26,9 @@ async function fixture(includeMemories = false) {
   await store.upsertProject(project)
   const docs = new Map<string, { documentId: string; metadata: Record<string, string> }>()
   const client: HindsightClient = {
+    consolidationStats: vi.fn(async()=>({failed:0,pending:0,active:0})),
+    recoverConsolidation: vi.fn(async()=>0),
+    startConsolidation: vi.fn(async()=>'op'),
     configureBank: vi.fn(async () => {}),
     memoryRetrieval: vi.fn(async () => ({ graph: false, reranking: false })),
     configureMemoryBank: vi.fn(async () => {}),

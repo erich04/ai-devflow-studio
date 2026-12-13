@@ -6,11 +6,12 @@ import {
   type ProjectMemoryPage, type ProjectMemorySourceKind, type ProjectMemoryStatus, type ProjectMemoryRetrievalSettings,
 } from '@ai-devflow/shared'
 import { getDesktopApi, type DevFlowDesktopApi } from '../desktop-api'
+import { MemoryConsolidation } from './MemoryConsolidation'
 import { ConversationBody } from '../ConversationBody'
 
 type Api = Pick<DevFlowDesktopApi, 'getProjectMemoryStatus' | 'configureProjectMemory' | 'listProjectMemories' | 'updateProjectMemory' |
   'forgetProjectMemory' | 'forgetProjectMemorySource' | 'clearProjectMemory'> &
-  Partial<Pick<DevFlowDesktopApi, 'inspectProjectMemoryRetrieval' | 'setStandingAgreement' | 'listAgentProviders' | 'listProjectKnowledgePages' | 'refreshProjectKnowledgePage'>>
+  Partial<Pick<DevFlowDesktopApi, 'memoryConsolidation' | 'inspectProjectMemoryRetrieval' | 'setStandingAgreement' | 'listAgentProviders' | 'listProjectKnowledgePages' | 'refreshProjectKnowledgePage'>>
 
 const KINDS: Array<{ kind: ProjectMemoryKind; label: string; empty: string }> = [
   { kind: 'observation', label: '观察', empty: '还没有归纳出观察。写入几次讨论或编码记录后会出现。' },
@@ -208,6 +209,10 @@ export function ProjectMemoryPanel({ projectId, api: injected }: { projectId: st
       </div>
     </div>}
     {configured && <p className="project-memory-meta">来源：已写入 {counts.retained ?? 0} · 等待 {(counts.queued ?? 0) + (counts.submitted ?? 0)} · 写入失败 {counts.failed ?? 0} · 已忘记 {(counts.deleted ?? 0) + (counts.delete_pending ?? 0)}</p>}
+
+    {status?.projectId === projectId && status.enabled && status.bankId && api.memoryConsolidation &&
+      <MemoryConsolidation key={projectId+'-'+status.bankId} load={api.memoryConsolidation} projectId={projectId}
+        ready={status.pairedProject && status.relay.running && !busy} />}
 
     {status?.projectId === projectId && status.enabled && status.standingAgreement && api.setStandingAgreement &&
       <StandingEditor key={status.standingAgreement.revision} agreement={status.standingAgreement} busy={busy}

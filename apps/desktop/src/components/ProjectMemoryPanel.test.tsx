@@ -204,3 +204,21 @@ it('shows a prior relay failure without marking the successfully retried source 
   expect(await screen.findByText(/重试已成功/)).toHaveTextContent('模型请求超时')
   expect(screen.getByText(/op-original/)).toHaveTextContent('model-call-c797a965-61ec-4ca9-af77-3eff17f59369')
 })
+
+it('inspects on open and asks for an explicit scoped retry, then reads the bank again',async()=>{
+  const expected={failed:4,pending:0,active:0,revision:'a'.repeat(64)}
+  const memoryConsolidation=vi.fn()
+    .mockResolvedValueOnce({snapshot:expected})
+    .mockResolvedValueOnce({result:{status:'submitted',reset:4}})
+    .mockResolvedValueOnce({snapshot:{...expected,failed:0,pending:4,active:1}})
+  render(<ProjectMemoryPanel projectId="project-1" api={{...api(status()),memoryConsolidation}}/>)
+  const retry=await screen.findByRole('button',{name:'重试整合'})
+  expect(memoryConsolidation).toHaveBeenCalledTimes(1)
+  expect(screen.getByText(/整合失败 4 条/)).toBeInTheDocument()
+  fireEvent.click(retry)
+  await waitFor(()=>expect(memoryConsolidation).toHaveBeenCalledTimes(3))
+  expect(memoryConsolidation).toHaveBeenNthCalledWith(2,{action:'resume',projectId:'project-1',expected})
+  expect(screen.getByText(/等待整合 4 条/)).toBeInTheDocument()
+  expect(screen.getByText(/已提交整合/)).toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'重试整合'})).not.toBeInTheDocument()
+})

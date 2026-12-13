@@ -83,7 +83,28 @@ export function createHindsightClient(input: {
     } catch (error) { throw error instanceof HindsightError ? error : new HindsightError('transport') }
     finally { clearTimeout(timer); if (onAbort) signal?.removeEventListener('abort', onAbort) }
   }
+  function count(value:unknown) {
+    if(typeof value!=='number' || !Number.isSafeInteger(value) || value<0)throw new HindsightError('protocol')
+    return value
+  }
   return {
+    async consolidationStats(bank:string) {
+      // Cached counts can predate an application restart or a previous reset.
+      const stats=await request('GET',bankPath(bank)+'/stats?refresh=true')
+      if(stats.bank_id!==bank)throw new HindsightError('protocol')
+      const states=object(stats.operations_by_status)
+      const active=count(stats.pending_operations)+count(states.processing??0)+count(states.running??0)
+      return {failed:count(stats.failed_consolidation),pending:count(stats.pending_consolidation),active:count(active)}
+    },
+    async recoverConsolidation(bank:string) {
+      const reply=await request('POST',bankPath(bank)+'/consolidation/recover')
+      return count(reply.retried_count)
+    },
+    async startConsolidation(bank:string) {
+      const reply=await request('POST',bankPath(bank)+'/consolidate')
+      if(typeof reply.operation_id!=='string'||!reply.operation_id.trim())throw new HindsightError('protocol')
+      return reply.operation_id
+    },
     async configureBank(bank: string, labels: readonly unknown[], mode: 'concise' | 'verbatim' | 'chunks') {
       const version = await request('GET', '/version')
       if (version.api_version !== HINDSIGHT_PROTOCOL.version) throw new HindsightError('protocol')

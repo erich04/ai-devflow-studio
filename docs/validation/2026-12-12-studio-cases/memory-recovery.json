@@ -1,0 +1,188 @@
+{
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "scope": "Disposable single-bank lab, synthetic data, Hindsight via Docker Desktop, direct relay, simulated budget persistence",
+  "note": "The first receipt records the NEXT phase after successful extraction (sequence 2). The second run logs the completed phase. An accepted submission is not proof of recovery. Only the confirmed record follows stats refresh and observation readback.",
+  "runs": [
+    {
+      "fault": "injected-503",
+      "events": [
+        {
+          "event": "fresh-bank",
+          "image": "sha256:77e776a17b02b571500a193fa34a9f006fa5f15284303f3b616bd23a734ec525",
+          "ms": 11895
+        },
+        {
+          "event": "relay",
+          "sequence": 1,
+          "phase": "retain-offline",
+          "status": "failed",
+          "category": "upstream",
+          "paidRequests": 0,
+          "ms": 12623
+        },
+        {
+          "event": "retain",
+          "status": "failed",
+          "linked": true,
+          "ms": 13434
+        },
+        {
+          "event": "relay",
+          "sequence": 2,
+          "phase": "consolidation-offline",
+          "status": "succeeded",
+          "category": null,
+          "paidRequests": 1,
+          "ms": 14836
+        },
+        {
+          "event": "relay",
+          "sequence": 3,
+          "phase": "consolidation-offline",
+          "status": "failed",
+          "category": "upstream",
+          "paidRequests": 1,
+          "ms": 15588
+        },
+        {
+          "event": "retain",
+          "status": "completed",
+          "linked": false,
+          "ms": 16365
+        },
+        {
+          "event": "relay",
+          "sequence": 4,
+          "phase": "consolidation-offline",
+          "status": "failed",
+          "category": "upstream",
+          "paidRequests": 1,
+          "ms": 16600
+        },
+        {
+          "event": "relay",
+          "sequence": 5,
+          "phase": "consolidation-offline",
+          "status": "failed",
+          "category": "upstream",
+          "paidRequests": 1,
+          "ms": 18615
+        },
+        {
+          "event": "exhausted",
+          "failed": 1,
+          "pending": 0,
+          "active": 0,
+          "ms": 19313
+        },
+        {
+          "event": "submitted",
+          "status": "submitted",
+          "reset": 1
+        },
+        {
+          "event": "relay",
+          "sequence": 6,
+          "phase": "resume",
+          "status": "succeeded",
+          "category": null,
+          "paidRequests": 2,
+          "ms": 20592
+        },
+        {
+          "event": "confirmed",
+          "failed": 0,
+          "pending": 0,
+          "active": 0,
+          "observations": 1,
+          "numberRecovered": true,
+          "requests": 2,
+          "paidInputs": 7373,
+          "paidOutputs": 212,
+          "ms": 20829
+        }
+      ]
+    },
+    {
+      "fault": "listener-offline",
+      "events": [
+        {
+          "event": "fresh-bank",
+          "image": "sha256:77e776a17b02b571500a193fa34a9f006fa5f15284303f3b616bd23a734ec525",
+          "ms": 8933
+        },
+        {
+          "event": "relay",
+          "sequence": 1,
+          "phase": "retain-offline",
+          "status": "failed",
+          "category": "upstream",
+          "paidRequests": 0,
+          "ms": 9412
+        },
+        {
+          "event": "retain",
+          "status": "failed",
+          "linked": true,
+          "ms": 10506
+        },
+        {
+          "event": "relay",
+          "sequence": 2,
+          "phase": "extract",
+          "status": "succeeded",
+          "category": null,
+          "paidRequests": 1,
+          "ms": 11495
+        },
+        {
+          "event": "retain",
+          "status": "completed",
+          "linked": false,
+          "ms": 11986
+        },
+        {
+          "event": "relay-closed",
+          "failed": 0,
+          "pending": 1,
+          "active": 0,
+          "ms": 11998
+        },
+        {
+          "event": "exhausted",
+          "failed": 1,
+          "pending": 0,
+          "active": 0,
+          "ms": 16409
+        },
+        {
+          "event": "submitted",
+          "status": "submitted",
+          "reset": 1
+        },
+        {
+          "event": "relay",
+          "sequence": 3,
+          "phase": "resume",
+          "status": "succeeded",
+          "category": null,
+          "paidRequests": 2,
+          "ms": 17530
+        },
+        {
+          "event": "confirmed",
+          "failed": 0,
+          "pending": 0,
+          "active": 0,
+          "observations": 1,
+          "numberRecovered": true,
+          "requests": 2,
+          "paidInputs": 7382,
+          "paidOutputs": 210,
+          "ms": 17928
+        }
+      ]
+    }
+  ]
+}
