@@ -10,6 +10,7 @@ const codes = [
   'AssertionError',
   'ERR_ASSERTION',
 ] as const
+const failureCode = new RegExp('\\b(?:' + codes.join('|') + '|TS\\d{4,5})\\b', 'u')
 const methods = [
   'addEventListener',
   'setAttribute',
@@ -53,7 +54,7 @@ export function testFailureSignal(output: string): TestFailureSignal {
   )
   const kind = /\bERR_ASSERTION\b/u.test(text)
     ? 'ERR_ASSERTION'
-    : (new RegExp('\\b(' + codes.join('|') + ')\\b', 'u').exec(text)?.[1] ?? 'test-failure')
+    : (failureCode.exec(text)?.[0] ?? 'test-failure')
   const result: TestFailureSignal = { kind }
   if (kind === 'TypeError') {
     const missing = text.match(/\.([A-Za-z]{1,32}) is not a function\b/u)?.[1]
@@ -109,6 +110,8 @@ export function testRepairHints(signal: TestFailureSignal): string[] {
       ]
     }
     default:
-      return []
+      return /^TS\d{4,5}$/u.test(signal.kind)
+        ? ['Check the compiler diagnostic against the declared type and its callers. Preserve type checking.']
+        : []
   }
 }

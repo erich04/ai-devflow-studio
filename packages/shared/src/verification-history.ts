@@ -1,4 +1,5 @@
 import type { TestEvidence, WorkflowRun } from './domain'
+import { testFailureSignal } from './test-repair'
 import { parseTestFailureLocations } from './test-failure-locations'
 import { redactSensitiveText } from './redaction'
 
@@ -31,14 +32,8 @@ export function failureDiagnostic(test: TestEvidence) {
   if (test.status === 'timed_out') return '执行超时'
   if (!test.redacted || test.codingVerification) return '仅保留状态'
   const text = test.stderr.slice(-16000) + '\n' + test.stdout.slice(-16000)
-  const code = /\bERR_ASSERTION\b/u.test(text)
-    ? 'ERR_ASSERTION'
-    : text.match(
-        /\b(?:AssertionError|TypeError|ReferenceError|SyntaxError|RangeError|MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|TS\d{4,5})\b/u,
-      )?.[0]
-  const operator = text.match(
-    /^\s*operator:\s*['"]?(deepStrictEqual|strictEqual|notStrictEqual|deepEqual|equal|ok|match|throws)['"]?\s*$/mu,
-  )?.[1]
+  const { kind, operator } = testFailureSignal(test.stderr + '\n' + test.stdout)
+  const code = kind === 'test-failure' ? undefined : kind
   // Stored stack frames replace the workspace prefix before they reach
   // this reader. Recover only the relative suffix of that exact marker.
   const frames = text.replaceAll('<workspace>/', ' ')
