@@ -193,10 +193,10 @@ async function handleWorkerJobRoute(method: string, match: RegExpExecArray, quer
         // also binds the server's authenticated actor, including on replay.
         const { inputDigest, ...submission } = input
         if (inputDigest !== undefined && inputDigest !== await digestExecutionJson(input.payload)) throw new ExecutionJobError('INVALID_INPUT')
-        const result = await repo.enqueueExecutionJob({ ...submission, requestedByUserId: user.session.userId }, user.session.userId)
+        const result = await repo.enqueueExecutionJob({ ...submission, requestedByUserId: user.session.userId }, user.session.userId, resolveOrCreateTraceId(traceId))
         return { status: result.created ? 201 : 200, body: result }
       }
-      const result = await repo.enqueueExecutionJob(input, user.session.userId)
+      const result = await repo.enqueueExecutionJob(input, user.session.userId,resolveOrCreateTraceId(traceId))
       return { status: result.created ? 201 : 200, body: result }
     }
     const action = reading ? 'read' : globalAction === 'demand' || verb === 'context' ? 'claim' : globalAction ?? verb

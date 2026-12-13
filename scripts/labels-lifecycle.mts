@@ -166,6 +166,21 @@ await withDatabase(async ({ db, connectionString }) => {
         throw new Error('Job failed ' + record.failureCode)
       }
       assert(await verifiedReference(record))
+      assert(record.traceId && record.traceId === summary.traceId && Array.isArray(summary.operations))
+      const operations = summary.operations.map((entry) => {
+        const span = executionRecord(entry)
+        assert(span.traceId === record.traceId && span.leaseEpoch === record.leaseEpoch)
+        return span.operation
+      })
+      for (const name of [
+        'container_acquire',
+        'recall',
+        'model_request',
+        'verify_container',
+        'acceptance',
+        'container_release',
+      ])
+        assert(operations.includes(name), 'Missing trace operation ' + name)
       const receipt = deliveryReceipt(summary.verification, deliveryDigest, record.leaseEpoch)
       const artifact = await readDeliveryArtifact(catalog, receipt.artifactDigest)
       const exported = catalogAction('export', record.id, root)

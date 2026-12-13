@@ -58,7 +58,7 @@ const report = await withDatabase(async ({ db, connectionString }) => {
           method: 'POST',
           redirect: 'error',
           signal: AbortSignal.timeout(10000),
-          headers: { 'content-type': 'application/json', cookie },
+          headers: { 'content-type': 'application/json', cookie, 'x-devflow-trace-id': 'scale-trace-' + submitted },
           body: JSON.stringify({
             orgId,
             projectId,
@@ -67,7 +67,12 @@ const report = await withDatabase(async ({ db, connectionString }) => {
             sandboxMode: 'docker',
             maxAttempts: 1,
             payload: {
-              argv: ['/usr/local/bin/python3', '-I', '-c', 'import time; open("once","x").close(); time.sleep(0.4)'],
+              argv: [
+                '/usr/local/bin/python3',
+                '-I',
+                '-c',
+                'import time, os; assert "DEVFLOW_RUN_TOKEN" not in os.environ; open("once","x").close(); time.sleep(0.4)',
+              ],
             },
           }),
         })
@@ -124,6 +129,16 @@ const report = await withDatabase(async ({ db, connectionString }) => {
       claims.reduce((sum, row) => sum + row.n, 0),
       submitted,
     )
+    const [coverage] = await db.query<{ traced: number }>(`
+      SELECT COUNT(DISTINCT j.trace_id)::int AS traced FROM execution_jobs j
+      WHERE j.trace_id = 'scale-trace-' || split_part(j.idempotency_key, '-', 2)
+        AND j.trace_id = j.result_summary_json->>'traceId'
+        AND j.result_summary_json->'operations' @> '[{"operation":"container_acquire","status":"ok"},
+          {"operation":"run_command","status":"ok"},{"operation":"container_release","status":"ok"}]'
+        AND NOT EXISTS (SELECT FROM execution_job_events e WHERE e.job_id = j.id AND
+          e.detail_json->>'traceId' IS DISTINCT FROM j.trace_id)`)
+    const traced = coverage?.traced
+    assert.equal(traced, submitted)
     const totals = []
     for (const { cookie, projectId, owner } of teams) {
       const response = await fetch(origins[0] + '/api/worker/jobs/usage?projectId=' + projectId, {
@@ -150,6 +165,7 @@ const report = await withDatabase(async ({ db, connectionString }) => {
       first,
       burst,
       last,
+      traced,
       claims: claims.map((row) => row.n),
       totals,
       modelsCalled: 0,

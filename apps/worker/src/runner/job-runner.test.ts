@@ -14,7 +14,7 @@ import { HttpExecutionJobQueue, EgressCredentialProxy, LocalReadOnlySandboxProvi
 const seedPath = '../../../api/src/repositories/seed-execution-job-repository'
 const routePath = '../../../api/src/routes/worker-job-routes'
 interface FixtureQueue extends ExecutionJobQueue {
-  enqueueExecutionJob(input: EnqueueExecutionJobInput): Promise<{job:ExecutionJob}>
+  enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?:string, traceId?:string): Promise<{job:ExecutionJob}>
   getExecutionJob(id: string): Promise<ExecutionJob | null>
   listExecutionJobEvents(id: string): Promise<ExecutionJobEvent[]>
 }
@@ -51,6 +51,14 @@ function setup(now=()=>new Date()) {
   return {queue,sandbox,options}
 }
 describe('cloud job runner',()=>{
+  it('does not pass an empty-capability bearer to ordinary command sandboxes',async()=>{
+    const {queue,sandbox,options}=setup()
+    await queue.enqueueExecutionJob(input)
+    const acquire=vi.spyOn(sandbox,'acquire')
+    const runner=new JobRunner({...options,egressFor:()=>({allowedScopes:[],allowedHosts:[]})})
+    expect(await runner.runOnce()).toMatchObject({outcome:'completed'})
+    expect(Object.keys(acquire.mock.calls[0]![0].env ?? {})).not.toContain('DEVFLOW_RUN_TOKEN')
+  })
   it('retains measured CPU and the largest observed container peak across retries, ignoring task claims', async () => {
     const { queue, options, sandbox } = setup()
     const { job } = await queue.enqueueExecutionJob(input)
@@ -203,7 +211,7 @@ describe('cloud job runner',()=>{
     })
     const transport=new HttpExecutionJobQueue(api,()=>bearer)
     const acquired=vi.spyOn(sandbox,'acquire'), released=vi.spyOn(sandbox,'release')
-    const {job}=await queue.enqueueExecutionJob(input)
+    const {job}=await queue.enqueueExecutionJob(input, undefined, 'origin-correlation')
     const runner=new JobRunner({...options,queue:transport,proxyUrl,taskExecutor:async context=>{
       expect(verifyRunToken(context.runToken,signingSecret)).toMatchObject({orgId:'org',projectId:'project',runId:job.id,allowedHosts:['127.0.0.1'],allowedScopes:['llm:openai']})
       await vi.waitFor(async()=>expect((await queue.listExecutionJobEvents(job.id)).some(e=>e.eventType==='heartbeat')).toBe(true))
@@ -225,7 +233,12 @@ describe('cloud job runner',()=>{
     const summary = completed!.resultSummary!
     expect(summary).toMatchObject({reply:'model result',exitCode:0,traceId:expect.any(String),timing:{totalMs:expect.any(Number)}})
     expect(proxy.getAuditRecords()).toMatchObject([{runId:job.id,decision:'allow',traceId:summary.traceId}])
-    expect(traces.every(([,id]) => id === summary.traceId)).toBe(true)
+    expect(summary.traceId).toBe('origin-correlation')
+    // Polling happens before the next job is known. Everything scoped to
+    // that job, including renewals, uses its original ingress id.
+    expect(traces[0]![0]).toContain('/claim')
+    expect(traces.slice(1).every(([,id]) => id === summary.traceId)).toBe(true)
+    expect(summary.operations).toMatchObject([{operation:'container_acquire'},{operation:'container_release'}])
     expect(completed).toMatchObject({status:'completed',resultDigest:await digestExecutionJson(summary)})
     const events=(await queue.listExecutionJobEvents(job.id)).map(e=>e.eventType)
     expect(events.slice(0,2)).toEqual(['enqueued','claimed'])

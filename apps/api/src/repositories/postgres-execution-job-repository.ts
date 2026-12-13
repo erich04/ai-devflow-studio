@@ -2,7 +2,7 @@ import { lessonHistory, requireDelivery, reviewChange, type HistoryQuery, type L
 import { summarizeUsage, usageEvents, usageLimit, type UsageScope, type Attempt } from './execution-usage'
 import { randomUUID } from 'node:crypto'
 import {
-  ExecutionJobError, deliveryHistoryLimit, verifiedReference, isTenantIdentifier, type CompleteExecutionJobInput, type EnqueueExecutionJobInput,
+  ExecutionJobError, resolveOrCreateTraceId, deliveryHistoryLimit, verifiedReference, isTenantIdentifier, type CompleteExecutionJobInput, type EnqueueExecutionJobInput,
   type ExecutionEventType, type ExecutionJob, type ExecutionJobEvent, type ExecutionJobFilter, type ExecutionObject,
   type FailExecutionJobInput, type LeaseReconciliation,
 } from '@ai-devflow/shared'
@@ -15,23 +15,24 @@ import {
   validateLeaseDuration, parseJobListFilter, type ExecutionJobListFilter, type ExecutionJobRepository,
 } from './execution-job-repository'
 
-const columns = `id, org_id AS "orgId", project_id AS "projectId", work_request_id AS "workRequestId",
+const columns = `id, trace_id AS "traceId", org_id AS "orgId", project_id AS "projectId", work_request_id AS "workRequestId",
   idempotency_key AS "idempotencyKey", executor_kind AS "executorKind", sandbox_mode AS "sandboxMode",
   status, lease_epoch AS "leaseEpoch", lease_owner AS "leaseOwner", lease_expires_at AS "leaseExpiresAt",
   input_digest AS "inputDigest", payload_json AS payload, result_digest AS "resultDigest",
   result_summary_json AS "resultSummary", failure_code AS "failureCode", failure_message AS "failureMessage",
   attempt_count AS "attemptCount", max_attempts AS "maxAttempts", created_at AS "createdAt", updated_at AS "updatedAt"`
 
-type JobRow = Omit<ExecutionJob, 'leaseExpiresAt' | 'updatedAt' | 'createdAt'> & {
-  leaseExpiresAt: Date | null; updatedAt: Date; createdAt: Date
+type JobRow = Omit<ExecutionJob, 'traceId' | 'leaseExpiresAt' | 'updatedAt' | 'createdAt'> & {
+  traceId:string|null; leaseExpiresAt: Date | null; updatedAt: Date; createdAt: Date
 }
 function fromRow(row: JobRow): ExecutionJob {
-  return { ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
+  const {traceId,...data}=row
+  return { ...data, ...(traceId && {traceId}), createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
     leaseExpiresAt: row.leaseExpiresAt?.toISOString() ?? null }
 }
 async function record(db: TeamDbTransactionClient, job: JobRow, event: ExecutionEventType, workerId: string | null, detail: ExecutionObject = {}) {
   await db.query(`INSERT INTO execution_job_events (job_id, org_id, event_type, lease_epoch, worker_id, detail_json)
-    VALUES ($1,$2,$3,$4,$5,$6)`, [job.id, job.orgId, event, job.leaseEpoch, workerId, JSON.stringify(detail)])
+    VALUES ($1,$2,$3,$4,$5,$6)`, [job.id, job.orgId, event, job.leaseEpoch, workerId, JSON.stringify(job.traceId ? {...detail,traceId:job.traceId}:detail)])
 }
 export class PostgresExecutionJobRepository implements ExecutionJobRepository {
   constructor(private readonly db: TeamDbRepositoryClient) {}
@@ -103,7 +104,7 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
     })
   }
 
-  async enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?: string) {
+  async enqueueExecutionJob(input: EnqueueExecutionJobInput, submittedBy?: string, traceId?:string) {
     const { parsed: p, digestMismatch } = await prepareEnqueue(input)
     if (!isTenantIdentifier(p.orgId)) throw new ExecutionJobError('FORBIDDEN')
     try {
@@ -113,10 +114,10 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
           [p.orgId, p.projectId, p.workRequestId])
         if (!scope) throw new ExecutionJobError('FORBIDDEN')
         const [row] = await db.query<JobRow>(`INSERT INTO execution_jobs
-          (id, org_id, project_id, work_request_id, idempotency_key, executor_kind, sandbox_mode, input_digest, payload_json, max_attempts)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (org_id, idempotency_key) DO NOTHING RETURNING ${columns}`,
+          (id, org_id, project_id, work_request_id, idempotency_key, executor_kind, sandbox_mode, input_digest, payload_json, max_attempts, trace_id)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (org_id, idempotency_key) DO NOTHING RETURNING ${columns}`,
           [randomUUID(), p.orgId, p.projectId, p.workRequestId, p.idempotencyKey, p.executorKind, p.sandboxMode,
-            p.inputDigest, JSON.stringify(p.payload), p.maxAttempts])
+            p.inputDigest, JSON.stringify(p.payload), p.maxAttempts,resolveOrCreateTraceId(traceId)])
         if (!row) {
           const [existing] = await db.query<JobRow>(`SELECT ${columns} FROM execution_jobs WHERE org_id=$1 AND idempotency_key=$2`, [p.orgId, p.idempotencyKey])
           return replayJob(fromRow(existing!), p, digestMismatch)
@@ -142,7 +143,7 @@ export class PostgresExecutionJobRepository implements ExecutionJobRepository {
       const candidate = await takeExecutionTurn(db, filter,worker)
       if (!candidate) return null
       const [row] = await db.query<JobRow>(`UPDATE execution_jobs SET status = 'leased', lease_epoch = lease_epoch + 1,
-        attempt_count = attempt_count + 1, lease_owner=$2, lease_expires_at=clock_timestamp() + $3 * interval '1 millisecond',
+        attempt_count = attempt_count + 1, trace_id=COALESCE(trace_id,gen_random_uuid()::text), lease_owner=$2, lease_expires_at=clock_timestamp() + $3 * interval '1 millisecond',
         updated_at=clock_timestamp(), failure_code=NULL, failure_message=NULL, result_summary_json=NULL
         WHERE id=$1 AND status='queued' RETURNING ${columns}`, [candidate.id, worker, duration])
       await record(db, row!, 'claimed', worker)

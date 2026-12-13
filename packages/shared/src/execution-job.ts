@@ -1,3 +1,4 @@
+import {isValidTraceId} from './distributed-trace'
 import { sha256Text } from './digest'
 
 export const executionJobStatuses = ['queued', 'leased', 'completed', 'failed', 'failed_timeout', 'cancelled'] as const
@@ -135,6 +136,8 @@ export async function parseExecutionJobInput(value: unknown) {
 }
 export type ExecutionJob = Awaited<ReturnType<typeof parseExecutionJobInput>> & {
   id: string
+  /** Assigned by ingress, never copied from the submission payload. */
+  traceId?: string
   status: ExecutionJobStatus
   leaseEpoch: number
   leaseOwner: string | null
@@ -219,7 +222,8 @@ export async function parseExecutionJobRecord(value: unknown): Promise<Execution
   const failureCode = data.failureCode === null ? null : executionIdentifier(data.failureCode, 'failureCode')
   const failureMessage = data.failureMessage
   if (failureMessage !== null && typeof failureMessage !== 'string') invalid('failureMessage')
-  return { ...input, id: executionIdentifier(data.id, 'jobId'), status, attemptCount, leaseEpoch: attemptCount,
+  if(data.traceId!==undefined && !isValidTraceId(data.traceId)) invalid('traceId')
+  return { ...input, ...(data.traceId && {traceId:data.traceId}), id: executionIdentifier(data.id, 'jobId'), status, attemptCount, leaseEpoch: attemptCount,
     leaseOwner, leaseExpiresAt, resultDigest, resultSummary: data.resultSummary === null ? null : executionObject(data.resultSummary),
     failureCode, failureMessage, createdAt: timestamp(data.createdAt), updatedAt: timestamp(data.updatedAt) }
 }

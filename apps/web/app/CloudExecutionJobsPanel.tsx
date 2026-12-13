@@ -1,6 +1,7 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { ExecutionTrace } from './ExecutionTrace'
 import { DeliveryOutcome, LessonReview } from './DeliveryEvidence'
 import { executionCompute, executionJobStatuses, type ExecutionJob, type ExecutionJobStatus, type ExecutionObject, type WorkRequest, type ProjectCompute } from '@ai-devflow/shared'
 import { DevFlowApiError, enqueueExecutionJob, fetchExecutionJobEvents, fetchExecutionJobs, fetchProjectCompute, fetchWorkRequests } from './lib/devflow-api'
@@ -112,6 +113,7 @@ function Timeline({ job, revision, canReview, refresh }: { job:ExecutionJob; rev
   const events = usePanelQuery(load, revision)
   return <div className="control-history">
     {events.state==='ready' && <LessonReview job={job} events={events.data} canReview={canReview} refresh={refresh} />}
+    <ExecutionTrace job={job} />
     <h3>执行事件 · 仅追加</h3>
     {events.state === 'loading' ? <p>正在读取执行事件…</p> : events.state === 'error' ? <p role="alert">无法读取当前任务的事件。</p> :
       events.data.length ? <ol>{events.data.map(event => <li key={event.id}>

@@ -288,7 +288,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
       if (!options.delivery || ctx.sandbox.kind !== 'docker' || typeof deliveryDigest !== 'string')
         throw new DeliveryError('PLAN_UNAVAILABLE', 'No operator plan configured')
       try {
-        delivery = await options.delivery(ctx, deliveryDigest)
+        delivery = await trace.step('prepare_delivery',()=>options.delivery!({...ctx,trace},deliveryDigest))
         for (const [name, content] of Object.entries(delivery.files)) {
           signal.throwIfAborted()
           await ctx.sandbox.writeFile(ctx.handle, name, content)
@@ -299,7 +299,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
       }
     }
     const loadHistory = options.deliveryHistory
-    const recall = await delivery?.recall(prompt, loadHistory && (()=>loadHistory(job,trace.traceId)))
+    const recall = delivery ? await trace.step('recall',()=>delivery!.recall(prompt, loadHistory && (()=>loadHistory(job,trace.traceId)))) : undefined
     signal.throwIfAborted()
     const progress = delivery && new DeliveryProgress(delivery)
     const tools = delivery ? [...dockerTools, planTool(delivery)] : ctx.sandbox.kind === 'docker' ? dockerTools :
@@ -370,7 +370,7 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
             const bytes = await ctx.sandbox.readFile(ctx.handle, name, { maxBytes: 128 * 1024, encoding: 'buffer' })
             files[name] = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(bytes))
           }
-          const review = await progress.verify(files, turns === maxTurns, metrics(turns))
+          const review = await trace.step('acceptance',()=>progress.verify(files, turns === maxTurns, metrics(turns)),r=>r.status!=='repair')
           signal.throwIfAborted()
           if (review.status === 'repair') {
             messages.push({ role:'assistant', content:message.content,
@@ -439,9 +439,9 @@ export function createCloudNativeExecutor(options: CloudNativeOptions) {
         if (!delivery && before === undefined && ctx.sandbox.kind === 'docker' && (action.name === 'write_file' || action.name === 'run_command'))
           before = await inventory(ctx)
         ranCommand ||= action.name === 'run_command'
-        const output = action.name === 'set_plan' ? progress!.setPlan(action.steps)
+        const output = await trace.step(action.name,async()=>action.name === 'set_plan' ? progress!.setPlan(action.steps)
           : action.name === 'read_history' ? history!.recover(action)
-          : await executeWithTimeoutPolicy(ctx, action, changed, limit, toolTimeoutDecisions)
+          : executeWithTimeoutPolicy(ctx, action, changed, limit, toolTimeoutDecisions))
         observations?.push([action,output])
         if (action.name !== 'read_history') history?.remember(id, output)
         signal.throwIfAborted()

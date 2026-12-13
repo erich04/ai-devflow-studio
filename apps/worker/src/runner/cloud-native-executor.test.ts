@@ -217,7 +217,10 @@ describe('cloud native coding executor', () => {
     })
     const result = await createCloudNativeExecutor({provider:'openai',model:'mock'})(await context(url,sandbox))
     expect(result.resultSummary).toEqual({provider:'openai',model:'mock',turns:4,toolCalls:4,changedFiles:['hello.txt','verification.log'],
-      traceId:expect.any(String), timing:expect.objectContaining({activeRatioPct:expect.any(Number)}), toolTimeoutDecisions:[],
+      traceId:expect.any(String), omittedOperations:0,
+      operations:['model_request','list_files','read_file','model_request','write_file','model_request','run_command','model_request']
+        .map(operation=>expect.objectContaining({operation,traceId:result.resultSummary.traceId,status:'ok'})),
+      timing:expect.objectContaining({activeRatioPct:expect.any(Number)}), toolTimeoutDecisions:[],
       context:expect.objectContaining({windowTokens:65536, collapsedSpans:0}),
       usage:{calls:4,missingCalls:2,partialCalls:0,missingCacheCalls:2,
         promptTokens:null,completionTokens:null,cacheHitTokens:null,

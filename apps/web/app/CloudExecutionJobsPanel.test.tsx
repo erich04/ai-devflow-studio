@@ -378,3 +378,24 @@ it('binds a project request only on demand and keeps its text out of the prompt 
   await screen.findByRole('alert')
   expect(screen.queryByRole('option',{name:/Label browser/})).toBeNull()
 })
+
+it('shows bounded operation metadata from this trace and lease without payloads or stale spans', async()=>{
+  const traceId='ingress-81'
+  const op={traceId,leaseEpoch:2,spanId:'2.1',operation:'model_request',startedAt:job.updatedAt,durationMs:82,status:'ok',body:'private-prompt'}
+  const resultSummary={traceId,omittedOperations:5,operations:[op,
+    {...op,spanId:'2.2',operation:'verify_container',status:'error'},
+    {...op,spanId:'2.3',operation:'__proto__'},
+    {...op,spanId:'2.4',operation:'write_file',traceId:'different'},
+    {...op,spanId:'1.4',leaseEpoch:1,operation:'run_command'},
+    {...op,spanId:'2.5',operation:'read_file',durationMs:-1},
+    null]}
+  mockApi(url=>url.pathname.endsWith('/jobs')?Response.json({jobs:[{...job,status:'failed',leaseOwner:null,traceId,resultSummary}]}):undefined)
+  render(<CloudExecutionJobsPanel {...props}/>)
+  fireEvent.click(await screen.findByRole('button',{name:job.id}))
+  fireEvent.click(await screen.findByText(/执行追踪/))
+  expect(screen.getByText(traceId)).toBeVisible()
+  expect(screen.getByText('模型请求')).toBeVisible()
+  expect(screen.getByText('容器验证').closest('li')).toHaveTextContent(/82 ms.*失败/)
+  expect(screen.getByText(/已省略 5/)).toBeVisible()
+  expect(document.body.textContent).not.toMatch(/private-prompt|写入文件|执行命令|读取文件|__proto__/)
+})

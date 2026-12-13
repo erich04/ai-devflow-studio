@@ -87,7 +87,7 @@ export class JobRunner {
     stop?.throwIfAborted()
     const traceId = randomUUID()
     const job = await queue.claimNextExecutionJob(workerId, this.duration, { ...filter, sandboxMode: sandbox.kind }, traceId)
-    return job && { job, traceId }
+    return job && { job, traceId:job.traceId??traceId }
   }
   async runOnce(stop?: AbortSignal): Promise<RunnerEvent> {
     const claim = await this.claim(stop)
@@ -123,17 +123,20 @@ export class JobRunner {
       signal.throwIfAborted()
       if (job.sandboxMode !== sandbox.kind || !await verifyExecutionJobPayload(job)) throw new Error('Invalid claimed input')
       const workspacePath = await untilAborted(signal, async () => this.options.workspaceFor(job))
-      const runToken = mintRunToken({ ...this.options.egressFor(job), orgId: job.orgId, projectId: job.projectId,
+      const egress = this.options.egressFor(job)
+      const runToken = mintRunToken({ ...egress, orgId: job.orgId, projectId: job.projectId,
         runId: job.id, jti: randomUUID(), exp: Math.ceil((Date.now() + this.timeout) / 1000) + 1 }, this.options.signingSecret)
       // All native model calls are host-dispatched, including executors with their own budget client.
-      const env = { DEVFLOW_PROXY_URL: proxyUrl, ...(job.executorKind !== 'native' && !budgetClient && { DEVFLOW_RUN_TOKEN: runToken }) }
+      const expose = job.executorKind !== 'native' && !budgetClient && egress.allowedHosts.length && egress.allowedScopes.length
+      const env = { DEVFLOW_PROXY_URL: proxyUrl, ...(expose && { DEVFLOW_RUN_TOKEN: runToken }) }
       meter.acquiring()
-      handle = await sandbox.acquire({ workspacePath, env, signal })
+      handle = await trace.step('container_acquire',()=>sandbox.acquire({ workspacePath, env, signal }))
       meter.acquired()
       const context: TaskExecutionContext = { job, sandbox, handle, signal, timeoutMs: this.timeout, runToken, proxyUrl,
         trace, recordContainer: meter.record, toolTimeoutDecisions, ...(budgetClient && { budgetClient }),
         trackModelCall(call) { accounting = call } }
-      const result = await untilAborted(signal, () => (this.options.taskExecutor ?? executeCommand)(context))
+      const result = await untilAborted(signal, () => this.options.taskExecutor ? this.options.taskExecutor(context) :
+        trace.step('run_command',()=>executeCommand(context)))
       const json = canonicalExecutionJson(result)
       summary = executionObject(JSON.parse(json.replaceAll(runToken, '[REDACTED]')))
     } catch (error) {
@@ -156,7 +159,7 @@ export class JobRunner {
       if (handle && sandbox.measure) {
         try { meter.record(await sandbox.measure(handle)) } catch { meter.record(null) }
       }
-      try { if (handle) await sandbox.release(handle) }
+      try { if (handle) await trace.step('container_release',()=>sandbox.release(handle!)) }
       catch { summary = undefined; failureCode = 'SANDBOX_RELEASE_FAILED' }
       clearInterval(heartbeat)
       clearTimeout(timer)

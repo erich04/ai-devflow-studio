@@ -197,6 +197,38 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
     expect(await repo.claimableExecutionJobs({ orgId: a.orgId }, node.workerId)).toBe(0)
   }, 30000)
 
+  it('keeps the ingress trace when a replay or another API claims the job after expiry', async () => {
+    const t = await tenant('5074')
+    const first = new PostgresExecutionJobRepository(db),
+      other = new PostgresExecutionJobRepository(second)
+    const submit = (traceId: string) =>
+      resolveWorkerJobRoute('POST', '/api/worker/jobs', first, {
+        traceId,
+        principal: { session: t.session, authentication: { kind: 'session_cookie', tokenRecordId: null } },
+        body: {
+          orgId: t.orgId,
+          projectId: t.projectId,
+          idempotencyKey: 'corr',
+          executorKind: 'command',
+          sandboxMode: 'docker',
+          traceId: 'body-is-untrusted',
+          payload: { task: 'testing' },
+        },
+      })
+    expect(await submit('ingress-req')).toMatchObject({ status: 201, body: { job: { traceId: 'ingress-req' } } })
+    expect(await submit('replay')).toMatchObject({ status: 200, body: { job: { traceId: 'ingress-req' } } })
+    const job = (await other.claimNextExecutionJob('trace-a', 9000, { orgId: t.orgId }))!
+    expect(job.traceId).toBe('ingress-req')
+    await db.query("UPDATE execution_jobs SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [
+      job.id,
+    ])
+    await first.reconcileExpiredLeases(new Date(), [t.orgId])
+    const retry = await first.claimNextExecutionJob('trace-b', 9000, { orgId: t.orgId })
+    expect(retry).toMatchObject({ traceId: 'ingress-req', id: job.id, leaseEpoch: 2 })
+    expect((await other.listExecutionJobEvents(job.id, t.orgId)).map((row) => row.detail.traceId)).toEqual(
+      Array(4).fill('ingress-req'),
+    )
+  })
   it('shares admission across replicas without billing replays, conflicts or another tenant', async () => {
     const a = await tenant('5011'), b = await tenant('5012')
     const first = await a.submit(db, 'first')
