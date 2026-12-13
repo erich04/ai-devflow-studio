@@ -127,3 +127,48 @@ it('cancels its own session, cleans up, and never falls back when OpenCode retur
   cleanups.push(() => mismatched.close!())
   await expect(mismatched.completeStructuredJson!({ systemPrompt: 'system', userPrompt: 'question', maxOutputTokens: 3500 })).rejects.toThrow('模型')
 })
+
+async function replayFinal(post: OpencodeMessage, history:OpencodeMessage[]) {
+  let posts=0
+  const executor = await createWorkbenchOpencodeExecutor({
+    binaryPath:'/fixture/opencode',binding,signal:new AbortController().signal,query:async()=>({}),
+    deps:{manager:{ensure:async()=>({baseUrl:'http://127.0.0.1:41235'}),stopAll:async()=>{}},fetcher:async(url,options)=>{
+      const path=new URL(String(url)).pathname
+      if(path==='/session')return Response.json({id:'this-run'})
+      if(options?.method==='POST' && path.endsWith('/message')){
+        posts++
+        return Response.json(post)
+      }
+      return Response.json(history)
+    }}
+  })
+  cleanups.push(()=>executor.close!())
+  const result=executor.completeStructuredJson!({systemPrompt:'system',userPrompt:'question'})
+  return {result,posts:()=>posts}
+}
+
+it('recovers only a completed same-turn answer after an empty tool reply without sending another prompt',async()=>{
+  const post=message('tool','')
+  const final=message('answer',JSON.stringify({text:'已核对测试入口'}))
+  Object.assign(post.info,{parentID:'turn',sessionID:'this-run',finish:'tool-calls'})
+  Object.assign(final.info,{parentID:'turn',sessionID:'this-run',finish:'stop',time:{completed:1234}})
+  const run=await replayFinal(post,[post,final])
+  expect(await run.result).toMatchObject({value:{text:'已核对测试入口'},usage:{totalTokens:32}})
+  expect(run.posts()).toBe(1)
+})
+it('retains usage and requests an explicit retry instead of reading an earlier answer or starting another charge',async()=>{
+  const post=message('tool','')
+  Object.assign(post.info,{parentID:'turn',sessionID:'this-run',finish:'tool-calls'})
+  const stale=message('stale',JSON.stringify({text:'不可复用'}))
+  Object.assign(stale.info,{parentID:'turn',sessionID:'this-run',finish:'stop',time:{completed:1234}})
+  const run=await replayFinal(post,[stale,post])
+  await expect(run.result).rejects.toMatchObject({usage:{totalTokens:32},message:expect.stringContaining('可能产生新费用')})
+  expect(run.posts()).toBe(1)
+})
+it('validates the returned identity even if history contains another copy with the same id',async()=>{
+  const post=message('one',JSON.stringify({text:'wrong'}))
+  post.info.providerID='other'
+  const run=await replayFinal(post,[message('one',JSON.stringify({text:'right'}))])
+  await expect(run.result).rejects.toThrow(/不一致/)
+  expect(run.posts()).toBe(1)
+})
