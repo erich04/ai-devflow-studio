@@ -15,7 +15,7 @@ export type Binding = Pick<ExecutionJob, 'id' | 'orgId' | 'projectId' | 'leaseEp
 export type RunExample = (files: FileSet, entry: string, argv: string[], probe?: ServiceProbe) => Promise<Observation>
 export type DeliveryAttempt = Awaited<ReturnType<typeof prepareDelivery>>
 export class DeliveryError extends Error {
-  constructor(readonly code: 'TURN_LIMIT' | 'NO_PROGRESS' | 'MODEL_REQUEST_FAILED' | 'MODEL_NOT_SENT' | 'CONTEXT_LIMIT' | 'PLAN_UNAVAILABLE' | 'BASELINE_MISMATCH' | 'VERIFICATION_FAILED' | 'VERIFIER_ERROR',
+  constructor(readonly code: 'TURN_LIMIT' | 'NO_PROGRESS' | 'MODEL_ID_MISMATCH' | 'MODEL_CIRCUIT_OPEN' | 'MODEL_RESPONSE_TIMEOUT' | 'MODEL_REQUEST_FAILED' | 'MODEL_NOT_SENT' | 'CONTEXT_LIMIT' | 'PLAN_UNAVAILABLE' | 'BASELINE_MISMATCH' | 'VERIFICATION_FAILED' | 'VERIFIER_ERROR',
     message: string, readonly evidence?: Record<string, unknown>) { super(message) }
 }
 

@@ -1,4 +1,4 @@
-export const TEAM_SCHEMA_VERSION = 39
+export const TEAM_SCHEMA_VERSION = 40
 
 export const requiredTeamTableNames = [
   'team_schema_migrations',
@@ -65,6 +65,8 @@ export const requiredTeamTableNames = [
   'execution_queue_limits',
   'execution_worker_nodes',
   'execution_model_dispatches',
+  'execution_model_routes',
+  'execution_model_circuits',
 ] as const
 
 export type TeamTableName = (typeof requiredTeamTableNames)[number]
@@ -1184,6 +1186,29 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('state', 'text'),
       column('created_at', 'timestamptz'),
       column('settled_at', 'timestamptz', { nullable: true }),
+      column('route_json', 'jsonb', { nullable: true }),
+      column('outcome', 'text', { nullable: true }),
+    ],
+  },
+  {
+    name: 'execution_model_routes',
+    columns: [
+      column('org_id', 'text', { primaryKey: true, references: 'organizations.id' }),
+      column('revision', 'text'),
+      column('policy_json', 'jsonb'),
+      column('updated_at', 'timestamptz'),
+    ],
+  },
+  {
+    name: 'execution_model_circuits',
+    columns: [
+      column('org_id', 'text', { references: 'execution_model_routes.org_id' }),
+      column('model', 'text'),
+      column('generation', 'integer'),
+      column('failures', 'integer'),
+      column('open_until', 'timestamptz', { nullable: true }),
+      column('probe_id', 'text', { nullable: true }),
+      column('probe_until', 'timestamptz', { nullable: true }),
     ],
   },
 ]

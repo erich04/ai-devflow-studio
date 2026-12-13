@@ -28,6 +28,9 @@ export async function admitExecution(db: TeamDbTransactionClient, orgId: string)
 const matchesExecutor = `($2::text IS NULL OR project_id=$2)
   AND ($3::text IS NULL OR executor_kind=$3) AND ($4::text IS NULL OR sandbox_mode=$4)
   AND (NOT $7::boolean OR NOT (payload_json ? 'deliveryDigest'))
+  AND (executor_kind<>'native' OR NOT EXISTS(
+    SELECT FROM execution_model_routes r WHERE r.org_id=execution_jobs.org_id
+    AND (r.policy_json->>'providerId' IS DISTINCT FROM $8::text OR r.policy_json->>'primaryModel' IS DISTINCT FROM $9::text)))
   AND ($6::text[] IS NULL OR (sandbox_mode='docker' AND (${jobClass})=ANY($6)))`
 
 // Round-robin across eligible tenants, oldest matching job first within a tenant.
@@ -49,7 +52,15 @@ export async function takeExecutionTurn(db: TeamDbTransactionClient, filter: Exe
       AND (SELECT count(*) FROM execution_jobs WHERE org_id=q.org_id AND status='leased') < q.max_active
     ORDER BY q.last_claimed_at ASC NULLS FIRST, head.created_at, head.id
     FOR UPDATE OF q SKIP LOCKED LIMIT 1`,
-    [filter.orgId ?? null, ...match, filter.allowedOrgIds ?? null, classes, filter.excludeDelivery ?? false],
+    [
+      filter.orgId ?? null,
+      ...match,
+      filter.allowedOrgIds ?? null,
+      classes,
+      filter.excludeDelivery ?? false,
+      filter.modelCapability?.providerId ?? null,
+      filter.modelCapability?.model ?? null,
+    ],
   )
   if (!lane || (lane.managed_workers_only && !classes)) return null
   // The first SELECT can have started before a previous owner committed.
@@ -59,7 +70,15 @@ export async function takeExecutionTurn(db: TeamDbTransactionClient, filter: Exe
     WHERE status = 'queued' AND org_id=$1 AND ${matchesExecutor}
       AND (SELECT count(*) FROM execution_jobs WHERE org_id=$1 AND status='leased') < $5
     ORDER BY created_at ASC, id ASC FOR UPDATE SKIP LOCKED LIMIT 1`,
-    [lane.org_id, ...match, lane.max_active, classes, filter.excludeDelivery ?? false],
+    [
+      lane.org_id,
+      ...match,
+      lane.max_active,
+      classes,
+      filter.excludeDelivery ?? false,
+      filter.modelCapability?.providerId ?? null,
+      filter.modelCapability?.model ?? null,
+    ],
   )
   if (!job) return null
   await db.query('UPDATE execution_queue_limits SET last_claimed_at=clock_timestamp() WHERE org_id=$1', [lane.org_id])
@@ -88,6 +107,8 @@ export async function claimableExecutionJobs(db: TeamDbTransactionClient, filter
       filter.allowedOrgIds ?? null,
       classes,
       filter.excludeDelivery ?? false,
+      filter.modelCapability?.providerId ?? null,
+      filter.modelCapability?.model ?? null,
     ],
   )
   return Math.min(limit, state!.claimable)

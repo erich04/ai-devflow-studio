@@ -130,7 +130,8 @@ export async function startCloudWorkerDaemon(config: CloudWorkerConfig) {
       ...(config.onEvent && { onEvent: config.onEvent }) } satisfies Omit<JobRunnerOptions, 'egressFor'>
     const runners = [
       new JobRunner({ ...common, maxConcurrency: config.maxCommandSlots ?? 1, filter: { executorKind: 'command' }, egressFor: () => ({ allowedHosts: [], allowedScopes: [] }) }),
-      new JobRunner({ ...common, maxConcurrency: config.maxNativeSlots ?? 1, filter: { executorKind: 'native', ...(!catalog && {excludeDelivery:true as const}) },
+      new JobRunner({ ...common, maxConcurrency: config.maxNativeSlots ?? 1, filter: { executorKind: 'native',
+          ...(config.budgetEnabled && {modelCapability:{providerId:provider,model}}), ...(!catalog && {excludeDelivery:true as const}) },
         ...(config.budgetEnabled && { budgetClient: queue.budgetClient }),
         egressFor: () => ({ allowedHosts: [host], allowedScopes: [modelScope] }),
         taskExecutor: async context => (await native(context)).resultSummary }),

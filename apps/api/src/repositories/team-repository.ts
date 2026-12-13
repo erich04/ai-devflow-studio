@@ -145,7 +145,13 @@ export type TeamOverviewPayload = {
 export type TeamRepositoryReadContext = Pick<TeamSession, 'organizationId'>
 
 /** Set only by the authenticated worker transport, never from a desktop request. */
-export type WorkerModelLease = { jobId:string; workerId:string; leaseEpoch:number }
+export type WorkerModelLease = {
+  jobId:string
+  workerId:string
+  leaseEpoch:number
+  gatewayVersion?:1
+  gatewayOutcome?:import('@ai-devflow/shared').GatewayOutcome
+}
 
 export type TeamRepositorySyncContext = TeamRepositoryReadContext &
   Pick<TeamSession, 'userId'> & {

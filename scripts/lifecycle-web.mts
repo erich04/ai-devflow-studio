@@ -151,6 +151,11 @@ export async function openLifecycleWeb(input: {
       ) {
         await expect(page.getByRole('row').filter({ has: button(jobId) })).toContainText('completed')
         await button(jobId).click()
+        const trace = queue.getByText(/执行追踪 · 第/)
+        await trace.click()
+        await expect(queue.getByRole('heading', { name: '模型路由记录' })).toBeVisible()
+        await expect(queue.getByText('容器验证', { exact: true }).first()).toBeVisible()
+        await trace.click()
         const n = stage === 'incident' ? 7 : 5
         await expect(queue.getByRole('heading', { name: '独立验收通过 · ' + n + ' 项' })).toBeVisible()
         for (const text of [requestId, artifact, '单元', '接口', '浏览器'])

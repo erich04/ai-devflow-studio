@@ -161,6 +161,8 @@ export interface ExecutionJobEvent {
   createdAt: string
 }
 export interface ExecutionJobFilter {
+  /** Only metered workers can claim Native jobs governed by a model policy. */
+  modelCapability?: import('./model-gateway').ModelCapability
   /** A daemon without a delivery catalog can only narrow its assignment. */
   excludeDelivery?: true
   orgId?: string

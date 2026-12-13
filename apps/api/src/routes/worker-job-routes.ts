@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
-  ExecutionJobError, deliveryReceipt, executionChoice, executionDigest, executionExecutorKinds, executionIdentifier, executionInteger,
+  ExecutionJobError, gatewayOutcomes, parseModelCapability, deliveryReceipt, executionChoice, executionDigest, executionExecutorKinds, executionIdentifier, executionInteger,
   executionObject, executionRecord, isTenantIdentifier, parseExecutionJobSubmission, sandboxProviderKinds, executionJobStatuses, type ExecutionJobFilter,
   DEVFLOW_TRACE_HEADER, resolveOrCreateTraceId, digestExecutionJson, executionJobBudgetActor,
   parseModelCallQuote, parseModelCallSettlement, type ExecutionJob, type ExecutionRejectionCode,
@@ -91,6 +91,10 @@ function filterFromBody(body: Record<string, unknown>, worker: WorkerPrincipal):
     const requested = filter.allowedOrgIds.map(org => executionIdentifier(org, 'orgId'))
     if (!requested.every(org => worker.orgIds.includes(org))) forbidden()
     scoped.allowedOrgIds = requested
+  }
+  if (filter.modelCapability !== undefined) {
+    try { scoped.modelCapability = parseModelCapability(filter.modelCapability) }
+    catch { throw new ExecutionJobError('INVALID_INPUT') }
   }
   if (filter.excludeDelivery !== undefined) {
     if (filter.excludeDelivery !== true) throw new ExecutionJobError('INVALID_INPUT')
@@ -283,7 +287,10 @@ async function handleBudget(verb: 'budget/reserve' | 'budget/settle', repo: Exec
   const callId = executionIdentifier(data.id, 'call id')
   const id = createHash('sha256').update(JSON.stringify([job.id, job.leaseEpoch, callId])).digest('hex')
   const scoped = { ...data, id, projectId: job.projectId }
-  const lease = {jobId:job.id, workerId, leaseEpoch:job.leaseEpoch}
+  if (body.gatewayVersion !== undefined && body.gatewayVersion !== 1) throw new ExecutionJobError('INVALID_INPUT')
+  const lease = {jobId:job.id, workerId, leaseEpoch:job.leaseEpoch,
+    ...(body.gatewayVersion===1&&{gatewayVersion:1 as const}),
+    ...(body.gatewayOutcome!==undefined&&{gatewayOutcome:executionChoice(body.gatewayOutcome,gatewayOutcomes,'gatewayOutcome')})}
   if (verb === 'budget/reserve') {
     let quote
     try { quote = parseModelCallQuote({ ...scoped, createdAt: new Date().toISOString() }) }
@@ -305,7 +312,7 @@ async function handleBudget(verb: 'budget/reserve' | 'budget/settle', repo: Exec
         throw new ExecutionJobError('INVALID_STATE')
       throw error
     }
-    return { status: admission.accepted ? 200 : 402, body: admission }
+    return { status: admission.accepted ? 200 : admission.gatewayBlock ? 503 : 402, body: admission }
   }
   let settlement
   try { settlement = parseModelCallSettlement(scoped) }

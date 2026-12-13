@@ -7,6 +7,7 @@ import { createPostgresPoolClient } from './postgres-client'
 import { readTeamMigrationCatalog, runTeamMigrations } from './migrate'
 import { createPostgresTeamRepository } from '../repositories/postgres-team-repository'
 import { PostgresExecutionJobRepository } from '../repositories/postgres-execution-job-repository'
+import { applyGatewayPolicy, readGatewayHealth, removeGatewayPolicy } from '../repositories/model-gateway'
 import { applyFleetPolicy, inspectFleet } from '../repositories/worker-fleet'
 import { createWorkerBudgetAdapter, resolveWorkerJobRoute } from '../routes/worker-job-routes'
 
@@ -68,7 +69,7 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
     const queue = new PostgresExecutionJobRepository(db)
     const peer = new PostgresExecutionJobRepository(second)
     const budget = createWorkerBudgetAdapter(ledger)
-    async function next(key: string) {
+    async function next(key: string, governed = false) {
       expect(
         await resolveWorkerJobRoute('POST', '/api/worker/jobs', queue, {
           budget,
@@ -83,7 +84,18 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
           },
         }),
       ).toMatchObject({ status: 201 })
-      const job = (await queue.claimNextExecutionJob(workerId, 30000, { orgId }))!
+      const modelCapability = { providerId: 'deepseek', model: 'deepseek-flash' } as const
+      if (governed) {
+        expect(await peer.claimableExecutionJobs({ orgId })).toBe(0)
+        expect(
+          await peer.claimNextExecutionJob(workerId, 30000, {
+            orgId,
+            modelCapability: { ...modelCapability, model: 'deepseek-pro' },
+          }),
+        ).toBeNull()
+        expect(await queue.claimableExecutionJobs({ orgId, modelCapability })).toBe(1)
+      }
+      const job = (await queue.claimNextExecutionJob(workerId, 30000, { orgId, modelCapability }))!
       const { id: jobId, leaseEpoch, inputDigest } = job
       const fence = { jobId, leaseEpoch, workerId, inputDigest }
       const quote = {
@@ -184,6 +196,146 @@ describe.skipIf(!url)('distributed execution on PostgreSQL', () => {
         ),
       ).toEqual([])
     }
+  })
+
+  async function gatewayTenant(n: string, fallbackModel: string | null = 'deepseek-v4-pro') {
+    const org = await meteredTenant(n)
+    const { orgId } = org
+    const policy = {
+      orgId,
+      providerId: 'deepseek',
+      primaryModel: 'deepseek-flash',
+      fallbackModel,
+      failureThreshold: 1,
+      cooldownMs: 30000,
+      timeoutMs: 2000,
+      notSentRetries: 2,
+    }
+    await applyGatewayPolicy(db, policy)
+    const first = await org.next('route', true)
+    const alternate = createWorkerBudgetAdapter(createPostgresTeamRepository(db, { multiOrganizationEnabled: true }))
+    const reserve = (id: string, api = org.budget) =>
+      first.call('reserve', { gatewayVersion: 1, quote: { ...first.quote, id } }, api)
+    const settle = (id: string, outcome: 'ok' | 'unavailable' | 'timeout' | 'ignored') =>
+      first.call('settle', {
+        gatewayOutcome: outcome,
+        settlement: {
+          id,
+          state: outcome === 'ok' ? 'completed' : 'failed',
+          usage: { inputTokens: 20, outputTokens: 3 },
+        },
+      })
+    const cool = () =>
+      db.query("UPDATE execution_model_circuits SET open_until=now()-interval '1s' WHERE org_id=$1 AND model=$2", [
+        orgId,
+        policy.primaryModel,
+      ])
+    return { ...org, policy, first, alternate, reserve, settle, cool }
+  }
+
+  it('shares a circuit across replicas, budgets the approved alternate and allows one probe after cooldown', async () => {
+    const { first, orgId, alternate, reserve, settle, cool, policy } = await gatewayTenant('88110')
+    expect(await first.call('reserve', { quote: first.quote })).toMatchObject({ status: 409 })
+    const primary = {
+      status: 200,
+      body: { route: { model: policy.primaryModel, choice: 'primary', timeoutMs: 2000, probe: false } },
+    }
+    expect(await reserve('a')).toMatchObject(primary)
+    expect(await reserve('late')).toMatchObject(primary)
+    expect(await settle('a', 'unavailable')).toMatchObject({ status: 200 })
+    expect(await settle('a', 'unavailable')).toMatchObject({ status: 200 })
+    expect(await settle('late', 'ok')).toMatchObject({ status: 200 })
+    const fallback = await reserve('b', alternate)
+    expect(fallback).toMatchObject({
+      status: 200,
+      body: { route: { model: policy.fallbackModel, choice: 'fallback', probe: false } },
+    })
+    const priced = await withTenantTransaction(db, orgId, (tx) =>
+      tx.query<{ model: string; tokens: number; cost: number }>(
+        `
+      SELECT json->>'model' AS model,(json->>'inputTokens')::int AS tokens,(json->>'projectedCostUsd')::float8 AS cost
+      FROM model_call_attempts WHERE organization_id=$1 ORDER BY created_at`,
+        [orgId],
+      ),
+    )
+    expect(priced).toHaveLength(3)
+    expect(priced.at(-1)).toMatchObject({
+      model: policy.fallbackModel,
+      tokens: 9300 + policy.fallbackModel!.length - policy.primaryModel.length,
+    })
+    expect(priced.at(-1)!.cost).toBeGreaterThan(priced[0]!.cost)
+    expect(await settle('b', 'ok')).toMatchObject({ status: 200 })
+    await cool()
+    const attempts = await Promise.all([reserve('c'), reserve('d', alternate)])
+    const probe = attempts.findIndex((row) => (row?.body as {route?:{probe:boolean}}|undefined)?.route?.probe === true)
+    expect(attempts[probe]).toMatchObject({ status: 200, body: { route: { choice: 'primary', probe: true } } })
+    expect(attempts[1 - probe]).toMatchObject({ status: 200, body: { route: { choice: 'fallback', probe: false } } })
+    expect(await settle(probe === 0 ? 'c' : 'd', 'ok')).toMatchObject({ status: 200 })
+    expect(await reserve('after')).toMatchObject(primary)
+    expect(await readGatewayHealth(second, orgId)).toMatchObject({
+      dispatches: 6,
+      circuits: expect.arrayContaining([
+        expect.objectContaining({ model: policy.primaryModel, state: 'closed', failures: 0 }),
+      ]),
+    })
+  })
+  it('rejects all-open routes without reserving money, reclaims an orphan probe and ignores a delayed result', async () => {
+    const { orgId, reserve, settle, cool, policy } = await gatewayTenant('88111', null)
+    expect(await reserve('a')).toMatchObject({ status: 200 })
+    expect(await settle('a', 'timeout')).toMatchObject({ status: 200 })
+    expect(await reserve('b')).toMatchObject({ status: 503, body: { gatewayBlock: 'circuit_open', accepted: false } })
+    expect(await readGatewayHealth(db, orgId)).toMatchObject({ dispatches: 1 })
+    await cool()
+    expect(await reserve('lost')).toMatchObject({ body: { route: { probe: true } } })
+    await db.query("UPDATE execution_model_circuits SET probe_until=now()-interval '1s' WHERE org_id=$1", [orgId])
+    expect(await reserve('second')).toMatchObject({ body: { route: { probe: true } } })
+    expect(await settle('lost', 'ok')).toMatchObject({ status: 200 })
+    expect(await reserve('third')).toMatchObject({ status: 503 })
+    expect(await settle('second', 'unavailable')).toMatchObject({ status: 200 })
+    await applyGatewayPolicy(db, policy)
+    expect(await reserve('fourth')).toMatchObject({ status: 503 })
+  })
+
+  it('does not consume a probe on budget refusal, affect a neighboring tenant or accept a stale removal', async () => {
+    const t = await gatewayTenant('88112')
+    const other = await gatewayTenant('88113')
+    const { orgId, session, projectId, reserve, settle, cool, policy } = t
+    expect(await reserve('original')).toMatchObject({ status: 200 })
+    expect(await settle('original', 'unavailable')).toMatchObject({ status: 200 })
+    expect(await other.reserve('same')).toMatchObject({ body: { route: { choice: 'primary', probe: false } } })
+    const ledger = createPostgresTeamRepository(db, { multiOrganizationEnabled: true })
+    const setLimit = (monthlyLimitUsd: number) =>
+      ledger.saveRuntimeBudgetPolicy(
+        {
+          projectId,
+          enabled: true,
+          monthlyLimitUsd,
+          warningThresholdUsd: monthlyLimitUsd / 2,
+          currency: 'USD',
+          updatedAt: new Date().toISOString(),
+        },
+        session,
+      )
+    await setLimit(0.0002)
+    expect(await reserve('too-much')).toMatchObject({ status: 402 })
+    await cool()
+    expect(await reserve('too-much-probe')).toMatchObject({ status: 402 })
+    const health = await readGatewayHealth(db, orgId)
+    expect(health).toMatchObject({
+      dispatches: 1,
+      circuits: expect.arrayContaining([expect.objectContaining({ state: 'probe_ready' })]),
+    })
+    await setLimit(100)
+    expect(await reserve('pending')).toMatchObject({ body: { route: { probe: true } } })
+    await applyGatewayPolicy(second, { ...policy, timeoutMs: 5000 })
+    await expect(removeGatewayPolicy(db, orgId, health.revision!)).rejects.toThrow('revision')
+    expect(await settle('pending', 'unavailable')).toMatchObject({ status: 200 })
+    expect(await reserve('healthy')).toMatchObject({
+      body: { route: { probe: false, timeoutMs: 5000, choice: 'primary' } },
+    })
+    const reset = await readGatewayHealth(db, orgId)
+    await removeGatewayPolicy(db, orgId, reset.revision!)
+    expect(await readGatewayHealth(db, orgId)).toMatchObject({ policy: null, circuits: [] })
   })
 
   it('upgrades v35 with a live lease and queued job, preserving replays and append-only events', async () => {

@@ -1,5 +1,8 @@
 import {
   isValidTraceId,
+  parseModelCapability,
+  gatewayOutcomes,
+  type GatewayOutcome,
   executionOperations,
   maxTraceOperations,
   type ExecutionJob,
@@ -24,11 +27,52 @@ const labels: Record<ExecutionOperation, string> = {
   model_backoff: '请求退避',
 }
 
+const outcomes: Record<GatewayOutcome, string> = {
+  ok: '正常',
+  unavailable: '不可用',
+  timeout: '超时',
+  throttled: '限流',
+  invalid_response: '响应无效',
+  ignored: '不计入健康状态',
+}
+
 export function ExecutionTrace({ job }: { job: ExecutionJob }) {
   const { traceId, leaseEpoch, resultSummary: summary } = job
   if (!isValidTraceId(traceId)) return null
   const matches = summary?.traceId === traceId
   const omitted = matches ? summary.omittedOperations : 0
+  const routes =
+    matches && Array.isArray(summary.gatewayRoutes)
+      ? summary.gatewayRoutes.slice(-32).flatMap((raw, i) => {
+          if (
+            !raw ||
+            typeof raw !== 'object' ||
+            Array.isArray(raw) ||
+            raw.leaseEpoch !== leaseEpoch ||
+            raw.traceId !== traceId ||
+            typeof raw.probe !== 'boolean' ||
+            (raw.choice !== 'primary' && raw.choice !== 'fallback')
+          )
+            return []
+          const outcome = gatewayOutcomes.find((s) => s === raw.outcome)
+          if (!outcome) return []
+          try {
+            const { model } = parseModelCapability({ providerId: raw.providerId, model: raw.model })
+            return [
+              <li key={i}>
+                <span>
+                  {raw.choice === 'primary' ? '主模型' : '备用模型'}
+                  {raw.probe && ' · 恢复探测'}
+                </span>
+                <code>{model}</code>
+                <span>{outcomes[outcome]}</span>
+              </li>,
+            ]
+          } catch {
+            return []
+          }
+        })
+      : []
   const seen = new Set<string>()
   const spans =
     matches && Array.isArray(summary.operations)
@@ -72,6 +116,13 @@ export function ExecutionTrace({ job }: { job: ExecutionJob }) {
       <p>
         Trace ID <code style={{ overflowWrap: 'anywhere' }}>{traceId}</code>
       </p>
+      {!!routes.length && (
+        <>
+          <h4>模型路由记录</h4>
+          {typeof summary?.omittedRoutes === 'number' && summary.omittedRoutes > 0 && <p>仅显示最近 32 次路由。</p>}
+          <ol>{routes}</ol>
+        </>
+      )}
       {spans.length > 0 && (
         <>
           <p>按完成顺序显示。部分操作同时进行，耗时不能直接相加。</p>

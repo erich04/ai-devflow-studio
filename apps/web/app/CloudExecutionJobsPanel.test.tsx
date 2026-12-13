@@ -393,6 +393,35 @@ it('shows bounded operation metadata from this trace and lease without payloads 
   }
   const resultSummary = {
     traceId,
+    gatewayRoutes: [
+      {
+        traceId,
+        leaseEpoch: 2,
+        providerId: 'deepseek',
+        model: 'deepseek-v4-pro',
+        choice: 'fallback',
+        probe: true,
+        outcome: 'ok',
+      },
+      {
+        traceId,
+        leaseEpoch: 1,
+        model: 'private-scope',
+        providerId: 'deepseek',
+        choice: 'primary',
+        probe: false,
+        outcome: 'ok',
+      },
+      {
+        traceId,
+        leaseEpoch: 2,
+        model: 'sk-not-for-view',
+        providerId: 'openai',
+        choice: 'primary',
+        probe: false,
+        outcome: 'ok',
+      },
+    ],
     omittedOperations: 5,
     operations: [
       op,
@@ -414,6 +443,8 @@ it('shows bounded operation metadata from this trace and lease without payloads 
   fireEvent.click(await screen.findByText(/执行追踪/))
   expect(screen.getByText(traceId)).toBeVisible()
   expect(screen.getByText('模型请求')).toBeVisible()
+  expect(screen.getByText('deepseek-v4-pro').closest('li')).toHaveTextContent(/备用模型.*恢复探测/)
+  expect(document.body.textContent).not.toMatch(/private-scope|sk-not-for-view/)
   expect(screen.getByText('容器验证').closest('li')).toHaveTextContent(/82 ms.*失败/)
   expect(screen.getByText(/已省略 5/)).toBeVisible()
   expect(document.body.textContent).not.toMatch(/private-prompt|写入文件|执行命令|读取文件|__proto__/)

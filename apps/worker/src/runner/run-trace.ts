@@ -3,6 +3,8 @@ import {
   type ExecutionOperation as Operation,
   resolveOrCreateTraceId,
   summarizeTraceTiming,
+  type GatewayRoute,
+  type GatewayOutcome,
   type ExecutionJob,
   type TraceSpan,
 } from '@ai-devflow/shared'
@@ -13,6 +15,16 @@ export class RunTrace {
   private readonly spans: TraceSpan[] = []
   private readonly epoch: number
   private count = 0
+  private readonly routes: Array<GatewayRoute & { outcome: GatewayOutcome }> = []
+  private omittedRoutes = 0
+
+  routed(route: GatewayRoute, outcome: GatewayOutcome) {
+    if (this.routes.length === 32) {
+      this.routes.shift()
+      this.omittedRoutes++
+    }
+    this.routes.push({ ...route, outcome })
+  }
   private readonly operations: Array<{
     traceId: string
     leaseEpoch: number
@@ -88,6 +100,10 @@ export class RunTrace {
   summary(status: TraceSpan['status'] = 'ok') {
     return {
       traceId: this.traceId,
+      ...(this.routes.length && {
+        gatewayRoutes: this.routes.map((r) => ({ ...r, traceId: this.traceId, leaseEpoch: this.epoch })),
+        omittedRoutes: this.omittedRoutes,
+      }),
       operations: this.operations.map((op) => ({ ...op })),
       omittedOperations: this.count - this.operations.length,
       timing: summarizeTraceTiming([...this.spans, this.span(this.phase, this.started, Date.now(), status)]),
