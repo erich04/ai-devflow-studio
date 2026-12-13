@@ -31,6 +31,19 @@ export async function measurePrivatePlan(
   image: string,
 ) {
   if (!plan || plan.adapter) return { baseline: 'unavailable', candidate: 'unavailable' }
+  const [baseline, candidate] = await measurePrivateSnapshots(plan, [before, after], image)
+  assert(baseline && candidate)
+  return {
+    digest: plan.digest,
+    count: plan.checks.length,
+    baseline: baseline.status,
+    candidate: candidate.status,
+    details: { baseline, candidate },
+  }
+}
+
+export async function measurePrivateSnapshots(plan: FrozenIndependentChecks, snapshots: IssueFiles[], image: string) {
+  assert(!plan.adapter)
   assert(/^node@sha256:[0-9a-f]{64}$/.test(image))
   const root = await mkdtemp(join(tmpdir(), 'studio-checks-'))
   try {
@@ -57,15 +70,9 @@ export async function measurePrivatePlan(
         invalid: result.invalidCriteria?.length ?? 0,
       }
     }
-    const baseline = await execute(plan, before),
-      candidate = await execute(plan, after)
-    return {
-      digest: plan.digest,
-      count: plan.checks.length,
-      baseline: baseline.status,
-      candidate: candidate.status,
-      details: { baseline, candidate },
-    }
+    const observations = []
+    for (const snapshot of snapshots) observations.push(await execute(plan, snapshot))
+    return observations
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 3 })
   }
