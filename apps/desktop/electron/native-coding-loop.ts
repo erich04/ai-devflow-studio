@@ -582,7 +582,7 @@ export class NativeCodingLoop {
             }
             const dependencyFailure = await preparation
             const preflight = dependencyFailure ?? await this.host.preflightIndependentChecks?.(plan, `${session.id}:independent:preflight-${attemptId}`, controller.signal)
-            if (plan.adapter && !preflight) throw new Error('Independent framework preflight is required')
+            if ((plan.adapter || plan.nodeBaseline) && !preflight) throw new Error('Independent framework preflight is required')
             session = await this.change(id, draft => {
               const attempt = draft.attempts.find(item => item.id === attemptId)!
               attempt.status = 'completed'; attempt.completedAt = this.now(); if (response.usage) attempt.usage = response.usage
@@ -595,7 +595,7 @@ export class NativeCodingLoop {
                 if (preflight.status === 'unavailable' || failures >= 3) { draft.status = 'paused'; draft.pauseReason = preflight.status === 'unavailable' ? 'independent_verification_preflight_unavailable' : 'independent_verification_plan_invalid' }
                 return
               }
-              if (plan.adapter && preflight) {
+              if ((plan.adapter || plan.nodeBaseline) && preflight) {
                 draft.independentVerification.drafts ??= []
                 draft.independentVerification.drafts.push({ attemptId, ...(receivedTurn ? {authorTurn:receivedTurn} : {}), objectiveVersion: plan.objectiveVersion, sourceDigest: plan.sourceDigest, feedback: preflight.feedback, preflightStatus: preflight.status, plan })
               }

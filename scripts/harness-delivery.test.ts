@@ -79,7 +79,7 @@ it.runIf(image).each([false, true])('Native V3 verifies reviewed criteria before
       return codingToolReply('write-color-' + step,'write_file',{path:'color.cjs',expectedHash:previous.hash,content})
     }
     return codingToolReply('submit-color-' + step,'propose_changeset',{summary:'Desktop uses Green.'})
-  }, 'npm test', {}, async () => codingToolReply('check-color', 'submit_independent_checks', { checks:[{criterionId:'objective',
+  }, 'npm test', {}, async () => codingToolReply('check-color', 'submit_independent_checks', { checks:[{criterionId:'objective', baselineExpectation: 'fail',
     body:"const fs = await import('node:fs/promises'); check((await fs.readFile('color.cjs','utf8')).includes(\"desktop = 'Green'\"));" }] }),
   {containerImage:image!, userInstruction:instruction,omitSampleSource:true, baselineFiles:files})
   try {

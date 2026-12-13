@@ -249,7 +249,8 @@ function createHarnessService(host: HarnessHost): Harness {
       ...(concurrentCodingAcceptance(session) ? { prepareIndependentChecksInBackground: (current: NativeCodingSession, signal: AbortSignal) => startAcceptance(current.codingRunId, signal, checkedAuthority).then(() => undefined) } : {}),
       preflightIndependentChecks: async (plan, operationId, signal) => {
         await checkedAuthority()
-        return preflightIndependentChecks({ plan, workspace, runner: commands, profile: binding.profile, operationId, signal, ...(binding.dependencyCacheVersion ? { dependencyCacheVersion: binding.dependencyCacheVersion } : {}) })
+        if (plan.nodeBaseline && (!binding.dependencyPlan || binding.independentVerificationVersion !== 5 || !binding.executionGranted)) throw new Error('Missing Node preflight authorization')
+        return preflightIndependentChecks({ plan, workspace, runner: commands, profile: binding.profile, operationId, signal, ...(plan.nodeBaseline && {approvedPlanDigest:binding.dependencyPlan!.digest}), ...(binding.dependencyCacheVersion ? { dependencyCacheVersion: binding.dependencyCacheVersion } : {}) })
       },
       assertAuthority: checkedAuthority,
       assertMemoryCurrent: current => current.parent || current.privateAcceptanceFor
@@ -853,7 +854,7 @@ function createHarnessService(host: HarnessHost): Harness {
       session.binding.input = await inspectCodingInput(context.workspace.worktreePath, context.workspace.baseCommitSha)
       session.binding.testInputPolicyVersion = 1
       session.binding.independentVerificationRequired = true
-      session.binding.independentVerificationVersion = 4
+      session.binding.independentVerificationVersion = 5
       session.independentVerification = { plans: [], humanInputs: [] }
       session.acceptance = await initialCodingCriteria(context.run, context.upstreamArtifacts)
       const taskId = `coding-task-${codingDigest(session.id)}`

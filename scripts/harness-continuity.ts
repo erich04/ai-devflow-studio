@@ -105,7 +105,7 @@ export async function exerciseContinuity(input: {
     return answer
   }
   const f = await codingHarnessFixture(implement, 'npm test', input.provider ?? {}, async () =>
-    codingToolReply('author','submit_independent_checks',{ checks:[{criterionId:'objective',
+    codingToolReply('author','submit_independent_checks',{ checks:[{criterionId:'objective', baselineExpectation: 'fail',
       body:"const fs = await import('node:fs/promises'); check((await fs.readFile('gateway.cjs','utf8')).includes('const delay = " + t.current + "'));" }] }),
   {projectId,containerImage:image,userInstruction:t.instruction,baselineFiles:files,omitSampleSource:true,taskTokens:450000})
   const recall = (store: typeof f.store) => registerProjectMemoryRecall(store,createProjectMemoryRecall({

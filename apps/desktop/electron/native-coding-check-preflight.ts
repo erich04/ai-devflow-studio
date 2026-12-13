@@ -57,6 +57,9 @@ export function classifyIndependentPreflight(
     .map((check) => `${check.criterionId} (declared ${check.baselineExpectation}, observed ${observed(check.criterionId)})`)
     .join(', ')
   const fixCases = plan.coverage ? { correctCases: true as const, retainedCaseIds: retained } : {}
+  if (plan.nodeBaseline && result.status==='invalid') {
+    return {status:'invalid',feedback:`Invalid Node checks for ${(result.invalidCriteria ?? []).join(', ')}. Check ESM paths and fixture setup. Call check(condition) on an observed behavior. A missing invocation or an uncaught exception is not an evaluated baseline failure.`}
+  }
   if (result.status === 'invalid')
     return {
       status: 'invalid',
@@ -84,14 +87,19 @@ export function classifyIndependentPreflight(
 
 /** Execute only against a fresh B copy. Never inspect C,
  * reference patches or external acceptance tests when validating a draft. */
-export async function preflightIndependentChecks(input: { plan: FrozenIndependentChecks; workspace: CodingCandidateWorkspace; runner: CodingCommandRunner; profile: CodingExecutionProfile; operationId: string; signal: AbortSignal; dependencyCacheVersion?: 1 | 2 }): Promise<IndependentPreflight> {
-  if (!input.plan.adapter) return { status: 'valid', feedback: 'Legacy node check format; no framework baseline preflight.' }
+export async function preflightIndependentChecks(input: { plan: FrozenIndependentChecks; workspace: CodingCandidateWorkspace; runner: CodingCommandRunner; profile: CodingExecutionProfile; operationId: string; signal: AbortSignal; dependencyCacheVersion?: 1 | 2; approvedPlanDigest?:string }): Promise<IndependentPreflight> {
+  if (input.plan.nodeBaseline && (input.profile.kind !== 'container' || input.profile.network !== 'none' ||
+    input.plan.baselineDigest !== input.workspace.identity.base.digest)) {
+    return {status:'unavailable',feedback:'Node checks require the authorized offline container and the matching immutable baseline.'}
+  }
+  if (!input.plan.adapter && !input.plan.nodeBaseline) return { status: 'valid', feedback: 'Legacy node check format; no framework baseline preflight.' }
   const { plan, workspace, runner, profile, signal } = input, base = workspace.identity.base
   const directory = path.join(workspace.root, `preflight-${codingDigest(input.operationId).slice(0, 20)}`)
   signal.throwIfAborted()
   await workspace.materialize(base, directory)
   try {
     const dependencies = await codingDependencyPlan(directory, profile, base.excludedPaths, codingDependencyCacheOptions(input.dependencyCacheVersion))
+    if (input.approvedPlanDigest !== undefined && dependencies.digest !== input.approvedPlanDigest) throw new Error('Preflight dependency authorization changed')
     await restoreCodingDependencySeed({ workspace, directory, plan: dependencies, signal })
     const prepared = await prepareCodingDependencies({ directory, profile, excludedPaths: base.excludedPaths, runner, operationId: input.operationId, plan: dependencies, signal, final: true })
     // Publish only the successful B bootstrap, before loading any private test.

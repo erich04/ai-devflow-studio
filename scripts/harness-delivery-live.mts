@@ -87,6 +87,7 @@ type Preflight = { measured:number; fullTools:number; hint:boolean }
 const pendingNative = new Map<string,Preflight>()
 const empty = () => ({ searches: undefined as ReturnType<typeof searchOutcomes>[]|undefined, preflight: undefined as Preflight[]|undefined, evidenceViews:undefined as ReturnType<typeof issueEvidence>[] | undefined, readOnlyBindings:0, kitReferenced:false, folds:0, blocked:'', maxWireBytes:0, awaitingTestApproval:false, manifestPaths:undefined as number|undefined, includesTarget:undefined as boolean|undefined, selectedTarget:undefined as boolean|undefined, toolRequests:null as number | null, proposedReads:undefined as number | undefined, proposedEdits:undefined as number | undefined, calls:0, reported:0, requestBytes:0, inputTokens:0, outputTokens:0, cacheReadTokens:0,
   policy:undefined as import('../packages/shared/src/index.ts').NativeCodingPolicy | undefined, implementationCalls:0, acceptanceCalls:0,
+  baselinePreflight: [] as Array<{ status:string; fail:number; pass:number }>,
   approvals:[] as { revision:string; status:string; independent?:string; acceptance?:string; checkDigest?:string; failedCriteria?:number }[],
   planCoverage:[] as { required:number; submitted:number; unknown:number; extraFields:boolean }[], stage:'setup', status:0, steps:undefined as number | undefined, version:'', trace:[] as string[], pause:'' })
 let reviewPlan: ReturnType<typeof currentIndependentChecks>
@@ -272,7 +273,7 @@ async function native(mode: 'fast' | 'agent' | 'auto' | 'v3') {
         const entries: Array<Record<string,unknown>> = JSON.parse(result.toolCalls[0]!.function.arguments).checks
         metrics.planCoverage.push({ required:ids.size,submitted:entries.length,
           unknown:entries.filter(row => !ids.has(row.criterionId)).length,
-          extraFields:entries.some(row => Object.keys(row).some(k => !['criterionId','body'].includes(k))) })
+          extraFields:entries.some(row => Object.keys(row).some(k => !['criterionId','body',...(source.nodeBaseline ? ['baselineExpectation'] : [])].includes(k))) })
       } catch { metrics.trace.push('invalid_check_arguments') }
     }
     metrics.trace.push(result.kind === 'tools' ? result.toolCalls.map(c => tools.find(t => t.function.name === c.function.name)?.function.name ?? 'invalid').join(',') : result.kind)
@@ -307,6 +308,10 @@ async function native(mode: 'fast' | 'agent' | 'auto' | 'v3') {
       if (task) {
         const session=await fixture.store.getNativeCodingSession('native-coding')
         if (session) (metrics.searches ??= []).push(searchOutcomes(session.transcript))
+        if(task.studio) for(const draft of session?.independentVerification?.drafts ?? []) {
+          if(draft.plan?.nodeBaseline && draft.preflightStatus) metrics.baselinePreflight.push({status:draft.preflightStatus,
+            fail:draft.plan.checks.filter(c=>c.baselineExpectation==='fail').length,pass:draft.plan.checks.filter(c=>c.baselineExpectation==='pass').length})
+        }
         const workspace=session?.binding?.workspaceRoot
         assert(workspace && workspace.startsWith(fixture.root+path.sep))
         if (view.status==='waiting_permission') {

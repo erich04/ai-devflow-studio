@@ -29,7 +29,7 @@ function nextStep(arm: string, stage: string, body: ChatRequest, fixed: string, 
   assert(['v3', 'fast', 'agent', 'auto'].includes(arm))
   if (stage === 'independent-author') {
     return { name: 'submit_independent_checks', input: { checks: [{
-      criterionId: 'objective',
+      criterionId: 'objective', baselineExpectation: 'fail',
       body: linkedPalette
         ? "const fs = await import('node:fs/promises'); check((await fs.readFile('palette.cjs','utf8')).includes(\"desktop: 'Green'\")); check((await fs.readFile('color.cjs','utf8')).includes(\"require('./palette.cjs').desktop\"));"
         : "const fs = await import('node:fs/promises'); check((await fs.readFile('color.cjs','utf8')).includes(\"desktop = 'Green'\"));",
