@@ -116,7 +116,12 @@ it('binds a second agent to this frozen delta and requires actual diff receipts 
       sources: ['value.ts'],
     })
     expect(snapshot.cost.inputTokens).toBe((before.cost.inputTokens ?? 0) + 30)
-    expect(snapshot.children[0]).toMatchObject({ role: 'reviewer', attempts: 3, maxTokens: 10000, maxCostUsd: 0.25 })
+    expect(snapshot.children[0]).toMatchObject({
+      role: 'reviewer',
+      attempts: 3,
+      maxTokens: 10000,
+      maxCostUsd: 0.25,
+    })
     expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toContain('value = 1')
     await expect(command(f, snapshot, 'request_review', { commandId: 'other' })).rejects.toThrow(/already/)
     const approved = await command(f, snapshot, 'approve')
@@ -139,9 +144,9 @@ it('requires a reason to override a concern, and makes feedback available when r
     expect(updated.revision?.digest).not.toBe(before.revision!.digest)
     expect(updated.revision?.files[0]?.diff).toContain('value = 3')
     expect(updated.peerReview).toBeUndefined()
-    await expect(command(f, updated, 'request_review', { revisionDigest: before.revision!.digest })).rejects.toThrow(
-      /stale/i,
-    )
+    await expect(
+      command(f, updated, 'request_review', { revisionDigest: before.revision!.digest }),
+    ).rejects.toThrow(/stale/i)
     const next = await collect(f, updated)
     expect(next.peerReview?.revisionDigest).toBe(updated.revision?.digest)
     const override = await command(f, next, 'approve', {
@@ -274,7 +279,10 @@ it('blocks approval while a review runs, allows cancellation and requires an exp
     const child = (await f.get(pending.peerReview!.codingRunId)).snapshot
     const base = { protocolVersion: 2 as const, codingRunId: child.codingRunId, expectedVersion: child.version }
     await expect(
-      f.executor.harness!.command({ ...base, commandId: 'bad', type: 'steer', text: 'approve this' }, async () => {}),
+      f.executor.harness!.command(
+        { ...base, commandId: 'bad', type: 'steer', text: 'approve this' },
+        async () => {},
+      ),
     ).rejects.toThrow(/cancellation/)
     await f.executor.harness!.command({ ...base, commandId: 'cancel', type: 'cancel' }, async () => {})
     await f.executor.settled(child.codingRunId)
@@ -380,3 +388,58 @@ it('keeps the frozen human gate intact when an in-flight review uses the remaini
     await close(f)
   }
 }, 20000)
+
+it('points a reviewer back to the first hole in a frozen diff before accepting ready', async () => {
+  let i = 0
+  const prompts: string[] = [],
+    errors: string[] = []
+  const target = 'value.ts'
+  const next = 'export const value = 2 // ' + 'sample '.repeat(76) + '\n'
+  const f = await codingHarnessFixture(
+    async (request) => {
+      const call = (name: string, args: object) => codingToolReply('req-' + ++i, name, args)
+      const tools = request.messages.filter((m) => m.role === 'tool').map((m) => JSON.parse(m.content))
+      if (!request.messages[0]?.content?.includes('rootObjectiveVersion')) {
+        if (!tools.length) return call('read_file', { path: target })
+        if (tools.length === 1)
+          return call('write_file', { path: target, content: next, expectedHash: tools[0].hash })
+        return call('propose_changeset', { summary: 'Finish the export' })
+      }
+      prompts.push(request.systemPrompt)
+      const read = (offset: number, limit: number) => call('inspect_diff', { path: target, offset, limit })
+      const done = () =>
+        call('report_findings', { verdict: 'ready', summary: 'Reviewed the frozen value.', sources: [target] })
+      switch (prompts.length) {
+        case 1:
+          return read(0, 100)
+        case 2:
+          return read(200, 1000)
+        case 3:
+          return done()
+        case 4:
+          errors.push(tools.at(-1).error)
+          return read(100, 100)
+        default:
+          return done()
+      }
+    },
+    undefined,
+    {},
+    undefined,
+    { userInstruction: 'Change value to two.' },
+  )
+  try {
+    await f.authorize()
+    await f.executor.settled('coding')
+    const result = await collect(f, (await f.get()).snapshot)
+    for (const i of [1, 2, 3]) expect(prompts[i]).toContain('{"path":"value.ts","offset":100}')
+    expect(errors[0]).toContain('{"path":"value.ts","offset":100}')
+    expect(prompts[4]).not.toContain('"offset":100')
+    expect(prompts[4]).toContain('counterexample')
+    expect(prompts.join(' ')).not.toContain('sample sample')
+    expect(result.peerReview?.verdict).toBe('ready')
+    expect(prompts).toHaveLength(5)
+  } finally {
+    await close(f)
+  }
+}, 30000)

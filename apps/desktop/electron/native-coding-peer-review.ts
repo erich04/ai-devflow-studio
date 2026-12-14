@@ -1,3 +1,4 @@
+import { firstUnread, type PageRange } from './harness/page-coverage'
 import { reviewSource } from './coding-review-source'
 import {
   codingReviewVerdicts,
@@ -6,7 +7,7 @@ import {
   type CodingReviewVerdict,
 } from '@ai-devflow/shared'
 import type { NativeCodingSession } from './native-coding-session'
-import { CodingCandidateWorkspace, type CodingFileOperation, type CodingRevision } from './coding-candidate-workspace'
+import { CodingCandidateWorkspace, type CodingRevision } from './coding-candidate-workspace'
 
 export type ReviewSource = { workspace: CodingCandidateWorkspace; revision: CodingRevision }
 const currentRevision = (root: NativeCodingSession) =>
@@ -24,7 +25,12 @@ export function reviewOffer(root: NativeCodingSession) {
   const revision = currentRevision(root)
   if (!revision?.operations.length || root.children.some((c) => c.reviewRevision === revision.digest)) return
   const remaining = root.limits.maxSteps - (root.rootStepAttempts?.length ?? root.attempts.length)
-  if (remaining < 2 || root.taskBudget.maxTokens <= 0 || !(root.taskBudget.maxCostUsd > 0 || (root.providerId === 'local' && root.taskBudget.maxCostUsd === 0))) return
+  if (
+    remaining < 2 ||
+    root.taskBudget.maxTokens <= 0 ||
+    !(root.taskBudget.maxCostUsd > 0 || (root.providerId === 'local' && root.taskBudget.maxCostUsd === 0))
+  )
+    return
   const reservedSteps = Math.min(3, remaining - 2)
   const maxSteps = Math.min(8, remaining - reservedSteps)
   return {
@@ -56,7 +62,10 @@ export function currentReviewAuthority(root: NativeCodingSession, child: NativeC
   )
 }
 
-export async function openReviewSource(root: NativeCodingSession, child: NativeCodingSession): Promise<ReviewSource> {
+export async function openReviewSource(
+  root: NativeCodingSession,
+  child: NativeCodingSession,
+): Promise<ReviewSource> {
   const workspace = await CodingCandidateWorkspace.open(root.binding!.workspaceRoot)
   const saved = root.revisions.find((r) => r.digest === child.parent!.reviewRevision)
   const revision = saved && (await workspace.revision(saved.id))
@@ -144,7 +153,8 @@ export async function inspectFrozenChange(
     beforeMode: op.before?.mode ?? null,
     afterMode: op.after?.mode ?? null,
   }
-  if ((op.before?.size ?? 0) + (op.after?.size ?? 0) > 1024 * 1024) return { ...metadata, unavailable: 'too_large' }
+  if ((op.before?.size ?? 0) + (op.after?.size ?? 0) > 1024 * 1024)
+    return { ...metadata, unavailable: 'too_large' }
   const before = op.before ? await workspace.blob(op.before.hash) : Buffer.alloc(0)
   const after = op.after ? await workspace.blob(op.after.hash) : Buffer.alloc(0)
   if (before.includes(0) || after.includes(0)) return { ...metadata, unavailable: 'binary' }
@@ -185,50 +195,100 @@ export async function inspectFrozenChange(
   }
 }
 
+// Page order is not evidence of coverage. Accept overlapping or parallel
+// reads only if they leave no gap from offset zero to the end of this delta.
 type ChangePage = Awaited<ReturnType<typeof inspectFrozenChange>>
-function inspected(child: NativeCodingSession, op: CodingFileOperation, whole: boolean) {
-  let next = 0
+function reviewCoverage(child: NativeCodingSession, revision: CodingRevision) {
+  const seen = new Set<string>()
+  const hidden = new Set<string>()
+  const pages = new Map<string, PageRange[]>()
+  const items = new Map(revision.operations.map((op) => [op.path, op]))
+  const messages = new Set(
+    child.transcript.flatMap((m) =>
+      m.role === 'tool' && !m.content.includes('<persisted-output ') ? [m.tool_call_id] : [],
+    ),
+  )
   for (const receipt of child.toolReceipts) {
     if (
       receipt.name !== 'inspect_diff' ||
       receipt.status !== 'completed' ||
       receipt.error ||
+      receipt.effect !== 'read' ||
       receipt.objectiveVersion !== child.objectiveVersion ||
-      receipt.input.path !== op.path
+      !messages.has(receipt.id) ||
+      typeof receipt.input.path !== 'string'
     )
       continue
     const row = receipt.result as ChangePage | undefined
+    const op = items.get(receipt.input.path)
     if (
+      !op ||
       !row ||
-      !('content' in row) ||
-      !row.content ||
-      row.revisionDigest !== child.parent?.reviewRevision ||
+      !('path' in row) ||
       row.path !== op.path ||
+      row.revisionDigest !== revision.digest ||
+      row.revisionDigest !== child.parent?.reviewRevision ||
       row.beforeHash !== (op.before?.hash ?? null) ||
       row.afterHash !== (op.after?.hash ?? null)
     )
       continue
-    // A persisted preview by itself cannot stand in for viewing a complete page.
-    const message = child.transcript.find((m) => m.role === 'tool' && m.tool_call_id === receipt.id)
-    if (message?.role !== 'tool' || message.content.includes('<persisted-output ')) continue
-    if (!whole) return true
-    if (row.masked || row.offset > next) continue
-    if (row.nextOffset === null) return true
-    next = Math.max(next, row.nextOffset)
+    if ('unavailable' in row && row.unavailable) {
+      hidden.add(op.path)
+      continue
+    }
+    if (
+      !('content' in row) ||
+      !row.content ||
+      row.offset !== (receipt.input.offset ?? 0) ||
+      !Number.isSafeInteger(row.offset) ||
+      row.offset < 0 ||
+      (row.nextOffset !== null && row.nextOffset !== row.offset + row.content.length)
+    )
+      continue
+    seen.add(op.path)
+    if (row.masked) {
+      hidden.add(op.path)
+      continue
+    }
+    const parts = pages.get(op.path) ?? []
+    parts.push({ start: row.offset, next: row.nextOffset })
+    pages.set(op.path, parts)
   }
-  return false
+  const complete = new Set<string>()
+  let missing: { path: string; offset: number } | undefined
+  for (const [path, parts] of pages) {
+    if (hidden.has(path)) continue
+    const offset = firstUnread(parts, 0)
+    if (offset === null) complete.add(path)
+    else if (!missing && path.length <= 500 && redactSensitiveText(path).value === path) missing = { path, offset }
+  }
+  const hint = missing
+    ? 'Continue the incomplete change with inspect_diff ' +
+      JSON.stringify(missing) +
+      '. A read_file or a file list does not cover a diff page.'
+    : hidden.size
+      ? 'Some changes are masked or unavailable. Use inconclusive unless you can cite a specific visible defect.'
+      : complete.size < items.size
+        ? 'Some changes are unread. Use inspect_diff with a path for every remaining change.'
+        : undefined
+  return { seen, complete, hint }
 }
 
-export function reviewFinding(child: NativeCodingSession, revision: CodingRevision, input: Record<string, unknown>) {
+export function reviewFinding(
+  child: NativeCodingSession,
+  revision: CodingRevision,
+  input: Record<string, unknown>,
+) {
   const verdict = input.verdict as CodingReviewVerdict,
     paths = [...new Set(input.sources as string[])]
   if (!codingReviewVerdicts.includes(verdict) || typeof input.summary !== 'string' || !input.summary.trim())
     throw new Error('Provide a review verdict and specific summary.')
   if (child.parent?.reviewRevision !== revision.digest || child.parent.baseDigest !== revision.target.digest)
     throw new Error('Review revision changed')
+  const coverage = reviewCoverage(child, revision)
   const sources = paths.map((path) => {
     const op = revision.operations.find((row) => row.path === path)
-    if (!op || !inspected(child, op, false))
+    if (!op || !coverage.seen.has(op.path))
       throw new Error('Call inspect_diff for each cited changed path before reporting.')
     return { path, hash: op.after?.hash ?? op.before!.hash }
   })
@@ -237,10 +297,11 @@ export function reviewFinding(child: NativeCodingSession, revision: CodingRevisi
   if (
     verdict === 'ready' &&
     (!revision.operations.length ||
-      revision.operations.some((op) => !paths.includes(op.path) || !inspected(child, op, true)))
+      revision.operations.some((op) => !paths.includes(op.path) || !coverage.complete.has(op.path)))
   )
     throw new Error(
-      'Read and cite every page of every changed path via inspect_diff before ready. Use inconclusive for masked or incomplete coverage.',
+      'Read and cite every page of every changed path via inspect_diff before ready. Use inconclusive for masked or incomplete coverage. ' +
+        (coverage.hint ?? 'Cite every changed path in sources.'),
     )
   return {
     role: 'reviewer',
@@ -252,7 +313,10 @@ export function reviewFinding(child: NativeCodingSession, revision: CodingRevisi
   }
 }
 
-export function peerReview(root: NativeCodingSession, children: NativeCodingSession[]): CodingPeerReview | undefined {
+export function peerReview(
+  root: NativeCodingSession,
+  children: NativeCodingSession[],
+): CodingPeerReview | undefined {
   const revision = currentRevision(root)
   if (!revision) return
   const entry = root.children.find((c) => c.reviewRevision === revision.digest)
@@ -268,7 +332,11 @@ export function peerReview(root: NativeCodingSession, children: NativeCodingSess
     child.parent.baseDigest !== revision.target.digest
   )
     throw new Error('Mismatched independent reviewer')
-  const identity = { codingRunId: child.codingRunId, revisionDigest: revision.digest, ...entry.reviewDecisions?.at(-1) }
+  const identity = {
+    codingRunId: child.codingRunId,
+    revisionDigest: revision.digest,
+    ...entry.reviewDecisions?.at(-1),
+  }
   if (['ready', 'running'].includes(child.status))
     return { ...identity, verdict: 'pending', summary: '独立审查进行中', sources: [] }
   const receipt = [...child.toolReceipts]
@@ -348,6 +416,7 @@ export function focusReviewTurn(
   session: NativeCodingSession,
   turn: { tools: import('@ai-devflow/shared').ReadOnlyFunctionDefinition[]; systemPrompt: string },
   remaining: number,
+  revision?: CodingRevision,
 ) {
   const pages = session.toolReceipts.filter(
     (r) => r.status === 'completed' && !r.error && r.name === 'inspect_diff' && r.input.path,
@@ -360,10 +429,15 @@ export function focusReviewTurn(
     if (!pages.length) return name === 'inspect_diff'
     return !focused || ['inspect_diff', 'read_file', 'read_ranges', 'read_history'].includes(name)
   })
+  const gap =
+    revision && revision.digest === session.parent?.reviewRevision && pages.length
+      ? reviewCoverage(session, revision).hint
+      : undefined
   const instruction = last
     ? 'Final turn. Submit report_findings now. If evidence is incomplete, use inconclusive with an empty sources list.'
     : !pages.length
       ? 'Start with inspect_diff for each changed path, then decide.'
-      : 'If the diff covers the requested behavior, call report_findings now. Check for concrete failures against the objective. Cite the relevant changed paths. Avoid repeating reads or searching for a wider project.'
+      : (gap ??
+        'Check a concrete counterexample against the objective before report_findings. Vary one input independently so a proxy for the required behavior would give a different result. Trace what the code actually returns. Cite a mismatch with changes_requested. Use ready only after checking every change. Avoid repeated reads.')
   return { tools, systemPrompt: turn.systemPrompt + '\n' + instruction }
 }

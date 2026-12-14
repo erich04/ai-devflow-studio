@@ -24,7 +24,7 @@ import { capturePrivateAuthorTurn, continuePrivateAuthor, type PrivateAuthorTurn
 import { randomUUID } from 'node:crypto'
 import { AgentProviderRequestError, redactSensitiveText, evaluateToolTimeoutDecision, nativeCallEnvelope, validateNativeHistory, nativeToolValueProblem, type NativeToolJsonSchema, type AgentProvider, type AgentProviderUsage, type CodingModelRetryReason, type NativeConversationRequest, type NativeToolCall, type ReadOnlyFunctionDefinition, type ToolTimeoutDeliveryState } from '@ai-devflow/shared'
 import type { LocalStore } from './local-store'
-import { codingDigest, type CodingCandidateWorkspace } from './coding-candidate-workspace'
+import { codingDigest, type CodingCandidateWorkspace, type CodingRevision } from './coding-candidate-workspace'
 import { unresolvedModelAttempt, updateNativeCodingSession, type NativeCodingSession, type CodingModelAttempt, type CodingModelRetry, type CodingToolReceipt } from './native-coding-session'
 import { codingContext, codingHistory, codingProjection, codingSummaryFallback } from './native-coding-context'
 import { IndependentCoverageMismatch, fixtureSelectionFromResponse, fixtureChecksFromResponse, independentCheckRequest, independentCheckSourceDigest, independentChecksFromResponse, currentIndependentChecks, currentApprovedVerification, needsIndependentChecks, type FrozenIndependentChecks } from './native-coding-independent-verification'
@@ -36,6 +36,7 @@ import { countsAsRepair } from './harness/verification-outcome'
 import { codingRepairBudget } from './harness/repair-budget'
 
 export type CodingLoopTools = {
+  reviewRevision?: CodingRevision
   entryPoints?(command: string, objective: string, signal: AbortSignal): ReturnType<typeof import('./harness/entry-points').publicEntryPoints>
   offload?: ToolResultOffloadConfig
   definitions: ReadOnlyFunctionDefinition[]
@@ -538,7 +539,7 @@ export class NativeCodingLoop {
           session.parent ? childPrompt(session.parent, session.binding?.context.project.testCommand, session.objective) : systemPrompt)
         const focused =
           session.parent?.role === 'reviewer'
-            ? focusReviewTurn(session, turn, turnsLeft)
+            ? focusReviewTurn(session, turn, turnsLeft, this.host.tools.reviewRevision)
             : focusDevelopment(session, focusDelegatedEdit(session, focusSearchTurn(session, turn)), development)
         const normalInput = { ...focused, messages: session.transcript, ...requestOptions }
         const previousAttempt = session.attempts.at(-1)

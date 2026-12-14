@@ -686,6 +686,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     entryPoints: (command, objective, signal) => publicEntryPoints({
       files: workspace.identity.base.files, blob: hash => workspace.blob(hash),
     }, readable, command, objective, signal),
+    ...(host.reviewSource && { reviewRevision: host.reviewSource.revision }),
     offload: { storageDir },
     definitions: definitions.map(item => ({ type: 'function', function: { name: item.id, description: item.description, parameters: structuredClone(item.inputSchema) } })),
     effects: Object.fromEntries(definitions.map(item => [item.id, item.permissionClass === 'read' ? 'read' : item.permissionClass === 'edit' ? 'write' : 'command'])),

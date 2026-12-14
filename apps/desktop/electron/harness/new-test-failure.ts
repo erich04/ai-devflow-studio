@@ -1,6 +1,7 @@
 import { redactSensitiveText } from '@ai-devflow/shared'
 import { codingDigest } from '../coding-candidate-workspace'
 import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
+import { firstUnread, type PageRange } from './page-coverage'
 import { textRead } from './file-receipt'
 import { testSelection } from './extra-tests'
 import { observedSelection, row, type checks } from './public-checks'
@@ -44,7 +45,7 @@ function inspectedAfterFailure(
 ) {
   // A read covers at most 400 lines. Pages can overlap or arrive out of order,
   // but the chain must cover line one through EOF on one verified snapshot.
-  const pages = new Map<string, Array<{ start: number; next: number | null }>>()
+  const pages = new Map<string, PageRange[]>()
   for (let i = run.observedAt + 1; i < receipts.length; i++) {
     const receipt = receipts[i]!
     if (receipt.name !== 'read_file') continue
@@ -65,14 +66,7 @@ function inspectedAfterFailure(
     parts.push({ start, next })
     pages.set(seen.hash, parts)
   }
-  for (const parts of pages.values()) {
-    let uncovered = 1
-    for (const { start, next } of parts.sort((a, b) => a.start - b.start)) {
-      if (start > uncovered) break
-      if (next === null) return true
-      uncovered = Math.max(uncovered, next)
-    }
-  }
+  for (const parts of pages.values()) if (firstUnread(parts, 1) === null) return true
   return false
 }
 
