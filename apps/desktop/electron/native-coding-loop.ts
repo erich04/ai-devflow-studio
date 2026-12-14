@@ -157,6 +157,7 @@ export class NativeCodingLoop {
     preflightIndependentChecks?(plan: FrozenIndependentChecks, operationId: string, signal: AbortSignal): Promise<IndependentPreflight>;
     stopPreviousWorker?: (writer: NonNullable<NativeCodingSession['writer']>) => Promise<boolean>; reconcileWorkers?: () => Promise<boolean>;
     activity?(unitId: string, active: boolean): Promise<void>; rootActiveMilliseconds?(): Promise<number>; rootStepsUsed?(): Promise<number>; reserveRootStep?(attemptId: string): Promise<boolean>; assertAuthority?(): Promise<void>
+    requestLimit?(): { maximum: number; used: number }
     budgetScope?(session: NativeCodingSession): Promise<NativeCodingSession[]>
     assertMemoryCurrent?(session: NativeCodingSession): Promise<void>
     /** Backoff before an automatic re-send; resolves early when the batch is interrupted. */
@@ -426,6 +427,13 @@ export class NativeCodingLoop {
           activeRemainingMs: Math.min(session.limits.maxActiveMilliseconds - elapsed, wallClock?.remainingMilliseconds ?? Infinity),
         })
         if (turnBudget.phase === 'stop') return await this.change(id, draft => { draft.status = 'paused'; draft.pauseReason = 'task_limit' })
+        // A retry can reuse a step but still needs a fresh model call.
+        // Siblings and private checks also spend this allowance. This is
+        // a planning snapshot only. The ledger reserves at dispatch time.
+        const limit = this.host.requestLimit?.()
+        const callsLeft = limit ? limit.maximum - limit.used : Infinity
+        if (callsLeft <= 0) return await this.change(id, draft => { draft.status = 'paused'; draft.pauseReason = 'model_call_limit' })
+        const turnsLeft = Math.min(turnBudget.remaining, callsLeft)
         if (retryOf && waitedFor !== retryOf.id) {
           // notBefore is durable, so a restarted writer waits only for the remainder.
           const wait = Math.min(retryOf.retry.delayMs, Date.parse(retryOf.retry.notBefore) - Date.now())
@@ -464,12 +472,12 @@ export class NativeCodingLoop {
         const approved = currentApprovedVerification(session)
         const defaultPolicy = provider.resolveRequestPolicy?.({})
         const delivery = planDelivery(session, session.taskBudget && this.host.budgetScope ? await this.host.budgetScope(session) : [session], {
-          steps: turnBudget.remaining,
+          steps: turnsLeft,
           milliseconds: Math.min(session.limits.maxActiveMilliseconds - elapsed, wallClock?.remainingMilliseconds ?? Infinity),
           now: this.now(), verified: defaultPolicy?.capability === 'deepseek-2026-10-10',
         })
         const development = session.binding && !session.parent && !session.privateAcceptanceFor && !this.host.stopAfterIndependentChecks
-          ? developmentState(session, turnBudget.remaining) : undefined
+          ? developmentState(session, turnsLeft) : undefined
         const entryPoints = development && session.binding?.executionGranted && !session.toolReceipts.some(item =>
           item.objectiveVersion === session.objectiveVersion) && this.host.tools.entryPoints
           ? await this.host.tools.entryPoints(session.binding.context.project.testCommand, session.objective, controller.signal)
@@ -485,6 +493,14 @@ export class NativeCodingLoop {
                 suggestedMaxTokens: Math.min(350000, delivery.remainingTokens ?? session.taskBudget.maxTokens),
               },
             }),
+          ...(limit && { modelCalls: {
+            maximum: limit.maximum,
+            remainingIncludingThisCall: callsLeft,
+            shared: true,
+            ...(development && turnsLeft <= 6 && {
+              advice: 'Few calls remain. Count edits, tests and submission separately. Save calls to run the saved plan and, if ready, propose_changeset. If blocked, state what remains unverified.',
+            }),
+          } }),
           ...(development && { development }), steps: { usedBeforeThisCall: usedSteps, remainingIncludingThisCall: turnBudget.remaining, maximum: session.limits.maxSteps },
           activeMilliseconds: { usedBeforeThisCall: elapsed, remaining: Math.max(0, session.limits.maxActiveMilliseconds - elapsed) },
           ...(wallClock ? { wallClock } : {}), ...(acceptanceSchedule ? { acceptanceSchedule: { ...acceptanceSchedule, ...(approved ? { repairRoundsRemaining: null } : {}) } } : {}),
@@ -521,7 +537,7 @@ export class NativeCodingLoop {
           session.parent ? childPrompt(session.parent, session.binding?.context.project.testCommand, session.objective) : systemPrompt)
         const focused =
           session.parent?.role === 'reviewer'
-            ? focusReviewTurn(session, turn, runtimeState.steps.remainingIncludingThisCall)
+            ? focusReviewTurn(session, turn, turnsLeft)
             : focusDevelopment(session, focusDelegatedEdit(session, focusSearchTurn(session, turn)), development)
         const normalInput = { ...focused, messages: session.transcript, ...requestOptions }
         const previousAttempt = session.attempts.at(-1)

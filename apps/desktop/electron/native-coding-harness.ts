@@ -69,7 +69,7 @@ function shellPlan(command: string, profile: CodingExecutionProfile): CodingComm
   return codingShellPlan(command, profile)
 }
 
-type HarnessHost = { stageOfflinePackages?: import('./coding-offline-install').StageOfflinePackages; projectSkillsOnly?: true; noInstall?: true; privateLanguage?: import('./harness/interpreter-checks').PrivateLanguage; assignment?: import('./harness/profiles').Assignment; mode?: import('@ai-devflow/shared').NativeCodingMode; store: LocalStore; provider: AgentProvider; root: string; configVersion: number; approvedTests?: ApprovedCodingTests; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; network?: NativeCodingProfile['network']; commandRules?: NativeCodingProfile['commandRules']; changed?: (codingRunId: string) => void; costRecords?(projectId: string): Promise<ModelCostRecord[]> }
+type HarnessHost = { requestLimit?(): { maximum: number; used: number }; stageOfflinePackages?: import('./coding-offline-install').StageOfflinePackages; projectSkillsOnly?: true; noInstall?: true; privateLanguage?: import('./harness/interpreter-checks').PrivateLanguage; assignment?: import('./harness/profiles').Assignment; mode?: import('@ai-devflow/shared').NativeCodingMode; store: LocalStore; provider: AgentProvider; root: string; configVersion: number; approvedTests?: ApprovedCodingTests; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; network?: NativeCodingProfile['network']; commandRules?: NativeCodingProfile['commandRules']; changed?: (codingRunId: string) => void; costRecords?(projectId: string): Promise<ModelCostRecord[]> }
 type Harness = CodingExecutor & { settled(codingRunId: string): Promise<void>; drain(): Promise<void>; shutdown(): Promise<void> }
 const services = new WeakMap<LocalStore, Map<string, Harness>>()
 export async function shutdownNativeCodingHarnesses(store: LocalStore): Promise<void> {
@@ -302,6 +302,7 @@ function createHarnessService(host: HarnessHost): Harness {
         return [root, ...children, ...authors]
       },
       rootActiveMilliseconds: async () => codingActiveMilliseconds((await read(codingRootRunId(session))).activity),
+      ...(host.requestLimit && { requestLimit: host.requestLimit }),
       rootStepsUsed: async () => { const root = await read(codingRootRunId(session)); return root.rootStepAttempts?.length ?? root.attempts.length },
       reserveRootStep: async attemptId => {
         const rootId = codingRootRunId(session)

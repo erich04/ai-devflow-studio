@@ -661,3 +661,27 @@ it('reserves headroom for a second delivery step without changing the root grant
     expect(quote.task).toEqual(grant)
   } finally { await store.close() }
 })
+
+
+it('stops before another retry when the shared call allowance has run out, even with steps left', async () => {
+  const { store } = await sessionStore()
+  const network = scripted([httpError(429), blocked()])
+  const model = deepSeek(network.fetcher)
+  const waits: number[] = []
+  const loop = new NativeCodingLoop({
+    store,
+    provider: model.provider,
+    tools: noTools,
+    requestLimit: () => ({ maximum: 1, used: model.reservations.length }),
+    sleep: async (ms) => { waits.push(ms) },
+  })
+  try {
+    expect(await loop.runBatch('session')).toMatchObject({ status: 'paused', pauseReason: 'model_call_limit', steps: 1 })
+    expect(waits).toEqual([])
+    expect(network.sent).toHaveLength(1)
+    expect(model.reservations).toHaveLength(1)
+    expect((await store.getNativeCodingSession('session'))!.attempts).toHaveLength(1)
+  } finally {
+    await store.close()
+  }
+})

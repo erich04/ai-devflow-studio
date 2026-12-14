@@ -65,6 +65,7 @@ it.skipIf(process.platform !== 'darwin').each(cases)(
     const noInstall = !image && item.language !== 'ruby'
     const privateRequests: string[] = []
     const visibleTools: string[][] = []
+    const allowances: Array<{ remaining: number; state: unknown }> = []
     const generated =
       privateLanguage === 'python'
         ? {
@@ -96,7 +97,15 @@ it.skipIf(process.platform !== 'darwin').each(cases)(
         (t: { function: { name: string } }) => t.function.name === 'submit_independent_checks',
       )
       if (privatePlan) privateRequests.push(wire)
-      else visibleTools.push(body.tools.map((t: { function: { name: string } }) => t.function.name))
+      else {
+        visibleTools.push(body.tools.map((t: { function: { name: string } }) => t.function.name))
+        const message = body.messages.at(-1).content
+        const marker = '[DevFlow runtime state]\n'
+        const state = message.includes(marker)
+          ? JSON.parse(message.split(marker).at(-1))
+          : JSON.parse(message).devflowRuntimeState
+        allowances.push({ remaining: 10 - fetches.length, state: state?.modelCalls })
+      }
       const previous = body.messages.filter((m: { role: string }) => m.role === 'tool').length
       const reviewer = body.tools?.some(
         (t: { function: { name: string } }) => t.function.name === 'report_findings',
@@ -303,6 +312,9 @@ it.skipIf(process.platform !== 'darwin').each(cases)(
           runs: 4,
         })
       expect(visibleTools.length).toBeGreaterThan(0)
+      for (const { remaining, state } of allowances) {
+        expect(state).toMatchObject({ maximum: 10, remainingIncludingThisCall: remaining })
+      }
       for (const names of visibleTools) {
         expect(names).toEqual(
           expect.arrayContaining([
