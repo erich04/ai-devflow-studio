@@ -265,6 +265,7 @@ export async function execute(
           projectSkillsOnly: true,
           provider: providerFor(service, env, ledger, signal),
           requestLimit: () => ({ maximum: service.maxCalls, used: ledger.totals().calls }),
+          acknowledgePendingAdmission: ledger.acknowledgePendingAdmission,
           root: join(home, 'harness'),
           configVersion: 1,
           ...container(service),

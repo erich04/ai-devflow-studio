@@ -68,3 +68,24 @@ describe('per-request governance',()=>{
   await provider.completeStructuredJson!({systemPrompt:'JSON',userPrompt:'next',operationKey:'turn-2',purpose:'conversation'});
   expect(f.reserve.mock.calls[2]?.[0]?.operation?.id).not.toBe(f.reserve.mock.calls[0]?.[0]?.operation?.id);
  });
+
+
+it('commits both admission checkpoints in order before transport and fails closed on the second', async () => {
+  const f = fixture()
+  const phases: string[] = []
+  const onAdmitted = async () => { phases.push('session') }
+  f.base.governance.authorizeDispatch = async id => {
+    phases.push('ledger-' + id)
+    if (id === 'aborted') throw new Error('storage unavailable')
+  }
+  const action = async () => {
+    phases.push('dispatch')
+    return { usage: { inputTokens: 1 } }
+  }
+  await expect(governedModelCall({ ...f.base, attemptId: 'aborted', action, onAdmitted })).rejects.toMatchObject({
+    deliveryState: 'not_sent', usage: { budgetAttemptIds: ['aborted'] },
+  })
+  expect(f.settle).toHaveBeenCalledWith({ id: 'aborted', projectId: 'p', state: 'not_sent' })
+  await governedModelCall({ ...f.base, attemptId: 'ok', action, onAdmitted })
+  expect(phases).toEqual(['session', 'ledger-aborted', 'session', 'ledger-ok', 'dispatch'])
+})

@@ -69,7 +69,7 @@ function shellPlan(command: string, profile: CodingExecutionProfile): CodingComm
   return codingShellPlan(command, profile)
 }
 
-type HarnessHost = { requestLimit?(): { maximum: number; used: number }; stageOfflinePackages?: import('./coding-offline-install').StageOfflinePackages; projectSkillsOnly?: true; noInstall?: true; privateLanguage?: import('./harness/interpreter-checks').PrivateLanguage; assignment?: import('./harness/profiles').Assignment; mode?: import('@ai-devflow/shared').NativeCodingMode; store: LocalStore; provider: AgentProvider; root: string; configVersion: number; approvedTests?: ApprovedCodingTests; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; network?: NativeCodingProfile['network']; commandRules?: NativeCodingProfile['commandRules']; changed?: (codingRunId: string) => void; costRecords?(projectId: string): Promise<ModelCostRecord[]> }
+type HarnessHost = { acknowledgePendingAdmission?(id: string): boolean; requestLimit?(): { maximum: number; used: number }; stageOfflinePackages?: import('./coding-offline-install').StageOfflinePackages; projectSkillsOnly?: true; noInstall?: true; privateLanguage?: import('./harness/interpreter-checks').PrivateLanguage; assignment?: import('./harness/profiles').Assignment; mode?: import('@ai-devflow/shared').NativeCodingMode; store: LocalStore; provider: AgentProvider; root: string; configVersion: number; approvedTests?: ApprovedCodingTests; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; network?: NativeCodingProfile['network']; commandRules?: NativeCodingProfile['commandRules']; changed?: (codingRunId: string) => void; costRecords?(projectId: string): Promise<ModelCostRecord[]> }
 type Harness = CodingExecutor & { settled(codingRunId: string): Promise<void>; drain(): Promise<void>; shutdown(): Promise<void> }
 const services = new WeakMap<LocalStore, Map<string, Harness>>()
 export async function shutdownNativeCodingHarnesses(store: LocalStore): Promise<void> {
@@ -322,6 +322,7 @@ function createHarnessService(host: HarnessHost): Harness {
   const acknowledgeInterrupted = (session: NativeCodingSession, commandId: string) => {
     for (const attempt of session.attempts) if (unresolvedModelAttempt(attempt)) {
       if (attempt.pendingAdmission) {
+        if (host.acknowledgePendingAdmission?.(attempt.id)) attempt.usage = { budgetAttemptIds: [attempt.id] }
         delete attempt.pendingAdmission
         attempt.status = 'not_sent'
       } else {

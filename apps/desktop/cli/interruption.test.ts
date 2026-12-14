@@ -3,10 +3,12 @@ import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
+import { interruptReservation } from './interrupt-fixture'
 
 const run = promisify(execFile)
 const built = process.env.DEVFLOW_TEST_BUILT_CLI === '1' && process.platform === 'darwin'
@@ -132,26 +134,7 @@ it.runIf(built).each(['SIGINT', 'SIGTERM', 'SIGKILL', 'before reservation', 'aft
       const command = (verb: string, v: number, ...args: string[]) =>
         cli(verb, '--run', id, '--version', String(v), ...args)
       const status = async () => JSON.parse((await cli('status', '--run', id).result).stdout)
-      // Interrupt just this child at the SQLite boundary. No production crash switches or timers.
-      if (early) {
-        const trap = join(base, 'crash.mjs')
-        await writeFile(
-          trap,
-          `
-          import { StatementSync } from 'node:sqlite'
-          const save = StatementSync.prototype.run
-          let calls = 0
-          StatementSync.prototype.run = function (...args) {
-            if (/^INSERT INTO attempts /i.test(this.sourceSQL) && ++calls === ${interruptAt}) {
-              if (${signal === 'after reservation'}) save.apply(this, args)
-              process.kill(process.pid, 'SIGKILL')
-            }
-            return save.apply(this, args)
-          }
-        `,
-        )
-        inject = ['--import', trap]
-      }
+      if (early) inject = await interruptReservation(base, interruptAt, signal === 'after reservation')
       const pending = command('authorize', version, '--include-new-tests')
       inject = []
       if (!early) {
@@ -182,6 +165,7 @@ it.runIf(built).each(['SIGINT', 'SIGTERM', 'SIGKILL', 'before reservation', 'aft
           reserved: hard && signal !== 'before reservation' ? 1 : 0,
         },
       }
+      expect(before.usage).toMatchObject(unknown.usage)
       if (!hard) expect(before).toMatchObject(unknown)
       const restored = await command('recover', before.version).result
       expect(restored.code).toBe(2)
@@ -196,12 +180,24 @@ it.runIf(built).each(['SIGINT', 'SIGTERM', 'SIGKILL', 'before reservation', 'aft
       expect(JSON.parse(retried.stdout)).toMatchObject({
         status: 'paused',
         pauseReason: 'End of interrupted-request fixture',
-        usage: { calls: signal === 'before reservation' ? 2 : 3, reserved: unknown.usage.reserved },
+        usage: { calls: signal === 'before reservation' ? 2 : 3, reserved: signal === 'SIGKILL' ? 1 : 0 },
       })
       expect(dispatchedRoles).toEqual(
         early ? ['acceptance', 'coding'] : ['acceptance', interruptAt === 1 ? 'acceptance' : 'coding', 'coding'],
       )
       expect((await git('status', '--short')).stdout).toBe('')
+      if (signal === 'after reservation') {
+        // A restored ledger must still contain the request acknowledged as unsent.
+        const db = new DatabaseSync(join(base, 'state', 'runs', id, 'calls.sqlite'))
+        try {
+          expect(
+            db.prepare("DELETE FROM attempts WHERE json_extract(body,'$.state')='not_sent'").run().changes,
+          ).toBe(1)
+        } finally {
+          db.close()
+        }
+        expect((await cli('status', '--run', id).result).code).toBe(1)
+      }
     } finally {
       server.closeAllConnections()
       server.close()

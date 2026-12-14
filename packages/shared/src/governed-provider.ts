@@ -5,6 +5,8 @@ import { compatibleInputEstimate, requestInputTokenBound, type ModelCallQuote, t
 
 export type ModelCallGovernance = {
   reserve(input: ModelCallQuote, signal?: AbortSignal): Promise<ModelCallAdmission>
+  /** Commit the ledger's last pre-transport checkpoint after the session has been admitted. */
+  authorizeDispatch?(id: string): Promise<void>
   settle(input: ModelCallSettlement): Promise<void>
   persist(input: ModelCallSettlement, metadata?: { final: boolean }): Promise<void>
   pending(projectId: string): Promise<ModelCallSettlement[]>
@@ -56,9 +58,11 @@ export async function governedModelCall<T extends CallResult>(input: {
   let failure: AgentProviderRequestError | undefined
   let observation: AgentProviderUsage | undefined
   try {
-    if (input.onAdmitted) {
-      try { await input.onAdmitted() }
-      catch (cause) {
+    if (input.onAdmitted || g.authorizeDispatch) {
+      try {
+        await input.onAdmitted?.()
+        await g.authorizeDispatch?.(id)
+      } catch (cause) {
         throw new AgentProviderRequestError({ code: 'unknown_provider_failure', sanitizedCause: 'accounting_unavailable',
           deliveryState: 'not_sent', billingState: 'not_incurred', retryable: false, cause })
       }

@@ -20,7 +20,7 @@ type Limits = {
   maxCalls: number
   maxUsd: number
 }
-type Row = ModelCallAttempt & { final?: ModelCallSettlement }
+type Row = ModelCallAttempt & { final?: ModelCallSettlement; pendingDispatch?: true }
 const operator = 'local-operator'
 
 // A single writer owns the run directory. Charges and reservations commit
@@ -50,6 +50,14 @@ function checkReceipt(id: unknown, row: Row, limits: Limits) {
     throw new Error(inconsistent)
   const final = row.final && parseModelCallSettlement(row.final)
   if (final && (final.id !== id || final.projectId !== limits.projectId)) throw new Error(inconsistent)
+  if (
+    row.pendingDispatch !== undefined &&
+    (row.pendingDispatch !== true ||
+      row.state !== 'reserved' ||
+      row.final !== undefined ||
+      row.usageObservation !== undefined)
+  )
+    throw new Error(inconsistent)
   if (row.state === 'reserved') {
     if ((!local && row.costUsd !== null) || row.usage !== undefined) throw new Error(inconsistent)
   } else if (
@@ -150,6 +158,7 @@ export function openBudget(home: string, limits: Limits, mode: LedgerMode = 'exi
         const row: Row = {
           ...quote,
           state: 'reserved',
+          pendingDispatch: true,
           userId: operator,
           projectedCostUsd: cost,
           costUsd: local ? 0 : null,
@@ -171,15 +180,27 @@ export function openBudget(home: string, limits: Limits, mode: LedgerMode = 'exi
         },
       }
     },
+    async authorizeDispatch(id) {
+      const row = all().find((item) => item.id === id)
+      if (!row?.pendingDispatch || row.state !== 'reserved' || row.final) throw new Error('No pending reservation')
+      delete row.pendingDispatch
+      update(row)
+    },
     async persist(value, metadata) {
       const { result, row } = record(value)
       if (row.final) return
+      if (metadata?.final || result.usage) delete row.pendingDispatch
       if (metadata?.final) row.final = result
       else if (result.usage) row.usageObservation = result.usage
       update(row)
     },
     async settle(value) {
       const { row, result } = record(value)
+      // A failed initial journal write can still settle an unstarted dispatch.
+      if (!row.final && row.pendingDispatch && result.state === 'not_sent') {
+        delete row.pendingDispatch
+        row.final = result
+      }
       if (!row.final) throw new Error('No final call record')
       row.state = result.state
       if (result.usage) row.usage = result.usage
@@ -192,20 +213,55 @@ export function openBudget(home: string, limits: Limits, mode: LedgerMode = 'exi
       )
     },
   }
-  function requireCoverage(attempts: Pick<CodingModelAttempt, 'id' | 'status' | 'unbilledResponse' | 'pendingAdmission'>[]) {
-    // Compare identities, not counts. A crash can leave extra reservations.
-    // Only an explicit pre-transport checkpoint proves a missing row is safe.
-    // Preserve all reservations, including a crash before that checkpoint cleared.
-    const receipts = new Map(all().map((row) => [row.id, row.state]))
-    for (const { id, status, unbilledResponse, pendingAdmission } of attempts) {
-      if (status === 'not_sent' || (status === 'started' && (mode === 'read' || pendingAdmission === true))) continue
-      const state = receipts.get(id)
-      if (state === undefined) throw new Error(inconsistent)
+  // Only invoked while acknowledging a stopped attempt whose session still
+  // has its own pre-dispatch marker. The UPDATE is idempotent across a crash
+  // before the session commit. Missing or legacy markers cannot refund spend.
+  function acknowledgePendingAdmission(id: string) {
+    const row = all().find((item) => item.id === id)
+    if (!row) return false
+    if (row.state === 'reserved' && row.pendingDispatch) {
+      delete row.pendingDispatch
+      row.state = 'not_sent'
+      row.costUsd = 0
+      row.final = { id, projectId: limits.projectId, state: 'not_sent' }
+      update(row)
+    }
+    return true
+  }
+  function requireCoverage(
+    attempts: Pick<CodingModelAttempt, 'id' | 'status' | 'unbilledResponse' | 'pendingAdmission' | 'usage'>[],
+  ) {
+    // A refusal before admission has no receipt. A later connection failure
+    // still consumes one request even if the final monetary charge was zero.
+    const receipts = new Map(all().map((row) => [row.id, row]))
+    for (const { id, status, unbilledResponse, pendingAdmission, usage } of attempts) {
+      const ids = usage?.budgetAttemptIds
+      if (ids && !isDeepStrictEqual(ids, [id])) throw new Error(inconsistent)
+      const receipt = receipts.get(id)
+      if (
+        !ids &&
+        !receipt &&
+        (status === 'not_sent' || (status === 'started' && (mode === 'read' || pendingAdmission)))
+      )
+        continue
+      if (!receipt) throw new Error(inconsistent)
+      const { state } = receipt
+      if (
+        (status === 'not_sent' || pendingAdmission) &&
+        ((state !== 'reserved' && state !== 'not_sent') || (receipt.final && receipt.final.state !== 'not_sent'))
+      )
+        throw new Error(inconsistent)
       // The provider records an explicitly unbilled HTTP rejection as not_sent.
       // A successful response cannot release that call's reservation this way.
       if (status === 'completed' && state !== 'reserved' && (state === 'not_sent') !== !!unbilledResponse)
         throw new Error(inconsistent)
     }
   }
-  return { ...ledger, requireCoverage, totals: () => totals(), close: () => db.close() }
+  return {
+    ...ledger,
+    requireCoverage,
+    acknowledgePendingAdmission,
+    totals: () => totals(),
+    close: () => db.close(),
+  }
 }

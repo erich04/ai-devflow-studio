@@ -241,47 +241,55 @@ it('matches dispatch identities across workers and retains extra reservations', 
   }
 })
 
-it.each(["id='alias'", "body='{}'", "body=json_set(body,'$.costUsd',-1)"])(
-  'refuses malformed receipts even in a structurally intact ledger (%s)',
-  async (assignment) => {
-    const d = await mkdtemp(join(tmpdir(), 'bad-receipt-'))
-    let b: ReturnType<typeof openBudget> | undefined
+it.each([
+  "id='alias'",
+  "body='{}'",
+  "body=json_set(body,'$.costUsd',-1)",
+  "body=json_set(body,'$.pendingDispatch',1)",
+  "body=json_set(body,'$.usageObservation',json('{}'))",
+])('refuses malformed receipts even in a structurally intact ledger (%s)', async (assignment) => {
+  const d = await mkdtemp(join(tmpdir(), 'bad-receipt-'))
+  let b: ReturnType<typeof openBudget> | undefined
+  try {
+    b = openBudget(d, local, 'create')
+    await b.reserve(quote('spent'))
+    b.close()
+    b = undefined
+    const db = new DatabaseSync(join(d, 'calls.sqlite'))
     try {
-      b = openBudget(d, local, 'create')
-      await b.reserve(quote('spent'))
-      b.close()
-      b = undefined
-      const db = new DatabaseSync(join(d, 'calls.sqlite'))
-      try {
-        db.exec('UPDATE attempts SET ' + assignment)
-      } finally {
-        db.close()
-      }
-      expect(() => {
-        b = openBudget(d, local)
-      }).toThrow(/ledger/)
+      db.exec('UPDATE attempts SET ' + assignment)
     } finally {
-      b?.close()
-      await rm(d, { recursive: true, force: true })
+      db.close()
     }
-  },
-)
+    expect(() => {
+      b = openBudget(d, local)
+    }).toThrow(/ledger/)
+  } finally {
+    b?.close()
+    await rm(d, { recursive: true, force: true })
+  }
+})
+
+const priced = { ...local, provider: 'deepseek' as const, model: 'deepseek-v4-flash', maxUsd: 1 }
+function pricedRequest(id: string): ModelCallQuote {
+  return {
+    ...quote(id),
+    inputTokens: 10000,
+    createdAt: '2026-11-02T12:00:00.000Z',
+    providerId: priced.provider,
+    model: priced.model,
+    billingProvider: 'deepseek',
+    boundBasis: 'deepseek-request-bytes-v1',
+    task: { ...task, rootMaxTokens: 90000, maxTokens: 90000, maxCostUsd: 1, rootMaxCostUsd: 1 },
+  }
+}
 
 it.each(['failed', 'priced', 'bound'] as const)(
   'rejects inconsistent remote accounting on a restored %s receipt',
   async (kind) => {
-    const limits = { ...local, provider: 'deepseek' as const, model: 'deepseek-v4-flash', maxUsd: 1 }
+    const limits = priced
     const folder = await mkdtemp(join(tmpdir(), 'ledger-remote-'))
-    const request: ModelCallQuote = {
-      ...quote('charge'),
-      inputTokens: 10000,
-      createdAt: '2026-11-02T12:00:00.000Z',
-      providerId: limits.provider,
-      model: limits.model,
-      billingProvider: 'deepseek',
-      boundBasis: 'deepseek-request-bytes-v1',
-      task: { ...task, rootMaxTokens: 90000, maxTokens: 90000, maxCostUsd: 1, rootMaxCostUsd: 1 },
-    }
+    const request = pricedRequest('charge')
     try {
       const ledger = openBudget(folder, limits, 'create')
       try {
@@ -327,3 +335,59 @@ it.each(['failed', 'priced', 'bound'] as const)(
     }
   },
 )
+
+it('keeps the admission identity of a call that failed before transport', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'unsent-ledger-'))
+  let b = openBudget(home, local, 'create')
+  const unsent = { id: 'early', status: 'not_sent' as const, usage: { budgetAttemptIds: ['early'] } }
+  try {
+    b.requireCoverage([{ id: 'blocked', status: 'not_sent' }])
+    expect(() => b.requireCoverage([unsent])).toThrow(/ledger/)
+    expect((await b.reserve(quote('early'))).accepted).toBe(true)
+    b.requireCoverage([unsent])
+    const final = { id: 'early', state: 'not_sent' as const, projectId: local.projectId }
+    await b.persist(final, { final: true })
+    await b.settle(final)
+    b.close()
+    b = openBudget(home, local, 'read')
+    b.requireCoverage([unsent])
+    expect(() => b.requireCoverage([{ ...unsent, usage: { budgetAttemptIds: ['unrelated'] } }])).toThrow(/ledger/)
+    expect(() => b.requireCoverage([{ ...unsent, id: 'lost', usage: { budgetAttemptIds: ['lost'] } }])).toThrow(
+      /ledger/,
+    )
+    expect(b.totals()).toMatchObject({ calls: 1, reserved: 0 })
+  } finally {
+    b.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('settles only a corroborated interruption and cannot refund or re-open an admitted dispatch', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'pre-transport-'))
+  let b = openBudget(home, priced, 'create')
+  try {
+    expect(b.acknowledgePendingAdmission('denied')).toBe(false)
+    expect((await b.reserve(pricedRequest('held'))).accepted).toBe(true)
+    b.close()
+    b = openBudget(home, priced)
+    expect(b.totals()).toMatchObject({ calls: 1, reserved: 1 })
+    const held = b.totals().reservedUsd
+    expect(held).toBeGreaterThan(0)
+    expect(b.acknowledgePendingAdmission('held')).toBe(true)
+    expect(b.acknowledgePendingAdmission('held')).toBe(true)
+    await expect(b.authorizeDispatch!('held')).rejects.toThrow()
+    expect(b.totals()).toMatchObject({ calls: 1, reserved: 0, accountedUsd: 0 })
+    expect((await b.reserve(pricedRequest('sent'))).accepted).toBe(true)
+    await b.authorizeDispatch!('sent')
+    await expect(b.authorizeDispatch!('sent')).rejects.toThrow()
+    b.close()
+    b = openBudget(home, priced)
+    // An old session checkpoint alone cannot zero a later, potentially billed call.
+    b.acknowledgePendingAdmission('sent')
+    expect(b.totals()).toMatchObject({ calls: 2, reserved: 1, reservedUsd: held, accountedUsd: held })
+    expect((await b.reserve(pricedRequest('new'))).accepted).toBe(false)
+  } finally {
+    b.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})

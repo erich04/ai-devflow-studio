@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { it, expect } from 'vitest'
 import { runCli } from './commands'
+import { interruptReservation } from './interrupt-fixture'
 import { suiteCommand } from './suites'
 import { codingDigest } from '../electron/coding-candidate-workspace'
 
@@ -95,6 +96,7 @@ it.skipIf(process.platform !== 'darwin').each(executions)(
     const fetches: string[] = []
     // A real HTTP response can be a completed dispatch without a billed model turn.
     const throttle = item.language === 'node' && !image
+    const interrupt = throttle && process.env.DEVFLOW_TEST_BUILT_CLI === '1'
     let unbilled = 0
     const server = createServer(async (req, res) => {
       let wire = ''
@@ -117,7 +119,10 @@ it.skipIf(process.platform !== 'darwin').each(executions)(
         const state = message.includes(marker)
           ? JSON.parse(message.split(marker).at(-1))
           : JSON.parse(message).devflowRuntimeState
-        allowances.push({ remaining: 10 - fetches.length - unbilled, state: state?.modelCalls })
+        allowances.push({
+          remaining: 10 - fetches.length - unbilled - Number(interrupt),
+          state: state?.modelCalls,
+        })
       }
       const previous = body.messages.filter((m: { role: string }) => m.role === 'tool').length
       const reviewer = body.tools?.some(
@@ -306,7 +311,7 @@ it.skipIf(process.platform !== 'darwin').each(executions)(
         await expect(cli('status', '--run', initial.id)).rejects.toThrow()
         await writeFile(file, original)
       }
-      const review = await cli(
+      const authorization = [
         'authorize',
         '--run',
         initial.id,
@@ -314,11 +319,37 @@ it.skipIf(process.platform !== 'darwin').each(executions)(
         String(initial.version),
         ...(generated ? ['--include-new-tests'] : []),
         ...(proof ? ['--verify-regression'] : []),
-      )
+      ]
+      // Interrupt the private planner between reservation and dispatch. Continue
+      // through a throttle, review, approval and git apply --check on the export.
+      async function restartPlanner() {
+        const inject = await interruptReservation(root, 1, true)
+        await expect(
+          run(process.execPath, [...inject, join(bundle, 'devflow.mjs'), '--json', ...authorization], {
+            cwd: root,
+            env: { ...env, PATH: process.env.PATH, HOME: root, TMPDIR: process.env.TMPDIR },
+          }),
+        ).rejects.toMatchObject({ signal: 'SIGKILL' })
+        const before = await cli('status', '--run', initial.id)
+        expect(before).toMatchObject({ usage: { calls: 1, reserved: 1 } })
+        const saved = await cli('recover', '--run', initial.id, '--version', String(before.version)).catch(
+          (error: { code: number; stdout: string }) => {
+            expect(error.code).toBe(2)
+            return JSON.parse(error.stdout) as { status: string; version: number }
+          },
+        )
+        expect(saved.status).toBe('reconciling')
+        expect(fetches).toHaveLength(0)
+        expect(unbilled).toBe(0)
+        return cli('retry-unknown', '--run', initial.id, '--version', String(saved.version))
+      }
+      const review = await (interrupt ? restartPlanner() : cli(...authorization))
       expect(review.status, JSON.stringify({ review, fetches })).toBe('review')
       if (throttle) {
         expect(unbilled).toBe(1)
-        expect(review).toMatchObject({ usage: { calls: fetches.length + 1, reserved: 0, accountedUsd: 0 } })
+        expect(review).toMatchObject({
+          usage: { calls: fetches.length + 1 + Number(interrupt), reserved: 0, accountedUsd: 0 },
+        })
       }
       if (proof)
         expect(review.revision?.regression).toMatchObject({
