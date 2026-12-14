@@ -1,6 +1,7 @@
 import type { DevelopmentFailure, DevelopmentStep } from '@ai-devflow/shared'
 import type { NativeCodingSession, CodingToolReceipt } from '../native-coding-session'
-import { row, type checks } from './public-checks'
+import { observedPass, row, type checks } from './public-checks'
+import { inconclusiveVerification } from './verification-outcome'
 
 type Advice = {
   failure: DevelopmentFailure
@@ -15,22 +16,34 @@ export function deliveryAdvice(
   receipts: CodingToolReceipt[],
   latestEdit: number,
   runs: ReturnType<typeof checks>,
-  checked: boolean,
 ): Advice | undefined {
-  const revision = session.revisions.filter((item) => item.objectiveVersion === session.objectiveVersion).at(-1)
+  const versions = session.revisions.filter((item) => item.objectiveVersion === session.objectiveVersion)
+  const latest = versions.at(-1)
+  if (!latest) return
+  const proposed = receipts.findIndex(
+    (item) => item.name === 'propose_changeset' && row(item.result)?.revisionId === latest.id,
+  )
+  if (proposed < 0) return
+  // Follow the last known tree, including a return from B to a rejected A.
+  // A saved launch observes bytes even after a custom command. Never infer
+  // an identity from its output, or carry a verdict between test plans.
+  const boundary = Math.max(proposed, latestEdit)
+  const last = runs.at(-1)
+  const snapshot =
+    last && last.index > boundary
+      ? last.digest
+      : latestEdit > proposed
+        ? row(receipts[latestEdit]?.result)?.revision
+        : latest.target.digest
+  if (typeof snapshot !== 'string') return
+  const revision = versions
+    .filter((item) => item.target.digest === snapshot && item.testPlanDigest === latest.testPlanDigest)
+    .at(-1)
   if (!revision) return
   const evidence = session.deliveryEvidence.filter((item) => item.revisionDigest === revision.digest).at(-1)
   if (evidence?.status !== 'test_failed') return
-  const proposed = receipts.findIndex(
-    (item) => item.name === 'propose_changeset' && row(item.result)?.revisionId === revision.id,
-  )
-  if (proposed < 0) return
-  // A no-op or revert can leave the same tree despite a later write.
-  const snapshot = revision.target.digest
-  if (latestEdit > proposed && row(receipts[latestEdit]?.result)?.revision !== snapshot) return
-
-  const status = evidence.result?.independentVerification?.status
-  if (status === 'invalid' || status === 'cancelled' || evidence.result?.status === 'cancelled') {
+  const interruption = inconclusiveVerification(evidence)
+  if (interruption === 'invalid' || interruption === 'cancelled') {
     return {
       failure: 'interrupted',
       publicRun: 'passed, final verification inconclusive',
@@ -41,10 +54,10 @@ export function deliveryAdvice(
       },
     }
   }
-  if (status === 'timed_out' || evidence.result?.status === 'timed_out') {
+  if (interruption === 'timed_out') {
     return { failure: 'timeout', publicRun: 'passed, final verification timed out' }
   }
-  if (status !== 'failed') {
+  if (evidence.result?.independentVerification?.status !== 'failed') {
     // Preserve the ordinary, public-only repair path. A newer public command
     // supplies its own diagnosis.
     if (proposed > (runs.at(-1)?.index ?? -1)) return { failure: 'assertion' }
@@ -54,9 +67,8 @@ export function deliveryAdvice(
   // turn only after two consecutive green runs on the rejected snapshot.
   const recent = runs.slice(-2)
   const repeated =
-    checked &&
     recent.length === 2 &&
-    recent.every((run) => run.index > Math.max(proposed, latestEdit) && run.passed && run.digest === snapshot)
+    recent.every((run) => run.index > boundary && run.digest === snapshot && observedPass(receipts, run))
   return {
     failure: 'assertion',
     publicRun: 'passed, independent verification failed',

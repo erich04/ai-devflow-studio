@@ -284,3 +284,55 @@ it('keeps scoped reference and symbol locations, excluding other roots, unrelate
   expect(sent('find_references', { ...args, expectedHash: 'short' }, format(location))).not.toContain(source)
   expect(sent('find_references', args, format({ ...location, hash: 'b'.repeat(64) }))).not.toContain(source)
 })
+
+it('retains only bounded scheduling fields and known repair categories after the final symbol result', () => {
+  const runtime = {
+    steps: { usedBeforeThisCall: 9, remainingIncludingThisCall: 22, maximum: 31, extra: 'omit-state' },
+    activeMilliseconds: { usedBeforeThisCall: 4900, remaining: 5100 },
+    wallClock: { remainingMilliseconds: 4900, deadlineAt: 'omit-state' },
+    acceptanceSchedule: { repairRoundsRemaining: 1, stepsUntilSubmissionTarget: 12, instruction: 'omit-state' },
+    objectiveVersion: 2,
+    candidateEditingGranted: true,
+    development: {
+      next: 'repair_behavior',
+      failure: 'assertion',
+      reads: 3,
+      changedFiles: 1,
+      repeats: 2,
+      action: 'omit-state',
+      experience: { path: 'apps/api/src/server.ts' },
+    },
+    plan: { nodes: ['omit-state'] },
+  }
+  const digest = 'a'.repeat(64)
+  const value = (state: unknown, available = true) =>
+    JSON.stringify({ available, revision: digest, entries: [], nextOffset: null, devflowRuntimeState: state })
+  const approved = {
+    steps: { usedBeforeThisCall: 9, remainingIncludingThisCall: 22, maximum: 31 },
+    activeMilliseconds: { usedBeforeThisCall: 4900, remaining: 5100 },
+    wallClock: { remainingMilliseconds: 4900 },
+    objectiveVersion: 2,
+    candidateEditingGranted: true,
+    acceptanceSchedule: { repairRoundsRemaining: 1, stepsUntilSubmissionTarget: 12 },
+    development: { next: 'repair_behavior', failure: 'assertion', reads: 3, changedFiles: 1, repeats: 2 },
+  }
+  for (const available of [true, false]) {
+    const out = sent('find_symbol', { query: 'probe' }, value(runtime, available))
+    expect.soft(JSON.parse(out).devflowRuntimeState).toEqual(approved)
+    expect(out).not.toMatch(/omit-state|apps\/api/u)
+  }
+  const args = { path: source, expectedHash: digest, line: 4, column: 5 }
+  expect.soft(JSON.parse(sent('find_references', args, value(runtime))).devflowRuntimeState).toEqual(approved)
+  const bogus = {
+    steps: { maximum: -1, remainingIncludingThisCall: 1.2 },
+    development: { next: 'omit-state', failure: 'private' },
+    candidateEditingGranted: 'omit-state',
+  }
+  expect(JSON.parse(sent('find_references', args, value(bogus)))).not.toHaveProperty('devflowRuntimeState')
+  const wire = request([
+    invokeTool('find_symbol', { query: 'probe' }),
+    reply(value(runtime)),
+    { role: 'user', content: 'continue' },
+  ])
+  expect(screenRequest(wire, key, path).body).not.toContain('devflowRuntimeState')
+})

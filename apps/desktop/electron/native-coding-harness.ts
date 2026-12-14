@@ -26,6 +26,7 @@ import { createNativeCodingTools } from './native-coding-tools'
 import { CodingCandidateWorkspace, codingDigest, snapshotCodingTree, type CodingRevision } from './coding-candidate-workspace'
 import { CodingCommandRunner, type CodingCommandPlan, type CodingExecutionProfile } from './coding-command-runner'
 import { codingCommandFeedback } from './coding-command-feedback'
+import { countsAsRepair, inconclusiveVerification, interruptionAdvice } from './harness/verification-outcome'
 import { applyAndVerifyCodingRevision, recoverCodingDelivery, type CodingVerificationResult } from './coding-evidence-v3'
 import { codingCommandWithDependencyCache, codingDependencyCacheOptions, codingDependencyPlan, codingShellPlan, prepareCodingDependencies } from './coding-dependency-preparation'
 import { pendingCodingPermission } from './harness/permissions'
@@ -1091,10 +1092,11 @@ function createHarnessService(host: HarnessHost): Harness {
           draft.deliveryEvidence.push(evidence)
           completeCodingPlan(draft, evidence)
           draft.status = ['technical_completed', 'verified_no_change', 'manual_accepted'].includes(evidence.status) ? 'completed' : evidence.status === 'delivery_conflict' ? 'delivery_conflict' : evidence.status === 'test_failed' && evidence.result?.status !== 'cancelled' ? 'ready' : 'paused'
-          const acceptance = evidence.result?.execution?.acceptance
-          const verifierInvalid = evidence.result?.independentVerification?.status === 'invalid' ||
-            acceptance?.status === 'baseline_mismatch' || acceptance?.status === 'unavailable'
-          if (verifierInvalid && draft.status === 'ready') draft.status = 'paused'
+          const interruption = inconclusiveVerification(evidence)
+          const verifierInvalid = interruption === 'invalid'
+          if (verifierInvalid || interruption === 'cancelled') {
+            if (draft.status === 'ready') draft.status = 'paused'
+          }
           // A failed check stays in deliveryEvidence and in the repair feedback.
           // It describes the previous revision, not a pause in the next one.
           if (draft.status === 'paused') draft.pauseReason = verifierInvalid ? 'independent_verification_invalid' : evidence.status === 'evidence_invalid' ? 'invalid_test_plan' : 'final_test_failed'
@@ -1102,11 +1104,11 @@ function createHarnessService(host: HarnessHost): Harness {
           if (draft.status === 'paused' || draft.status === 'ready') {
             draft.transcript.push({ role: 'user', content: JSON.stringify({ finalVerification: evidence, deliveryRestored: true,
               failedRequirements: evidence.result?.independentVerification?.failedRequirements?.length ? evidence.result.independentVerification.failedRequirements : currentIndependentChecks(draft)?.criteria.filter(item => evidence.result?.independentVerification?.failedCriteria.includes(item.id)),
-              instruction: verifierInvalid ? 'The independent checker could not evaluate the requirement. Candidate correctness is unknown. This is not an implementation repair attempt; the frozen check requires investigation.' : 'Check publicVerification and independentVerification separately; both must pass. Read the supplied public command diagnostics first; read_command can page the retained log by logId without rerunning it. Repair the candidate against the approved objective, then submit a NEW revision for human approval. If the approved objective changes an old public expectation, stage the smallest corresponding test-input update and call propose_changeset to request separate exact-content authorization. Preserve unrelated assertions and never change the host fixed acceptance. The independent plan digest and the public test plan digest identify different objects and are not expected to match.' }) })
+              instruction: interruptionAdvice(evidence) ?? 'Check publicVerification and independentVerification separately; both must pass. Read the supplied public command diagnostics first; read_command can page the retained log by logId without rerunning it. Repair the candidate against the approved objective, then submit a NEW revision for human approval. If the approved objective changes an old public expectation, stage the smallest corresponding test-input update and call propose_changeset to request separate exact-content authorization. Preserve unrelated assertions and never change the host fixed acceptance. The independent plan digest and the public test plan digest identify different objects and are not expected to match.' }) })
           }
           if (draft.status === 'ready' && draft.binding!.independentVerificationRequired && !draft.binding!.approvedVerification) {
             const revisions = new Set(draft.revisions.filter(item => item.objectiveVersion === draft.objectiveVersion).map(item => item.digest))
-            const failures = draft.deliveryEvidence.filter(item => revisions.has(item.revisionDigest) && item.status === 'test_failed' && item.result?.status !== 'cancelled' && item.result?.independentVerification?.status !== 'invalid').length
+            const failures = draft.deliveryEvidence.filter(item => revisions.has(item.revisionDigest) && countsAsRepair(item)).length
             if (assessVerification({ outcome: 'failed', failedRevisions: failures }) === 'exhausted') {
               draft.status = 'paused'
               draft.pauseReason = 'independent_verification_repair_limit'

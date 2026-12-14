@@ -5,6 +5,7 @@ import { comparisonOffer, visibleComparison } from './native-coding-regression-h
 import { reviewSource } from './coding-review-source'
 import { peerReview, reviewOffer } from './native-coding-peer-review'
 import { activeDelegation, childFindings, childRole } from './native-coding-delegation'
+import { countsAsRepair } from './harness/verification-outcome'
 import { developmentState } from './harness/development'
 import { currentCodingPlan } from './harness/plan'
 import { projectMemoryChecks } from './native-coding-memory-check'
@@ -112,7 +113,7 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
         ...(!approved && nodeChecks.container && host.containerProfile?.network === 'none' && {offlineNodeChecks:true as const}),
         ...(!approved && nodeChecks.sandbox && {sandboxNodeChecks:true as const}),
         status: independentPlan || approved ? 'frozen' as const : 'preparing' as const, criteriaCount: approved?.tests.expectedTests ?? independentPlan?.criteria.length ?? session.acceptance.length,
-        repairLimit, repairRounds: Math.min(repairLimit, objectiveEvidence.filter(item => item.status === 'test_failed' && item.result?.status !== 'cancelled' && item.result?.independentVerification?.status !== 'invalid').length),
+        repairLimit, repairRounds: Math.min(repairLimit, objectiveEvidence.filter(countsAsRepair).length),
         ...(objectiveEvidence.at(-1)?.result?.independentVerification ? { lastResult: objectiveEvidence.at(-1)!.result!.independentVerification!.status } : {}),
       } } : {}),
       ...(session.question ? { question: { id: session.question.id, text: session.question.text, options: session.question.options } } : {}),

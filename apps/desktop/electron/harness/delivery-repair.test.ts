@@ -176,3 +176,67 @@ it('keeps a failed public command separate from a rejected independent check', (
   expect(state().publicRun).not.toContain('independent verification failed')
   expect(state().next).toBe('propose')
 })
+
+it('looks up the latest evidence for restored candidate bytes across multiple rejected proposals', () => {
+  const { session, edit, run, state } = submitted()
+  const original = session.revisions[0]!
+  edit('alternate')
+  run('alternate')
+  const second = {
+    ...original,
+    id: 'rev2',
+    digest: 'revision2',
+    target: { ...original.target, digest: 'alternate' },
+  }
+  session.revisions.push(second)
+  session.toolReceipts.push({
+    ...session.toolReceipts[2]!,
+    id: 'proposal-2',
+    result: { revisionId: second.id, digest: second.digest },
+  })
+  session.deliveryEvidence.push({
+    ...session.deliveryEvidence[0]!,
+    id: 'proof-2',
+    revisionDigest: second.digest,
+    targetDigest: 'alternate',
+  })
+  edit('snapshot')
+  run()
+  expect(state().next).toBe('repair_behavior')
+  session.revisions[0]!.objectiveVersion--
+  expect(state().next).toBe('propose')
+})
+
+it('trusts a newer saved command snapshot after a custom command instead of blaming rejected bytes', () => {
+  const { session, run, state } = submitted()
+  session.toolReceipts.push({
+    ...session.toolReceipts[1]!,
+    id: 'custom',
+    name: 'run_command',
+    input: { executable: 'node', args: ['rewrite.js'] },
+    result: { id: 'demo:custom', status: 'passed', exitCode: 0 },
+  })
+  expect.soft(state()).not.toHaveProperty('publicRun')
+  expect.soft(state().next).not.toBe('repair_behavior')
+  run('other')
+  expect(state().next).toBe('propose')
+  run()
+  expect(state().next).toBe('repair_behavior')
+})
+
+it('does not count an unstable or changed earlier selection as a successful repeat', () => {
+  const { session, run, state } = submitted()
+  run()
+  const launch = session.toolReceipts.at(-1)!
+  launch.result = {
+    ...(launch.result as Record<string, unknown>),
+    planDigest: 'plan',
+    candidateTests: ['feature.test.ts'],
+    selectionDigest: 'choice',
+    stableCandidate: false,
+  }
+  run()
+  expect(state().next).toBe('repair_behavior')
+  run()
+  expect(state().next).toBe('replan')
+})

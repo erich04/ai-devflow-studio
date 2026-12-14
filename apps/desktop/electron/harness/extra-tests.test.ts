@@ -8,7 +8,7 @@ import { codingDigest } from '../coding-candidate-workspace'
 import { codingHarnessFixture, codingToolReply as call } from '../native-coding-test-fixture'
 import { codingShellPlan } from '../coding-dependency-preparation'
 import { developmentState } from './development'
-import { extendedTestPlan, testSelection, unverifiedNewTests } from './extra-tests'
+import { extendedTestPlan, testSelection, nodeTestFiles, unverifiedNewTests } from './extra-tests'
 
 const command = 'node --test public.test.mjs'
 const profile = { kind: 'os_sandbox' as const, network: 'none' as const }
@@ -298,4 +298,23 @@ it('only associates a repair with implementation bytes and unmodified control in
   expect(inspect(change(0), control, helper, entry('vitest.config.ts'))).toMatchObject({
     controlsPreserved: false,
   })
+})
+
+it('keeps literal path rules common without expanding a grant to append candidate tests', () => {
+  const explicit = 'node --test src/example.test.js'
+  expect(nodeTestFiles(explicit)).toEqual(testSelection(explicit)?.files)
+  for (const path of ['./src/example.test.js', 'test/basic.mjs']) {
+    expect(nodeTestFiles('node --test ' + path)).toEqual([path.replace(/^\.\//u, '')])
+    expect(testSelection('node --test ' + path)).toBeUndefined()
+  }
+  for (const path of [
+    '../outside.test.js',
+    '././nested.test.js',
+    'dir/../other.test.js',
+    'test.test.js; x',
+    '.env.test.js',
+  ]) {
+    expect(nodeTestFiles('node --test ' + path)).toBeUndefined()
+    expect(testSelection('node --test ' + path)).toBeUndefined()
+  }
 })

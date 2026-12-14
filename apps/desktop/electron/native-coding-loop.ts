@@ -28,6 +28,7 @@ import { IndependentCoverageMismatch, fixtureSelectionFromResponse, fixtureCheck
 import { NoFixtureChangeWitness, FixtureCaseCorrection, InvalidFixtureDraft } from './native-coding-fixture-cases'
 import type { IndependentPreflight } from './native-coding-check-preflight'
 import { developmentState, focusDevelopment } from './harness/development'
+import { countsAsRepair } from './harness/verification-outcome'
 import { codingRepairBudget } from './harness/repair-budget'
 
 export type CodingLoopTools = {
@@ -430,7 +431,7 @@ export class NativeCodingLoop {
         const evidence = session.deliveryEvidence.filter(item => currentRevisions.has(item.revisionDigest))
         const previousCheck = evidence.filter(item => item.verificationBefore && item.verificationAfter && item.result && item.result.status !== 'cancelled').at(-1)
         const lastVerificationMs = previousCheck ? Date.parse(previousCheck.completedAt) - Date.parse(previousCheck.startedAt) : undefined
-        const failedRevisions = evidence.filter(item => item.status === 'test_failed' && item.result?.status !== 'cancelled' && item.result?.independentVerification?.status !== 'invalid').length
+        const failedRevisions = evidence.filter(countsAsRepair).length
         const acceptanceSchedule = !session.parent && session.binding?.independentVerificationRequired ? codingRepairBudget(session.limits, usedSteps, elapsed, failedRevisions, {
           ...(wallClock ? { wallRemaining: wallClock.remainingMilliseconds } : {}), ...(lastVerificationMs ? { lastVerificationMs } : {}),
         }) : undefined

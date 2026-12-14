@@ -239,13 +239,82 @@ const metadataTools = new Set([
 // Language service replies can span a whole repository. Return only the
 // location metadata needed to read an authorized caller, never arbitrary
 // properties, source text or paths from unrelated roots.
-function symbolLocations(name, args, result, allowed, clean, hide) {
+// The host attaches the turn state to the final tool reply. Rebuilding a
+// location list must preserve scheduling data without carrying arbitrary
+// plan text, paths, memories or diagnostics through the projection.
+function symbolTurnState(state) {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return {}
+  const counters = (object, keys) => {
+    const out = {}
+    for (const key of keys) {
+      const n = object?.[key]
+      if (Number.isSafeInteger(n) && n >= 0 && n <= 2147483647) out[key] = n
+    }
+    return out
+  }
+  const kept = counters(state, ['objectiveVersion'])
+  if (typeof state.candidateEditingGranted === 'boolean')
+    kept.candidateEditingGranted = state.candidateEditingGranted
+  const development = counters(state.development, ['reads', 'changedFiles', 'repeats'])
+  const { next, failure } = state.development ?? {}
+  if (
+    [
+      'clarify',
+      'investigate',
+      'implement',
+      'verify',
+      'propose',
+      'refresh',
+      'repair_syntax',
+      'repair_behavior',
+      'inspect_environment',
+      'narrow_check',
+      'diagnose',
+      'add_regression',
+      'replan',
+      'reconcile',
+    ].includes(next)
+  )
+    development.next = next
+  if (
+    [
+      'syntax',
+      'assertion',
+      'test_design',
+      'environment',
+      'preparation',
+      'timeout',
+      'stale',
+      'interrupted',
+      'command',
+    ].includes(failure)
+  )
+    development.failure = failure
+  const sections = {
+    steps: counters(state.steps, ['usedBeforeThisCall', 'remainingIncludingThisCall', 'maximum']),
+    activeMilliseconds: counters(state.activeMilliseconds, ['usedBeforeThisCall', 'remaining']),
+    wallClock: counters(state.wallClock, ['remainingMilliseconds']),
+    acceptanceSchedule: counters(state.acceptanceSchedule, [
+      'repairRoundsRemaining',
+      'stepsUntilSubmissionTarget',
+      'millisecondsUntilSubmissionTarget',
+      'millisecondsBeforeFinalVerification',
+      'lastVerificationMilliseconds',
+    ]),
+    development,
+  }
+  for (const [key, section] of Object.entries(sections)) if (Object.keys(section).length) kept[key] = section
+  return Object.keys(kept).length ? { devflowRuntimeState: kept } : {}
+}
+
+function symbolLocations(name, args, result, allowed, clean, hide, last) {
   const refs = name === 'find_references'
   const positive = (n) => Number.isSafeInteger(n) && n > 0
   const hash = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v)
   if (refs && (!allowed(args.path) || !hash(args.expectedHash) || !positive(args.line) || !positive(args.column)))
     return hide()
-  if (result.available === false) return JSON.stringify({ available: false })
+  const runtime = last ? symbolTurnState(result.devflowRuntimeState) : {}
+  if (result.available === false) return JSON.stringify({ available: false, ...runtime })
   const { available, revision, entries, nextOffset } = result
   if (
     available !== true ||
@@ -287,7 +356,7 @@ function symbolLocations(name, args, result, allowed, clean, hide) {
       ...(refs ? { isWriteAccess } : { name: symbol, kind }),
     })
   }
-  return JSON.stringify({ available, revision, entries: visible, nextOffset })
+  return JSON.stringify({ available, revision, entries: visible, nextOffset, ...runtime })
 }
 
 function scopeToolReplies(messages, directory, hide) {
@@ -343,7 +412,7 @@ function scopeToolReplies(messages, directory, hide) {
     const result = object(text)
     if (!result) return hide()
     if (name === 'find_references' || name === 'find_symbol')
-      return symbolLocations(name, args, result, allowed, clean, hide)
+      return symbolLocations(name, args, result, allowed, clean, hide, index === messages.length - 1)
     if (name === 'read_file' || name === 'read_ranges' || name === 'inspect_diff') {
       if (
         name === 'inspect_diff' &&

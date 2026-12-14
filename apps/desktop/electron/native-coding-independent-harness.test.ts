@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgentProviderRequestError, type NativeConversationRequest, type NativeConversationResponse } from '@ai-devflow/shared'
 import { codingHarnessFixture, codingToolReply } from './native-coding-test-fixture'
 import { mutateNativeCodingSession } from './native-coding-session'
+import * as verification from './native-coding-independent-verification'
 import { createLocalStore } from './local-store'
 import { createNativeCodingExecutorV3 } from './native-coding-harness'
 import { inspectCodingInput } from './coding-input'
@@ -107,6 +108,47 @@ it('uses the same frozen checks after a real repair and emits completion only fo
   expect(calls[4].menu).toContain('run_test_plan')
   expect(calls[5]).not.toHaveProperty('failure')
 }, 15000)
+
+it.each(['timed_out', 'cancelled'] as const)(
+  'keeps %s verification out of repair prompts and attempt counts',
+  async (status) => {
+    const verifier = vi.spyOn(verification, 'runIndependentChecks').mockImplementationOnce(async ({ plan }) => ({
+      planDigest: plan.digest,
+      status,
+      checkedCriteria: [],
+      failedCriteria: [],
+    }))
+    let turn = 0
+    try {
+      const coder = vi.fn(async () =>
+        ++turn === 1
+          ? codingToolReply('proposal', 'propose_changeset', { summary: 'Review' })
+          : codingToolReply('stop', 'report_blocked', { reason: 'Verification incomplete.' }),
+      )
+      const fixture = await codingHarnessFixture(coder, undefined, {}, async () => planReply())
+      fixtures.push(fixture)
+      await fixture.authorize()
+      await fixture.executor.settled('coding')
+      await approve(fixture, 1)
+      await fixture.executor.settled('coding')
+      expect(verifier).toHaveBeenCalledOnce()
+      const { snapshot, completion } = await fixture.get()
+      expect.soft(snapshot.independentVerification).toMatchObject({ lastResult: status, repairRounds: 0 })
+      expect(completion).toBeUndefined()
+      const session = (await fixture.store.getNativeCodingSession('native-coding'))!
+      const feedback = [...session.transcript]
+        .reverse()
+        .find((m) => m.role === 'user' && m.content?.includes('"finalVerification"'))!
+      const parsed = JSON.parse(feedback.content!)
+      expect.soft(parsed.instruction).not.toMatch(/repair the candidate|new revision/iu)
+      expect.soft(parsed.instruction).toMatch(/inconclusive|interrupted|timed out|cancelled/iu)
+      expect(await readFile(path.join(fixture.delivery, 'value.ts'), 'utf8')).toBe('export const value = 1\n')
+    } finally {
+      verifier.mockRestore()
+    }
+  },
+  15000,
+)
 
 it('pauses on a checker fault without ordering implementation repairs or exposing private diagnostics', async () => {
   const coder = vi.fn(async () => codingToolReply('proposal', 'propose_changeset', { summary: 'Review' }))

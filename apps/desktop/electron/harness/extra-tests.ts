@@ -18,18 +18,21 @@ function safePath(path: string) {
   )
 }
 
+function literalFiles(command: string, prefix: string | undefined, purpose: 'preflight' | 'append') {
+  if (!prefix || !command.startsWith(prefix) || command.length > 4096) return
+  // A baseline lookup can resolve a leading "./". Appending to an approved
+  // command keeps the stricter, canonical spelling of the original grant.
+  const paths = command.slice(prefix.length).split(' ')
+  const files = purpose === 'preflight' ? paths.map((path) => path.replace(/^\.\//u, '')) : paths
+  if (files.every(safePath)) return files
+}
+
 // Preflight runs only the private verifier on the original snapshot. It may
 // follow a saved literal test path even if a name like test/basic.mjs would
 // not qualify for appending new tests to that command.
 export function nodeTestFiles(command: string) {
-  const prefix = 'node --test '
-  if (!command.startsWith(prefix) || command.length > 4096) return
-  const files = command
-    .slice(prefix.length)
-    .split(' ')
-    .map((f) => f.replace(/^\.\//u, ''))
-  if (files.every((file) => safePath(file) && /\.[cm]?[jt]s$/u.test(file) && !/\.d\.[cm]?ts$/u.test(file)))
-    return files
+  const files = literalFiles(command, 'node --test ', 'preflight')
+  if (files?.every((file) => /\.[cm]?[jt]s$/u.test(file) && !/\.d\.[cm]?ts$/u.test(file))) return files
 }
 
 // Only commands whose trailing arguments are literal test paths. A shell fragment, flags, glob,
@@ -38,9 +41,9 @@ export function testSelection(command: string) {
   const prefix = ['node --test ', 'corepack pnpm exec vitest run ', 'pnpm exec vitest run ', 'vitest run '].find(
     (p) => command.startsWith(p),
   )
-  if (!prefix || command.length > 4096) return
-  const files = command.slice(prefix.length).split(' ')
-  if (!files.every((path) => safePath(path) && suite.test(path))) return
+  const files = literalFiles(command, prefix, 'append')
+  if (!files) return
+  if (!files.every((path) => suite.test(path))) return
   return { files, runner: prefix === 'node --test ' ? 'node' : 'vitest' }
 }
 

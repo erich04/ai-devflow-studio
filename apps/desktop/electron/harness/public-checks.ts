@@ -63,6 +63,12 @@ export function observedSelection(receipts:CodingToolReceipt[],command:ReturnTyp
   return terminal
 }
 
+/** For new-test launches the terminal receipt must bind the same selection
+ * and unchanged bytes. A successful exit in isolation is not enough. */
+export function observedPass(receipts: CodingToolReceipt[], run: ReturnType<typeof checks>[number]) {
+  return run.passed && (!row(receipts[run.index]?.result)?.candidateTests || !!observedSelection(receipts, run))
+}
+
 /** An inconclusive retry cannot erase a known failure on these exact bytes.
  * Non-blocking calls may have settled off-transcript. Consult the host record
  * instead of requiring an agent to explicitly fetch the log. */

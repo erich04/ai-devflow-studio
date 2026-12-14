@@ -5,7 +5,7 @@ import { decideDevelopment, type DevelopmentFailure, type NativeConversationRequ
 import type { NativeCodingSession } from '../native-coding-session'
 import { testDelivery, needsRegression, relevantProbes } from './instructions'
 import { nextCheck } from './next-check'
-import { checks, completed, isPlan, observedSelection, row } from './public-checks'
+import { checks, completed, isPlan, observedPass, row } from './public-checks'
 
 const edits = new Set(['apply_patch', 'write_file', 'rename_file', 'delete_file', 'merge_task'])
 
@@ -45,6 +45,9 @@ export function developmentState(session: NativeCodingSession, remaining: number
       continue
     }
     consecutiveReads = 0
+    // A user-authorized extra command may have changed files. Its output
+    // cannot attest to the tree. Wait for an edit receipt or a saved run.
+    if (r.name === 'run_command' && !isPlan(r) && data?.id === session.id + ':' + r.id) latestEdit = index
     if (r.effect === 'write' && edits.has(r.name) && !r.error && data && !data.error && data.executed !== false && !data.denied && !data.conflicts && !data.alreadyMerged) {
       latestEdit = index
       writes++
@@ -65,11 +68,10 @@ export function developmentState(session: NativeCodingSession, remaining: number
     failure='syntax'
     repeats=outstanding.repeats
   }
-  const launch = latestCheck && row(receipts[latestCheck.index]?.result)
-  const stale = !!(latestCheck?.passed && launch?.candidateTests && !observedSelection(receipts, latestCheck))
-  const checked = latestCheck?.passed === true && !stale
+  const checked = !!latestCheck && observedPass(receipts, latestCheck)
+  const stale = !!latestCheck?.passed && !checked
   const requested = testDelivery(session)
-  const delivery = deliveryAdvice(session, receipts, latestEdit, publicChecks, checked)
+  const delivery = deliveryAdvice(session, receipts, latestEdit, publicChecks)
   const repair = failure ? undefined : delivery?.step
   failure ??= delivery?.failure
   const step = failure ? undefined : nextCheck(session, requested, touched, latestCheck, receipts, stale)
