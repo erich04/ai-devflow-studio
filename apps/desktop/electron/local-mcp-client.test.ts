@@ -108,7 +108,10 @@ lines.on('line', (line) => {
       },
     }) + '\\n')
   } else if (message.method === 'tools/call') {
-    if (message.params.arguments.message === 'hang') return
+    if (message.params.arguments.message === 'hang') {
+      if (mode === 'observe-hang') writeFileSync('call-received', message.method, 'utf8')
+      return
+    }
     if (mode === 'oversized-tool-response') {
       process.stdout.write('x'.repeat(300000) + '\\n')
       return
@@ -479,7 +482,7 @@ describe('main-owned local stdio MCP client', () => {
   })
 
   it('propagates Runtime cancellation through the registry into MCP shutdown and audit', async () => {
-    const { installation, localProjectPath } = await fixtureInstallation()
+    const { installation, localProjectPath } = await fixtureInstallation('observe-hang')
     const client = await createLocalMcpClient({
       installation,
       localProjectPath,
@@ -513,15 +516,25 @@ describe('main-owned local stdio MCP client', () => {
       callLimit: 1,
     })
     const execution = registry.execute({ grant, runtime, actionId: 'action-mcp-1', input })
-    await vi.waitFor(() => expect(registry.listAuditRecords(runtime.id)).toHaveLength(1))
-
-    expect(registry.cancelRuntime(runtime.id)).toBe(1)
-    await expect(execution).rejects.toMatchObject({ code: 'cancelled' })
-    expect(registry.listAuditRecords(runtime.id)).toMatchObject([
-      { status: 'started' },
-      { status: 'cancelled', code: 'cancelled' },
-    ])
-    await vi.waitFor(() => expect(client.closed).toBe(true))
+    try {
+      // The start audit precedes dispatch. Cancelling there can correctly
+      // skip the handler, leaving an idle client with nothing to abort.
+      await vi.waitFor(async () => {
+        expect(await readFile(path.join(localProjectPath, 'call-received'), 'utf8')).toBe('tools/call')
+      })
+      expect(registry.listAuditRecords(runtime.id)).toHaveLength(1)
+      expect(registry.cancelRuntime(runtime.id)).toBe(1)
+      await expect(execution).rejects.toMatchObject({ code: 'cancelled' })
+      expect(registry.listAuditRecords(runtime.id)).toMatchObject([
+        { status: 'started' },
+        { status: 'cancelled', code: 'cancelled' },
+      ])
+      await vi.waitFor(() => expect(client.closed).toBe(true))
+    } finally {
+      registry.cancelRuntime(runtime.id)
+      await execution.catch(() => undefined)
+      await client.shutdown()
+    }
   })
 
   it.each([

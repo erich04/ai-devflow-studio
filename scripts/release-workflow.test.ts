@@ -225,7 +225,9 @@ describe('GitHub verify workflow', () => {
   it('keeps local runner checks independent of optional Windows compatibility', () => {
     const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'))
     expect(scripts.verify).toBe('corepack pnpm typecheck && corepack pnpm test && corepack pnpm test:runner-scripts')
-    expect(scripts['test:runner-scripts']).toBe('node scripts/check-cross-platform.mjs')
+    expect(scripts['test:runner-scripts']).toBe(
+      'node scripts/check-cross-platform.mjs && node --test "apps/desktop/electron/harness/*.test.mjs"',
+    )
     expect(scripts['test:cross-platform']).toBe('node scripts/check-cross-platform.mjs --include-windows')
   })
 
