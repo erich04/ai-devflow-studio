@@ -18,21 +18,34 @@ export function transportBody(endpoint, url, body, max) {
   return JSON.stringify({ ...data, temperature: 0.2, seed: 719, max_tokens: limit })
 }
 
-// Derive the offline client from exactly the same operator at both frozen Git revisions.
-// Reload only these two pinned TypeScript modules outside the checkout. Product files never change.
-export function localSources(source) {
-  if (!isAbsolute(source) || /['"\r\n\\]/u.test(source)) throw Error('Invalid source')
+// The trial entry point and approval policy are reviewed together. Pin both
+// parts and use the same pair for every engine in a comparison, even if the
+// compared product also adds opt-in features to its own trial script.
+const operatorPairs = new Map([
+  [
+    '8f470a0d18d37cc6d9380f7c1793439434bfa499e1860cc16a523c8e01aa4ee8',
+    'e456451ec082b992ffb1d4fbc30a02a4fe1f616edb0d37edf727f6a514d56676',
+  ],
+  [
+    'ff2cdbea755328aa78e47ab38bace867a2ddc5757da62768197f7125d77494e9',
+    'cc78d781df160121e6456febb25a22f5e16e92fbb135435e144ecf88c6e1c8c4',
+  ],
+])
+export function localSources(source, template = source) {
+  for (const root of [source, template]) {
+    if (!isAbsolute(root) || /['"\r\n\\]/u.test(root)) throw Error('Invalid source')
+  }
   const read = (name, digest) => {
-    const text = readFileSync(join(source, 'scripts', name), 'utf8')
+    const text = readFileSync(join(template, 'scripts', name), 'utf8')
     if (sha(text) !== digest) throw Error('Changed operator: ' + name)
     return text
   }
   const resolve = (s) =>
     s.replaceAll("from '../", "from '" + source + '/').replaceAll("from './", "from '" + source + '/scripts/')
-  const original = read(
-    'native-coding-trial-live.mts',
-    '8f470a0d18d37cc6d9380f7c1793439434bfa499e1860cc16a523c8e01aa4ee8',
-  )
+  const original = readFileSync(join(template, 'scripts', 'native-coding-trial-live.mts'), 'utf8')
+  const expected = operatorPairs.get(sha(original))
+  if (!expected) throw Error('Changed operator: native-coding-trial-live.mts')
+  const operator = resolve(read('native-coding-live-operator.ts', expected))
   const meter = read(
     'native-coding-live-support.ts',
     '2f0350ed88d1e91b74a0bd694d851d615945888aafe36c3c9a922097f6b86ed7',
@@ -59,6 +72,7 @@ export function localSources(source) {
     "'\n" +
     resolve(original.slice(0, original.indexOf('\nif (process.argv[1]')))
       .replace(source + '/scripts/native-coding-live-support.ts', './support.mts')
+      .replace(source + '/scripts/native-coding-live-operator.ts', './operator.mts')
       .replace('paid trial', 'local-only trial')
       .replaceAll('deepseek-evaluation', 'loopback-evaluation')
       .replaceAll('DeepSeek V4.1 Flash', 'Qwen3.5 4B Q4_K_M')
@@ -78,6 +92,7 @@ export function localSources(source) {
         '    init={...init,body:transportBody(endpoint,url,init?.body,input.maxOutputTokens)}\n    await writeFile(path.join(input.output, `wire-',
       )
   if (
+    !client.includes("from './operator.mts'") ||
     !client.includes('body:transportBody(') ||
     client.includes('deepseek') ||
     !client.includes('baseUrl: endpoint') ||
@@ -85,12 +100,12 @@ export function localSources(source) {
     support.includes('openInteractiveRound')
   )
     throw Error('Incomplete offline transport')
-  return { client, support }
+  return { client, support, operator }
 }
 
 import { mkdir, writeFile } from 'node:fs/promises'
-export async function generateLocalClient(source, directory) {
-  const texts = localSources(source)
+export async function generateLocalClient(source, directory, template = source) {
+  const texts = localSources(source, template)
   await mkdir(directory, { mode: 0o700 })
   const files = {}
   for (const [name, text] of Object.entries(texts)) {

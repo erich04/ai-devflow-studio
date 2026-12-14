@@ -15,6 +15,7 @@ if (
   input.scopeId ||
   input.output !== join(directory, 'run') ||
   fileSha(client) !== files.client ||
+  fileSha(join(client, '..', 'operator.mts')) !== files.operator ||
   fileSha(join(client, '..', 'support.mts')) !== files.support
 )
   throw Error('Invalid local-only launch')

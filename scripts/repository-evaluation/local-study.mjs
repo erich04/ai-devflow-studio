@@ -83,6 +83,22 @@ function valid(input) {
   return p
 }
 
+// Local repeat studies use a prefix of the original balanced order. Resuming
+// without an explicit limit must never extend the approved diagnostic sample.
+export function localTrialLimit({ schedule, followup }, requested) {
+  if (followup !== undefined && (typeof followup?.source !== 'string' || !/^[a-f0-9]{64}$/u.test(followup.source)))
+    throw Error('Invalid local follow-up')
+  const cap = followup === undefined ? schedule.length : followup.until
+  if (
+    !Number.isSafeInteger(cap) ||
+    cap < 1 ||
+    cap > schedule.length ||
+    (requested !== undefined && (!Number.isSafeInteger(requested) || requested < 1 || requested > cap))
+  )
+    throw Error('Outside the frozen local study')
+  return requested ?? cap
+}
+
 export async function freezeLocal(config) {
   const { parent, parentDigest, study, sources, executable, wallMs = 420000 } = config
   const file = join(parent, 'study.json')
@@ -106,15 +122,17 @@ export async function freezeLocal(config) {
     fileSha(join(study, 'seed-map.json')) !== parentPlan.seedMapDigest
   )
     throw Error('Changed comparison inputs')
+  localTrialLimit(parentPlan)
   const inputs = verifyArchives(parentPlan, config)
   const clients = {}
   for (const label of ['old', 'current']) {
-    clients[label] = (await generateLocalClient(sources[label], join(study, 'client-' + label))).files
+    clients[label] = (await generateLocalClient(sources[label], join(study, 'client-' + label), sources.old)).files
   }
   const { calibration, settlement, ...shared } = parentPlan
   const limits = { ...parentPlan.limits, maxActiveMilliseconds: wallMs, maxOutputTokens: 16384 }
   const controls = {
     ...parentPlan.controls,
+    operatorTemplate: parentPlan.oldSha,
     fixtures:
       'Only the two existing test suites with ephemeral TCP servers get three freshly allocated loopback ports. No external networking.',
     cache: 'Separate model server process per trial. Prompt reuse only inside the same trial.',
@@ -147,9 +165,10 @@ export async function freezeLocal(config) {
 }
 
 export async function runOffline(config) {
-  const { study, repository, sources, digest, until = 123, log } = config
+  const { study, repository, sources, digest, log } = config
   if (process.env.DEVFLOW_NATIVE_EVALUATION_ROUND) throw Error('Loopback study cannot join a funded round')
   const plan = valid(config)
+  const until = localTrialLimit(plan, config.until)
   const { prepare } = await import(pathToFileURL(join(repository, 'scripts/native-coding-batch-live.mjs')))
   const seeds = readJson(join(study, 'seed-map.json'))
   await mkdir(join(study, 'observations'), { mode: 0o700, recursive: true })
