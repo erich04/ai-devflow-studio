@@ -24,14 +24,24 @@ const reasons = {
   overlap: 'must not overlap another edit in the same file.',
   size: 'exceeds the limit of 8 fragments or 60000 characters per side.',
 }
+type HashMismatch = { currentHash: string | null; retryRef: string | undefined; newPath?: boolean }
+
+function retryAdvice(mismatch: HashMismatch) {
+  if (mismatch.currentHash === null)
+    return mismatch.newPath
+      ? 'Check the path. If you intend to create a new file, call write_file with expectedHash="".'
+      : 'Check the path and recent changes. The target does not exist.'
+  if (mismatch.retryRef && /^r:[a-f0-9]{12}$/u.test(mismatch.retryRef))
+    return `Retry this edit with expectedHash="${mismatch.retryRef}" from the confirmed read.`
+  return 'Read the file again. Set expectedHash to its current hash.'
+}
+
 export class CodingEditPreconditionError extends Error {
-  constructor(kind: { currentHash: string | null; retryRef: string | undefined } | keyof typeof reasons, index?: number) {
+  constructor(kind: HashMismatch | keyof typeof reasons, index?: number) {
     super(
       typeof kind === 'object'
         ? `File hash mismatch; current file hash is ${kind.currentHash ?? 'missing'}. No edit was applied. ` +
-            (kind.retryRef && /^r:[a-f0-9]{12}$/u.test(kind.retryRef)
-              ? `Retry this edit with expectedHash="${kind.retryRef}" from the confirmed read.`
-              : 'Read the file again. Set expectedHash to its current hash.')
+            retryAdvice(kind)
         : `Patch context ${reasons[kind]}${index === undefined ? '' : ' Fragment ' + (index + 1) + '.'} No edit was applied.`,
     )
   }

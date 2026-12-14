@@ -382,6 +382,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       const currentHash = await fileHash(relative)
       const mismatch = (hash: string | null) => new CodingEditPreconditionError({
         currentHash: hash, retryRef: retryEditReference(ctx.session, name, input, hash),
+        newPath: hash === null && name === 'write_file' && !workspace.identity.base.files.some(file => file.path === relative),
       })
       if (currentHash !== beforeHash) throw mismatch(currentHash)
       const existing = beforeHash ? await workspace.read(relative) : null
