@@ -236,7 +236,7 @@ describe.skipIf(!url)('tenant RLS on PostgreSQL', () => {
       await team.query(`INSERT INTO desktop_tokens
         (id,organization_id,project_id,user_id,token_hash,issued_role,expires_at)
         VALUES ($1,$2,$3,$4,'fixture','member',now()+interval '1 hour')`,[viewer.desktopTokenId,winner.organizationId,winner.projectId,winner.userId])
-      expect((await repo.collaborate(viewer)).view).toMatchObject({canTakeover:false,recipients:expect.arrayContaining([receiver.userId])})
+      expect((await repo.collaborate(viewer)).view).toMatchObject({canTakeover:false,recipients:expect.arrayContaining([{id:receiver.userId,name:expect.any(String)}])})
       await team.query('UPDATE desktop_tokens SET revoked_at=now() WHERE id=$1',[viewer.desktopTokenId])
       await expect(repo.collaborate(viewer)).rejects.toMatchObject({status:403})
       const restarted=createPostgresTeamRepository(db,{multiOrganizationEnabled:true})

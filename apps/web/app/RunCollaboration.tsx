@@ -47,7 +47,6 @@ function Room({ actorId, projectId, runId, runVersion, members }: Props) {
   const [notice, setNotice] = useState('')
   const [uncertain, setUncertain] = useState<CollaborationCommand>()
   const posting = useRef<AbortController | null>(null)
-  const name = (id: string) => members.find((m) => m.id === id)?.name ?? id
   const refresh = useCallback(() => setTick((v) => v + 1), [])
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -67,7 +66,9 @@ function Room({ actorId, projectId, runId, runVersion, members }: Props) {
   )
   const result = usePanelQuery(load, tick)
   const room = result.state === 'ready' ? result.data : null
-  const available = members.filter((m) => m.id !== actorId && room?.recipients?.includes(m.id))
+  const available = (room?.recipients ?? []).filter((m) => m.id && m.id !== actorId)
+  const name = (id: string) =>
+    available.find((m) => m.id === id)?.name ?? members.find((m) => m.id === id)?.name ?? id
   const selected = available.some((m) => m.id === target) ? target : ''
   useEffect(() => {
     if (!selected && target) setTarget('')

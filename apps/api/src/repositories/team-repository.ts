@@ -882,7 +882,7 @@ export function createSeedTeamRepository(options: { onBudgetLock?: (scope: 'org'
       projectOrganizationIds.get(projectId) === organizationId
         ? syncedRuns.find(run => run.id === runId && run.projectId === projectId)?.version
         : undefined,
-      () => members.map(member => member.id)),
+      () => members.map(({id, name}) => ({id, name}))),
     ...workRequestRepository,
     ...gateCommandRepository,
     async createGateCommand(input, principal) {

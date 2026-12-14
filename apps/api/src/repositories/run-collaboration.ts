@@ -102,7 +102,7 @@ export function transition(
 
 export function seedCollaboration(
   run: (key: Access) => number | undefined,
-  members: () => string[],
+  members: () => CollaborationView['recipients'],
 ): CollaborationRepository {
   const histories = new Map<string, Stored[]>()
   return {
@@ -121,12 +121,12 @@ export function seedCollaboration(
         receipt,
       )
       if (result.record) {
-        if (command?.targetId && !members().includes(command.targetId)) denyCollaboration()
+        if (command?.targetId && !members().some((member) => member.id === command.targetId)) denyCollaboration()
         history.push(result.record)
         histories.set(key, history)
       }
       if (result.view.canWrite && result.view.ownerId === access.userId)
-        result.view.recipients = members().filter((id) => id !== access.userId)
+        result.view.recipients = members().filter(({ id }) => id !== access.userId)
       return { view: structuredClone(result.view), appended: result.appended }
     },
   }

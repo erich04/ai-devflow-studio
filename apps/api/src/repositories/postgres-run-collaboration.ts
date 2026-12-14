@@ -120,18 +120,18 @@ export function postgresCollaboration(inTenant: InTenant): CollaborationReposito
           )
         }
         if (result.view.canWrite && result.view.ownerId === scope.userId) {
-          // These IDs only filter the authorized team directory. The handoff itself
-          // takes a fresh membership lock above, including after stale browser reads.
-          const active = await tx.query<{ id: string }>(
+          // Refresh the option labels and membership in one read. The
+          // handoff itself always takes a fresh membership lock above.
+          const active = await tx.query<{ id: string; name: string }>(
             `
-      SELECT DISTINCT u.id FROM users u
+      SELECT DISTINCT u.id, u.name FROM users u
       JOIN organization_memberships m ON m.user_id=u.id AND m.organization_id=u.organization_id AND m.status='active'
       WHERE u.organization_id=$1 AND u.id<>$2
         AND (u.role='owner' OR EXISTS(SELECT 1 FROM project_members p WHERE p.project_id=$3 AND p.user_id=u.id))
       ORDER BY u.id`,
             [scope.organizationId, scope.userId, scope.projectId],
           )
-          result.view.recipients = active.map((user) => user.id)
+          result.view.recipients = active.map(({ id, name }) => ({ id, name }))
         }
         return { view: result.view, appended: result.appended }
       }),

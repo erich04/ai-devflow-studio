@@ -28,7 +28,8 @@ export type CollaborationView = {
   version: number
   ownerId: string | null
   entries: CollaborationEntry[]
-  recipients: string[]
+  /** Live handoff options for the current owner only. Never stored in the event history. */
+  recipients: Array<{ id: string; name: string }>
   canWrite: boolean
   canTakeover: boolean
 }

@@ -37,6 +37,8 @@ await withDatabase(async ({ db }) => {
   console.log('Tables with forced row security:', protectedTables.length)
   const fixture = tenantDatabase(db, 'org-demo')
   await seedDemoTeamData(fixture)
+  const revoke = "DELETE FROM project_members WHERE user_id='u-wang' AND project_id='p-payments'"
+  await fixture.query(revoke)
   const build = await createIsolatedNextBuild(webDir)
   const port = await availablePort(),
     web = 'http://127.0.0.1:' + port,
@@ -112,7 +114,23 @@ await withDatabase(async ({ db }) => {
     await first.room.getByRole('button', { name: '我来跟进' }).click()
     await expect(second.room.getByText('Yu 正在跟进')).toBeVisible({ timeout: 6000 })
     await expect(draft).toHaveValue('我来核对失败的用例。')
-    await first.room.getByLabel('交接给').selectOption('u-ling')
+    // Refresh just this room. A new recipient must be selectable even
+    // when the original page has never seen that membership or name.
+    const picker = first.room.getByLabel('交接给')
+    const candidate = picker.locator('option[value="u-wang"]')
+    await expect(candidate).toHaveCount(0)
+    await fixture.query("UPDATE users SET name='新加入的成员' WHERE id='u-wang'")
+    await fixture.query(
+      "INSERT INTO project_members (project_id, user_id, role) VALUES ('p-payments', 'u-wang', 'member')",
+    )
+    await first.room.getByRole('button', { name: '刷新记录' }).click()
+    await expect(candidate).toHaveText('新加入的成员')
+    await picker.selectOption('u-wang')
+    await fixture.query(revoke)
+    await first.room.getByRole('button', { name: '刷新记录' }).click()
+    await expect(candidate).toHaveCount(0)
+    await expect(picker).toHaveValue('')
+    await picker.selectOption('u-ling')
     await first.room.getByLabel('协作记录').fill('已复现超时。请用两个并发请求确认旧响应无法覆盖新结果。')
     await first.room.getByRole('button', { name: '交接', exact: true }).click()
     await expect(second.room.getByText('Ling 正在跟进')).toBeVisible({ timeout: 6000 })
@@ -146,7 +164,9 @@ await withDatabase(async ({ db }) => {
     )
     expect(records.map((item) => item.operation)).toEqual(['claim', 'handoff', 'note', 'release'])
     expect(errors).toEqual([])
-    console.log('Verified two concurrent browsers, live handoff, draft retention, reload, revocation and release.')
+    console.log(
+      'Verified two concurrent browsers, live recipient refresh, handoff, draft retention, reload, revocation and release.',
+    )
   } finally {
     await browser?.close()
     await stopChild(next)

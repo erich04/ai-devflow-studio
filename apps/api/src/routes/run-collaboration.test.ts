@@ -46,7 +46,11 @@ it('serializes claims, replays exact requests and orders scoped notices after co
   })
   expect(await call('u-yu', claim)).toMatchObject({
     status: 201,
-    body: { ownerId: 'u-yu', version: 1, recipients: expect.arrayContaining(['u-ling']) },
+    body: {
+      ownerId: 'u-yu',
+      version: 1,
+      recipients: expect.arrayContaining([{ id: 'u-ling', name: expect.any(String) }]),
+    },
   })
   expect(await call('u-ling')).toMatchObject({ status: 200, body: { recipients: [] } })
   expect(await call('u-yu', claim)).toMatchObject({ status: 200 })

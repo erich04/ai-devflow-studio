@@ -98,21 +98,24 @@ it('reuses an uncertain command id on explicit retry and clears input after succ
 it('only offers active project members and clears the selected recipient after a concurrent revocation', async () => {
   const { view, events } = fixture()
   view.ownerId = 'amy'
-  const team = { ...props, members: [...props.members, { id: 'mia', name: 'Mia' }] }
-  Object.assign(view, { recipients: ['bob'] })
-  render(<RunCollaboration {...team} />)
+  // A new name and a member who joined after the page opened must be
+  // visible without refreshing the original directory in the parent.
+  Object.assign(view, { recipients: [{ id: 'bob', name: 'Robert' }] })
+  render(<RunCollaboration {...props} />)
   const target = await screen.findByLabelText('交接给')
+  expect(screen.getByRole('option', { name: 'Robert' })).toHaveValue('bob')
   expect(screen.queryByRole('option', { name: 'Mia' })).toBeNull()
   fireEvent.change(target, { target: { value: 'bob' } })
   fireEvent.change(screen.getByLabelText('协作记录'), { target: { value: 'Please inspect' } })
   expect(screen.getByRole('button', { name: '交接' })).toBeEnabled()
-  Object.assign(view, { recipients: ['mia'] })
+  Object.assign(view, { recipients: [{ id: 'mia', name: 'Mia' }] })
   act(() => {
     events.dispatchEvent(
       new MessageEvent('collaboration.updated', { data: JSON.stringify({ runId: 'run-1', version: 1 }) }),
     )
   })
-  await screen.findByRole('option', { name: 'Mia' })
+  expect(await screen.findByRole('option', { name: 'Mia' })).toHaveValue('mia')
+  expect(screen.queryByRole('option', { name: 'Robert' })).toBeNull()
   expect(target).toHaveValue('')
   expect(screen.getByRole('button', { name: '交接' })).toBeDisabled()
 })
