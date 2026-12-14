@@ -6,6 +6,7 @@ import { decideDevelopment, redactSensitiveText, type DevelopmentFailure, type N
 import type { NativeCodingSession } from '../native-coding-session'
 import { testDelivery, needsRegression, relevantProbes } from './instructions'
 import { nextCheck } from './next-check'
+import { importRepair } from './node-import-repair'
 import { newTestFailure } from './new-test-failure'
 import { checks, completed, isPlan, observedPass, row } from './public-checks'
 
@@ -107,6 +108,13 @@ export function developmentState(session: NativeCodingSession, remaining: number
     failure = 'duplicate_implementation'
     repeats = 1
   }
+  const missingImport = failure === 'environment' && latestCheck && latestCheck.index > issueIndex
+    && session.binding?.includeNewTests && session.binding.executionGranted
+    ? importRepair(receipts, publicChecks) : undefined
+  if (missingImport) {
+    failure = 'test_import'
+    repeats = missingImport.repeats
+  }
   const checked = !!latestCheck && observedPass(receipts, latestCheck)
   const stale = !!latestCheck?.passed && !checked
   const requested = testDelivery(session)
@@ -120,7 +128,7 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const method = failure === 'duplicate_implementation' && conflict
     ? { action: suggested.action + ' Check ' + redactSensitiveText(conflict.path).value + ':' + conflict.first + ' and ' + conflict.second + '.' }
     : undefined
-  return { ...suggested, ...method, ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(outstanding && { syntax: {
+  return { ...suggested, ...method, ...(missingImport && { action: missingImport.action }), ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(outstanding && { syntax: {
       ...outstanding.location, repeats: outstanding.repeats,
       ...(syntaxHistory.pendingFiles > 1 && { pendingFiles: syntaxHistory.pendingFiles }),
     } }), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {

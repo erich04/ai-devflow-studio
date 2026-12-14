@@ -14,6 +14,7 @@ const labels: Record<CodingHarnessStatus, string> = { ready: '准备继续', run
 const stepAdvice: Record<NonNullable<CodingHarnessSnapshot['development']>['next'], string> = {
   clarify: '确认互相冲突的要求', investigate: '定位入口、调用方和用例', implement: '依据已读代码开始修改',
   verify: '检查调用方并运行回归测试', propose: '核对遗漏后提交审查', refresh: '重新读取文件，再应用修改',
+  repair_import: '核对新增测试中导入的文件后缀',
   repair_implementation: '核对同名方法的两处实现',
   repair_syntax: '检查报错行附近的语法', repair_behavior: '追踪失败断言对应的调用', inspect_environment: '核对依赖和执行环境',
   narrow_check: '缩小超时检查的范围', diagnose: '从失败日志定位原因', add_regression: '补充能复现问题的测试',
