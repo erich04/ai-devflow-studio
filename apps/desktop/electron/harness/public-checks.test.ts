@@ -152,3 +152,70 @@ it('guides fresh regression tests to compare existing behavior before the first 
   session.objective = 'Fix cart total. Do not add tests.'
   expect(developmentState(session, 12).deliveryRequirements?.fresh).toBeUndefined()
 })
+
+
+
+it('recognizes unchanged new-test failures across real Node timings and different source revisions', async () => {
+  const { session, record } = scenario()
+  Object.assign(session, {
+    binding: {
+      executionGranted: true,
+      includeNewTests: true,
+      context: { project: { testCommand: 'node --test test/existing.test.mjs' } },
+    },
+  })
+  const fail = (
+    i: number,
+    actual = 1,
+    selection = 'a'.repeat(64),
+    source = 'test/new.test.mjs',
+    stable = true,
+  ) => {
+    const id = 'launch' + i
+    const planDigest = String(i).repeat(64)
+    const data = {
+      id: 'dev:' + id,
+      startRevision: 'v' + i,
+      planDigest,
+      candidateTests: ['test/new.test.mjs'],
+      selectionDigest: selection,
+    }
+    record(id, 'run_test_plan', { ...data, status: 'running' }, 'command')
+    const label = '✖ value for caller (' + i + '.235ms)'
+    const lines = [
+      '✔ previous contract (0.00' + i + 'ms)',
+      label,
+      'ℹ tests 2',
+      'ℹ fail 1',
+      'ℹ duration_ms 12.' + i,
+      '',
+      '✖ failing tests:',
+      '',
+      'test at ' + source + ':8:1',
+      label,
+      '  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:',
+      '  ' + actual + ' !== 2',
+      '      at TestContext.<anonymous> ([REDACTED:local_absolute_path])',
+    ]
+    record('log' + i, 'read_command', {
+      receipt: { ...data, stableCandidate: stable, status: 'failed', exitCode: 1 },
+      output: lines.join('\n'),
+    })
+    return developmentState(session, 8)
+  }
+  expect(fail(1)).toMatchObject({ next: 'repair_behavior', repeats: 1 })
+  record('repair', 'apply_patch', { changedPaths: ['value.ts'] }, 'write')
+  expect(developmentState(session, 8).failure).toBeUndefined()
+  const repeated = fail(2)
+  expect(repeated).toMatchObject({ next: 'replan', repeats: 2 })
+  expect(repeated.action).toContain('test/existing.test.mjs')
+  expect(repeated.action).not.toContain('value for caller')
+  expect(repeated.action).toMatch(/do not weaken/i)
+  expect(await failedCurrentCheck(session, 'v2')).toBe(true)
+  expect(await failedCurrentCheck(session, 'v3')).toBe(false)
+  expect(fail(3, 0)).toMatchObject({ next: 'repair_behavior', repeats: 1 })
+  expect(fail(4, 0, 'b'.repeat(64))).toMatchObject({ next: 'repair_behavior', repeats: 1 })
+  expect(fail(5, 0, 'b'.repeat(64), 'test/existing.test.mjs').action).not.toContain('test/existing.test.mjs')
+  expect(fail(6, 0, 'b'.repeat(64), 'test/new.test.mjs', false).action).not.toContain('test/existing.test.mjs')
+  expect(fail(7, 0, 'b'.repeat(64))).toMatchObject({ next: 'repair_behavior', repeats: 1 })
+})

@@ -5,6 +5,7 @@ import { decideDevelopment, type DevelopmentFailure, type NativeConversationRequ
 import type { NativeCodingSession } from '../native-coding-session'
 import { testDelivery, needsRegression, relevantProbes } from './instructions'
 import { nextCheck } from './next-check'
+import { newTestFailure } from './new-test-failure'
 import { checks, completed, isPlan, observedPass, row } from './public-checks'
 
 const edits = new Set(['apply_patch', 'write_file', 'rename_file', 'delete_file', 'merge_task'])
@@ -63,6 +64,9 @@ export function developmentState(session: NativeCodingSession, remaining: number
     repeats = 0
     for (let i = publicChecks.length - 1; i >= 0 && publicChecks[i]?.signature === latestCheck.signature; i--) repeats++
   }
+  const newFailure = latestCheck && latestCheck.index > issueIndex && failure === 'assertion'
+    ? newTestFailure(session, receipts, publicChecks) : undefined
+  if (newFailure) repeats = newFailure.repeats
   const outstanding=syntaxHistory.latest()
   if (outstanding && (!failure || failure === 'syntax' || issueIndex <= latestEdit)) {
     failure='syntax'
@@ -78,7 +82,7 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const suggested = repair ?? step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
   const experience = experienceAdvice(session,destination)
   const counterexamples = relevantProbes(session)
-  return { ...suggested, ...(outstanding && {syntax:outstanding.location}), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {
+  return { ...suggested, ...(newFailure && failure === 'assertion' && { action: newFailure.action }), ...(outstanding && {syntax:outstanding.location}), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {
     next: 'clarify' as const, action: 'Confirm which conflicting directive applies before editing.',
   }), ...(failure && { failure, repeats }), reads: sources.size, changedFiles: touched.size,
     ...(checked && { publicRun: delivery?.publicRun ?? 'passed, pending independent verification' }),
