@@ -22,22 +22,40 @@ function methodKey(member: ts.MethodDeclaration) {
   return JSON.stringify([!!isStatic, ts.isPrivateIdentifier(name), name.text])
 }
 
-// Keys are local to the comparison. Never include class or member names in
-// receipts. Match classes by declared name and occurrence, not line number.
+// Keep the enclosing declarations in the comparison only. Identifiers
+// never enter a receipt. Reopened namespaces share the same path.
+function declarationName(node: ts.Node) {
+  if (ts.isMethodDeclaration(node)) return methodKey(node) ?? ''
+  if (ts.isModuleDeclaration(node)) return node.name.text
+  if (ts.isClassLike(node) || ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node))
+    return node.name?.text ?? ''
+  if (ts.isArrowFunction(node)) return ''
+  if (ts.isVariableDeclaration(node) || ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node)) {
+    if (ts.isIdentifier(node.name) || ts.isPrivateIdentifier(node.name) || ts.isStringLiteralLike(node.name))
+      return node.name.text
+  }
+}
+
+type Scope = { kind: ts.SyntaxKind; name: string; parent: Scope | undefined }
+
+function ownerPath(scope?: Scope) {
+  const path = []
+  for (let at = scope; at; at = at.parent) path.push([at.kind, at.name])
+  return JSON.stringify(path)
+}
+
 export function duplicateMethods(file: ts.SourceFile) {
   const groups: Groups = new Map()
   const trivia = (node: ts.Node) => file.text.slice(node.getFullStart(), node.getStart(file))
   if (file.isDeclarationFile || /^[ \t]*\/\/\/?[ \t]*@ts-nocheck\b/imu.test(trivia(file))) return groups
   const counts = new Map<string, number>()
-  const nodes: ts.Node[] = [file]
+  const nodes: { node: ts.Node; parent: Scope | undefined }[] = [{ node: file, parent: undefined }]
   while (nodes.length > 0) {
-    const node = nodes.pop()!
-    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
-      const assigned =
-        node.parent && ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)
-          ? node.parent.name.text
-          : ''
-      const owner = node.name?.text ?? assigned
+    const { node, parent } = nodes.pop()!
+    const name = declarationName(node)
+    const scope = name === undefined ? parent : { kind: node.kind, name, parent }
+    if (ts.isClassLike(node)) {
+      const owner = ownerPath(scope)
       const occurrence = counts.get(owner) ?? 0
       counts.set(owner, occurrence + 1)
       const methods = new Map<string, Body[]>()
@@ -57,7 +75,7 @@ export function duplicateMethods(file: ts.SourceFile) {
       if (methods.size) groups.set(JSON.stringify([owner, occurrence]), methods)
     }
     ts.forEachChild(node, (child) => {
-      nodes.push(child)
+      nodes.push({ node: child, parent: scope })
     })
   }
   return groups

@@ -96,3 +96,35 @@ it('compares the number of bodies and returns no names or unrelated baseline con
   })
   expect(loaded).toBe(false)
 })
+
+function compareFiles(baseline: string, source: string) {
+  const saved = { size: Buffer.byteLength(baseline), hash: codingDigest(baseline) }
+  return reviewCodingChange('example.ts', Buffer.from(source), codingDigest(source), saved, async () =>
+    Buffer.from(baseline),
+  )
+}
+
+it.each([
+  ['namespace A', 'namespace B'],
+  ['function makeA()', 'function makeB()'],
+  ['const a = () =>', 'const b = () =>'],
+  ['buildA()', 'buildB()'],
+])('attributes duplicate bodies to their enclosing declaration in %s', async (a, b) => {
+  const block = (parent: string, duplicate: boolean) =>
+    parent + ' { class Inner { f() {} ' + (duplicate ? 'f() {}' : '') + ' } }'
+  const wrap = (text: string) => (a.startsWith('build') ? 'class Factory { ' + text + ' }' : text)
+  const original = wrap(block(a, true))
+  const changed = await compareFiles(original, wrap(block(a, false) + '\n' + block(b, true)))
+  expect(changed.duplicate).toMatchObject({ first: { line: 2 }, second: { line: 2 } })
+  expect(JSON.stringify(changed)).not.toContain('Inner')
+  const retained = await compareFiles(original, wrap(block(a, true) + '\n' + block(b, false)))
+  expect(retained.duplicate).toBeUndefined()
+})
+
+it('compares recovered declarations when an unrelated baseline parse error is repaired', async () => {
+  const good = 'class C { f(){} }'
+  const bad = 'class C { f(){} f(){} }'
+  const broken = '\nconst x = ;'
+  expect((await compareFiles(good + broken, bad)).duplicate).toBeDefined()
+  expect((await compareFiles(bad + broken, bad)).duplicate).toBeUndefined()
+})

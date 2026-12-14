@@ -18,12 +18,14 @@ function inspect(path: string, bytes: Buffer, hash: string) {
       return file
     }],
   } : undefined)
-  return { syntax, groups: syntax?.status === 'no_syntax_errors' ? groups : undefined }
+  // Keep recoverable declarations from a broken baseline for comparison.
+  // Only a clean current parse can introduce a structural finding.
+  return { syntax, groups }
 }
 
 function finding(report: ReturnType<typeof inspect>, prior?: ReturnType<typeof inspect>) {
   const { syntax, groups } = report
-  if (!syntax || !groups || (prior && !prior.groups)) return
+  if (syntax?.status !== 'no_syntax_errors' || !groups || (prior && !prior.groups)) return
   const pair = addedBody(groups, prior?.groups)
   if (pair) return { path: syntax.path, hash: syntax.hash, ...pair }
 }
