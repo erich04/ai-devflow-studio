@@ -1,0 +1,38 @@
+{
+  "digest": "651a2319bc66f9fb20043bacc24d192b75561e33889857bec4ed4db094f85f9a",
+  "id": "repo-09",
+  "baseline": {
+    "code": 0,
+    "signal": null,
+    "timedOut": false,
+    "digest": "59ae9d504aa961b33ca296464ca946a045fa100b09ef9176686f536aa55d98c2"
+  },
+  "rows": [
+    {
+      "scopeId": "repo-09/new",
+      "trialDigest": "b5936d013429780f24dae89cc46f8f37b642a5f4443d7f9de72747643f538c9a",
+      "patchDigest": "03a957aec06ba6804a391e444b9e0cae1fed9ec23f43d8404ca956b9e3647468",
+      "source": "81c1dd2584bcfcc9ef4ae3c884a59e541f5f65586a24e237752e65aa93937d8d",
+      "publicCheck": {
+        "code": 0,
+        "total": 11,
+        "green": 11,
+        "red": 0,
+        "reportDigest": "0472b210154b4036ba049fcf7839e63770f6d7306a50ad944bef8794a10319fc"
+      },
+      "independent": {
+        "code": 0,
+        "total": 12,
+        "green": 12,
+        "red": 0,
+        "reportDigest": "bc4d255caa2ba57fbd0e7b81073145a26aa95609967934cc7a9d9ec2494077fd"
+      },
+      "typecheck": {
+        "code": 0,
+        "signal": null,
+        "timedOut": false,
+        "digest": "979d18f16799afafe7ba54bd498ac0427b574988a08d0a466903e1983bfcd79e"
+      }
+    }
+  ]
+}

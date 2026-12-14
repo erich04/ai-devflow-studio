@@ -19,7 +19,7 @@
 
 ## 真实仓库对照的起点
 
-[优化前版本、任务选择与 27 个问题的证据](2026-12-13-native-baseline/README.md)固定两套独立评测的边界。历史小题、待运行的整仓任务和实际可合入的修订分别统计。
+[优化前版本、任务选择与 27 个问题的证据](2026-12-13-native-baseline/README.md)固定两套独立评测的边界。[完整仓库对照](2026-12-13-repository-evaluation/README.md)已运行 10 道新题与 31 道历史题，共 123 次。两组都未达到独立交付要求。[后续复测](2026-12-13-harness-experience/README.md)按模型和已见任务另计。[Studio 检索改动](2026-12-13-harness-experience/studio/README.md)可直接对照模型交付、外部检查和人工审阅后的提交。
 
 ## 桌面编码
 
@@ -69,7 +69,7 @@
 
 ### 当实现和测试同时由模型编写
 
-[公开对照](../../apps/desktop/electron/native-coding-regression-runner.ts)只执行新增的独立 Node 测试。对同一修订分别跑两次原版和修改版。真实工作中仍须核对断言是否针对用户报告的错误。[五次同题并行演练](2026-12-13-test-comparison/README.md#再让两个-agent-从零写实现和公开测试)有四次完成隔离交付。第四场项目测试通过、审查同意，原版也全部通过，演练停在待审。脚本模拟协调和审批。开发、编写测试、返修和审查用真实模型。操作步骤见[桌面指南](../guides/native-coding-harness-v3.md#对照运行新增测试)。
+审查页的[容器对照](../../apps/desktop/electron/native-coding-regression-runner.ts)只执行新增的独立 Node 测试。开发阶段还可授权[提交前复现](2026-12-13-harness-experience/README.md#先改了实现如何知道新测试能抓住原来的问题)，将原测试作为必须通过的对照。对同一修订分别跑两次原版和修改版。真实工作中仍须核对断言是否针对用户报告的错误。[五次同题并行演练](2026-12-13-test-comparison/README.md#再让两个-agent-从零写实现和公开测试)有四次完成隔离交付。第四场项目测试通过、审查同意，原版也全部通过，演练停在待审。脚本模拟协调和审批。开发、编写测试、返修和审查用真实模型。操作步骤见[桌面指南](../guides/native-coding-harness-v3.md#对照运行新增测试)。
 
 ## 在本机核验
 
@@ -78,6 +78,8 @@
 ```sh
 corepack pnpm report:peer-review
 corepack pnpm report:generated-suites
+corepack pnpm eval:repository-report
+node --import tsx scripts/repository-evaluation/followup.mjs
 corepack pnpm exec vitest run scripts/benchmark/score.test.ts scripts/studio-cases/score.test.ts scripts/studio-cases/generated-score.test.ts
 ```
 

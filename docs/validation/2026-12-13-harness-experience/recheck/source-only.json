@@ -1,0 +1,52 @@
+{
+  "digest": "3a3d74e565af3e07d3c05d511838cf4584c4fa99516100c8d12ffd4762e96320",
+  "id": "repo-09",
+  "baseline": {
+    "code": 0,
+    "signal": null,
+    "timedOut": false,
+    "digest": "0d957cb2329e8d99bcc01326c4a15613da4ca958c944c46dbcc78721da04a2bc"
+  },
+  "rows": [
+    {
+      "scopeId": "repo-09/new",
+      "trialDigest": "ce99d2320eb860da857713a02d38ff4d63f9361e306552c270e0172e576c4012",
+      "patchDigest": "6c7c4c5f13a600ae0abb2153b4189e28a75abad9da8873f96eaddc801156316f",
+      "source": "a132fe0af8840351b18d3b96ed14ec684c1e1d90390851d06a208fa1e16af3ac",
+      "publicCheck": {
+        "code": 0,
+        "total": 11,
+        "green": 11,
+        "red": 0,
+        "reportDigest": "aacdae63a0c9cadceaa4d7fc8431e27a117c3171808fe03f606d16ef72fc464b"
+      },
+      "independent": {
+        "code": 0,
+        "total": 12,
+        "green": 12,
+        "red": 0,
+        "reportDigest": "b41b167ddd9eef6197c595b522d299091db682f4901bcfdc353c5f041caf4804"
+      },
+      "typecheck": {
+        "code": 0,
+        "signal": null,
+        "timedOut": false,
+        "digest": "331015d17e689665d2fffffb001b1dbaac7907e2e8323e9dbc17fc1fd7d39d7a"
+      }
+    },
+    {
+      "scopeId": "repo-09/opencode",
+      "trialDigest": "198e9168366c925d7ba7ec898496fc316d6e289146b8f5bc17b06c5c40f5d5ae",
+      "patchDigest": "42f250a34486f94b161d73750a410737dc8e8df25ac6cb0e80236992ae2e38e4",
+      "source": "3d05d07f17a65a1763523db724d4f1197a82b01c288f1b6b7ced909408a5612c",
+      "failedByTypeError": 4,
+      "typeErrorsInAddedTests": 4,
+      "typecheck": {
+        "code": 0,
+        "signal": null,
+        "timedOut": false,
+        "digest": "e33c76953fa1cb629d91ca06b7c936d73a2f69c668429e5a72f11fb8b8d0e83b"
+      }
+    }
+  ]
+}

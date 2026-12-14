@@ -1,0 +1,234 @@
+{
+  "schemaVersion": 1,
+  "taskCount": 31,
+  "trials": 1,
+  "qualifiedTasks": 31,
+  "complete": false,
+  "engines": {
+    "native-v2": {
+      "expected": 31,
+      "observed": 5,
+      "missing": 26,
+      "independentlyPassed": 0,
+      "passRate": null,
+      "observedPassRate": 0,
+      "observedPassRate95": [
+        0,
+        0.43449149475208104
+      ],
+      "falseSuccess": 0,
+      "unknownCosts": 0,
+      "knownCostSubtotalUsd": 0,
+      "totalCostUsd": null,
+      "medianDurationMs": 19011,
+      "modelCombinations": [
+        "loopback/qwen3.5-4b-local"
+      ],
+      "metrics": {
+        "humanInterventions": {
+          "observed": 5,
+          "missing": 26,
+          "total": null,
+          "median": 0
+        },
+        "inputTokens": {
+          "observed": 5,
+          "missing": 26,
+          "total": null,
+          "median": 5368
+        },
+        "outputTokens": {
+          "observed": 5,
+          "missing": 26,
+          "total": null,
+          "median": 345
+        },
+        "peakContextTokens": {
+          "observed": 5,
+          "missing": 26,
+          "total": null,
+          "median": 5368
+        },
+        "effectiveInvestigationSteps": {
+          "observed": 5,
+          "missing": 26,
+          "total": null,
+          "median": 1
+        },
+        "repairAttempts": {
+          "observed": 0,
+          "missing": 31,
+          "total": null,
+          "median": null
+        },
+        "recoveryAttempts": {
+          "observed": 0,
+          "missing": 31,
+          "total": null,
+          "median": null
+        },
+        "recoverySuccesses": {
+          "observed": 0,
+          "missing": 31,
+          "total": null,
+          "median": null
+        }
+      }
+    },
+    "native-v3": {
+      "expected": 31,
+      "observed": 5,
+      "missing": 26,
+      "independentlyPassed": 0,
+      "passRate": null,
+      "observedPassRate": 0,
+      "observedPassRate95": [
+        0,
+        0.43449149475208104
+      ],
+      "falseSuccess": 0,
+      "unknownCosts": 0,
+      "knownCostSubtotalUsd": 0,
+      "totalCostUsd": null,
+      "medianDurationMs": 359962,
+      "modelCombinations": [
+        "loopback/qwen3.5-4b-local"
+      ],
+      "metrics": {
+        "humanInterventions": {
+          "observed": 5,
+          "missing": 26,
+          "total": null,
+          "median": 0
+        },
+        "inputTokens": {
+          "observed": 3,
+          "missing": 28,
+          "total": null,
+          "median": 164175
+        },
+        "outputTokens": {
+          "observed": 3,
+          "missing": 28,
+          "total": null,
+          "median": 3024
+        },
+        "peakContextTokens": {
+          "observed": 3,
+          "missing": 28,
+          "total": null,
+          "median": 17865
+        },
+        "effectiveInvestigationSteps": {
+          "observed": 5,
+          "missing": 26,
+          "total": null,
+          "median": 9
+        },
+        "repairAttempts": {
+          "observed": 5,
+          "missing": 26,
+          "total": null,
+          "median": 0
+        },
+        "recoveryAttempts": {
+          "observed": 0,
+          "missing": 31,
+          "total": null,
+          "median": null
+        },
+        "recoverySuccesses": {
+          "observed": 0,
+          "missing": 31,
+          "total": null,
+          "median": null
+        }
+      }
+    },
+    "opencode": {
+      "expected": 31,
+      "observed": 5,
+      "missing": 26,
+      "independentlyPassed": 0,
+      "passRate": null,
+      "observedPassRate": 0,
+      "observedPassRate95": [
+        0,
+        0.43449149475208104
+      ],
+      "falseSuccess": 0,
+      "unknownCosts": 0,
+      "knownCostSubtotalUsd": 0,
+      "totalCostUsd": null,
+      "medianDurationMs": 361038,
+      "modelCombinations": [
+        "loopback/qwen3.5-4b-local"
+      ],
+      "metrics": {
+        "humanInterventions": {
+          "observed": 5,
+          "missing": 26,
+          "total": null,
+          "median": 0
+        },
+        "inputTokens": {
+          "observed": 4,
+          "missing": 27,
+          "total": null,
+          "median": 686683
+        },
+        "outputTokens": {
+          "observed": 4,
+          "missing": 27,
+          "total": null,
+          "median": 1069.5
+        },
+        "peakContextTokens": {
+          "observed": 4,
+          "missing": 27,
+          "total": null,
+          "median": 68523
+        },
+        "effectiveInvestigationSteps": {
+          "observed": 0,
+          "missing": 31,
+          "total": null,
+          "median": null
+        },
+        "repairAttempts": {
+          "observed": 0,
+          "missing": 31,
+          "total": null,
+          "median": null
+        },
+        "recoveryAttempts": {
+          "observed": 0,
+          "missing": 31,
+          "total": null,
+          "median": null
+        },
+        "recoverySuccesses": {
+          "observed": 0,
+          "missing": 31,
+          "total": null,
+          "median": null
+        }
+      }
+    }
+  },
+  "paired": {
+    "v3OnlyPassed": 0,
+    "v2OnlyPassed": 0,
+    "bothPassed": 0,
+    "neitherPassed": 5,
+    "missingPairs": 26,
+    "incompatibleModels": 0
+  },
+  "releaseReady": false,
+  "releaseReviewRequired": [
+    "verified run artifacts and approved budget",
+    "predeclared quality/cost/time gates",
+    "real endpoint and cross-platform evidence",
+    "coverage and statistical review"
+  ]
+}

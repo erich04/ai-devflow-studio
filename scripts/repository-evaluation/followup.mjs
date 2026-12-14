@@ -1,7 +1,7 @@
 // Review the published observations offline. This can check consistency and
 // provenance, not recreate model responses or authenticate a provider invoice.
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
@@ -64,6 +64,145 @@ function windowValid(window, duration) {
         (count(window.upperMs) && window.upperMs >= window.lowerMs && window.upperMs <= duration)))
   )
 }
+function checkedActivity(row, a) {
+  if (row.engine === 'native-v3') {
+    const v = a.verification,
+      h = a.timing
+    requireMatch(
+      count(v.repairs) &&
+        count(v.failures) &&
+        v.repairs <= v.failures &&
+        count(h.authorCalls) &&
+        count(h.completeAuthorCalls) &&
+        h.completeAuthorCalls <= h.authorCalls &&
+        h.authorCalls <= row.calls &&
+        count(h.overlappingCodingMs) &&
+        count(h.authorRequestMs) &&
+        h.overlappingCodingMs <= h.authorRequestMs &&
+        (h.firstOfferMs === null || (count(h.firstOfferMs) && h.firstOfferMs <= row.durationMs)),
+      'Native activity',
+    )
+    return v.repairs
+  } else requireMatch(a.verification === null && a.timing === null, 'OpenCode activity')
+  return 0
+}
+
+// The local follow-up is a known-task diagnostic. Compare the observed
+// prefix to the original order, including the unchanged Native control.
+// Only the first group has comparable per-tool timing across these engines.
+export function verifyLocalRepeat({ source, plan, observations, activity, interruption }) {
+  const { operatorTemplate, ...controls } = plan.controls
+  const settings = [
+    'model',
+    'provider',
+    'gguf',
+    'settings',
+    'temperature',
+    'randomSeed',
+    'seedMapDigest',
+    'opencodeVersion',
+    'opencodeHash',
+    'serverHash',
+    'limits',
+    'poolDigest',
+    'releaseDigest',
+    'publicDigest',
+    'briefsDigest',
+    'schedule',
+  ]
+  requireMatch(
+    plan.closure === 1 &&
+      plan.provider === 'loopback' &&
+      plan.maxCny === 0 &&
+      hash(source.frozenDigest) &&
+      plan.followup?.source === source.frozenDigest &&
+      hash(plan.frozenDigest) &&
+      plan.frozenDigest === activity.plan &&
+      source.newSha === plan.oldSha &&
+      plan.oldSha === operatorTemplate &&
+      isDeepStrictEqual(source.controls, controls) &&
+      settings.every((key) => source[key] !== undefined && isDeepStrictEqual(source[key], plan[key])),
+    'local repeat inputs',
+  )
+  const limit = plan.followup.until
+  const observed = observations.length
+  requireMatch(
+    count(limit) && limit > 0 && limit <= plan.schedule.length && observed <= limit,
+    'local repeat size',
+  )
+  const interrupted = observed < limit ? 1 : 0
+  const unstarted = limit - observed - interrupted
+  if (interrupted) {
+    const item = plan.schedule[observed],
+      stop = interruption
+    // A failed startup without a ledger has no trial receipt. It must not
+    // enter the measured rows, nor be replaced by a later successful run.
+    requireMatch(
+      stop?.plan === plan.frozenDigest &&
+        stop.index === observed &&
+        stop.scopeId === item.scopeId &&
+        item.engine === 'opencode' &&
+        stop.status === 'environment_startup_timeout' &&
+        count(stop.durationMs) &&
+        stop.durationMs > 0 &&
+        stop.reportedCalls === 0 &&
+        stop.closed === false &&
+        stop.ledgerPresent === false &&
+        stop.unstarted === unstarted &&
+        [stop.startedDigest, stop.trialDigest, stop.eventsDigest, stop.operatorDigest].every(hash) &&
+        !observations.some((row) => row.trialDigest === stop.trialDigest),
+      'interrupted local trial',
+    )
+  } else requireMatch(interruption === undefined, 'unexpected interruption')
+  const seen = new Set()
+  let timed = 0,
+    repairs = 0,
+    written = 0
+  for (const [i, row] of observations.entries()) {
+    const { scopeId, engine } = plan.schedule[i]
+    requireMatch(
+      !seen.has(scopeId) &&
+        row.scopeId === scopeId &&
+        row.engine === engine &&
+        row.attempt === 'first' &&
+        hash(row.trialDigest) &&
+        row.seal.when === 'trial_closed',
+      'local repeat order',
+    )
+    seen.add(scopeId)
+    if (!scopeId.startsWith('repo-')) continue
+    const a = activity.rows[timed++]
+    requireMatch(
+      a?.scopeId === scopeId &&
+        !('transport' in a) &&
+        a.trialDigest === row.trialDigest &&
+        windowValid(a.firstWrite, row.durationMs),
+      'local timing',
+    )
+    repairs += checkedActivity(row, a)
+    if (row.engine === 'native-v3') {
+      const input = a.timing.authorInput
+      requireMatch(
+        input &&
+          count(input.bytes) &&
+          count(input.expandedBytes) &&
+          count(input.references) &&
+          count(input.referencedCalls) &&
+          input.referencedCalls <= a.timing.authorCalls &&
+          input.referencedCalls <= input.references &&
+          input.references <= 6 * input.referencedCalls &&
+          (a.timing.authorCalls === 0) === (input.bytes === 0) &&
+          (input.references === 0 ? input.bytes === input.expandedBytes : input.bytes < input.expandedBytes) &&
+          (scopeId.endsWith('/new') || input.references === 0),
+        'author input sizes',
+      )
+    }
+    if (a.firstWrite) written++
+  }
+  requireMatch(timed === activity.rows.length, 'extra timing')
+  return { observed, timed, firstWrites: written, repairs, interrupted, unstarted }
+}
+
 export function verifyFollowup({ plan, observations, activity, scoring }) {
   const scope = diagnosticSchedule(plan)
   requireMatch(
@@ -98,25 +237,7 @@ export function verifyFollowup({ plan, observations, activity, scoring }) {
       'transmission or edit',
     )
     requests += t.checked
-    if (row.engine === 'native-v3') {
-      const v = a.verification,
-        h = a.timing
-      requireMatch(
-        count(v.repairs) &&
-          count(v.failures) &&
-          v.repairs <= v.failures &&
-          count(h.authorCalls) &&
-          count(h.completeAuthorCalls) &&
-          h.completeAuthorCalls <= h.authorCalls &&
-          h.authorCalls <= row.calls &&
-          count(h.overlappingCodingMs) &&
-          count(h.authorRequestMs) &&
-          h.overlappingCodingMs <= h.authorRequestMs &&
-          (h.firstOfferMs === null || (count(h.firstOfferMs) && h.firstOfferMs <= row.durationMs)),
-        'Native activity',
-      )
-      repairs += v.repairs
-    } else requireMatch(a.verification === null && a.timing === null, 'OpenCode activity')
+    repairs += checkedActivity(row, a)
   }
   return { observed: scope.length, requests, repairs, prReady: observations.filter((o) => o.prReady).length }
 }
@@ -307,6 +428,72 @@ export function studioSummary(
   return { requests, technical, interrupted, reviewedDelivery }
 }
 
+// A private draft and a delivery with added tests answer different questions.
+// Check their bindings and the recorded source-only runs without rescoring either.
+export function sourceOnlyReplay({ plan, observations, replay, draftOnly = false }) {
+  const typed = (result) =>
+    result.code === 0 && result.signal === null && result.timedOut === false && hash(result.digest)
+  const passed = (result, expected) =>
+    result.code === 0 &&
+    result.total === expected &&
+    result.green === expected &&
+    result.red === 0 &&
+    hash(result.reportDigest)
+  requireMatch(
+    replay.digest === plan.frozenDigest &&
+      replay.id === 'repo-09' &&
+      typed(replay.baseline) &&
+      replay.rows.length === (draftOnly ? 1 : 2),
+    'source replay',
+  )
+  const variants = ['new', 'opencode']
+  for (const [index, row] of replay.rows.entries()) {
+    const variant = variants[index],
+      draft = variant === 'new'
+    const source = observations.find((item) => item.scopeId === row.scopeId)
+    const patch = draft ? source?.diagnostic : source?.files
+    requireMatch(
+      source?.scopeId === replay.id + '/' + variant &&
+        source.trialDigest === row.trialDigest &&
+        row.patchDigest === (draft ? patch.patchDigest : source.patchDigest) &&
+        patch.production === 1 &&
+        isDeepStrictEqual(patch.productionPaths, ['apps/api/src/server-request.ts']) &&
+        source.requiresTest &&
+        !source.prReady &&
+        !source.effectiveTests &&
+        hash(row.source) &&
+        typed(row.typecheck),
+      'source replay binding',
+    )
+    if (draft) {
+      requireMatch(
+        source.files.production === 0 &&
+          !source.independentPassed &&
+          patch.matchesDelivery === false &&
+          patch.newTests.length === 0 &&
+          source.seal.candidateView.visibleChanges === 1 &&
+          passed(row.publicCheck, source.publicExpected) &&
+          passed(row.independent, source.expected),
+        'private draft',
+      )
+    } else {
+      requireMatch(
+        source.publicPassed &&
+          source.independentPassed &&
+          patch.newTests.length === 1 &&
+          row.failedByTypeError === 4 &&
+          row.typeErrorsInAddedTests === 4,
+        'test diagnostics',
+      )
+    }
+  }
+  return {
+    taskId: replay.id,
+    replayed: replay.rows.length,
+    typed: replay.rows.filter((r) => typed(r.typecheck)).length,
+  }
+}
+
 export function checkPublications(repository) {
   const data = join(repository, original),
     folder = join(repository, experience)
@@ -329,11 +516,29 @@ export function checkPublications(repository) {
     summaries[name] = results
     parent = plan.frozenDigest
   }
-  const recheck = join(folder, 'recheck')
-  if (existsSync(join(recheck, 'plan.json'))) {
-    const summary = replayArchive(repository, data, recheck)
-    requireMatch(!summary.releaseReady, 'local diagnostic')
-    summaries.local = { observed: summary.observed }
+  const originalLocal = readJson(join(data, 'plan.json'))
+  for (const [name, relative] of [
+    ['local', 'recheck'],
+    ['targeted', 'recheck/targeted'],
+  ]) {
+    const root = join(folder, relative)
+    const summary = replayArchive(repository, data, root)
+    const read = (file) => readJson(join(root, file + '.json'))
+    const result = verifyLocalRepeat({
+      source: originalLocal,
+      plan: read('plan'),
+      observations: [...read('holdout').rows, ...read('historical').rows],
+      activity: read('activity'),
+      ...(name === 'local' ? { interruption: read('interruption') } : {}),
+    })
+    requireMatch(!summary.releaseReady && summary.observed === result.observed, 'local diagnostic')
+    summaries[name] = result
+    summaries[name === 'local' ? 'sourceOnly' : 'targetedSourceOnly'] = sourceOnlyReplay({
+      plan: read('plan'),
+      observations: read('holdout').rows,
+      replay: read('source-only'),
+      draftOnly: name === 'targeted',
+    })
   }
   const studio = studioSummary(readJson(join(folder, 'studio', 'observations.json')), repository)
   return { controls, ...summaries, studio }

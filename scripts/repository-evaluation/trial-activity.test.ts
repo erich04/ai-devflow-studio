@@ -1,6 +1,8 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto'
 import { expect, it } from 'vitest'
 import {
+  authorInputSize,
   verificationTransitions,
   activityTimes,
   nativeWindow,
@@ -194,4 +196,27 @@ it('tracks a private failure followed by the same checks on a code-only repair',
     expect(verificationTransitions({ revisions, deliveryEvidence: values }).repairs).toBe(0)
   }
   expect(verificationTransitions({ revisions, deliveryEvidence: attempts.slice().reverse() }).repairs).toBe(0)
+})
+
+it('counts only private author input and verifies references against the earlier message', () => {
+  const files = Array(1050).fill('测试')
+  const original = JSON.stringify({ files })
+  const digest = createHash('sha256').update(JSON.stringify(files)).digest('hex')
+  const next = (ref: string) => JSON.stringify({ reusedEvidence: { instruction: 'repeat', files: ref } })
+  const user = (content: string) => ({ role: 'user', content })
+  const call = (messages: unknown[], purpose = 'coding-acceptance-plan') => ({
+    request: { messages, nativeOperation: { purpose } },
+  })
+  const messages = [user(original), { role: 'assistant', content: '' }, { role: 'tool', content: 'x' }]
+  const actual = [...messages, user(next(digest))]
+  const repeated = [...messages, user(original)]
+  const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v))
+  expect(authorInputSize([call(actual), call(repeated), call(repeated, 'coding')])).toEqual({
+    bytes: bytes(actual) + bytes(repeated),
+    expandedBytes: 2 * bytes(repeated),
+    references: 1,
+    referencedCalls: 1,
+  })
+  expect(() => authorInputSize([call([...messages, user(next('0'.repeat(64)))])])).toThrow(/author reference/)
+  expect(() => authorInputSize([call([user(next(digest))])])).toThrow(/author reference/)
 })

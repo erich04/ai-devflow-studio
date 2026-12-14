@@ -1,7 +1,13 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { verifyFollowup, verifyPublicControls, studioSummary } from './followup.mjs'
+import {
+  sourceOnlyReplay,
+  verifyLocalRepeat,
+  verifyFollowup,
+  verifyPublicControls,
+  studioSummary,
+} from './followup.mjs'
 import { diagnosticSchedule } from './study.mjs'
 const folder = 'docs/validation/2026-12-13-harness-experience/'
 function json(name: string) {
@@ -114,4 +120,125 @@ it('binds the diagnostic budget to the same subset at launch and grading', () =>
       plan: { ...sample().plan, followup: { ...sample().plan.followup, singleScope: '' } },
     }),
   ).toThrow()
+})
+
+it('compares sealed local repeats only with their matching initial model, budgets and task order', () => {
+  function loadRound() {
+    return {
+      source: json('../2026-12-13-repository-evaluation/plan'),
+      plan: json('recheck/plan'),
+      observations: [...json('recheck/holdout').rows, ...json('recheck/historical').rows],
+      activity: json('recheck/activity'),
+      interruption: json('recheck/interruption'),
+    }
+  }
+  expect(verifyLocalRepeat(loadRound())).toMatchObject({ observed: 40, timed: 30, interrupted: 1, unstarted: 4 })
+  for (const change of [
+    (sample: ReturnType<typeof loadRound>) => sample.plan.limits.maxSteps++,
+    (sample: ReturnType<typeof loadRound>) => (sample.plan.controls.operatorTemplate = sample.plan.newSha),
+    (sample: ReturnType<typeof loadRound>) => (sample.plan.followup.source = 'a'.repeat(64)),
+    (sample: ReturnType<typeof loadRound>) => sample.plan.temperature++,
+    (sample: ReturnType<typeof loadRound>) => (sample.interruption = null),
+    (sample: ReturnType<typeof loadRound>) => (sample.interruption.closed = true),
+    (sample: ReturnType<typeof loadRound>) => (sample.interruption.plan = '0'.repeat(64)),
+    (sample: ReturnType<typeof loadRound>) => sample.interruption.index--,
+    (sample: ReturnType<typeof loadRound>) => (sample.interruption.scopeId = sample.observations.at(-1).scopeId),
+    (sample: ReturnType<typeof loadRound>) => sample.interruption.reportedCalls++,
+    (sample: ReturnType<typeof loadRound>) => sample.interruption.unstarted++,
+    (sample: ReturnType<typeof loadRound>) =>
+      (sample.interruption.trialDigest = sample.observations.at(-1).trialDigest),
+    (sample: ReturnType<typeof loadRound>) => sample.observations.pop(),
+    (sample: ReturnType<typeof loadRound>) => sample.observations.reverse(),
+    (sample: ReturnType<typeof loadRound>) => sample.activity.rows.reverse(),
+    (sample: ReturnType<typeof loadRound>) => (sample.activity.rows[0].firstWrite = { lowerMs: 100, upperMs: 10 }),
+    (sample: ReturnType<typeof loadRound>) => (sample.activity.rows[0].trialDigest = 'a'.repeat(64)),
+    (sample: ReturnType<typeof loadRound>) => (sample.activity.rows[0].transport = {}),
+    (sample: ReturnType<typeof loadRound>) => sample.activity.rows[0].timing.authorInput.expandedBytes++,
+    (sample: ReturnType<typeof loadRound>) => (sample.activity.rows[0].timing.authorInput.referencedCalls = 1000),
+    (sample: ReturnType<typeof loadRound>) => sample.activity.rows.pop(),
+  ]) {
+    const sample = loadRound()
+    change(sample)
+    expect(() => verifyLocalRepeat(sample)).toThrow()
+  }
+})
+
+it('separates a source-only replay from the original delivery and the added tests', () => {
+  function inputs() {
+    return {
+      plan: json('recheck/plan'),
+      observations: json('recheck/holdout').rows,
+      replay: json('recheck/source-only'),
+    }
+  }
+  expect(sourceOnlyReplay(inputs())).toMatchObject({ taskId: 'repo-09', replayed: 2, typed: 2 })
+  for (const mutate of [
+    (s: ReturnType<typeof inputs>) => s.replay.rows.pop(),
+    (s: ReturnType<typeof inputs>) => s.replay.rows.reverse(),
+    (s: ReturnType<typeof inputs>) => s.replay.rows[0].independent.green--,
+    (s: ReturnType<typeof inputs>) => s.replay.rows[0].publicCheck.total--,
+    (s: ReturnType<typeof inputs>) => (s.replay.rows[1].trialDigest = '0'.repeat(64)),
+    (s: ReturnType<typeof inputs>) => (s.replay.rows[1].typecheck.code = 1),
+    (s: ReturnType<typeof inputs>) => (s.replay.rows[1].failedByTypeError = 0),
+    (s: ReturnType<typeof inputs>) =>
+      (s.replay.rows[0].patchDigest = s.observations.find(
+        (v: { scopeId: string }) => v.scopeId === 'repo-09/new',
+      ).patchDigest),
+    (s: ReturnType<typeof inputs>) =>
+      (s.observations.find((v: { scopeId: string }) => v.scopeId === 'repo-09/opencode').effectiveTests = true),
+    (s: ReturnType<typeof inputs>) =>
+      (s.observations.find((v: { scopeId: string }) => v.scopeId === 'repo-09/new').files.production = 1),
+  ]) {
+    const data = inputs()
+    mutate(data)
+    expect(() => sourceOnlyReplay(data)).toThrow()
+  }
+})
+
+it('keeps the ten known correction tasks separate from the broader follow-up', () => {
+  const sample = {
+    source: json('../2026-12-13-repository-evaluation/plan'),
+    plan: json('recheck/targeted/plan'),
+    observations: [...json('recheck/targeted/holdout').rows, ...json('recheck/targeted/historical').rows],
+    activity: json('recheck/targeted/activity'),
+  }
+  expect(verifyLocalRepeat(sample)).toMatchObject({ observed: 45, timed: 30, interrupted: 0, unstarted: 0 })
+  expect(sample.plan.newSha).not.toEqual(json('recheck/plan').newSha)
+  expect(json('recheck/targeted/historical').rows).toHaveLength(15)
+  sample.observations[0] = json('recheck/holdout').rows[0]
+  expect(() => verifyLocalRepeat(sample)).toThrow()
+})
+
+it("never promotes the later private patch or borrows its predecessor's test reports", () => {
+  const get = () => ({
+    plan: json('recheck/targeted/plan'),
+    observations: json('recheck/targeted/holdout').rows,
+    replay: json('recheck/targeted/source-only'),
+    draftOnly: true,
+  })
+  const sample = get()
+  expect(sourceOnlyReplay(sample)).toEqual({ taskId: 'repo-09', replayed: 1, typed: 1 })
+  expect(() => sourceOnlyReplay({ ...sample, draftOnly: false })).toThrow()
+  expect(() => sourceOnlyReplay({ ...sample, replay: json('recheck/source-only') })).toThrow()
+  const old = json('recheck/source-only').rows[0]
+  expect(old.patchDigest).not.toEqual(sample.replay.rows[0].patchDigest)
+  for (const field of ['patchDigest', 'trialDigest']) {
+    const changed = get()
+    changed.replay.rows[0][field] = old[field]
+    expect(() => sourceOnlyReplay(changed)).toThrow()
+  }
+  for (const change of [
+    (s: ReturnType<typeof get>) => s.replay.rows[0].publicCheck.green--,
+    (s: ReturnType<typeof get>) => s.replay.rows[0].independent.total--,
+    (s: ReturnType<typeof get>) => (s.replay.rows[0].typecheck.timedOut = true),
+    (s: ReturnType<typeof get>) =>
+      (s.observations.find((r: { scopeId: string }) => r.scopeId === 'repo-09/new').prReady = true),
+    (s: ReturnType<typeof get>) =>
+      (s.observations.find((r: { scopeId: string }) => r.scopeId === 'repo-09/new').diagnostic.matchesDelivery =
+        true),
+  ]) {
+    const changed = get()
+    change(changed)
+    expect(() => sourceOnlyReplay(changed)).toThrow()
+  }
 })

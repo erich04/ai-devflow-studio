@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -41,6 +42,46 @@ export function nativeWindow(receipts, models, start) {
 }
 // Request wall time includes network and server time. It omits local setup.
 // A proposal may be blocked before the host creates a reviewable revision.
+// Local request records include incomplete calls. Only account for the message
+// array. Reconstruct what the same correction would cost in UTF-8 bytes with
+// its repeated fields inlined. Never export the baseline or the answers.
+export function authorInputSize(models) {
+  const summary = { bytes: 0, expandedBytes: 0, references: 0, referencedCalls: 0 }
+  const size = (messages) => Buffer.byteLength(JSON.stringify(messages))
+  for (const { request } of models) {
+    if (request?.nativeOperation?.purpose !== 'coding-acceptance-plan') continue
+    const { messages } = request
+    const bytes = size(messages)
+    summary.bytes += bytes
+    const last = messages.at(-1)
+    const current = last?.role === 'user' ? JSON.parse(last.content) : {}
+    if (!Object.hasOwn(current, 'reusedEvidence')) {
+      summary.expandedBytes += bytes
+      continue
+    }
+    const first = messages[0]
+    if (messages.length < 2 || first.role !== 'user') throw Error('Missing author reference')
+    const prior = JSON.parse(first.content)
+    const { instruction, ...refs } = current.reusedEvidence
+    delete current.reusedEvidence
+    if (!instruction || !Object.keys(refs).length) throw Error('Empty author reference')
+    for (const [field, digest] of Object.entries(refs)) {
+      if (
+        !Object.hasOwn(prior, field) ||
+        !Array.isArray(prior[field]) ||
+        Object.hasOwn(current, field) ||
+        createHash('sha256').update(JSON.stringify(prior[field])).digest('hex') !== digest
+      )
+        throw Error('Invalid author reference')
+      Object.defineProperty(current, field, { value: prior[field], enumerable: true })
+      summary.references++
+    }
+    summary.referencedCalls++
+    summary.expandedBytes += size([...messages.slice(0, -1), { ...last, content: JSON.stringify(current) }])
+  }
+  return summary
+}
+
 export function activityTimes(models, start) {
   const author = 'coding-acceptance-plan'
   const calls = models.map((m) => ({
@@ -216,9 +257,10 @@ async function activity(root, trial, screened) {
     const models = (await load('model')).sort((a, b) => a.index - b.index)
     firstWrite = nativeWindow(session.toolReceipts, models, start)
     timing = activityTimes(models, start)
+    if (!screened) timing.authorInput = authorInputSize(models)
     verification = verificationTransitions(session)
   }
-  if (!screened) return { firstWrite, timing }
+  if (!screened) return { firstWrite, timing, verification }
   const sent = await load('outbound'),
     values = []
   for (const wire of names.filter((n) => /^wire-\d+\.json$/u.test(n))) {
