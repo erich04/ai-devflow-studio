@@ -61,7 +61,7 @@ it('runs offload, file readback and a single provider-rejected overflow recovery
       return
     }
     let name = 'report_blocked', args: Record<string, unknown> = { reason: 'Completed the readback and recorded the context boundary.' }
-    if (count === 1) { name = 'search_text'; args = { query: 'longMatch', glob: 'logs.ts', limit: 30 } }
+    if (count === 1) { name = 'glob_files'; args = { pattern: 'inventory-*.ts', limit: 100 } }
     if (count === 2) {
       const content = String(wire.messages.at(-1).content.at(-1).content)
       reference = /<persisted-output path="([^"]+)"/u.exec(content)?.[1] ?? ''
@@ -77,14 +77,19 @@ it('runs offload, file readback and a single provider-rejected overflow recovery
   if (!addr || typeof addr === 'string') throw new Error('Missing loopback address')
   const wire = createOpenAiCompatibleAgentProvider({ wireProtocol: 'anthropic_messages', model: 'fixture', apiKey: 'local', baseUrl: 'http://127.0.0.1:' + addr.port })
   const fixture = await codingHarnessFixture(wire.completeNativeConversation!, undefined, { serializeNativeRequest: wire.serializeNativeRequest! }, undefined, {
-    baselineFiles: { 'logs.ts': ('// longMatch ' + 'z'.repeat(470) + '\n').repeat(50) },
+    // Search pages now stop before the offload boundary. A real file listing
+    // can still cross it without changing the production or readback limits.
+    baselineFiles: Object.fromEntries(Array.from({ length: 96 }, (_, i) => [
+      `inventory-${i}-${'public-module-'.repeat(6)}.ts`, 'export {}\n',
+    ])),
   })
   try {
     await fixture.authorize(); await fixture.executor.settled('coding')
     const session = (await fixture.store.getNativeCodingSession('native-coding'))!
     expect(count).toBe(5)
     expect(reference).toMatch(/^\.devflow-output\//u)
-    expect(session.toolReceipts.map(r => r.name)).toEqual(['search_text', 'read_file', 'read_file'])
+    expect(session.toolReceipts.map(r => r.name)).toEqual(['glob_files', 'read_file', 'read_file'])
+    expect(session.toolReceipts[0]!.result).toMatchObject({ totalFiles: 96, returned: 96 })
     const original = JSON.stringify(session.toolReceipts[0]!.result)
     expect(Buffer.byteLength(original)).toBeGreaterThan(16384)
     expect(session.toolReceipts[1]!.result).toMatchObject({ content: original.slice(0, 16000), nextOffset: 16000 })
