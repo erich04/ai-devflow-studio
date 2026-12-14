@@ -313,6 +313,7 @@ export class NativeCodingLoop {
     return this.change(id, session => {
       if (session.status !== 'paused' || session.attempts.some(item => item.status === 'started' || (item.status === 'unknown' && !item.acknowledgedBy))) throw new Error('Reconciliation required before resuming')
       session.status = session.question ? 'waiting_input' : session.permissions.some(permission => permission.objectiveVersion === session.objectiveVersion && permission.decision === 'pending') ? 'waiting_permission' : 'ready'
+      delete session.reviewOnResume
       delete session.pauseReason; session.progressFingerprints = []; delete session.progressReads; delete session.progressNudge; delete session.invalidToolBatches
     })
   }

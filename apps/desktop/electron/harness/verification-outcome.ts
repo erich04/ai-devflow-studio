@@ -1,4 +1,40 @@
 import type { CodingDeliveryEvidence } from '../coding-evidence-v3'
+import type { NativeCodingSession } from '../native-coding-session'
+
+export class ExpiredCodingGrant extends Error {
+  constructor() {
+    super('authorization_expired')
+  }
+}
+
+/** A continuation points to an immutable revision. The old approval can
+ * never be reused, even when a separate authorization has been renewed. */
+export function holdReview(
+  session: NativeCodingSession,
+  revisionDigest: string,
+  reason: 'authorization_expired' | 'fast_verification_interrupted' | 'task_limit',
+) {
+  session.status = 'paused'
+  session.pauseReason = reason
+  session.reviewOnResume = revisionDigest
+}
+
+// An instruction given while paused belongs to the next objective. It
+// invalidates the old approval without implying the delivery files drifted.
+export function resumesReview(session: NativeCodingSession, currentDigest: string | undefined) {
+  if (session.status !== 'paused' || session.pendingInput.length) return false
+  if (session.reviewOnResume !== undefined) {
+    if (currentDigest === session.reviewOnResume) return true
+  } else {
+    if (session.pauseReason !== 'fast_verification_interrupted')
+      return session.pauseReason === 'delivery_restored_after_restart'
+    // Older checkpoints recorded the revision only in the verifier receipt.
+    const last = session.deliveryEvidence.at(-1)
+    if (session.mode === 'fast' && last && retryableVerification(last) && last.revisionDigest === currentDigest)
+      return true
+  }
+  throw new Error('Interrupted verification no longer matches the active revision')
+}
 
 // The command result can be a composite of public tests and an independent
 // verifier. Neither an interruption nor an unusable check is a repair attempt.

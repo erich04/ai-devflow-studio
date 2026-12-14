@@ -26,7 +26,7 @@ import { createNativeCodingTools } from './native-coding-tools'
 import { CodingCandidateWorkspace, codingDigest, snapshotCodingTree, type CodingRevision } from './coding-candidate-workspace'
 import { CodingCommandRunner, type CodingCommandPlan, type CodingExecutionProfile } from './coding-command-runner'
 import { codingCommandFeedback } from './coding-command-feedback'
-import { countsAsRepair, inconclusiveVerification, interruptionAdvice, retryableVerification } from './harness/verification-outcome'
+import { countsAsRepair, ExpiredCodingGrant, holdReview, inconclusiveVerification, interruptionAdvice, resumesReview, retryableVerification } from './harness/verification-outcome'
 import { applyAndVerifyCodingRevision, recoverCodingDelivery, type CodingVerificationResult } from './coding-evidence-v3'
 import { codingCommandWithDependencyCache, codingDependencyCacheOptions, codingDependencyPlan, codingShellPlan, prepareCodingDependencies } from './coding-dependency-preparation'
 import { pendingCodingPermission } from './harness/permissions'
@@ -168,7 +168,7 @@ function createHarnessService(host: HarnessHost): Harness {
   async function assertGrantCurrent(session: NativeCodingSession) {
     await checkMemory(session)
     if (!(Date.parse(session.binding!.authorizationExpiresAt ?? session.createdAt) > Date.now()))
-      throw new Error('authorization_expired')
+      throw new ExpiredCodingGrant()
     if (session.parent) {
       const parent = await read(session.parent.codingRunId)
       if (session.parent.role === 'reviewer') {
@@ -745,7 +745,11 @@ function createHarnessService(host: HarnessHost): Harness {
       // discard them while a child is still running under the previous grant.
       await stopChildren(session, false, assertAuthority)
       const expiresAt = new Date(Date.now() + 24 * 60 * 60_000).toISOString()
-      await mutate(id, draft => { draft.binding!.authorizationExpiresAt = expiresAt; draft.commands.push({ id: command.commandId, digest: fingerprint }) })
+      await mutate(id, draft => {
+        draft.binding!.authorizationExpiresAt = expiresAt
+        if (draft.reviewOnResume) draft.pauseReason = 'review_after_renewal'
+        draft.commands.push({ id: command.commandId, digest: fingerprint })
+      })
       cores.delete(id)
       for (const child of session.children.filter(item => item.state === 'active')) { await mutate(child.codingRunId, draft => { draft.binding!.authorizationExpiresAt = expiresAt }); cores.delete(child.codingRunId) }
       for (const worker of await codingAcceptanceWorkers(host.store, session)) if (!terminal(worker)) {
@@ -846,6 +850,30 @@ function createHarnessService(host: HarnessHost): Harness {
       schedule(id, assertAuthority)
     } else {
       const core = await loadCore(session, assertAuthority)
+      const hasReviewGrant = async (revision: CodingRevision, decision?: (draft: NativeCodingSession) => void) => {
+        const current = await read(id)
+        if (current.version !== command.expectedVersion || revisionFor(current)?.digest !== revision.digest)
+          throw new Error('Stale coding approval')
+        let reason: 'authorization_expired' | 'task_limit'
+        try {
+          await assertGrantCurrent(current)
+          if (codingActiveMilliseconds(current.activity) < current.limits.maxActiveMilliseconds) return true
+          reason = 'task_limit'
+        } catch (error) {
+          if (!(error instanceof ExpiredCodingGrant)) throw error
+          reason = 'authorization_expired'
+        }
+        // An incomplete decision must leave the review open. Check the same
+        // requirements without recording any sign-off or override.
+        if (decision) decision(structuredClone(current))
+        await mutate(id, draft => {
+          if (draft.version !== current.version) throw new Error('Stale coding approval')
+          holdReview(draft, revision.digest, reason)
+          draft.commands.push({ id: command.commandId, digest: fingerprint })
+        })
+        await publish(await read(id))
+        return false
+      }
       const reviewEntry =
         (command.type === 'approve' || command.type === 'reject' || command.type === 'compare_tests') &&
         session.children.find((c) => c.reviewRevision === command.revisionDigest)
@@ -942,25 +970,33 @@ function createHarnessService(host: HarnessHost): Harness {
         for (const entry of session.children.filter(child => child.state === 'active')) await mutate(entry.codingRunId, draft => { draft.limits.maxSteps = command.maxSteps; draft.limits.maxActiveMilliseconds = command.maxActiveMilliseconds })
         for (const worker of await codingAcceptanceWorkers(host.store, session)) if (!terminal(worker))
           await mutate(worker.codingRunId, draft => { draft.limits.maxSteps = command.maxSteps; draft.limits.maxActiveMilliseconds = command.maxActiveMilliseconds })
-      } else if (command.type === 'pause') { await core.loop.pause(session.id); await core.commands.cancelAll(); await jobs.get(id) }
+      } else if (command.type === 'pause') {
+        // A verification interrupted out of band has already restored or
+        // quarantined the delivery. Keep that more specific checkpoint.
+        if (session.status !== 'delivery_conflict' && !(session.status === 'paused' && session.reviewOnResume))
+          await core.loop.pause(session.id)
+        await core.commands.cancelAll()
+        await jobs.get(id)
+      }
       else if (command.type === 'cancel') { await stopChildren(session, true, assertAuthority); await core.loop.pause(session.id); await core.commands.cancelAll(); await jobs.get(id); await core.loop.cancel(session.id) }
       else if (command.type === 'resume') {
-        const retryVerification = session.pauseReason === 'fast_verification_interrupted'
-        if (session.status === 'paused' && (session.pauseReason === 'delivery_restored_after_restart' || retryVerification)) {
-          const revision = revisionFor(session)
-          if (retryVerification) {
-            const last = session.deliveryEvidence.at(-1)
-            if (session.mode !== 'fast' || !last || !retryableVerification(last) || last.revisionDigest !== revision?.digest)
-              throw new Error('Interrupted verification no longer matches the active revision')
-          }
+        const revision = revisionFor(session)
+        if (resumesReview(session, revision?.digest)) {
+          if (revision && !(await hasReviewGrant(revision))) return result(id)
           const delivery = await snapshotCodingTree(core.workspace.identity.delivery, core.workspace.identity.base.excludedPaths)
-          if (!revision || session.pendingInput.length || revision.policyVersion !== session.binding!.request.authority.policyVersion ||
+          if (!revision || revision.policyVersion !== session.binding!.request.authority.policyVersion ||
             delivery.digest !== revision.base.digest || (await core.workspace.inspect()).digest !== revision.target.digest) {
             await mutate(id, draft => { draft.status = 'delivery_conflict'; draft.pauseReason = 'delivery_reconciliation_required' })
           } else {
-            // Recovery restored D, not the human's approval. Re-display the
-            // immutable revision and require a new approval and verification.
-            await mutate(id, draft => { draft.status = 'review'; delete draft.pauseReason })
+            // Neither rollback nor renewal restores a human approval.
+            if (!(await hasReviewGrant(revision))) return result(id)
+            await mutate(id, draft => {
+              if (draft.status !== 'paused' || draft.pendingInput.length || revisionFor(draft)?.digest !== revision.digest)
+                throw new Error('Interrupted verification changed')
+              draft.status = 'review'
+              delete draft.pauseReason
+              delete draft.reviewOnResume
+            })
           }
         } else {
           const workers = await codingAcceptanceWorkers(host.store, session)
@@ -1014,13 +1050,21 @@ function createHarnessService(host: HarnessHost): Harness {
           if (draft.status !== 'review' || draft.pendingInput.length || draft.objectiveVersion !== command.objectiveVersion || revisionFor(draft)?.digest !== command.revisionDigest) throw new Error('Stale revision')
           settleReview(draft, review, 'reject')
           settleComparison(draft, 'reject')
-          draft.commands.push({ id: command.commandId, digest: fingerprint })
+          draft.commands.push({ id: command.commandId, digest: fingerprint, rejectedRevision: command.revisionDigest })
           draft.status = 'ready'; draft.transcript.push({ role: 'user', content: '用户拒绝这份修订，请继续调查和改进；不能再次提交相同内容作为成功。' })
         }); schedule(id, assertAuthority)
       } else if (command.type === 'approve') {
         if (session.parent) throw new Error('Child results must be explicitly merged into their parent candidate')
         const revision = revisionFor(session)
         if (session.status !== 'review' || session.pendingInput.length || !revision || revision.digest !== command.revisionDigest || session.objectiveVersion !== command.objectiveVersion) throw new Error('Stale coding approval')
+        const confirmDecision = (draft: NativeCodingSession) => {
+          settleReview(draft, review, 'approve', command.reviewOverride)
+          settleComparison(draft, 'approve', command.comparisonOverride)
+          const confirmed = new Set(command.confirmedCriteria ?? [])
+          if (draft.acceptance.some(criterion => !confirmed.has(criterion.id)) || [...confirmed].some(id => !draft.acceptance.some(criterion => criterion.id === id))) throw new Error('Explicitly review every sourced acceptance criterion before final approval')
+          for (const criterion of draft.acceptance) { criterion.resolution = 'human_confirmed'; criterion.objectiveVersion = draft.objectiveVersion; criterion.revisionDigest = command.revisionDigest }
+        }
+        if (!(await hasReviewGrant(revision, confirmDecision))) return result(id)
         if (core.commands.hasActiveCommands) throw new Error('Candidate writers are still active')
         if (session.binding!.manualValidationPlan ? !command.manualValidationEvidence : command.manualValidationEvidence !== undefined) throw new Error('人工验收必须事先选择计划，并在批准确切修订时填写人工检查依据。')
         if (session.binding!.approvedVerification && !currentApprovedVerification(session)) throw new Error('Approved acceptance source changed')
@@ -1029,25 +1073,36 @@ function createHarnessService(host: HarnessHost): Harness {
         const examples = await baseAcceptanceFor(session, session.binding!.profile, !!session.binding!.manualValidationPlan)
         await mutate(id, draft => {
           if (draft.status !== 'review' || draft.pendingInput.length || draft.objectiveVersion !== command.objectiveVersion || revisionFor(draft)?.digest !== command.revisionDigest) throw new Error('Stale coding approval')
-          settleReview(draft, review, 'approve', command.reviewOverride)
-          settleComparison(draft, 'approve', command.comparisonOverride)
-          const confirmed = new Set(command.confirmedCriteria ?? [])
-          if (draft.acceptance.some(criterion => !confirmed.has(criterion.id)) || [...confirmed].some(id => !draft.acceptance.some(criterion => criterion.id === id))) throw new Error('Explicitly review every sourced acceptance criterion before final approval')
-          for (const criterion of draft.acceptance) { criterion.resolution = 'human_confirmed'; criterion.objectiveVersion = draft.objectiveVersion; criterion.revisionDigest = command.revisionDigest }
+          confirmDecision(draft)
           draft.status = 'applying'; draft.commands.push({ id: command.commandId, digest: fingerprint })
         })
         const verificationController = new AbortController(); verifications.set(id, verificationController)
+        let expired = false
+        const expiresAt = Date.parse(session.binding!.authorizationExpiresAt ?? session.createdAt)
+        const expiryTimer = setTimeout(() => {
+          if (verificationController.signal.aborted) return
+          expired = true
+          verificationController.abort()
+        }, Math.max(0, expiresAt - Date.now()))
         const assertVerification = async () => {
           verificationController.signal.throwIfAborted()
           await assertAuthority()
-          await checkMemory(session)
-          assertCodingTestInputAuthority(await read(id), revision)
+          const current = await read(id)
+          try {
+            await assertGrantCurrent(current)
+          } catch (error) {
+            expired = error instanceof ExpiredCodingGrant
+            throw error
+          }
+          assertCodingTestInputAuthority(current, revision)
+          verificationController.signal.throwIfAborted()
         }
         const evidence = await applyAndVerifyCodingRevision({ workspace: core.workspace, revision,
           ...(session.binding!.manualValidationPlan ? { manualAcceptance: { plan: session.binding!.manualValidationPlan, notes: command.manualValidationEvidence!, actorId: session.binding!.context.requestedBy, confirmedAt: new Date().toISOString() } } : {}),
           approval: { id: command.commandId, revisionDigest: revision.digest, objectiveVersion: session.objectiveVersion, policyVersion: session.binding!.request.authority.policyVersion, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() },
           assertAuthority: assertVerification,
           verify: async directory => {
+            await assertVerification()
             await mutate(id, draft => { draft.status = 'verifying' })
             const bundle = examples ? await prepareAcceptance(examples.base, directory) : undefined
             const publicVerification = async (): Promise<CodingVerificationResult> => {
@@ -1056,6 +1111,7 @@ function createHarnessService(host: HarnessHost): Harness {
               await restoreCodingDependencySeed({ workspace: core.workspace, directory, plan: dependencies, signal: verificationController.signal })
               await prepareCodingDependencies({ directory, profile: session.binding!.profile, excludedPaths: revision.base.excludedPaths, runner: core.commands, operationId: `${session.id}:verify:${command.commandId}`, plan: dependencies, signal: verificationController.signal, final: true })
               const logId = `${session.id}:verify:${command.commandId}`
+              await assertVerification()
               await core.commands.start(logId, session.binding!.testPlan, directory, verificationController.signal)
               const tested = await core.commands.wait(logId)
               const publicVerification = await codingCommandFeedback(core.commands, tested)
@@ -1089,11 +1145,27 @@ function createHarnessService(host: HarnessHost): Harness {
             if (tested.status === 'passed' && session.binding!.independentVerificationRequired) {
               const plan = currentIndependentChecks(session)
               if (!plan || plan.baselineDigest !== revision.base.digest || session.binding!.testPlanDigest !== codingDigest(JSON.stringify({ testPlan: session.binding!.testPlan, independentChecks: plan.digest }))) throw new Error('Frozen independent acceptance changed')
+              await assertVerification()
               const independentVerification = await runIndependentChecks({ plan, baseline: core.workspace, runner: core.commands, directory, profile: session.binding!.profile, operationId: `${session.id}:independent:${command.commandId}`, signal: verificationController.signal })
               return { ...tested, exitCode: independentVerification.status === 'passed' ? 0 : 1, status: independentVerification.status === 'invalid' ? 'failed' : independentVerification.status, independentVerification }
             }
             return tested
-          } }).catch(async error => { await mutate(id, draft => { if (draft.status === 'applying') { draft.status = 'paused'; draft.pauseReason = error instanceof Error ? error.message : 'Application did not start' } }); throw error }).finally(() => { verifications.delete(id) })
+          } }).catch(async error => {
+            await mutate(id, draft => {
+              if (draft.status !== 'applying') return
+              if (expired) holdReview(draft, revision.digest, 'authorization_expired')
+              else if (draft.mode === 'fast' && verificationController.signal.aborted)
+                holdReview(draft, revision.digest, 'fast_verification_interrupted')
+              else {
+                draft.status = 'paused'
+                draft.pauseReason = error instanceof Error ? error.message : 'Application did not start'
+              }
+            })
+            throw error
+          }).finally(() => {
+            clearTimeout(expiryTimer)
+            verifications.delete(id)
+          })
         await mutate(id, draft => {
           draft.deliveryEvidence.push(evidence)
           completeCodingPlan(draft, evidence)
@@ -1109,10 +1181,11 @@ function createHarnessService(host: HarnessHost): Harness {
           else delete draft.pauseReason
           // Fixed Fast cannot run diagnostics. Keep the original candidate
           // available for deliberate re-approval without another model edit.
-          if (draft.mode === 'fast' && retryableVerification(evidence)) {
-            draft.status = 'paused'
-            draft.pauseReason = 'fast_verification_interrupted'
-          }
+          const stopped = evidence.status === 'evidence_invalid' && verificationController.signal.aborted && !verifierInvalid
+          if (expired && evidence.status === 'evidence_invalid')
+            holdReview(draft, revision.digest, 'authorization_expired')
+          else if (draft.mode === 'fast' && (retryableVerification(evidence) || stopped))
+            holdReview(draft, revision.digest, 'fast_verification_interrupted')
           if (draft.status === 'paused' || draft.status === 'ready') {
             draft.transcript.push({ role: 'user', content: JSON.stringify({ finalVerification: evidence, deliveryRestored: true,
               failedRequirements: evidence.result?.independentVerification?.failedRequirements?.length ? evidence.result.independentVerification.failedRequirements : currentIndependentChecks(draft)?.criteria.filter(item => evidence.result?.independentVerification?.failedCriteria.includes(item.id)),

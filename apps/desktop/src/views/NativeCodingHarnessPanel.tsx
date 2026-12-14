@@ -33,6 +33,7 @@ const pauseReasons: Record<string, string> = {
   task_bytes: '任务剩余的请求字节不足，本次没有发送。请缩小范围或核对任务预算。',
   task_calls: '任务允许的请求次数已用完，本次没有发送。请核对任务预算。',
   fast_investigation_limit: 'Fast 已用完快速调查次数。请补充目标文件和修改范围后继续，或用 Agent 开始新任务。',
+  review_after_renewal: '执行授权已续签。点“继续”核对原修订，重新批准后才能验收。',
   fast_verification_interrupted: '本次验收超时或被取消，工作区已恢复，返修次数不变。排查后点“继续”可重新查看原修订，再次批准后才会重新验收。',
   fast_needs_tools: '当前需要运行检查。请排查验收环境，或用 Agent 继续调查。',
   fast_repair_limit: 'Fast 已用完一次返修机会。请检查失败记录，补充说明后继续，或用 Agent 开始新任务。',

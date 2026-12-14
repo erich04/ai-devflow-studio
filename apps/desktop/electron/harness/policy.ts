@@ -60,12 +60,15 @@ function latestEdit(session: NativeCodingSession) {
 function fastReviews(session: NativeCodingSession) {
   const verdicts = new Map(session.deliveryEvidence.map(item => [item.revisionDigest, item]))
   const active = session.revisions.filter(item => item.objectiveVersion === session.objectiveVersion)
+  // A user can reject a previously interrupted revision at the next review.
+  // Keep the interrupted evidence but honor that later decision exactly once.
+  const declined = new Set(session.commands.flatMap(command => command.rejectedRevision ? [command.rejectedRevision] : []))
   const rejected = active.filter(revision => {
     const result = verdicts.get(revision.digest)
-    return !result || countsAsRepair(result)
+    return declined.has(revision.digest) || !result || countsAsRepair(result)
   })
   const last = active.at(-1)
-  const evidence = last && verdicts.get(last.digest)
+  const evidence = last && !declined.has(last.digest) && verdicts.get(last.digest)
   return {
     rejected: rejected.length,
     interrupted: evidence && (evidence.status === 'evidence_invalid' || inconclusiveVerification(evidence)),
