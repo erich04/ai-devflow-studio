@@ -26,6 +26,7 @@ import { updateNativeCodingSession, type NativeCodingSession, type CodingModelAt
 import { codingContext, codingHistory, codingProjection, codingSummaryFallback } from './native-coding-context'
 import { IndependentCoverageMismatch, fixtureSelectionFromResponse, fixtureChecksFromResponse, independentCheckRequest, independentCheckSourceDigest, independentChecksFromResponse, currentIndependentChecks, currentApprovedVerification, needsIndependentChecks, type FrozenIndependentChecks } from './native-coding-independent-verification'
 import { NoFixtureChangeWitness, FixtureCaseCorrection, InvalidFixtureDraft } from './native-coding-fixture-cases'
+import { selectionProblem } from './harness/coverage-repair'
 import type { IndependentPreflight } from './native-coding-check-preflight'
 import { developmentState, focusDevelopment } from './harness/development'
 import { countsAsRepair } from './harness/verification-outcome'
@@ -736,7 +737,10 @@ export class NativeCodingLoop {
               if (draft.pendingInput.length || draft.objectiveVersion !== planning.source.objectiveVersion || independentCheckSourceDigest(draft) !== planning.source.sourceDigest) return
               draft.independentVerification ??= { plans: [], humanInputs: [] }
               draft.independentVerification.drafts ??= []
+              const problem = planning.phase === 'select' && receivedTurn && !outputTruncated && !invalidEnvelope
+                ? selectionProblem(error) : undefined
               draft.independentVerification.drafts.push({ attemptId, ...(receivedTurn ? {authorTurn:receivedTurn} : {}), objectiveVersion: planning.source.objectiveVersion, sourceDigest: planning.source.sourceDigest,
+                ...(problem && { selectionProblem: problem }),
                 ...(outputTruncated && { truncated: true as const }),
                 ...(error instanceof FixtureCaseCorrection ? {partial:error.partial} : {}),
                 ...(error instanceof NoFixtureChangeWitness ? {reselect:true} : {}),

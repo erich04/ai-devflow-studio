@@ -1,7 +1,8 @@
 // @vitest-environment node
-import { readFile, rm } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { CodingCommandRunner } from './coding-command-runner'
 import type { NativeConversationRequest } from '@ai-devflow/shared'
 import { codingHarnessFixture, codingToolReply } from './native-coding-test-fixture'
 import { createLocalStore } from './local-store'
@@ -421,3 +422,86 @@ it('counts only editable text reads and keeps a binary probe out of Auto promoti
   expect(view.status).toBe('review')
   expect(view.revision?.files.map(file => file.path)).toEqual(['value.ts'])
 }, 20_000)
+
+
+it.each(['resume', 'drift'])(
+  'checks the exact Fast revision before re-approval and keeps its one repair (%s)',
+  async (flow) => {
+    const initial = 'export const value = 2\n',
+      fixed = 'export const value = 3\n'
+    const requests: NativeConversationRequest[] = []
+    const f = await codingHarnessFixture(
+      async (request) => {
+        requests.push(request)
+        if (requests.length === 1) return read()
+        if (requests.length === 2) return edit('edit', original, initial)
+        if (requests.length === 3) return edit('repair', initial, fixed)
+        return codingToolReply('stop', 'report_blocked', { reason: 'Unexpected model call' })
+      },
+      "node -e \"process.exit(require('fs').readFileSync('value.ts','utf8').includes('= 3')?0:1)\"",
+      {},
+      undefined,
+      { mode: 'fast' },
+    )
+    fixtures.push(f)
+    await f.authorize()
+    await f.executor.settled('coding')
+    const revision = (await f.get()).snapshot.revision!.digest
+    const wait = CodingCommandRunner.prototype.wait
+    const spy = vi.spyOn(CodingCommandRunner.prototype, 'wait').mockImplementation(async function (
+      this: CodingCommandRunner,
+      id,
+    ) {
+      const receipt = await wait.call(this, id)
+      if (id.endsWith(':verify:approve-1')) return { ...receipt, status: 'timed_out' as const, exitCode: null }
+      if (id.endsWith(':verify:approve-2')) return { ...receipt, status: 'cancelled' as const, exitCode: null }
+      return receipt
+    })
+    try {
+      for (const n of [1, 2]) {
+        await approve(f, n)
+        await f.executor.settled('coding')
+        const paused = (await f.get()).snapshot
+        expect(paused).toMatchObject({ status: 'paused', pauseReason: 'fast_verification_interrupted' })
+        expect(paused.independentVerification?.repairRounds).toBe(0)
+        expect(requests).toHaveLength(2)
+        expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(original)
+        const drift = flow === 'drift' && n === 2
+        if (drift) await writeFile(path.join(f.delivery, 'value.ts'), '// user edit')
+        const retried = await f.executor.harness!.command(
+          {
+            type: 'resume',
+            protocolVersion: 2,
+            codingRunId: 'coding',
+            commandId: 'review-' + n,
+            expectedVersion: paused.version,
+          },
+          async () => {},
+        )
+        if (drift) {
+          expect(retried.snapshot.status).toBe('delivery_conflict')
+          expect(requests).toHaveLength(2)
+          expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe('// user edit')
+          return
+        }
+        expect(retried.snapshot.status).toBe('review')
+        expect(retried.snapshot.revision?.digest).toBe(revision)
+        expect(requests).toHaveLength(2)
+        expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(original)
+      }
+    } finally {
+      spy.mockRestore()
+    }
+    await approve(f, 3)
+    await f.executor.settled('coding')
+    const repaired = (await f.get()).snapshot
+    expect(repaired.status).toBe('review')
+    expect(repaired.revision?.digest).not.toBe(revision)
+    expect(repaired.independentVerification?.repairRounds).toBe(1)
+    expect(requests).toHaveLength(3)
+    const accepted = await approve(f, 4)
+    expect(accepted.snapshot.status).toBe('completed')
+    expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(fixed)
+  },
+  30_000,
+)

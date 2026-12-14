@@ -36,11 +36,14 @@ export function deliveryAdvice(
         ? row(receipts[latestEdit]?.result)?.revision
         : latest.target.digest
   if (typeof snapshot !== 'string') return
-  const revision = versions
-    .filter((item) => item.target.digest === snapshot && item.testPlanDigest === latest.testPlanDigest)
-    .at(-1)
-  if (!revision) return
-  const evidence = session.deliveryEvidence.filter((item) => item.revisionDigest === revision.digest).at(-1)
+  // A manual rejection has no verification record. Re-submitting the same
+  // bytes must not hide an earlier verdict or carry it to another test plan.
+  const matching = new Set(
+    versions
+      .filter((item) => item.target.digest === snapshot && item.testPlanDigest === latest.testPlanDigest)
+      .map((item) => item.digest),
+  )
+  const evidence = session.deliveryEvidence.filter((item) => matching.has(item.revisionDigest)).at(-1)
   if (evidence?.status !== 'test_failed') return
   const interruption = inconclusiveVerification(evidence)
   if (interruption === 'invalid' || interruption === 'cancelled') {

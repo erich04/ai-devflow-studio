@@ -26,7 +26,7 @@ import { createNativeCodingTools } from './native-coding-tools'
 import { CodingCandidateWorkspace, codingDigest, snapshotCodingTree, type CodingRevision } from './coding-candidate-workspace'
 import { CodingCommandRunner, type CodingCommandPlan, type CodingExecutionProfile } from './coding-command-runner'
 import { codingCommandFeedback } from './coding-command-feedback'
-import { countsAsRepair, inconclusiveVerification, interruptionAdvice } from './harness/verification-outcome'
+import { countsAsRepair, inconclusiveVerification, interruptionAdvice, retryableVerification } from './harness/verification-outcome'
 import { applyAndVerifyCodingRevision, recoverCodingDelivery, type CodingVerificationResult } from './coding-evidence-v3'
 import { codingCommandWithDependencyCache, codingDependencyCacheOptions, codingDependencyPlan, codingShellPlan, prepareCodingDependencies } from './coding-dependency-preparation'
 import { pendingCodingPermission } from './harness/permissions'
@@ -945,8 +945,14 @@ function createHarnessService(host: HarnessHost): Harness {
       } else if (command.type === 'pause') { await core.loop.pause(session.id); await core.commands.cancelAll(); await jobs.get(id) }
       else if (command.type === 'cancel') { await stopChildren(session, true, assertAuthority); await core.loop.pause(session.id); await core.commands.cancelAll(); await jobs.get(id); await core.loop.cancel(session.id) }
       else if (command.type === 'resume') {
-        if (session.status === 'paused' && session.pauseReason === 'delivery_restored_after_restart') {
+        const retryVerification = session.pauseReason === 'fast_verification_interrupted'
+        if (session.status === 'paused' && (session.pauseReason === 'delivery_restored_after_restart' || retryVerification)) {
           const revision = revisionFor(session)
+          if (retryVerification) {
+            const last = session.deliveryEvidence.at(-1)
+            if (session.mode !== 'fast' || !last || !retryableVerification(last) || last.revisionDigest !== revision?.digest)
+              throw new Error('Interrupted verification no longer matches the active revision')
+          }
           const delivery = await snapshotCodingTree(core.workspace.identity.delivery, core.workspace.identity.base.excludedPaths)
           if (!revision || session.pendingInput.length || revision.policyVersion !== session.binding!.request.authority.policyVersion ||
             delivery.digest !== revision.base.digest || (await core.workspace.inspect()).digest !== revision.target.digest) {
@@ -1101,6 +1107,12 @@ function createHarnessService(host: HarnessHost): Harness {
           // It describes the previous revision, not a pause in the next one.
           if (draft.status === 'paused') draft.pauseReason = verifierInvalid ? 'independent_verification_invalid' : evidence.status === 'evidence_invalid' ? 'invalid_test_plan' : 'final_test_failed'
           else delete draft.pauseReason
+          // Fixed Fast cannot run diagnostics. Keep the original candidate
+          // available for deliberate re-approval without another model edit.
+          if (draft.mode === 'fast' && retryableVerification(evidence)) {
+            draft.status = 'paused'
+            draft.pauseReason = 'fast_verification_interrupted'
+          }
           if (draft.status === 'paused' || draft.status === 'ready') {
             draft.transcript.push({ role: 'user', content: JSON.stringify({ finalVerification: evidence, deliveryRestored: true,
               failedRequirements: evidence.result?.independentVerification?.failedRequirements?.length ? evidence.result.independentVerification.failedRequirements : currentIndependentChecks(draft)?.criteria.filter(item => evidence.result?.independentVerification?.failedCriteria.includes(item.id)),

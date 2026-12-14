@@ -55,7 +55,7 @@ export type AcceptancePlanning = {
   amendments?: Variations
   fieldRepairs?: FieldRepairInput[]
   freshCaseDraft?: true
-  appendOnly?: true
+  appendOnly?: ReadonlySet<string>
 }
 const string = { type: 'string' }
 function selectTool(keys: string[], sourceIds: string[], repair?: SelectionRepair): ReadOnlyFunctionDefinition {
@@ -575,7 +575,10 @@ export async function fixturePlanning(
   schema.properties.cases.items.properties.scenario = { type: 'string', enum: pendingScenarios.map((s) => s.id) }
   const scopes = [...new Set(selectedFixtures.flatMap((f) => f.examples.flatMap((e) => e.throughLineOptions)))]
   const properties = schema.properties.cases.items.properties
-  const { amendments, fresh, appendOnly } = variationRecovery(source, scenarios, history)
+  const { amendments, fresh, mixed } = variationRecovery(source, scenarios, history)
+  // A single schema describes every case. Remove numbered edits only if
+  // every requested scenario had competing operations in the rejected turn.
+  const appendOnly = mixed.size > 0 && mixed.size === scenarios.length
   if (appendOnly) {
     delete properties.edits
     properties.append = {
@@ -615,7 +618,7 @@ export async function fixturePlanning(
     phase: 'cases',
     ...(amendments.size ? { amendments } : {}),
     ...(fresh || corrections ? { freshCaseDraft: true } : {}),
-    ...(appendOnly ? {appendOnly:true as const} : {}),
+    ...(mixed.size ? { appendOnly: mixed } : {}),
     ...(corrections && { fieldRepairs: corrections.inputs }),
     scenarioBatch: pendingScenarios.map((s) => s.id),
     requireWitness,
@@ -654,6 +657,8 @@ export async function fixturePlanning(
             changeWitness: witness,
             ...(appendOnly ? {
               retry: 'Use only scenario, baseline, append and applicable contrast or throughLine fields. Omit previous code. Cover all requested scenario IDs.'
+            } : mixed.size ? {
+              retry: 'For ' + [...mixed].join(', ') + ' only, supply a new append from the original control. Do not combine it with edits or reuse either disputed operation. Other scenarios keep their normal choices.'
             } : fresh ? {
               retry: 'The same submission failed twice. Work from the original numbered control again. Read correction first. Try a different stimulus or append a small separate exercise. Omit throughLine when keeping the complete control.',
             } : {}),

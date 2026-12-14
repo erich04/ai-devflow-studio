@@ -3,9 +3,12 @@ import { it, expect } from 'vitest'
 import { capturePrivateAuthorTurn } from '../native-coding-author-continuation'
 import { fixturePlanning } from '../native-coding-fixture-planning'
 import { fixtureTemplate } from '../native-coding-fixture-cases'
-import { fixtureSelectionFromResponse } from '../native-coding-independent-verification'
+import {
+  fixtureSelectionFromResponse,
+  validateIndependentVerification,
+} from '../native-coding-independent-verification'
 import { codingToolReply } from '../native-coding-test-fixture'
-import { selectionRepair } from './coverage-repair'
+import { selectionProblem, selectionRepair } from './coverage-repair'
 
 const source = {
   objectiveVersion: 1,
@@ -214,4 +217,80 @@ it('rebuilds a confirmed conflict after a restart without granting coverage to a
   const unresolved = selectionRepair(source, fixtures, [conflict])
   if (!unresolved) throw Error('Expected an unconfirmed conflict')
   expect(() => fixtureSelectionFromResponse({ ...plan, repair: unresolved }, add)).toThrow()
+})
+
+it('validates a full resubmission that confirms all overlaps and keeps only real gaps for the next turn', () => {
+  const conflict = disputed(['r1.2'])
+  const repair = selectionRepair(source, fixtures, [conflict])
+  if (!repair) throw Error('Missing conflict')
+  const repeat = {
+    scenarios: [{ ...row('r1.1', 'r1.2'), precondition: 'Order is eligible and open' }, row('r2.1')],
+    contextOnly: [],
+    keepAsBehavior: ['r1.2'],
+    alsoCovers: [],
+  }
+  const read = (v: object) => fixtureSelectionFromResponse({ ...plan, repair }, reply(v))
+  expect(() => read(repeat)).toThrow(/r1\.3/)
+  expect(() => read({ ...repeat, alsoCovers: [{ scenario: 's1', unit: 'r1.3' }] })).toThrow()
+  const next = { ...logged(repeat), attemptId: 'part', feedback: 'Incomplete independent behavior coverage.' }
+  const recovered = selectionRepair(source, fixtures, [next, conflict])
+  if (!recovered) throw Error('Expected revalidated proposal')
+  expect(recovered.pending).toEqual(['r1.3'])
+  expect(recovered.kept.scenarios[0]?.precondition).toBe('Order is eligible and open')
+  expect(recovered.conflicts).toBeUndefined()
+  const complete = fixtureSelectionFromResponse({ ...plan, repair: recovered }, reply(draft('r1.3')))
+  expect(complete.scenarios).toHaveLength(3)
+  expect(read({ ...repeat, scenarios: [...repeat.scenarios, row('r1.3')] }).scenarios).toHaveLength(3)
+  // A complete plan can only contradict a proposed resolution in a fresh submission.
+  expect(() =>
+    read({
+      ...repeat,
+      scenarios: [row('r1.1', 'r1.3'), row('r2.1')],
+      contextOnly: [{ unit: 'r1.2', reason: 'explanation' }],
+    }),
+  ).toThrow()
+  expect(() =>
+    read({ ...repeat, scenarios: [...repeat.scenarios, row('r1.3')], keepAsBehavior: ['r1.3'] }),
+  ).toThrow()
+})
+
+it('records a typed gap and checks it against the private author turn independently of the displayed feedback', () => {
+  function classify(value: unknown) {
+    try {
+      fixtureSelectionFromResponse(plan, reply(value))
+    } catch (error) {
+      return selectionProblem(error)
+    }
+    throw Error('Expected rejection')
+  }
+  const item = disputed(['r1.2'])
+  const problem = classify({
+    scenarios: [row('r1.1', 'r1.2'), row('r2.1')],
+    contextOnly: [{ unit: 'r1.2', reason: 'context' }],
+  })
+  expect(problem).toEqual({ kind: 'overlap', unit: 'r1.2' })
+  expect(classify(draft('r1.1'))).toEqual({ kind: 'missing' })
+  expect(classify({ scenarios: [{}] })).toBeUndefined()
+  if (!problem) throw Error('Missing typed reason')
+  const entry = { ...item, selectionProblem: problem, feedback: 'Localized message' }
+  const state = { plans: [], humanInputs: [], drafts: [entry] }
+  expect(() => validateIndependentVerification(state)).not.toThrow()
+  expect(selectionRepair(source, fixtures, [entry])?.conflicts).toEqual(['r1.2'])
+  expect(
+    selectionRepair(source, fixtures, [{ ...item, selectionProblem: { kind: 'overlap', unit: 'r1.1' } }]),
+  ).toBeUndefined()
+  expect(selectionRepair(source, fixtures, [{ ...item, selectionProblem: { kind: 'missing' } }])).toBeUndefined()
+  for (const bad of [
+    { kind: 'overlap', unit: 'r0.0' },
+    { kind: 'missing', unit: 'r1.2' },
+    { kind: 'other' },
+    null,
+  ]) {
+    expect(() =>
+      validateIndependentVerification({
+        ...state,
+        drafts: [{ ...entry, selectionProblem: bad as typeof problem }],
+      }),
+    ).toThrow()
+  }
 })

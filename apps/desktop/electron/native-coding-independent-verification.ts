@@ -1,7 +1,7 @@
 import { boundedCodingPaths, codingIdentifiers, privateCodingPath, rankCodingPaths } from './coding-repository-focus'
 import { focusFixtureEvidence } from './native-coding-acceptance-context'
 import { resolveVariation, variationConflict, type Variation } from './harness/case-amendment'
-import { assembleSelection } from './harness/coverage-repair'
+import { assembleSelection, validSelectionProblem, type SelectionProblem } from './harness/coverage-repair'
 import { validPrivateAuthorTurn, type PrivateAuthorTurn } from './native-coding-author-continuation'
 import { requestsTimeBoundary, hasClockStimulus } from './native-coding-clock-fixtures'
 import { hasCommitThenLostReply, lostReplyHelper, requestsLostAcknowledgement } from './harness/lost-reply'
@@ -45,7 +45,7 @@ export type IndependentCheckResult = {
 export type IndependentVerificationState = {
   plans: FrozenIndependentChecks[]
   humanInputs: Array<{ id: string; text: string; objectiveVersion: number; answer?: string }>
-  drafts?: Array<{ attemptId: string; objectiveVersion: number; sourceDigest: string; feedback: string; truncated?: true; authorTurn?:PrivateAuthorTurn; preflightStatus?: 'valid' | 'invalid' | 'unavailable'; correctCases?: true; reselect?:true; progress?:true; retainedCaseIds?:string[]; partial?:PartialFixtureCases; plan?: FrozenIndependentChecks; selection?: FixtureSelection }>
+  drafts?: Array<{ attemptId: string; objectiveVersion: number; sourceDigest: string; feedback: string; selectionProblem?: SelectionProblem; truncated?: true; authorTurn?:PrivateAuthorTurn; preflightStatus?: 'valid' | 'invalid' | 'unavailable'; correctCases?: true; reselect?:true; progress?:true; retainedCaseIds?:string[]; partial?:PartialFixtureCases; plan?: FrozenIndependentChecks; selection?: FixtureSelection }>
 }
 const digestPattern = /^[a-f0-9]{64}$/u
 const identifier = /^[a-zA-Z0-9_.:-]{1,200}$/u
@@ -94,6 +94,10 @@ export function validateIndependentVerification(state: IndependentVerificationSt
   for (const draft of state.drafts ?? []) {
     if (draft.truncated !== undefined && (draft.truncated !== true || draft.plan || draft.partial || draft.selection || draft.preflightStatus)) throw new Error('Invalid output truncation receipt')
     if (draft.authorTurn !== undefined && !validPrivateAuthorTurn(draft.authorTurn)) throw new Error('Invalid private author continuation')
+    if (draft.selectionProblem !== undefined && (
+      !validSelectionProblem(draft.selectionProblem) || draft.authorTurn?.assistant.tool_calls?.[0]?.function.name !== 'select_behavior_contract' ||
+      draft.selection || draft.plan || draft.partial || draft.preflightStatus || draft.reselect || draft.truncated
+    )) throw new Error('Invalid selection repair receipt')
     if (draft.reselect !== undefined && (draft.reselect!==true || draft.plan || draft.partial || draft.preflightStatus || draft.selection)) throw new Error('Invalid fixture re-selection receipt')
     if (draft.partial && (draft.selection || draft.plan || draft.preflightStatus || !validPartialFixtureCases(draft.partial))) throw new Error('Invalid partial independent fixture draft')
     if (draft.progress !== undefined && (draft.progress !== true || !draft.partial || draft.reselect || draft.correctCases)) throw new Error('Invalid independent author progress')
@@ -418,7 +422,7 @@ export function fixtureChecksFromResponse(
       if (anchor?.control === undefined) throw new InvalidFixtureDraft('Missing public control')
       const control = scopedPublicFixture(fixture!.path, anchor.control, reply.throughLine)
       const extension = Object.hasOwn(reply, 'append')
-      if (planning.appendOnly && !extension) throw new InvalidFixtureDraft('Provide a fresh append for each requested scenario')
+      if (planning.appendOnly?.has(id) && !extension) throw new InvalidFixtureDraft('Provide a fresh append for this scenario')
       if (extension && (Object.hasOwn(reply, 'edits') || typeof reply.append !== 'string' || !reply.append.trim()))
         throw new InvalidFixtureDraft(variationConflict)
       // Translate only an explicit append. Run all the normal variation, witness

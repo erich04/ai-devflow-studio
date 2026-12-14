@@ -151,3 +151,61 @@ it('asks for a fresh append after a mixed submission without choosing either of 
     shape((await build([{ ...rejected, authorTurn: { ...authorTurn, digest: 'a'.repeat(64) } }]))!).properties,
   ).toHaveProperty('edits')
 })
+
+it('only asks the disputed scenario to start over and still accepts numbered edits in its sibling', async () => {
+  const { hash, path, source } = fixture
+  const workspace = {
+    identity: { base: { files: [{ hash, path, size: Buffer.byteLength(source), mode: 0o644 }] } },
+    blob: async () => Buffer.from(source),
+  } as unknown as Parameters<typeof fixturePlanning>[1]
+  const spec = {
+    ...p.source,
+    criteria: [...p.source.criteria, { id: 'oneMore', sourceRef: 'approved', text: 'Allow a third item.' }],
+  }
+  const base = { sourceDigest: spec.sourceDigest, objectiveVersion: spec.objectiveVersion }
+  const other = { ...p.selection!.scenarios[0]!, units: ['r2.1'], precondition: 'Quantity of three' }
+  const selection = { scenarios: [...p.selection!.scenarios, other], contextOnly: [] }
+  const selected = { ...base, attemptId: 'select', feedback: 'selected', selection }
+  const build = (drafts: NonNullable<IndependentVerificationState['drafts']>) =>
+    fixturePlanning(spec, workspace, [path], { plans: [], humanInputs: [], drafts: [selected, ...drafts] }, true)
+  const first = await build([])
+  if (!first) throw Error('Missing initial cases')
+  const changed = (text: string) => [
+    { line: fixture.anchors[0]!.control!.split('\n').length + 1, deleteCount: 0, insert: text },
+  ]
+  const sibling = { scenario: 's2', baseline: 'fail', edits: changed('  expect(total(price,3)).toBe(15)') }
+  const call = (args: object, includeOther: boolean) =>
+    codingToolReply('vary', 'submit_fixture_cases', {
+      cases: [{ scenario: 's1', baseline: 'fail', ...args }, ...(includeOther ? [sibling] : [])],
+    })
+  for (const includeOther of [false, true]) {
+    const conflict = call({ append, edits: changed('const discarded = true') }, includeOther)
+    const authorTurn = capturePrivateAuthorTurn(
+      spec.baselineDigest,
+      first.request.messages,
+      conflict.assistantMessage,
+    )!
+    const retry = await build([
+      {
+        ...base,
+        authorTurn,
+        attemptId: 'mixed',
+        feedback: 's1: Specify either append with a new exercise or numbered edits, never both',
+      },
+    ])
+    if (!retry) throw Error('Missing retry')
+    const shape = JSON.parse(JSON.stringify(retry.request.tools[0]!.function.parameters)).properties.cases.items
+    expect(shape.properties).toHaveProperty('edits')
+    expect(shape.required).not.toContain('append')
+    const instruction = JSON.parse(retry.request.messages[0]!.content!).retry
+    expect(instruction).toContain('s1')
+    expect(instruction).not.toContain('s2')
+    const freeze = (choice: object) =>
+      fixtureChecksFromResponse(retry, call(choice, true), '2026-12-13T18:00:00.000Z')
+    expect(() => freeze({ edits: changed(append) })).toThrow(/fresh append/)
+    const fixed = freeze({ append })
+    expect(fixed.checks).toHaveLength(2)
+    expect(fixed.checks[1]?.body).toContain('total(price,3)')
+    expect(() => validateFrozenIndependentChecks(fixed)).not.toThrow()
+  }
+})

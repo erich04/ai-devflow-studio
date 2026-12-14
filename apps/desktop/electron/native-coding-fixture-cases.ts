@@ -20,6 +20,11 @@ export class MissingFixtureCoverage extends InvalidFixtureDraft {
     super(message)
   }
 }
+export class RepeatedFixtureCoverage extends InvalidFixtureDraft {
+  constructor(readonly unit: string) {
+    super(`Source ${unit} is already covered. Do not repeat a behavioral or previously noted span in contextOnly.`)
+  }
+}
 export class NoFixtureChangeWitness extends InvalidFixtureDraft {
   constructor() {
     super(
@@ -686,10 +691,7 @@ export function bindFixtureCases(sources: AcceptanceCriterion[], fixtures: Fixtu
         throw new InvalidFixtureDraft(
           `contextOnly.unit takes an approved source ID such as r1.1. ${note.unit} is a public fixture key; omit unused fixture keys and keep only uncovered source spans.`,
         )
-      if (byId.has(note.unit) && covered.has(note.unit))
-        throw new InvalidFixtureDraft(
-          `Source ${note.unit} is already covered. Do not repeat a behavioral or previously noted span in contextOnly.`,
-        )
+      if (byId.has(note.unit) && covered.has(note.unit)) throw new RepeatedFixtureCoverage(note.unit)
     }
     if (
       !record(note) ||

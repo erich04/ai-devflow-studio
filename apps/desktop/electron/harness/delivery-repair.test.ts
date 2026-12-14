@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import { createNativeCodingSession, type CodingToolReceipt } from '../native-coding-session'
 import type { IndependentCheckResult } from '../native-coding-independent-verification'
 import { developmentState } from './development'
+import { fastRound, fastBoundary } from './policy'
 
 function submitted(status: IndependentCheckResult['status'] = 'failed') {
   const now = new Date().toISOString()
@@ -240,3 +241,47 @@ it('does not count an unstable or changed earlier selection as a successful repe
   run()
   expect(state().next).toBe('replan')
 })
+
+it('does not let a rejected re-submission conceal the last verdict on the same bytes and plan', () => {
+  const { session, run, state } = submitted()
+  const first = session.revisions[0]!
+  const again = { ...first, id: 'rev-again', digest: 'revision-again' }
+  session.revisions.push(again)
+  session.toolReceipts.push({
+    ...session.toolReceipts[2]!,
+    id: 'proposal-again',
+    result: { revisionId: again.id, digest: again.digest },
+  })
+  // Reject before approval. There is no second verification record.
+  run()
+  expect(state().next).toBe('repair_behavior')
+  again.testPlanDigest = 'other-plan'
+  expect(state().next).toBe('propose')
+  again.testPlanDigest = first.testPlanDigest
+  // The old result must not win when a newer verification actually ran.
+  session.deliveryEvidence.push({
+    ...session.deliveryEvidence[0]!,
+    id: 'cancelled-proof',
+    revisionDigest: again.digest,
+    result: { exitCode: null, status: 'cancelled', logId: 'second' },
+  })
+  expect(state().next).toBe('reconcile')
+})
+
+it.each(['timed_out', 'cancelled', 'invalid'] as const)(
+  'routes a %s verifier to investigation in Auto without charging a Fast repair',
+  (status) => {
+    const { session } = submitted(status)
+    session.mode = 'auto'
+    expect(fastRound(session)).toBe('initial')
+    expect(fastBoundary(session)).toBe('needs_tools')
+    const second = { ...session.revisions[0]!, id: 'next', digest: 'next-revision' }
+    session.revisions.push(second)
+    session.deliveryEvidence.push({ ...submitted().session.deliveryEvidence[0]!, revisionDigest: second.digest })
+    expect(fastRound(session)).toBe('repair')
+    expect(fastBoundary(session)).toBeUndefined()
+    // A later manual rejection still consumes the one Fast re-submission.
+    session.revisions.push({ ...second, id: 'review3', digest: 'manual-rejection' })
+    expect(fastBoundary(session)).toBe('repair_limit')
+  },
+)

@@ -2,6 +2,7 @@ import { validPrivateAuthorTurn } from '../native-coding-author-continuation'
 import {
   InvalidFixtureDraft,
   MissingFixtureCoverage,
+  RepeatedFixtureCoverage,
   readFixtureSelection,
   type FixtureTemplate,
 } from '../native-coding-fixture-cases'
@@ -9,6 +10,34 @@ import type {
   IndependentCheckSource,
   IndependentVerificationState,
 } from '../native-coding-independent-verification'
+
+export type SelectionProblem = { kind: 'missing' } | { kind: 'overlap'; unit: string }
+
+export function selectionProblem(error: unknown): SelectionProblem | undefined {
+  if (error instanceof RepeatedFixtureCoverage) return { kind: 'overlap', unit: error.unit }
+  if (error instanceof MissingFixtureCoverage) return { kind: 'missing' }
+}
+
+export function validSelectionProblem(value: unknown): value is SelectionProblem {
+  if (!value || typeof value !== 'object' || !('kind' in value)) return false
+  if (value.kind === 'missing') return Object.keys(value).length === 1
+  return (
+    value.kind === 'overlap' &&
+    Object.keys(value).length === 2 &&
+    'unit' in value &&
+    typeof value.unit === 'string' &&
+    value.unit.length <= 40 &&
+    /^r[1-9]\d*\.[1-9]\d*$/u.test(value.unit)
+  )
+}
+
+// Drafts written before typed failures only have the original English feedback.
+// The reconstructed proposal is always checked against the current validator.
+function legacyProblem(feedback: string): SelectionProblem | undefined {
+  const unit = /^Source (r\d+\.\d+) is already covered\./u.exec(feedback)?.[1]
+  if (unit) return { kind: 'overlap', unit }
+  if (feedback.startsWith('Incomplete independent behavior coverage.')) return { kind: 'missing' }
+}
 
 type Proposal = {
   scenarios: Array<{ units: string[]; anchor: string; precondition: string }>
@@ -50,8 +79,20 @@ export function assembleSelection(value: unknown, repair?: SelectionRepair): unk
     scenarios.some((row) => !Array.isArray(row?.units) || row.units.some((id) => !repair.pending.includes(id))) ||
     contextOnly.some((note) => !repair.pending.includes(note?.unit))
   ) {
-    if (alsoCovers.length || keepAsBehavior)
-      throw new InvalidFixtureDraft('Return only pending units with alsoCovers or keepAsBehavior')
+    if (alsoCovers.length) throw new InvalidFixtureDraft('Return only pending units with alsoCovers')
+    if (keepAsBehavior) {
+      // Some authors send the entire corrected selection with confirmation.
+      // Validate that proposal on its own. Never splice overlapping rows, or
+      // let an explicit confirmation contradict the new behavior assignments.
+      if (
+        !Array.isArray(scenarios) ||
+        scenarios.length > 16 ||
+        !keepAsBehavior.every((unit) => scenarios.some((s) => Array.isArray(s?.units) && s.units.includes(unit)))
+      ) {
+        throw new InvalidFixtureDraft('Cover every confirmed source in the new scenarios')
+      }
+      return { scenarios, contextOnly }
+    }
     return value
   }
   const prior = structuredClone(repair.kept.scenarios)
@@ -89,11 +130,7 @@ function proposedResolution(
     readFixtureSelection(source.criteria, fixtures, value)
     return
   } catch (error) {
-    if (
-      !(error instanceof InvalidFixtureDraft) ||
-      !error.message.startsWith('Source ' + disputed + ' is already covered.')
-    )
-      return
+    if (!(error instanceof RepeatedFixtureCoverage) || error.unit !== disputed) return
   }
   const { scenarios, contextOnly } = value as Proposal
   const active = new Set(scenarios.flatMap((row) => row.units))
@@ -127,14 +164,17 @@ export function selectionRepair(
 ): SelectionRepair | undefined {
   const history = []
   for (const item of newestFirst.slice(0, 2)) {
-    const disputed = /^Source (r\d+\.\d+) is already covered\./u.exec(item.feedback)?.[1]
+    const problem = item.selectionProblem ?? legacyProblem(item.feedback)
+    const disputed = problem?.kind === 'overlap' ? problem.unit : undefined
     if (
       item.selection ||
       item.plan ||
       item.reselect ||
       item.partial ||
       item.progress ||
-      (!disputed && !item.feedback.startsWith('Incomplete independent behavior coverage.'))
+      item.truncated ||
+      item.preflightStatus ||
+      !validSelectionProblem(problem)
     )
       break
     const saved = item.authorTurn

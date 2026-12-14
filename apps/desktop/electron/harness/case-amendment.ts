@@ -83,7 +83,7 @@ function priorProposal(
   scenarios: readonly Assigned[],
   state?: IndependentVerificationState,
 ) {
-  const empty = () => ({ amendments: new Map<string, Authored>(), mixed: false })
+  const empty = () => ({ amendments: new Map<string, Authored>(), mixed: new Set<string>() })
   const result = empty()
   const last = state?.drafts?.at(-1)
   const turn = last?.authorTurn
@@ -126,7 +126,7 @@ function priorProposal(
         proposal.edits.length &&
         !Object.hasOwn(proposal, 'amend')
       )
-        result.mixed = true
+        result.mixed.add(scenario.id)
     }
   } catch {
     return empty()
@@ -207,7 +207,7 @@ export function variationRecovery(
   const { amendments, mixed } = priorProposal(source, scenarios, state)
   // Neither competing piece of code becomes the answer. Ask the author
   // to start over with one operation, within the original retry budget.
-  if (mixed && !amendments.size) return { fresh: true, appendOnly: true as const, amendments }
+  if (mixed.size && !amendments.size) return { fresh: true, mixed, amendments }
   const last = state?.drafts?.at(-1)
   const prior = state?.drafts?.at(-2)
   if (
@@ -222,9 +222,9 @@ export function variationRecovery(
   ) {
     const previous = previousVariations(source, scenarios, { ...state, drafts: [prior] })
     if (previous.size === amendments.size && [...amendments.keys()].every((id) => previous.has(id)))
-      return { fresh: true, amendments: new Map<string, Authored>() }
+      return { fresh: true, mixed, amendments: new Map<string, Authored>() }
   }
-  return { fresh: false, amendments }
+  return { fresh: false, mixed, amendments }
 }
 
 export function witnessProgress(

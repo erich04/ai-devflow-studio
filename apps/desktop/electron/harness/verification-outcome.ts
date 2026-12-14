@@ -15,6 +15,11 @@ export function countsAsRepair(evidence: CodingDeliveryEvidence) {
   return evidence.status === 'test_failed' && !inconclusiveVerification(evidence)
 }
 
+export function retryableVerification(evidence: CodingDeliveryEvidence) {
+  const reason = inconclusiveVerification(evidence)
+  return evidence.status === 'test_failed' && (reason === 'timed_out' || reason === 'cancelled')
+}
+
 export function interruptionAdvice(evidence: CodingDeliveryEvidence) {
   switch (inconclusiveVerification(evidence)) {
     case 'invalid':
