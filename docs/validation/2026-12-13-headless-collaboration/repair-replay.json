@@ -1,0 +1,303 @@
+{
+  "source": "multi-file.json",
+  "cliSource": "ee48d5614447701ecaae9fd881cbac93993e043f",
+  "protocol": {
+    "model": "qwen3.5-4b-local",
+    "weights": {
+      "version": "e87f176479d0855a907a41277aca2f8ee7a09523",
+      "name": "Qwen3.5-4B-Q4_K_M.gguf",
+      "sha": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+      "bytes": 2740937888
+    },
+    "network": "loopback",
+    "temperature": 0,
+    "maxOutputTokens": 8192,
+    "timeoutMs": 180000,
+    "freshServerPerAttempt": true,
+    "design": "One turn per attempt, in ABBA order within each group. Reconstructed timing hints. The response is scored offline, without a subsequent model turn.",
+    "accounting": "ms measures the model request. output counts generated tokens on a completed request. generatedAtLeast comes from progress during a timed-out request. No paid calls."
+  },
+  "rejectedWrite": {
+    "initial": "c0c5130fe29dadfdb30190cd90a01e0baa447d649e6186afa8f3085e79043660",
+    "proposed": "4e460bdf81eb7a91bc398638c0bbf5838ab276c4d29e931f75b254148aec74a0",
+    "rejectedCharacters": 5824,
+    "syntaxErrors": 3,
+    "source": "16257b84dd0421ae0983e5072d546547bd5eec282a86b6654b7a4b2d95a9a06f",
+    "notes": "The first two groups share a rejected write. The last group starts later at the pre-timeout state.",
+    "resolver": "The addressed variant alone is implemented. Its schema, feedback and two saved model argument objects were checked against the product resolver. Changes and test outcomes are from isolated copies."
+  },
+  "preTimeout": {
+    "assistantMessagesWithProseRemoved": 26,
+    "removedCharacters": 9455,
+    "allToolCallsAndResultsPreserved": true,
+    "public": "Six visible cases and seven written by the model",
+    "held": "Seven separate checks",
+    "scoreUnit": "[passed, total]",
+    "deployed": false
+  },
+  "groups": [
+    {
+      "changed": "write_file schema and error option to explicitly reuse rejected content",
+      "conditions": [
+        "standard",
+        "reuse"
+      ],
+      "toolSchemaSha256": [
+        "a7bb42dd0e9f91f42fadf828b6ac81f7fda317cf0852b93001b6cc153af50f51",
+        "f40c820214e8e0a98dd5557ed4b8b3894c431419b54338566687a44479476ce4"
+      ],
+      "inputSha256": [
+        "cd104ad1133dd3fafec8ee3befbe24cd55357d9af35846e27145d834a965f7e6",
+        "f6b5ccef9670b3e3d6e18956053533dd451237c70c597302891689962e7a729c"
+      ],
+      "results": [
+        {
+          "i": 0,
+          "condition": "standard",
+          "stop": "tool_calls",
+          "output": 3480,
+          "tools": [
+            "apply_patch"
+          ],
+          "ms": 140944,
+          "graded": {
+            "applied": false,
+            "cause": "patch context"
+          }
+        },
+        {
+          "i": 1,
+          "condition": "reuse",
+          "stop": "tool_calls",
+          "output": 84,
+          "tools": [
+            "write_file"
+          ],
+          "ms": 32205,
+          "graded": {
+            "applied": false,
+            "cause": "no edit"
+          }
+        },
+        {
+          "i": 2,
+          "condition": "reuse",
+          "stop": "tool_calls",
+          "output": 84,
+          "tools": [
+            "write_file"
+          ],
+          "ms": 32347,
+          "graded": {
+            "applied": false,
+            "cause": "no edit"
+          }
+        },
+        {
+          "i": 3,
+          "condition": "standard",
+          "stop": "tool_calls",
+          "output": 3480,
+          "tools": [
+            "apply_patch"
+          ],
+          "ms": 144967,
+          "graded": {
+            "applied": false,
+            "cause": "patch context"
+          }
+        }
+      ]
+    },
+    {
+      "changed": "dedicated retry explicitly binds path and read receipt, with or without an additional text reference",
+      "conditions": [
+        "addressed",
+        "direct"
+      ],
+      "toolSchemaSha256": [
+        "d4309c5597309702b8824f0b47d64e50c5b279bc53c41bbfd10a42d6daf96a1b",
+        "4fb8e7adebc00297dbfd8e69187cf8d4a4498133ad3e2f5ea6f26d6a9078a112"
+      ],
+      "inputSha256": [
+        "4e77338e05c982fd874850ee2c1d809256e5b40234db507045913a9daa62e4a6",
+        "e2cea7597c326ebb9af1ae2ca69c1f9d62dbb1c8a54acfa443417a3d73713cf4"
+      ],
+      "results": [
+        {
+          "i": 0,
+          "condition": "addressed",
+          "stop": "tool_calls",
+          "output": 110,
+          "tools": [
+            "retry_last_write"
+          ],
+          "ms": 33995,
+          "graded": {
+            "applied": true,
+            "byReference": true,
+            "sameRejectedBytes": true,
+            "sha256": "4e460bdf81eb7a91bc398638c0bbf5838ab276c4d29e931f75b254148aec74a0",
+            "syntaxErrors": 0,
+            "tests": {
+              "pass": 3,
+              "total": 7,
+              "assertionFailure": true
+            },
+            "checkedByProductResolver": true
+          }
+        },
+        {
+          "i": 1,
+          "condition": "direct",
+          "stop": "tool_calls",
+          "output": 82,
+          "tools": [
+            "retry_last_write"
+          ],
+          "ms": 32723,
+          "graded": {
+            "applied": true,
+            "byReference": true,
+            "sameRejectedBytes": true,
+            "sha256": "4e460bdf81eb7a91bc398638c0bbf5838ab276c4d29e931f75b254148aec74a0",
+            "syntaxErrors": 0,
+            "tests": {
+              "pass": 3,
+              "total": 7,
+              "assertionFailure": true
+            }
+          }
+        },
+        {
+          "i": 2,
+          "condition": "direct",
+          "stop": "tool_calls",
+          "output": 82,
+          "tools": [
+            "retry_last_write"
+          ],
+          "ms": 32667,
+          "graded": {
+            "applied": true,
+            "byReference": true,
+            "sameRejectedBytes": true,
+            "sha256": "4e460bdf81eb7a91bc398638c0bbf5838ab276c4d29e931f75b254148aec74a0",
+            "syntaxErrors": 0,
+            "tests": {
+              "pass": 3,
+              "total": 7,
+              "assertionFailure": true
+            }
+          }
+        },
+        {
+          "i": 3,
+          "condition": "addressed",
+          "stop": "tool_calls",
+          "output": 110,
+          "tools": [
+            "retry_last_write"
+          ],
+          "ms": 33344,
+          "graded": {
+            "applied": true,
+            "byReference": true,
+            "sameRejectedBytes": true,
+            "sha256": "4e460bdf81eb7a91bc398638c0bbf5838ab276c4d29e931f75b254148aec74a0",
+            "syntaxErrors": 0,
+            "tests": {
+              "pass": 3,
+              "total": 7,
+              "assertionFailure": true
+            },
+            "checkedByProductResolver": true
+          }
+        }
+      ]
+    },
+    {
+      "changed": "remove prose only from assistant messages with tool calls",
+      "conditions": [
+        "standard",
+        "trimmed"
+      ],
+      "toolSchemaSha256": [
+        "a7bb42dd0e9f91f42fadf828b6ac81f7fda317cf0852b93001b6cc153af50f51",
+        "a7bb42dd0e9f91f42fadf828b6ac81f7fda317cf0852b93001b6cc153af50f51"
+      ],
+      "inputSha256": [
+        "3a932a7110a4217586dfb2490b91d45637f738dba2c49daae37d21e266453cf7",
+        "9d91e3ee1bb5427f3e89705f3eb5b9c5c1cc5ebd59cd1deb61b55168e905fd0a"
+      ],
+      "results": [
+        {
+          "i": 0,
+          "condition": "standard",
+          "stop": "timeout",
+          "ms": 180011,
+          "tools": [],
+          "generatedAtLeast": 3124
+        },
+        {
+          "i": 1,
+          "condition": "trimmed",
+          "stop": "tool_calls",
+          "output": 294,
+          "tools": [
+            "apply_patch"
+          ],
+          "ms": 62724,
+          "assistantChars": 392,
+          "target": "impl",
+          "edit": {
+            "sha256": "9f70ed6a2528023fa2272aa740dc7b983e0af4d108230eee5c7986dd6be3f198",
+            "syntax": "no_syntax_errors",
+            "duplicate": true
+          },
+          "held": [
+            1,
+            7
+          ],
+          "public": [
+            9,
+            13
+          ]
+        },
+        {
+          "i": 2,
+          "condition": "trimmed",
+          "stop": "tool_calls",
+          "output": 294,
+          "tools": [
+            "apply_patch"
+          ],
+          "ms": 62224,
+          "assistantChars": 392,
+          "target": "impl",
+          "edit": {
+            "sha256": "9f70ed6a2528023fa2272aa740dc7b983e0af4d108230eee5c7986dd6be3f198",
+            "syntax": "no_syntax_errors",
+            "duplicate": true
+          },
+          "held": [
+            1,
+            7
+          ],
+          "public": [
+            9,
+            13
+          ]
+        },
+        {
+          "i": 3,
+          "condition": "standard",
+          "stop": "timeout",
+          "ms": 180004,
+          "tools": [],
+          "generatedAtLeast": 3021
+        }
+      ]
+    }
+  ]
+}

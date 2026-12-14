@@ -52,7 +52,7 @@ node "$studio_cli" authorize --run "$run_id" --version "$version" --include-new-
 node "$studio_cli" status --run "$run_id" --diff cart.mjs --revision "$revision"
 ```
 
-用 `--offset` 翻文件列表，用 `--position` 接续长补丁。可按返回的可用操作发起 `review` 或 `compare`。修订摘要变更时要重新审阅。确认同意当前这一版后才执行下面这一步。
+用 `--offset` 翻文件列表，用 `--position` 接续长补丁。可按返回的可用操作发起 `review` 或 `compare`。修订摘要变更时要重新审阅。审阅者按修订逐页读取差异。它再次读取同一版本的相同行时，若原文仍在当前请求里，可能只收到指向前次工具调用的引用。原始读取记录保持完整。`ready` 表示审阅者没有报告阻塞项。核对需求中的反例和实际测试结果，再决定是否执行下面的批准步骤。
 
 ```sh
 node "$studio_cli" approve --run "$run_id" --version "$version" --revision "$revision"
