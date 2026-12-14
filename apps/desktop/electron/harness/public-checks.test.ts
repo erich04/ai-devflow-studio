@@ -464,3 +464,33 @@ it('replans when a second parser run sees the same stray brace one line later (#
   expect(clean).not.toHaveProperty('failure')
   expect(write('again', initial)).toMatchObject({ syntax: { path, line: 266 }, repeats: 1, next: 'repair_syntax' })
 })
+
+
+it('prioritizes recurring diagnostics over new ones across files and hands advice back after a fix', () => {
+  const { session, record } = scenario()
+  const write = (id: string, path: string, line?: number) => {
+    const status = line ? 'syntax_error' : 'no_syntax_errors'
+    const diagnostics = line ? [{ code: 1128, column: 1, line }] : []
+    record(
+      id,
+      'write_file',
+      {
+        changedPaths: [path],
+        sourceDiagnostics: [{ scope: 'syntax_only', path, diagnostics, status }],
+      },
+      'write',
+    )
+    return developmentState(session, 8)
+  }
+  write('one', 'a.ts', 266)
+  write('two', 'a.ts', 267)
+  expect(write('third', 'b.ts', 9)).toMatchObject({
+    next: 'replan',
+    syntax: { path: 'a.ts', line: 267, repeats: 2 },
+  })
+  expect(write('fixed', 'a.ts')).toMatchObject({
+    next: 'repair_syntax',
+    syntax: { path: 'b.ts', line: 9, repeats: 1 },
+  })
+  expect(write('all-fixed', 'b.ts').syntax).toBeUndefined()
+})

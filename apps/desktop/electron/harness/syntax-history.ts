@@ -30,8 +30,10 @@ function selectLocation(path: string, diagnostics: unknown[], prior?: SyntaxLoca
   return adjacent ?? first
 }
 
+type Finding = { location: SyntaxLocation; repeats: number }
+
 export class SyntaxHistory {
-  private readonly byPath = new Map<string, { location: SyntaxLocation; repeats: number }>()
+  private readonly byPath = new Map<string, Finding>()
   update(paths: unknown, reports: unknown) {
     // Accept reports only for files this completed write actually replaced.
     // A path can disappear or become unparseable. Never reapply stale evidence.
@@ -55,7 +57,12 @@ export class SyntaxHistory {
         })
     }
   }
-  latest() {
-    return [...this.byPath.values()].at(-1)
+  latest(options?: { preferRepeated?: boolean }) {
+    // update() reinserts touched entries. On equal counts, the later one wins.
+    let selected: Finding | undefined
+    for (const finding of this.byPath.values()) {
+      if (!options?.preferRepeated || !selected || finding.repeats >= selected.repeats) selected = finding
+    }
+    return selected
   }
 }
