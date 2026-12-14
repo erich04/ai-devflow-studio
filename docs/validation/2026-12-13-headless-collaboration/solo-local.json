@@ -1,0 +1,1453 @@
+{
+  "conditions": {
+    "base": "7b9896909cc6bebf3ed0b16e00ff1f9567e754fb",
+    "tree": "e1993e2a7412018b67ffe1c0896967f67f80b9bc",
+    "trackedFiles": 2839,
+    "request": "5f65b2e7d084677b4c2c50b2d52460cb703c68fc811eb949daeb84cc8648cde5",
+    "model": "qwen3.5-4b-local",
+    "maxCalls": 32,
+    "control": "e31a4e4130722bcc288250144440ad6e82ff5610c88c8141b2bcc9fb9401cd2c",
+    "original": "e81dee9ca2abf85ea378deb2c6145a384269fb0729dd7f1dfde65d5015be6a6b",
+    "referenceChecks": "e2a325f09c8408e372e1b92bb97f48eabfc35751f8b8a7a8fed78f41f4232729",
+    "baseline": {
+      "code": 1,
+      "total": 7,
+      "red": 5,
+      "passed": 2,
+      "clean": true,
+      "assertionFailure": true,
+      "ok": false,
+      "signature": "d8989d47815c6e0197e5bd1a611c92d1dd82532e7b64a2da78f805127fa14dec"
+    },
+    "weights": {
+      "version": "e87f176479d0855a907a41277aca2f8ee7a09523",
+      "name": "Qwen3.5-4B-Q4_K_M.gguf",
+      "sha": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+      "bytes": 2740937888
+    },
+    "network": "loopback",
+    "requestTimeoutMs": 180000,
+    "noInstall": true,
+    "includeNewTests": true,
+    "verifyRegression": true,
+    "public": "node --test apps/desktop/electron/harness/syntax-history.test.mjs"
+  },
+  "sessions": [
+    {
+      "trial": "A",
+      "commit": "f7c27d3898269b7b135e2a9c7101d5b9eb0fc180",
+      "tool": "527328b7699408019b951f3ccac2ef2dbc75cda3b056a8747bd0e019f3287420",
+      "atStop": "paused",
+      "pause": "provider_not_sent",
+      "calls": 32,
+      "costUsd": 0,
+      "activeMsAtStop": 1734779,
+      "untilLastCheckpointMs": 1851209,
+      "firstEditMs": 186496,
+      "preflight": [
+        "invalid",
+        "invalid",
+        "valid"
+      ],
+      "approvals": 0,
+      "operatorRestarts": 1,
+      "modelAssistance": 0,
+      "trace": {
+        "finish": "paused",
+        "done": 31,
+        "unsent": 1,
+        "unknown": 1,
+        "steps": 33,
+        "unchanged": 10,
+        "identical": 10,
+        "revisions": 1,
+        "updates": 6,
+        "checks": [
+          "passed",
+          "failed",
+          "failed",
+          "failed",
+          "failed"
+        ],
+        "filesRead": 3,
+        "readExistingCheck": true
+      },
+      "delivered": false,
+      "candidateSource": "dc37381cf76d98d8c5ec3f8af317e92e65686a87e51b7ef6d0652e46f093755b",
+      "candidateTests": "29f6365a1ed07a209d721a36280fcb727b3319df676ed267f0bb775906d6efec",
+      "external": {
+        "code": 1,
+        "total": 7,
+        "red": 1,
+        "passed": 6,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "d8989d47815c6e0197e5bd1a611c92d1dd82532e7b64a2da78f805127fa14dec"
+      },
+      "originalWithAddedTests": {
+        "code": 1,
+        "total": 9,
+        "red": 5,
+        "passed": 4,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "b7ad841ee10978ea15609352340833596fb2f262bc310a87ed6ba36d516c2eaf"
+      },
+      "candidateWithAddedTests": {
+        "code": 1,
+        "total": 9,
+        "red": 3,
+        "passed": 6,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "b7ad841ee10978ea15609352340833596fb2f262bc310a87ed6ba36d516c2eaf"
+      },
+      "externalOK": false,
+      "effective": false,
+      "events": [
+        {
+          "action": "checkNo",
+          "elapsedMs": 21606
+        },
+        {
+          "action": "checkNo",
+          "elapsedMs": 48194
+        },
+        {
+          "action": "checkYes",
+          "elapsedMs": 57036
+        },
+        {
+          "action": "read+read",
+          "elapsedMs": 10505,
+          "tools": [
+            {
+              "file": "implementation"
+            },
+            {
+              "file": "existingTest"
+            }
+          ]
+        },
+        {
+          "action": "green",
+          "elapsedMs": 6493
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 15121,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 4197,
+          "tools": [
+            {
+              "file": "implementation"
+            }
+          ]
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 22277,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "testEdit",
+          "elapsedMs": 41912,
+          "tools": [
+            {
+              "file": "newTest",
+              "form": "create"
+            }
+          ]
+        },
+        {
+          "action": "red",
+          "elapsedMs": 5098,
+          "tools": [
+            {
+              "red": 4
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 18486,
+          "tools": [
+            {
+              "file": "implementation"
+            }
+          ]
+        },
+        {
+          "action": "unknown",
+          "elapsedMs": null
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 72612,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "red",
+          "elapsedMs": 20474,
+          "tools": [
+            {
+              "red": 4
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 35989,
+          "tools": [
+            {
+              "file": "newTest"
+            }
+          ]
+        },
+        {
+          "action": "testEdit",
+          "elapsedMs": 37817,
+          "tools": [
+            {
+              "file": "newTest",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "red",
+          "elapsedMs": 29354,
+          "tools": [
+            {
+              "red": 3
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 52267,
+          "tools": [
+            {
+              "file": "implementation"
+            }
+          ]
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 77208,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "red",
+          "elapsedMs": 38604,
+          "tools": [
+            {
+              "red": 3
+            }
+          ]
+        },
+        {
+          "action": "noop",
+          "elapsedMs": 77066,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 50089,
+          "tools": [
+            {
+              "file": "implementation"
+            }
+          ]
+        },
+        {
+          "action": "noop",
+          "elapsedMs": 78710,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "noop",
+          "elapsedMs": 70574,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 58489,
+          "tools": [
+            {
+              "file": "implementation"
+            }
+          ]
+        },
+        {
+          "action": "noop",
+          "elapsedMs": 74878,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "noop",
+          "elapsedMs": 76484,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "noop",
+          "elapsedMs": 77085,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "noop",
+          "elapsedMs": 81439,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "noop",
+          "elapsedMs": 84202,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "noop",
+          "elapsedMs": 86242,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "noop",
+          "elapsedMs": 88975,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "not_sent",
+          "elapsedMs": null
+        }
+      ]
+    },
+    {
+      "trial": "B",
+      "commit": "e9684f18dd251d7b76cef414aaf82574b7057b5b",
+      "tool": "1b248cec9f803976f638e8047aa9160df97642716fb5c5c50b15b3f3ba4a089e",
+      "atStop": "reconciling",
+      "pause": "model_delivery_unknown",
+      "calls": 17,
+      "costUsd": 0,
+      "activeMsAtStop": 829470,
+      "untilLastCheckpointMs": 868549,
+      "firstEditMs": 188128,
+      "preflight": [
+        "invalid",
+        "invalid",
+        "valid"
+      ],
+      "approvals": 0,
+      "operatorRestarts": 1,
+      "modelAssistance": 0,
+      "trace": {
+        "finish": "reconciling",
+        "done": 15,
+        "unsent": 0,
+        "unknown": 2,
+        "steps": 17,
+        "unchanged": 0,
+        "identical": 0,
+        "revisions": 0,
+        "updates": 4,
+        "checks": [
+          "passed",
+          "failed",
+          "failed"
+        ],
+        "filesRead": 2,
+        "readExistingCheck": true
+      },
+      "delivered": false,
+      "candidateSource": "a3b370f80498239f93ea1de362b4cfd70a273b6fb2813da6da69853cb32a60c5",
+      "candidateTests": "9878657b0ca2d9123c0950299bac32244bc16ca692870b35f4b9e0c024facaf9",
+      "external": {
+        "code": 1,
+        "total": 7,
+        "red": 6,
+        "passed": 1,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "d8989d47815c6e0197e5bd1a611c92d1dd82532e7b64a2da78f805127fa14dec"
+      },
+      "originalWithAddedTests": {
+        "code": 1,
+        "total": 7,
+        "red": 5,
+        "passed": 2,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "a3c2ffd7f8995ad894705a4a08503801a1fdfdc91df575bf25a824b0a3668377"
+      },
+      "candidateWithAddedTests": {
+        "code": 1,
+        "total": 7,
+        "red": 3,
+        "passed": 4,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "a3c2ffd7f8995ad894705a4a08503801a1fdfdc91df575bf25a824b0a3668377"
+      },
+      "externalOK": false,
+      "effective": false,
+      "events": [
+        {
+          "action": "checkNo",
+          "elapsedMs": 20604
+        },
+        {
+          "action": "checkNo",
+          "elapsedMs": 50797
+        },
+        {
+          "action": "checkYes",
+          "elapsedMs": 59099
+        },
+        {
+          "action": "read+read",
+          "elapsedMs": 10260,
+          "tools": [
+            {
+              "file": "implementation"
+            },
+            {
+              "file": "existingTest"
+            }
+          ]
+        },
+        {
+          "action": "green",
+          "elapsedMs": 7422
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 14533,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 6890,
+          "tools": [
+            {
+              "file": "implementation"
+            }
+          ]
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 28059,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "error",
+          "elapsedMs": 62579,
+          "tools": [
+            {
+              "file": "newTest",
+              "fail": "newFileHash",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "error",
+          "elapsedMs": 12209,
+          "tools": [
+            {
+              "file": "newTest",
+              "fail": "missing"
+            }
+          ]
+        },
+        {
+          "action": "testEdit",
+          "elapsedMs": 63101,
+          "tools": [
+            {
+              "file": "newTest",
+              "form": "create"
+            }
+          ]
+        },
+        {
+          "action": "red",
+          "elapsedMs": 15795,
+          "tools": [
+            {
+              "red": 1
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 21529,
+          "tools": [
+            {
+              "file": "implementation"
+            }
+          ]
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 61471,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "red",
+          "elapsedMs": 22225,
+          "tools": [
+            {
+              "red": 5
+            }
+          ]
+        },
+        {
+          "action": "unknown",
+          "elapsedMs": null
+        },
+        {
+          "action": "unknown",
+          "elapsedMs": null
+        }
+      ]
+    },
+    {
+      "trial": "C",
+      "commit": "d9c3711c23250a9fc966fefba083c7df83ee12bb",
+      "tool": "25bbd5d714948fc4ee632f1bd210e9a4200d5c64ea983e890eeca6445910c834",
+      "atStop": "paused",
+      "pause": "model_call_limit",
+      "calls": 32,
+      "costUsd": 0,
+      "activeMsAtStop": 1739044,
+      "untilLastCheckpointMs": 1763241,
+      "firstEditMs": 185853,
+      "preflight": [
+        "invalid",
+        "invalid",
+        "valid"
+      ],
+      "approvals": 0,
+      "operatorRestarts": 0,
+      "modelAssistance": 0,
+      "trace": {
+        "finish": "paused",
+        "done": 32,
+        "unsent": 0,
+        "unknown": 0,
+        "steps": 32,
+        "unchanged": 0,
+        "identical": 0,
+        "revisions": 0,
+        "updates": 10,
+        "checks": [
+          "passed",
+          "failed",
+          "failed",
+          "failed",
+          "failed"
+        ],
+        "filesRead": 3,
+        "readExistingCheck": true
+      },
+      "delivered": false,
+      "candidateSource": "ca74ce5a1abc7f302a5b67908ed759e4ad8b54833cd5ef5b5c20750bd2c6006e",
+      "candidateTests": "a3c8df7f10f1b5da221b5b64ccc08793184c8e7f6a8484d13c3813b6a556b9d5",
+      "external": {
+        "code": 1,
+        "total": 7,
+        "red": 3,
+        "passed": 4,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "d8989d47815c6e0197e5bd1a611c92d1dd82532e7b64a2da78f805127fa14dec"
+      },
+      "originalWithAddedTests": {
+        "code": 1,
+        "total": 6,
+        "red": 3,
+        "passed": 3,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "148c3ad0002f07128c4fd256017d3fcae3766bf4716bf1f6aa943df32d45dbe6"
+      },
+      "candidateWithAddedTests": {
+        "code": 1,
+        "total": 6,
+        "red": 1,
+        "passed": 5,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "148c3ad0002f07128c4fd256017d3fcae3766bf4716bf1f6aa943df32d45dbe6"
+      },
+      "externalOK": false,
+      "effective": false,
+      "events": [
+        {
+          "action": "checkNo",
+          "elapsedMs": 20704
+        },
+        {
+          "action": "checkNo",
+          "elapsedMs": 47374
+        },
+        {
+          "action": "checkYes",
+          "elapsedMs": 56510
+        },
+        {
+          "action": "read+read",
+          "elapsedMs": 10381,
+          "tools": [
+            {
+              "file": "implementation"
+            },
+            {
+              "file": "existingTest"
+            }
+          ]
+        },
+        {
+          "action": "green",
+          "elapsedMs": 6207
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 16642,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 6870,
+          "tools": [
+            {
+              "file": "implementation"
+            }
+          ]
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 24273,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "testEdit",
+          "elapsedMs": 59944,
+          "tools": [
+            {
+              "file": "newTest",
+              "form": "create"
+            }
+          ]
+        },
+        {
+          "action": "red",
+          "elapsedMs": 12215,
+          "tools": [
+            {
+              "red": 5
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 24379,
+          "tools": [
+            {
+              "file": "implementation"
+            }
+          ]
+        },
+        {
+          "action": "testEdit",
+          "elapsedMs": 57353,
+          "tools": [
+            {
+              "file": "newTest",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "error",
+          "elapsedMs": 53437,
+          "tools": [
+            {
+              "file": "implementation",
+              "fail": "hash",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 29245,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "readRef"
+            }
+          ]
+        },
+        {
+          "action": "error",
+          "elapsedMs": 36386,
+          "tools": [
+            {
+              "file": "implementation",
+              "fail": "hash",
+              "form": "readRef"
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 23922,
+          "tools": [
+            {
+              "file": "implementation"
+            }
+          ]
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 40685,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "red",
+          "elapsedMs": 26999,
+          "tools": [
+            {
+              "red": 4
+            }
+          ]
+        },
+        {
+          "action": "error",
+          "elapsedMs": 151437,
+          "tools": [
+            {
+              "file": "newTest",
+              "fail": "patch",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 38481,
+          "tools": [
+            {
+              "file": "newTest"
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 43400,
+          "tools": [
+            {
+              "file": "newTest"
+            }
+          ]
+        },
+        {
+          "action": "error",
+          "elapsedMs": 169027,
+          "tools": [
+            {
+              "file": "newTest",
+              "fail": "hash",
+              "form": "create"
+            }
+          ]
+        },
+        {
+          "action": "testEdit",
+          "elapsedMs": 112291,
+          "tools": [
+            {
+              "file": "newTest",
+              "form": "readRef"
+            }
+          ]
+        },
+        {
+          "action": "red",
+          "elapsedMs": 56780,
+          "tools": [
+            {
+              "red": 4
+            }
+          ]
+        },
+        {
+          "action": "invalid",
+          "elapsedMs": 76195
+        },
+        {
+          "action": "read",
+          "elapsedMs": 63739,
+          "tools": [
+            {
+              "file": "newTest"
+            }
+          ]
+        },
+        {
+          "action": "testEdit",
+          "elapsedMs": 73563,
+          "tools": [
+            {
+              "file": "newTest",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "red",
+          "elapsedMs": 64665,
+          "tools": [
+            {
+              "red": 3
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 75356,
+          "tools": [
+            {
+              "file": "newTest"
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 72096,
+          "tools": [
+            {
+              "file": "newTest"
+            }
+          ]
+        },
+        {
+          "action": "testEdit",
+          "elapsedMs": 81539,
+          "tools": [
+            {
+              "file": "newTest",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "testEdit",
+          "elapsedMs": 81534,
+          "tools": [
+            {
+              "file": "newTest",
+              "form": "full"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "trial": "D",
+      "commit": "194bdcdf9b461a1f524c52185c057c6c108dd6cc",
+      "tool": "3af7d9fe405e4124f83a1c59b1a211b6ae2e8d6fd2e06b7485d956e31c5be8e8",
+      "atStop": "reconciling",
+      "pause": "model_delivery_unknown",
+      "calls": 15,
+      "costUsd": 0,
+      "activeMsAtStop": 750736,
+      "untilLastCheckpointMs": 787160,
+      "firstEditMs": 185735,
+      "preflight": [
+        "invalid",
+        "invalid",
+        "valid"
+      ],
+      "approvals": 0,
+      "operatorRestarts": 1,
+      "modelAssistance": 0,
+      "trace": {
+        "finish": "reconciling",
+        "done": 13,
+        "unsent": 0,
+        "unknown": 2,
+        "steps": 15,
+        "unchanged": 0,
+        "identical": 0,
+        "revisions": 0,
+        "updates": 3,
+        "checks": [
+          "passed",
+          "passed",
+          "failed"
+        ],
+        "filesRead": 2,
+        "readExistingCheck": true
+      },
+      "delivered": false,
+      "candidateSource": "b6d08efb1db62c2aeca064306bdf2c3cec1553cbcf97847532b2e98659a6da90",
+      "candidateTests": "1004d0be401733a517d294985e464289355078335483e28da13441b7e5b5d665",
+      "external": {
+        "code": 0,
+        "total": 7,
+        "red": 0,
+        "passed": 7,
+        "clean": true,
+        "assertionFailure": false,
+        "ok": true,
+        "signature": "d8989d47815c6e0197e5bd1a611c92d1dd82532e7b64a2da78f805127fa14dec"
+      },
+      "originalWithAddedTests": {
+        "code": 1,
+        "total": 5,
+        "red": 2,
+        "passed": 3,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "9feb110e997516964e9053bfc4c0ce5df0879f7e46c9d4d178e84bb3ef073640"
+      },
+      "candidateWithAddedTests": {
+        "code": 1,
+        "total": 5,
+        "red": 1,
+        "passed": 4,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "9feb110e997516964e9053bfc4c0ce5df0879f7e46c9d4d178e84bb3ef073640"
+      },
+      "externalOK": true,
+      "effective": false,
+      "events": [
+        {
+          "action": "checkNo",
+          "elapsedMs": 20941
+        },
+        {
+          "action": "checkNo",
+          "elapsedMs": 47485
+        },
+        {
+          "action": "checkYes",
+          "elapsedMs": 56452
+        },
+        {
+          "action": "read+read",
+          "elapsedMs": 10178,
+          "tools": [
+            {
+              "file": "implementation"
+            },
+            {
+              "file": "existingTest"
+            }
+          ]
+        },
+        {
+          "action": "green",
+          "elapsedMs": 6227
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 17941,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 7265,
+          "tools": [
+            {
+              "file": "implementation"
+            }
+          ]
+        },
+        {
+          "action": "edit",
+          "elapsedMs": 34833,
+          "tools": [
+            {
+              "file": "implementation",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "green",
+          "elapsedMs": 10330
+        },
+        {
+          "action": "error",
+          "elapsedMs": 56676,
+          "tools": [
+            {
+              "file": "newTest",
+              "fail": "newFileHash",
+              "form": "full"
+            }
+          ]
+        },
+        {
+          "action": "testEdit",
+          "elapsedMs": 56396,
+          "tools": [
+            {
+              "file": "newTest",
+              "form": "create"
+            }
+          ]
+        },
+        {
+          "action": "red",
+          "elapsedMs": 16044,
+          "tools": [
+            {
+              "red": 1
+            }
+          ]
+        },
+        {
+          "action": "read",
+          "elapsedMs": 38301,
+          "tools": [
+            {
+              "file": "existingTest"
+            }
+          ]
+        },
+        {
+          "action": "unknown",
+          "elapsedMs": null
+        },
+        {
+          "action": "unknown",
+          "elapsedMs": null
+        }
+      ]
+    }
+  ],
+  "separateFix": {
+    "commit": "84ab3a5cf74f47b32bbad5170e9095c8f2bde9b6",
+    "implementation": "9a2f71149207d85be3cfc1a49a391a3fb220573836caeccbccb909cd40be7912",
+    "tests": "5f33f2f510c062c3219b8fab6bdc49c3f16f0e3e47bfd23be41ff9a1d12d5208",
+    "external": {
+      "code": 0,
+      "total": 7,
+      "red": 0,
+      "passed": 7,
+      "clean": true,
+      "assertionFailure": false,
+      "ok": true,
+      "signature": "d8989d47815c6e0197e5bd1a611c92d1dd82532e7b64a2da78f805127fa14dec"
+    },
+    "originalWithAddedTests": {
+      "code": 1,
+      "total": 4,
+      "red": 4,
+      "passed": 0,
+      "clean": true,
+      "assertionFailure": true,
+      "ok": false,
+      "signature": "f92190f379195e0f816ac092861638d482ab9950a70e08719861e11b8e6ed9cc"
+    },
+    "candidateWithAddedTests": {
+      "code": 0,
+      "total": 4,
+      "red": 0,
+      "passed": 4,
+      "clean": true,
+      "assertionFailure": false,
+      "ok": true,
+      "signature": "f92190f379195e0f816ac092861638d482ab9950a70e08719861e11b8e6ed9cc"
+    }
+  },
+  "offlineReplays": {
+    "generatedTestsD": {
+      "afterRun": 9,
+      "afterReadingOriginal": 10,
+      "unchangedAdviceBefore": true,
+      "caseStartAfter": 23,
+      "expectationOnlyExperiment": {
+        "implementation": "b6d08efb1db62c2aeca064306bdf2c3cec1553cbcf97847532b2e98659a6da90",
+        "before": "1004d0be401733a517d294985e464289355078335483e28da13441b7e5b5d665",
+        "after": "b0c437f1957f3e8a8dcfa2503210666bd971e995dda93ad424a2513964e9b197",
+        "changed": 1,
+        "rows": [
+          {
+            "tag": "unchanged",
+            "code": 1,
+            "total": 5,
+            "red": 1,
+            "passed": 4,
+            "clean": true,
+            "assertionFailure": true,
+            "ok": false,
+            "signature": "9feb110e997516964e9053bfc4c0ce5df0879f7e46c9d4d178e84bb3ef073640"
+          },
+          {
+            "tag": "corrected",
+            "code": 0,
+            "total": 5,
+            "red": 0,
+            "passed": 5,
+            "clean": true,
+            "assertionFailure": false,
+            "ok": true,
+            "signature": "9feb110e997516964e9053bfc4c0ce5df0879f7e46c9d4d178e84bb3ef073640"
+          },
+          {
+            "tag": "original",
+            "code": 1,
+            "total": 5,
+            "red": 1,
+            "passed": 4,
+            "clean": true,
+            "assertionFailure": true,
+            "ok": false,
+            "signature": "9feb110e997516964e9053bfc4c0ce5df0879f7e46c9d4d178e84bb3ef073640"
+          },
+          {
+            "tag": "repeat",
+            "code": 0,
+            "total": 5,
+            "red": 0,
+            "passed": 5,
+            "clean": true,
+            "assertionFailure": false,
+            "ok": true,
+            "signature": "9feb110e997516964e9053bfc4c0ce5df0879f7e46c9d4d178e84bb3ef073640"
+          }
+        ]
+      }
+    },
+    "receiptIndexBase": 0,
+    "repeatedFailuresA": {
+      "before": [
+        {
+          "toolReceiptIndex": 7,
+          "next": "repair_behavior",
+          "failure": "assertion",
+          "repeats": 1
+        },
+        {
+          "toolReceiptIndex": 10,
+          "next": "repair_behavior",
+          "failure": "assertion",
+          "repeats": 1
+        },
+        {
+          "toolReceiptIndex": 13,
+          "next": "repair_behavior",
+          "failure": "assertion",
+          "repeats": 1
+        },
+        {
+          "toolReceiptIndex": 16,
+          "next": "repair_behavior",
+          "failure": "assertion",
+          "repeats": 1
+        }
+      ],
+      "after": [
+        {
+          "toolReceiptIndex": 7,
+          "next": "repair_behavior",
+          "failure": "assertion",
+          "repeats": 1
+        },
+        {
+          "toolReceiptIndex": 10,
+          "next": "replan",
+          "failure": "assertion",
+          "repeats": 2
+        },
+        {
+          "toolReceiptIndex": 13,
+          "next": "repair_behavior",
+          "failure": "assertion",
+          "repeats": 1
+        },
+        {
+          "toolReceiptIndex": 16,
+          "next": "replan",
+          "failure": "assertion",
+          "repeats": 2
+        }
+      ],
+      "unchangedEdits": 10,
+      "noProgressSimulated": {
+        "warningAt": 24,
+        "pauseAt": 25,
+        "reason": "no_progress"
+      }
+    },
+    "originalFailuresB": {
+      "before": {
+        "toolReceiptIndex": 12,
+        "next": "repair_behavior",
+        "failure": "assertion",
+        "repeats": 1
+      },
+      "after": {
+        "toolReceiptIndex": 12,
+        "next": "replan",
+        "failure": "assertion",
+        "repeats": 1
+      }
+    },
+    "generatedTestsC": {
+      "incompleteAt": 7,
+      "identityAt": 21,
+      "operatorOnlyExperiment": {
+        "implementation": "ca74ce5a1abc7f302a5b67908ed759e4ad8b54833cd5ef5b5c20750bd2c6006e",
+        "before": "9f74cf520d359aea1d344a83858bf3333f4e5132d240cb16b2513f70d7aad524",
+        "after": "dbf4f79621d7e3c1aeec72c248114219aa87bb2d7a4b367648c97a7132121a6f",
+        "changed": 4,
+        "rows": [
+          {
+            "tag": "unchanged",
+            "code": 1,
+            "total": 6,
+            "red": 4,
+            "passed": 2,
+            "clean": true,
+            "assertionFailure": true,
+            "ok": false,
+            "signature": "148c3ad0002f07128c4fd256017d3fcae3766bf4716bf1f6aa943df32d45dbe6"
+          },
+          {
+            "tag": "compare",
+            "code": 0,
+            "total": 6,
+            "red": 0,
+            "passed": 6,
+            "clean": true,
+            "assertionFailure": false,
+            "ok": true,
+            "signature": "148c3ad0002f07128c4fd256017d3fcae3766bf4716bf1f6aa943df32d45dbe6"
+          },
+          {
+            "tag": "baseline",
+            "code": 1,
+            "total": 6,
+            "red": 2,
+            "passed": 4,
+            "clean": true,
+            "assertionFailure": true,
+            "ok": false,
+            "signature": "148c3ad0002f07128c4fd256017d3fcae3766bf4716bf1f6aa943df32d45dbe6"
+          }
+        ]
+      }
+    },
+    "parser": {
+      "before": [
+        {
+          "id": "first",
+          "syntax": {
+            "path": "src/dom.js",
+            "code": 1128,
+            "line": 266,
+            "column": 1
+          },
+          "next": "repair_syntax",
+          "repeats": 1,
+          "failure": "syntax"
+        },
+        {
+          "id": "shift",
+          "syntax": {
+            "path": "src/dom.js",
+            "code": 1128,
+            "line": 267,
+            "column": 1
+          },
+          "next": "repair_syntax",
+          "repeats": 1,
+          "failure": "syntax"
+        },
+        {
+          "id": "fixed",
+          "next": "verify"
+        },
+        {
+          "id": "again",
+          "syntax": {
+            "path": "src/dom.js",
+            "code": 1128,
+            "line": 266,
+            "column": 1
+          },
+          "next": "repair_syntax",
+          "repeats": 1,
+          "failure": "syntax"
+        }
+      ],
+      "after": [
+        {
+          "id": "first",
+          "syntax": {
+            "path": "src/dom.js",
+            "code": 1128,
+            "line": 266,
+            "column": 1
+          },
+          "next": "repair_syntax",
+          "repeats": 1,
+          "failure": "syntax"
+        },
+        {
+          "id": "shift",
+          "syntax": {
+            "path": "src/dom.js",
+            "code": 1128,
+            "line": 267,
+            "column": 1
+          },
+          "next": "replan",
+          "repeats": 2,
+          "failure": "syntax"
+        },
+        {
+          "id": "fixed",
+          "next": "verify"
+        },
+        {
+          "id": "again",
+          "syntax": {
+            "path": "src/dom.js",
+            "code": 1128,
+            "line": 266,
+            "column": 1
+          },
+          "next": "repair_syntax",
+          "repeats": 1,
+          "failure": "syntax"
+        }
+      ]
+    }
+  }
+}
