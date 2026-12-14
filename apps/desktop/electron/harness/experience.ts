@@ -4,8 +4,9 @@ import { privateCodingInput } from './input-policy'
 import type { CodingChildRole, CodingHarnessSnapshot } from '@ai-devflow/shared'
 import type { NativeCodingSession, CodingToolReceipt } from '../native-coding-session'
 import { codingDigest } from '../coding-candidate-workspace'
-import { checks, completed, isPlan, row } from './public-checks'
-import { regressionPolicy } from './instructions'
+import { implementationPath } from './extra-tests'
+import { checks, completed, isPlan, observedSelection, row } from './public-checks'
+import { activeRequest, regressionPolicy } from './instructions'
 import { mentions, requestedSymbol } from './related-incident'
 import { matchingExperiences, scenarios } from './experience-catalog'
 export { experienceIntent, matchingExperiences } from './experience-catalog'
@@ -16,18 +17,9 @@ const digest = (value: unknown): value is string => typeof value === 'string' &&
 
 // Reconstruct from the same authorized excerpts and committed search receipts the
 // host revalidates before dispatch. Never interpret a transcript or plan as memory.
-function experienceQuery(session: NativeCodingSession) {
-  const { brief, run } = session.binding!.context
-  return session.objectiveVersion === 1
-    ? [run.request, brief.userInstruction].join('\n')
-    : session.independentVerification?.humanInputs
-        .filter((i) => i.objectiveVersion === session.objectiveVersion)
-        .map((i) => i.answer ?? '')
-        .join('\n')
-}
 function history(session: NativeCodingSession, receipts: CodingToolReceipt[]) {
   const { brief } = session.binding!.context
-  const query = experienceQuery(session)
+  const query = activeRequest(session)
   if (!query?.trim()) return []
   const statements: string[] = [],
     prior: string[] = [],
@@ -88,7 +80,7 @@ function observedSource(data: Record<string, unknown>) {
     !digest(data.revision) ||
     data.binary ||
     testPath.test(data.path) ||
-    !/\.(?:[cm]?[jt]sx?|py|rs|go|java|rb|kt|cs|swift|c|cpp|php|scala|vue|svelte)$/iu.test(data.path)
+    !implementationPath(data.path)
   )
     return
   const content =
@@ -149,23 +141,12 @@ function observeRuns(session: NativeCodingSession, receipts: CodingToolReceipt[]
     if (!digest(data?.selectionDigest) || !Array.isArray(data?.candidateTests) || !data.candidateTests.length)
       continue
     selected = data.candidateTests
-    const done = receipts.slice(command.index + 1).find((r) => {
-      const receipt = row(row(r.result)?.receipt)
-      return (
-        r.name === 'read_command' &&
-        !r.error &&
-        receipt?.id === command.id &&
-        receipt.status === command.status &&
-        receipt.startRevision === command.digest &&
-        receipt.selectionDigest === data.selectionDigest
-      )
-    })
-    const end = done ? row(row(done.result)?.receipt) : data
+    const done = observedSelection(receipts, command)
     const key = data.selectionDigest
     const outcome = done?.id ?? launch.id
     pair = undefined
     if (command.failure === 'interrupted') check = 'pending'
-    else if (end?.stableCandidate !== true) check = 'stale'
+    else if (!done) check = 'stale'
     else {
       const assertion = command.status === 'failed' && command.failure === 'assertion'
       // A retry on identical bytes isn't a fix. Keep conflicting observations
@@ -178,7 +159,12 @@ function observeRuns(session: NativeCodingSession, receipts: CodingToolReceipt[]
       if (unstable.has(key)) check = 'inconsistent'
       else if (command.passed) {
         const before = failed.get(key)
-        if (before && before.digest !== command.digest && data.onlyNewTests === false) {
+        if (
+          before &&
+          before.digest !== command.digest &&
+          data.implementationChanged === true &&
+          data.controlsPreserved === true
+        ) {
           ids.add(before.launch)
           ids.add(before.outcome)
           pair = { before: before.outcome, after: outcome }
@@ -234,7 +220,7 @@ function reconstruct(session: NativeCodingSession, destination: Destination = 'c
   const receipts = completed(session)
   const matches = history(session, receipts)
   if (!matches.length) return
-  const { reads, edit, added } = trackReads(receipts, matches, experienceQuery(session) ?? '')
+  const { reads, edit, added } = trackReads(receipts, matches, activeRequest(session))
   const { ids, check, selected, pair } = observeRuns(session, receipts, edit, added)
   const probes = matches.map((item) => {
     const source = [...reads.entries()].reverse().find(([, value]) => value.risks.has(item.risk))

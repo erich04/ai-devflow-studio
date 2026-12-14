@@ -1,7 +1,8 @@
 import type { NativeCodingSession } from '../native-coding-session'
-import { completed, isPlan, row } from './public-checks'
+import { checks, completed, observedSelection, row } from './public-checks'
 import { codingDigest, type CodingFileEntry, type CodingFileOperation } from '../coding-candidate-workspace'
 import type { CodingCommandPlan, CodingCommandRunner } from '../coding-command-runner'
+import { isCodingTestInput } from '../coding-test-inputs'
 import { privateCodingInput } from './input-policy'
 
 const suite = /\.(?:test|spec)\.[cm]?[jt]sx?$/u
@@ -45,6 +46,37 @@ export function eligibleNewTest(command: string, path: string) {
   return suite.test(path) && (selection.runner !== 'node' || /\.[cm]?[jt]s$/u.test(path))
 }
 
+export function implementationPath(path: string) {
+  return (
+    !isCodingTestInput(path) &&
+    !/(?:^|\/)(?:test_.+|.+_test|[^/]*\.config)\.[^/]+$/iu.test(path) &&
+    /\.(?:[cm]?[jt]sx?|py|rs|go|java|rb|kt|cs|swift|c|cpp|php|scala|vue|svelte)$/iu.test(path)
+  )
+}
+
+// This is only a file-level observation. Other fixture/configuration changes
+// cannot stand in for an implementation fix, even when separately authorized.
+function testDelta(baseline: readonly CodingFileEntry[], target: Map<string, CodingFileEntry>, paths: string[]) {
+  const rest = new Map(target)
+  for (const path of paths) rest.delete(path)
+  let onlyNewTests = true,
+    controlsPreserved = true,
+    implementationChanged = false
+  const changed = (path: string, content: boolean) => {
+    onlyNewTests = false
+    if (implementationPath(path)) {
+      if (content) implementationChanged = true
+    } else if (!/\.(?:md|rst|txt)$/iu.test(path) || isCodingTestInput(path)) controlsPreserved = false
+  }
+  for (const file of baseline) {
+    const after = rest.get(file.path)
+    if (after?.hash !== file.hash || after.mode !== file.mode) changed(file.path, after?.hash !== file.hash)
+    rest.delete(file.path)
+  }
+  for (const path of rest.keys()) changed(path, true)
+  return { onlyNewTests, implementationChanged, controlsPreserved }
+}
+
 export function extendedTestPlan(
   saved: CodingCommandPlan,
   baseline: readonly CodingFileEntry[],
@@ -84,18 +116,12 @@ export function extendedTestPlan(
   const selectionDigest = codingDigest(
     JSON.stringify(paths.map((path) => [path, target.get(path)!.hash, target.get(path)!.mode])),
   )
-  const onlyNewTests =
-    current.length === baseline.length + paths.length &&
-    baseline.every((f) => {
-      const after = target.get(f.path)
-      return after?.hash === f.hash && after.mode === f.mode
-    })
   return {
     ...saved,
     args: ['-c', command + ' ' + paths.join(' ')],
     candidateTests: paths,
     selectionDigest,
-    onlyNewTests,
+    ...testDelta(baseline, target, paths),
   }
 }
 
@@ -118,22 +144,20 @@ export async function unverifiedNewTests(
     .map((item) => item.path)
     .sort()
   if (!added.length) return false
-  for (const item of completed(session).reverse()) {
-    const receipt = row(item.result)
-    if (
-      !isPlan(item) ||
-      item.error ||
-      receipt?.id !== session.id + ':' + item.id ||
-      receipt.startRevision !== digest
-    )
-      continue
-    const cmd = await runner.get(receipt.id)
-    if (cmd?.id !== receipt.id || cmd.plan.startRevision !== digest) continue
-    if (receipt.stableCandidate === false) return true
+  const receipts = completed(session)
+  for (const run of checks(session, receipts).reverse()) {
+    if (run.digest !== digest) continue
+    const launch = row(receipts[run.index]?.result)
+    if (!run.passed || !observedSelection(receipts, run)) return true
+    const cmd = await runner.get(run.id)
     return !(
+      cmd?.id === run.id &&
+      cmd.plan.startRevision === digest &&
+      cmd.planDigest === launch?.planDigest &&
       cmd.status === 'passed' &&
       cmd.exitCode === 0 &&
       cmd.plan.selectionDigest &&
+      cmd.plan.selectionDigest === launch?.selectionDigest &&
       JSON.stringify(cmd.plan.candidateTests) === JSON.stringify(added)
     )
   }

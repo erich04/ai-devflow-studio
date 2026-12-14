@@ -141,3 +141,19 @@ it('ignores failed, foreign, or synthetic requests for more tools', () => {
   expect(select({ parent: { role: 'explorer' } })).toEqual(names)
   expect(select({ privateAcceptanceFor: {} })).toEqual(names)
 })
+
+it('uses current steering text but never copies a tool request from the question', () => {
+  const revised = (text: string, answer?: string) =>
+    select({
+      objectiveVersion: 2,
+      independentVerification: {
+        humanInputs: [
+          { objectiveVersion: 1, text: '请并行调查' },
+          { objectiveVersion: 2, text, answer },
+        ],
+      },
+    })
+  expect(revised('查阅文档')).toEqual([...core, 'fetch_document'])
+  expect(revised('澄清问题：请并行调查吗？\n用户回答：查阅文档')).toEqual([...core, 'fetch_document'])
+  expect(revised('查阅文档', '先暂停')).toEqual(core)
+})

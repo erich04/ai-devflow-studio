@@ -479,7 +479,7 @@ it('separates a matching historical scenario from code reads and the strength of
   protocolVersion:2,codingRunId:'coding',sessionId:'session',status:'running',version:3,objectiveVersion:1,
   steps:5,activeMilliseconds:2500,messages:[],evidence:[],children:[],
   cost:{inputTokens:123,outputTokens:212,costUsd:0,unknownAttempts:0,pendingSettlements:0},
-  experience:{probes:[{risk:'out_of_order',read:true,observedPath:'src/results.ts',incident:true,mitigation:true,experiment:'让第一次请求晚返回，核对新结果。'}],
+  experience:{probes:[{risk:'out_of_order',read:true,observedPath:'src/results.ts',incident:true,mitigation:true,citedOnPass:true,regressionOnPass:true,experiment:'让第一次请求晚返回，核对新结果。'}],
    selectedTests:['test/race.test.ts'],check:'same_tests_passed',proof:{before:'message-1',after:'message-6'},action:'核对断言确实覆盖反例。'},
  }
  const api=vi.fn(async (cmd:CodingHarnessCommand)=>cmd.type==='get'&&cmd.detail?
@@ -491,6 +491,8 @@ it('separates a matching historical scenario from code reads and the strength of
  expect(section).toHaveTextContent('有处理经验')
  expect(section).toHaveTextContent('已读相关代码')
  expect(section).toHaveTextContent('让第一次请求晚返回')
+ expect(section).toHaveTextContent('曾引用同类风险的记录')
+ expect(section).not.toHaveTextContent('相同内容')
  expect(section).toHaveTextContent('同一组新增测试')
  expect(section).toHaveTextContent('src/results.ts')
  expect(section).toHaveTextContent('test/race.test.ts')

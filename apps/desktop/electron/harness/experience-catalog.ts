@@ -20,7 +20,7 @@ export const scenarios: readonly Scenario[] = [
     risk: 'out_of_order',
     task: /搜索|输入联想|异步请求|自动补全|异步加载|\b(?:search|typeahead|autocomplete|suggestions?|async load|live filter)\b/iu,
     incident:
-      /(?:晚到|晚返回|过期|旧(?:请求|响应|结果)|乱序).{0,55}(?:覆盖|污染|回写|显示|替换)|(?:out.of.order|older|late|stale).{0,65}(?:overwr|replac|clobber|reappear|wins|regression)/iu,
+      /异步(?:请求|响应)(?:返回时|错误地|意外)?覆盖(?:了)?(?:更新的|最新的?|新)(?:结果|内容|数据)|(?:晚到|晚返回|过期|旧(?:请求|响应|结果)|乱序).{0,55}(?:覆盖|污染|回写|显示|替换)|(?:out.of.order|older|late|stale).{0,65}(?:overwr|replac|clobber|reappear|wins|regression)/iu,
     mitigation:
       /请求序号|忽略(?:旧|过期)|只接收最新|取消旧请求|(?:ignore|discard|drop).{0,40}(?:stale|late|out.of.order)|generation (?:guard|counter)|request sequence/iu,
     code: /\b(?:async|await|Promise|fetch|subscribe|race|abort|then|onload|launch|Future|go|goroutine)\b/iu,

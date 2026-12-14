@@ -121,3 +121,27 @@ it('requires edits only for direct implementation requests, respecting later sco
   ])
     expect(needsImplementation(requests), JSON.stringify(requests)).toBe(false)
 })
+
+it('honors direct scoped requests for a new test file without promoting suggestions', () => {
+  for (const value of [
+    '保留现有测试，为搜索联想增加新测试文件。',
+    '请给缓存增加独立测试文件',
+    '针对订单创建一个新的回归测试文件',
+  ]) {
+    expect(testDelivery(task(value)).fresh, value).toBe(true)
+    expect(needsRegression(task(value)), value).toBe(true)
+  }
+  for (const value of [
+    '为搜索联想不要增加新测试文件',
+    '可以为搜索联想增加新测试文件',
+    '为搜索联想考虑增加新测试文件',
+    '请不要为搜索联想增加新测试文件',
+    '为搜索联想增加新测试文件？',
+    '为搜索联想增加新测试文件。无需为搜索联想增加新测试文件。',
+    '为搜索联想增加新测试文件。为搜索联想不要增加新测试文件。',
+    '为搜索联想增加新测试文件。为搜索联想禁止增加新测试文件。',
+  ]) {
+    expect(testDelivery(task(value)).fresh, value).toBeUndefined()
+    expect(needsRegression(task(value)), value).toBe(false)
+  }
+})

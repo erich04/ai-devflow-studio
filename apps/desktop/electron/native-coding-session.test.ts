@@ -183,7 +183,7 @@ it('enters review when a revision durably froze but its result delivery failed',
   } finally { await store.close() }
 })
 
-it.each(['interrupted', 'saved_error'] as const)('recovers a %s submission failure without entering review from its error receipt', async mode => {
+it.each(['interrupted', 'saved_error', 'comparison'] as const)('recovers a %s submission failure without entering review from its error receipt', async mode => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'devflow-submission-interruption-')); directories.push(directory)
   const store = await createLocalStore({ dbPath: path.join(directory, 'local.sqlite') }), now = new Date().toISOString()
   try {
@@ -193,13 +193,14 @@ it.each(['interrupted', 'saved_error'] as const)('recovers a %s submission failu
       const toolCalls: NativeToolCall[] = [{ id, type: 'function', function: { name: 'propose_changeset', arguments: '{}' } }]
       return { kind: 'tools' as const, toolCalls, assistantMessage: { role: 'assistant' as const, content: null, tool_calls: toolCalls } }
     }
-    if (mode === 'saved_error') {
+    if (mode !== 'interrupted') {
       session.status = 'paused'
       session.transcript.push(reply('interrupted-submit').assistantMessage)
-      session.toolReceipts.push({ id: 'interrupted-submit', name: 'propose_changeset', input: {}, inputDigest: 'a'.repeat(64), objectiveVersion: 1, effect: 'write', status: 'completed', result: { error: 'Private acceptance source is no longer current' } })
+      if (mode === 'comparison') session.toolReceipts.push({ id: 'interrupted-submit', name: 'propose_changeset', input: {}, inputDigest: 'a'.repeat(64), objectiveVersion: 1, effect: 'write', status: 'started' })
+      else session.toolReceipts.push({ id: 'interrupted-submit', name: 'propose_changeset', input: {}, inputDigest: 'a'.repeat(64), objectiveVersion: 1, effect: 'write', status: 'completed', result: { error: 'Private acceptance source is no longer current' } })
     }
     await store.saveNativeCodingSession(session, 0)
-    const provider = vi.fn(async () => reply(mode === 'saved_error' ? 'new-submit' : 'interrupted-submit'))
+    const provider = vi.fn(async () => reply(mode === 'interrupted' ? 'interrupted-submit' : 'new-submit'))
     const execute = vi.fn(async () => {
       if (mode === 'interrupted' && execute.mock.calls.length === 1) {
         // The pause checkpoint is visible before its caller aborts the loop.
@@ -210,7 +211,7 @@ it.each(['interrupted', 'saved_error'] as const)('recovers a %s submission failu
     })
     const loop = new NativeCodingLoop({ store, provider: { ...createFakeAgentProvider(), supportsNativeTools: true, serializeNativeRequest: input => JSON.stringify(input), completeNativeConversation: provider },
       tools: { definitions: [{ type: 'function', function: { name: 'propose_changeset', description: '', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } } }],
-        effects: { propose_changeset: 'write' }, execute, reconcile: async () => ({ state: 'not_executed' }) } })
+        effects: { propose_changeset: 'write' }, execute, reconcile: async () => mode === 'comparison' ? { state: 'interrupted' } : { state: 'not_executed' } } })
     if (mode === 'interrupted') {
       const interrupted = await loop.runBatch(session.id)
       expect(interrupted.status).toBe('paused')
@@ -221,6 +222,10 @@ it.each(['interrupted', 'saved_error'] as const)('recovers a %s submission failu
     expect(resumed.status, JSON.stringify(resumed)).toBe('review')
     expect(provider).toHaveBeenCalledTimes(1)
     expect(execute).toHaveBeenCalledTimes(mode === 'interrupted' ? 2 : 1)
+    if (mode === 'comparison') {
+      expect(resumed.toolReceipts[0]?.result).toMatchObject({error:expect.stringContaining('previous comparison was interrupted')})
+      expect(resumed.toolReceipts[1]?.id).toBe('new-submit')
+    }
     expect((await store.getNativeCodingSession(session.id))!.toolReceipts.at(-1)?.result).toMatchObject({ revisionId: 'real-submission' })
   } finally { await store.close() }
 })

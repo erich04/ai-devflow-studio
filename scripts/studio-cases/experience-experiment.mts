@@ -6,6 +6,9 @@ import { mkdtemp, writeFile, rm, readFile, lstat, readdir } from 'node:fs/promis
 import { codingHarnessFixture } from '../../apps/desktop/electron/native-coding-test-fixture'
 import { prepareCodingSandbox } from '../../apps/desktop/electron/coding-os-sandbox'
 import { codingDigest } from '../../apps/desktop/electron/coding-candidate-workspace'
+import { isPlan, row } from '../../apps/desktop/electron/harness/public-checks'
+import { pendingCodingPermission } from '../../apps/desktop/electron/harness/permissions'
+import type { CodingToolReceipt } from '../../apps/desktop/electron/native-coding-session'
 import type { AgentProvider } from '../../packages/shared/src/index.ts'
 import type { ExperienceCase, Variant } from './experience-controls'
 
@@ -99,6 +102,53 @@ type Conversation = NonNullable<AgentProvider['completeNativeConversation']>
 const suffix =
   '只修改 feature.mjs，保留已有测试。请在新的测试文件中添加回归测试，文件名为 *.test.mjs，使用 node:test 和 node:assert/strict。运行已保存的测试命令，确认后提交候选。'
 
+// Closed labels only. Never export arbitrary paths, command arguments, model
+// messages, generated programs or private verifier results from a failed run.
+function actionKind(r: CodingToolReceipt) {
+  const result = row(r.result)
+  const error = String(r.error || result?.error || '')
+  if (error) {
+    if (/source_changed|hash mismatch|Patch context/iu.test(error)) return 'stale_edit'
+    if (/(?:syntax|repair_syntax)/iu.test(error)) return 'syntax_error'
+    if (/regression|unverified|failed_current/iu.test(error)) return 'verification_gap'
+    return 'rejected'
+  }
+  if (isPlan(r) || r.name === 'read_command') {
+    const cmd = isPlan(r) ? result : row(result?.receipt)
+    return cmd?.status === 'passed' ? 'run_passed' : cmd?.status === 'failed' ? 'run_failed' : 'run_pending'
+  }
+  if (r.name === 'run_command') {
+    const args = Array.isArray(r.input.args) ? r.input.args : []
+    if (r.input.executable === 'node' && args[0] === '--test') {
+      if (args.length === 2 && args[1] === 'base.test.mjs') return 'manual_base_request'
+      if (
+        args.length === 3 &&
+        args.includes('base.test.mjs') &&
+        args.some((p) => typeof p === 'string' && testPath(p))
+      )
+        return 'manual_both_request'
+      return 'other_test_request'
+    }
+    return 'command_request'
+  }
+  if (r.name === 'propose_changeset') return result?.revisionId ? 'submitted' : 'submission_attempt'
+  if (r.name === 'read_file' || r.name === 'read_ranges')
+    return r.input.path === 'feature.mjs' ? 'read_source' : 'read_other'
+  if (r.name === 'write_file' || r.name === 'apply_patch') {
+    const path = r.input.path
+    if (r.status !== 'completed') return 'edit_attempt'
+    return path === 'feature.mjs'
+      ? 'edit_source'
+      : path === 'base.test.mjs'
+        ? 'edit_control'
+        : typeof path === 'string' && testPath(path)
+          ? 'edit_test'
+          : 'edit_other'
+  }
+  if (r.name === 'update_plan') return 'plan'
+  return r.effect === 'read' ? 'inspect' : 'other'
+}
+
 export async function exerciseMemory(
   c: ExperienceCase,
   variant: Variant,
@@ -174,7 +224,10 @@ export async function exerciseMemory(
       read: view.experience?.probes[0]?.read ?? false,
       run: view.experience?.check ?? null,
       steps: saved.steps,
+      actions: saved.toolReceipts.map(actionKind),
+      permission: pendingCodingPermission(saved)?.kind ?? null,
       toolFailures: saved.toolReceipts.filter((x) => x.error).length,
+      resultErrors: saved.toolReceipts.filter((x) => !x.error && row(x.result)?.error).length,
       newTests: revision?.operations.filter((r) => !r.before && testPath(r.path)).length ?? 0,
     }
     const failed = { ...observation, behavior: false, distinguishes: false, verified: false }

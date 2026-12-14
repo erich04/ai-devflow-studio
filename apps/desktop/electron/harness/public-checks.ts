@@ -30,7 +30,7 @@ export function completed(session: NativeCodingSession) {
 /** Link late pages to the producing command. Re-reading an old log cannot
  * override the most recent launch or create another failed attempt. */
 export function checks(session: NativeCodingSession, receipts: CodingToolReceipt[]) {
-  const results = new Map<string, { id: string; index: number; digest: string | undefined; status: unknown; passed: boolean; failure?: DevelopmentFailure; signature: string }>()
+  const results = new Map<string, { id: string; index: number; observedAt: number; digest: string | undefined; status: unknown; passed: boolean; failure?: DevelopmentFailure; signature: string }>()
   for (const [index, r] of receipts.entries()) {
     const data = row(r.result)
     if (r.error || !data || data.error || data.denied || data.executed === false) continue
@@ -42,11 +42,25 @@ export function checks(session: NativeCodingSession, receipts: CodingToolReceipt
     const passed = cmd.status === 'passed' && cmd.exitCode === 0
     const sample = typeof data.output === 'string' ? data.output.slice(0, 4096) : earlier?.digest ?? data.startRevision
     const signature = codingDigest(JSON.stringify([cmd.planDigest, cmd.status, cmd.exitCode, sample]))
-    results.set(cmd.id, { id: cmd.id, signature, index: earlier?.index ?? index, status: cmd.status, passed,
+    results.set(cmd.id, { id: cmd.id, signature, index: earlier?.index ?? index, observedAt: index, status: cmd.status, passed,
       digest: earlier?.digest ?? (launch && typeof data.startRevision === 'string' ? data.startRevision : undefined),
       ...(!passed && { failure: classify(cmd, data.output) }) })
   }
   return [...results.values()]
+}
+
+/** Use the first terminal page, even after a later read on restored bytes.
+ * A launch receipt or a status from a different selection cannot certify the run. */
+export function observedSelection(receipts:CodingToolReceipt[],command:ReturnType<typeof checks>[number]) {
+  const launch=row(receipts[command.index]?.result)
+  const terminal=receipts[command.observedAt]
+  if(!launch||!terminal||!command.digest||!launch.selectionDigest||!Array.isArray(launch.candidateTests)||!launch.candidateTests.length)return
+  const end=terminal.name==='read_command'?row(row(terminal.result)?.receipt):row(terminal.result)
+  if(!end||end.id!==command.id||end.startRevision!==command.digest||end.planDigest!==launch.planDigest||
+     end.selectionDigest!==launch.selectionDigest||end.stableCandidate!==true||
+     JSON.stringify(end.candidateTests)!==JSON.stringify(launch.candidateTests)||
+     (!command.passed&&command.status!=='failed'))return
+  return terminal
 }
 
 /** An inconclusive retry cannot erase a known failure on these exact bytes.

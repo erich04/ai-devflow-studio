@@ -51,9 +51,9 @@ export function CodingExperience({
           <p>
             {[p.incident && '有故障记录', p.mitigation && '有处理经验'].filter(Boolean).join('，')}。{p.experiment}
           </p>
-          {p.citedOnPass && <p>通过独立验收的历史版本曾引用相同内容，仍需在当前代码中复核。</p>}
+          {p.citedOnPass && <p>通过独立验收的历史版本曾引用同类风险的记录，仍需在当前代码中复核。</p>}
           {p.citedOnPass && p.regressionOnPass && (
-            <p>该版本也做过四轮回归对照。请核对当时的测试是否覆盖这次需求。</p>
+            <p>同类风险有四轮回归对照记录。请核对当时的测试是否覆盖这次需求。</p>
           )}
         </details>
       ))}

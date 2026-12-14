@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CodingRegressionProof } from '@ai-devflow/shared'
 import {
@@ -57,8 +57,43 @@ async function readReport(directory: string, observer: ReturnType<typeof regress
   }
 }
 
+const attemptId = (sessionId: string, op: string) => sessionId + ':independent:regression:' + codingDigest(op)
+const attemptPath = (workspace: CodingCandidateWorkspace, id: string) =>
+  join(workspace.root, 'comparisons', codingDigest(id))
+
+// A failed/interrupted comparison has side effects, but no publishable result.
+// Its operation ID is never reused, including if the host died before the first worker.
+export async function reconcileComparison(
+  workspace: CodingCandidateWorkspace,
+  runner: CodingCommandRunner,
+  sessionId: string,
+  op: string,
+) {
+  const id = attemptId(sessionId, op)
+  const directory = attemptPath(workspace, id)
+  const marker = await lstat(directory).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'ENOENT') throw err
+  })
+  // Older workers may have a durable command receipt but no comparison directory.
+  if (!marker && !(await runner.get(id + ':0'))) return { state: 'not_executed' } as const
+  if (
+    (marker && !marker.isDirectory()) ||
+    runner.hasActiveCommands ||
+    [0, 1, 2, 3].some((i) => runner.isActive(id + ':' + i)) ||
+    !(await runner.reconcile())
+  )
+    return { state: 'unknown' } as const
+  if (marker) {
+    for (const name of await readdir(directory)) {
+      if (/^run-[a-zA-Z0-9]{6}$/.test(name)) await rm(join(directory, name), { recursive: true, force: true })
+    }
+  }
+  return { state: 'interrupted' } as const
+}
+
 async function observe(
   input: ProofInput,
+  attempt: string,
   tree: CodingManifest,
   index: number,
   plan: CodingCommandPlan,
@@ -68,9 +103,10 @@ async function observe(
   const { workspace, runner, signal, current } = input
   signal.throwIfAborted()
   await current()
-  const id = input.session.id + ':independent:regression:' + codingDigest(input.operationId) + ':' + index
-  const root = await mkdtemp(join(workspace.root, 'regression-'))
+  const id = attemptId(input.session.id, input.operationId) + ':' + index
+  const root = await mkdtemp(join(attempt, 'run-'))
   const directory = join(root, 'tree')
+  let stopped = false
   const verify = async () => {
     if ((await snapshotCodingTree(directory, tree.excludedPaths)).digest !== tree.digest)
       throw new RegressionRejection(
@@ -99,6 +135,7 @@ async function observe(
     signal.throwIfAborted()
     await runner.start(id, { ...plan, startRevision: tree.digest }, directory, signal)
     const result = await runner.wait(id)
+    stopped = result.status === 'passed' || result.status === 'failed'
     signal.throwIfAborted()
     if (!result.sandbox || result.status !== (result.exitCode === 0 ? 'passed' : 'failed'))
       throw new RegressionRejection(
@@ -112,7 +149,9 @@ async function observe(
     await verify()
     return { exitCode: result.exitCode, data }
   } finally {
-    await rm(root, { recursive: true, force: true })
+    // Cleanup after an uncertain stop is deferred to authenticated recovery.
+    if (stopped || (!runner.hasActiveCommands && !runner.isActive(id) && (await runner.reconcile())))
+      await rm(root, { recursive: true, force: true })
   }
 }
 
@@ -143,7 +182,7 @@ export async function proveRegression(input: ProofInput): Promise<CodingRegressi
     throw new RegressionRejection('Check the agreed regression test scope before submitting.')
   const extended = extendedTestPlan(binding.testPlan, base.files, target.files)
   const added = extended.candidateTests
-  if (!extended.selectionDigest || !added?.length || extended.onlyNewTests)
+  if (!extended.selectionDigest || !added?.length || !extended.implementationChanged)
     throw new RegressionRejection(
       'Add a standalone eligible regression file and a production fix. Run the saved test plan before submitting.',
     )
@@ -160,9 +199,16 @@ export async function proveRegression(input: ProofInput): Promise<CodingRegressi
   await input.authorize(binding.testPlan)
   await input.authorize(extended)
   await input.authorize(command)
+  signal.throwIfAborted()
+  await input.current()
+  const id = attemptId(session.id, input.operationId)
+  const attempt = attemptPath(workspace, id)
+  await mkdir(join(workspace.root, 'comparisons'), { recursive: true, mode: 0o700 })
+  if (await runner.get(id + ':0')) throw Error('Reused comparison')
+  await mkdir(attempt, { mode: 0o700 })
   for (const [index, tree] of [augmented, target, target, augmented].entries()) {
     signal.throwIfAborted()
-    results.push(await observe(input, tree, index, command, binding.dependencyPlan, observer))
+    results.push(await observe(input, attempt, tree, index, command, binding.dependencyPlan, observer))
   }
   const summary = compareFour({ marker, controls: selected.files, added }, results)
   await input.current()

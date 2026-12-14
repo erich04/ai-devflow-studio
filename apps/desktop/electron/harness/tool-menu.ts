@@ -1,3 +1,4 @@
+import { activeRequest } from './instructions'
 import type { ReadOnlyFunctionDefinition } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
 
@@ -57,13 +58,7 @@ export function toolMenu(names: string[], fileCount: number) {
 export function offeredTools(session: NativeCodingSession, tools: ReadOnlyFunctionDefinition[]) {
   if (session.parent || session.privateAcceptanceFor || !tools.some((t) => t.function.name === menuTool))
     return tools
-  const request =
-    session.objectiveVersion === 1
-      ? [session.binding?.context?.run?.request, session.binding?.context?.brief?.userInstruction].join('\n')
-      : (session.independentVerification?.humanInputs
-          ?.filter((item) => item.objectiveVersion === session.objectiveVersion)
-          .map((item) => item.answer)
-          .join('\n') ?? '')
+  const request = activeRequest(session)
   // Append families in discovery order. Loading the next group should not
   // reorder earlier definitions in a provider's cached prefix.
   const families = new Map(groups.flatMap((g) => g.names.map((n) => [n, g.key] as const)))

@@ -6,9 +6,27 @@ export type TestDelivery = Partial<Record<'fresh' | 'run' | 'locks' | 'manifests
 // negated instructions or an existing test name. A later relaxation removes a
 // constraint here, never the underlying test-input or command permission.
 const fresh =
-  /^(?:(?:add|write|create|include)\s+(?:(?:a|an|new|separate|standalone|regression|unit|integration|dedicated)\s+){0,5}tests?\b.{0,60}\b(?:new|separate|standalone|dedicated)\s+(?:(?:regression|unit)\s+)?test file\b|(?:add|write|create|include)\s+(?:a\s+)?(?:new|separate|standalone|dedicated)\s+(?:(?:regression|unit)\s+)?test file\b|(?:在|新增|新建|创建|添加|编写)(?:一个|一份|单独|独立|的|新|另外|单元|回归){0,7}测试文件(?:里|中|内|$))/iu
+  /^(?:(?:add|write|create|include)\s+(?:(?:a|an|new|separate|standalone|regression|unit|integration|dedicated)\s+){0,5}tests?\b.{0,60}\b(?:new|separate|standalone|dedicated)\s+(?:(?:regression|unit)\s+)?test file\b|(?:add|write|create|include)\s+(?:a\s+)?(?:new|separate|standalone|dedicated)\s+(?:(?:regression|unit)\s+)?test file\b|(?:在|新增|增加|新建|创建|添加|编写)(?:一个|一份|单独|独立|的|新|另外|单元|回归){0,7}测试文件(?:里|中|内|$))/iu
 const saved =
   /^(?:(?:run|execute|rerun)\s+(?:the\s+)?(?:(?:project|previously)\s+)?(?:configured|approved|saved)\s+(?:public\s+)?test (?:plan|command|suite)s?\b|(?:执行|运行|重跑)(?:项目|相关测试和|并|的|当前|已|保存|配置|批准|公开){1,8}测试(?:计划|命令|套件))/iu
+const undo = /^(?:(?:do not|don't|skip|no need to|avoid)\s+|(?:不必|不要|无需|不用|禁止))/iu
+const direct = (part: string) => part.trim().replace(/^(?:and\s+|then\s+|并且?|请|然后)/iu, '')
+
+// Drop a short explicit target, but never discard a qualifier hidden in it.
+export function testFileDirective(part: string) {
+  const clause = direct(part)
+  const target =
+    /^(?:为|给|针对)([\p{Script=Han}\w.-]{1,36}?)(?=(?:不必|不要|无需|不用|禁止)?(?:新增|增加|新建|创建|添加|编写))/u
+  const action = clause
+    .replace(undo, '')
+    .replace(target, (phrase, subject: string) =>
+      /不要|无需|不用|不必|禁止|不得|不能|考虑|建议|可以|可能|能否|是否|可选|尝试|允许|不再|避免/u.test(subject)
+        ? phrase
+        : '',
+    )
+  if (fresh.test(action.replace(undo, ''))) return undo.test(clause) || undo.test(action) ? 'skip' : 'required'
+}
+
 const categories = {
   locks: /(?:\block\s?files?\b|锁文件)/iu,
   manifests: /(?:\bdependency manifests?\b|\bpackage\.json\b|依赖清单)/iu,
@@ -89,14 +107,15 @@ export function requestedDelivery(inputs: string[]) {
         else if (!/^keep\b/iu.test(line) || /\b(?:unchanged|intact|unmodified)\b/iu.test(line)) out[key] = true
       }
     for (const part of line.split(/[,，]/u)) {
-      const clause = part.trim().replace(/^(?:and\s+|then\s+|并且?|请|然后)/iu, '')
-      const undo = /^(?:(?:do not|don't|skip|no need to|avoid)\s+|(?:不必|不要|无需|不用|禁止))/iu
+      const clause = direct(part)
+      const file = testFileDirective(part)
+      if (file === 'skip') delete out.fresh
       if (undo.test(clause)) {
         const rest = clause.replace(undo, '')
         if (saved.test(rest) || /^(?:tests?|测试)$/iu.test(rest)) delete out.run
-        if (fresh.test(rest) || /^(?:tests?|测试)$/iu.test(rest)) delete out.fresh
+        if (/^(?:tests?|测试)$/iu.test(rest)) delete out.fresh
       } else {
-        if (fresh.test(clause)) out.fresh = true
+        if (file === 'required') out.fresh = true
         if (saved.test(clause)) out.run = true
       }
     }

@@ -39,7 +39,7 @@ export type CodingLoopTools = {
   execute(name: string, input: Record<string, unknown>, context: { session: NativeCodingSession; operationId: string; signal: AbortSignal }): Promise<unknown>
   /** Checks a call and records its one-time authorization; the returned function runs it. Read groups need it. */
   authorize?(name: string, input: Record<string, unknown>, context: { session: NativeCodingSession; operationId: string; signal: AbortSignal }): Promise<() => Promise<unknown>>
-  reconcile?(receipt: CodingToolReceipt, session: NativeCodingSession): Promise<{ state: 'completed'; result: unknown } | { state: 'not_executed' } | { state: 'unknown' }>
+  reconcile?(receipt: CodingToolReceipt, session: NativeCodingSession): Promise<{ state: 'completed'; result: unknown } | { state: 'not_executed' } | { state: 'interrupted' } | { state: 'unknown' }>
   drain?(): Promise<void>
 }
 type LoopStore = Pick<LocalStore, 'getNativeCodingSession' | 'saveNativeCodingSession'>
@@ -949,6 +949,11 @@ export class NativeCodingLoop {
       if (receipt && receipt.effect !== 'read') {
         const reconciled = await this.host.tools.reconcile?.(receipt, session)
         if (!reconciled || reconciled.state === 'unknown') return this.change(session.id, draft => { draft.status = 'reconciling'; draft.pauseReason = 'tool_effect_unknown' })
+        if (reconciled.state === 'interrupted') {
+          session = await record(call.id, { error: 'regression_comparison: The previous comparison was interrupted. No revision was published. Recheck the candidate and submit a fresh proposal.' })
+          batchFailed = true
+          continue
+        }
         if (reconciled.state === 'completed') {
           session = await record(call.id, reconciled.result)
           if (name === 'propose_changeset' || name === 'report_findings') return flushResults(true)

@@ -37,6 +37,27 @@ describe.skipIf(process.platform !== 'darwin')('independent memory controls', ()
       expect(result).toMatchObject({ behavior: true, distinguishes: false })
     }
   }, 30000)
+  it('separates an out-of-plan test request from a failed approved run without logging arguments or granting it', async () => {
+    const c = experienceCases[0]!
+    const result = await exerciseMemory(c, 'guided', async (req) => {
+      if (req.nativeOperation?.purpose === 'coding-acceptance-plan')
+        return reply('author', 'submit_independent_checks', {
+          checks: [{ criterionId: 'objective', body: c.acceptance }],
+        })
+      return reply('manual', 'run_command', {
+        executable: 'node',
+        args: ['--test', 'private-marker.test.mjs'],
+        timeoutMs: 10000,
+      })
+    })
+    expect(result).toMatchObject({
+      status: 'waiting_permission',
+      delivered: false,
+      actions: ['other_test_request'],
+      permission: 'command',
+    })
+    expect(JSON.stringify(result)).not.toContain('private-marker')
+  }, 30000)
   it('keeps memory text and ordinary controls identical and counts only approved, replayed deliveries', async () => {
     const c = experienceCases[0]!
     for (const variant of ['guided', 'plain'] as const) {
@@ -73,6 +94,8 @@ describe.skipIf(process.platform !== 'darwin')('independent memory controls', ()
         distinguishes: true,
         verified: true,
         reviewed: 1,
+        actions: ['read_source', 'edit_test', 'run_failed', 'edit_source', 'run_passed', 'submitted'],
+        permission: null,
       })
       expect(result.scenario).toBe(variant === 'guided' ? 'out_of_order' : null)
     }

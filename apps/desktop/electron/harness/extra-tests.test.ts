@@ -1,11 +1,13 @@
 // @vitest-environment node
 import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { CodingCommandRunner } from '../coding-command-runner'
 import { it, expect } from 'vitest'
 import { parseCodingHarnessCommand } from '@ai-devflow/shared'
 import { codingDigest } from '../coding-candidate-workspace'
 import { codingHarnessFixture, codingToolReply as call } from '../native-coding-test-fixture'
 import { codingShellPlan } from '../coding-dependency-preparation'
-import { extendedTestPlan, testSelection } from './extra-tests'
+import { extendedTestPlan, testSelection, unverifiedNewTests } from './extra-tests'
 
 const command = 'node --test public.test.mjs'
 const profile = { kind: 'os_sandbox' as const, network: 'none' as const }
@@ -125,6 +127,30 @@ it.runIf(process.platform === 'darwin')(
         { status: 'passed', candidateTests: ['multiple.test.mjs'] },
       ])
       expect(session?.binding?.testPlan.args).toEqual(['-c', command])
+      const runner = new CodingCommandRunner(join(session!.binding!.workspaceRoot, 'commands'))
+      const late = structuredClone(session!)
+      const launch = late.toolReceipts.find((item) => item.id === 'green')!
+      const end = launch.result as Record<string, unknown>
+      launch.result = { ...end, status: 'running', exitCode: null, stableCandidate: undefined }
+      const changes = late.revisions[0]!.operations
+      const stale = () => unverifiedNewTests(late, changes, String(end.startRevision), runner)
+      expect.soft(await stale()).toBe(true)
+      const read = {
+        ...launch,
+        id: 'observe',
+        name: 'read_command',
+        effect: 'read' as const,
+        input: { id: end.id },
+        result: { receipt: { ...end, stableCandidate: false } },
+      }
+      late.toolReceipts.push(read)
+      expect.soft(await stale()).toBe(true)
+      late.toolReceipts.push({ ...read, id: 'reopened', result: { receipt: end } })
+      expect.soft(await stale()).toBe(true)
+      read.result.receipt.stableCandidate = true
+      expect(await stale()).toBe(false)
+      Object.assign(read.result.receipt, { selectionDigest: '9'.repeat(64) })
+      expect.soft(await stale()).toBe(true)
       expect(session?.status).toBe('review')
     } finally {
       await f.store.close()
@@ -193,3 +219,33 @@ it.runIf(process.platform === 'darwin')(
   },
   45000,
 )
+
+it('only associates a repair with implementation bytes and unmodified control inputs', () => {
+  const plan = codingShellPlan(command, profile)
+  const base = [entry('cart.mjs'), entry('public.test.mjs'), entry('tests/support.mjs')]
+  const added = entry('bad.test.mjs')
+  const change = (i: number) => ({ ...base[i]!, hash: 'a'.repeat(64) })
+  const inspect = (...files: typeof base) => extendedTestPlan(plan, base, [...files, added])
+  const [source, control, helper] = base as [typeof added, typeof added, typeof added]
+  expect(inspect(...base)).toMatchObject({
+    onlyNewTests: true,
+    implementationChanged: false,
+    controlsPreserved: true,
+  })
+  expect(inspect(change(0), control, helper)).toMatchObject({
+    implementationChanged: true,
+    controlsPreserved: true,
+  })
+  expect(inspect(...base, entry('docs/example.md'))).toMatchObject({ implementationChanged: false })
+  expect(inspect(source, change(1), helper)).toMatchObject({
+    implementationChanged: false,
+    controlsPreserved: false,
+  })
+  expect(inspect(change(0), control, change(2))).toMatchObject({
+    implementationChanged: true,
+    controlsPreserved: false,
+  })
+  expect(inspect(change(0), control, helper, entry('vitest.config.ts'))).toMatchObject({
+    controlsPreserved: false,
+  })
+})

@@ -139,6 +139,13 @@ it('keeps a grounded scenario through collapse, merge invalidation and a real is
       selectedTests: ['race.test.mjs'],
       check: 'same_tests_passed',
     })
+    for (const field of ['implementationChanged', 'controlsPreserved']) {
+      const revision = structuredClone(s)
+      const run = revision.toolReceipts.find((t) => t.id === 'after')!
+      Object.assign(run.result as object, { [field]: false })
+      expect.soft(experienceAdvice(revision)?.check).not.toBe('same_tests_passed')
+      expect.soft(experienceAdvice(revision)?.proof).toBeUndefined()
+    }
     const before = experienceAdvice(s)
     expect(JSON.stringify(before)).not.toMatch(/PRIVATE_NOTE|observedPath|selectedTests|message-\d/u)
     const mixed = structuredClone(s)
@@ -322,5 +329,63 @@ it('enriches only a matching imperative when other project questions already con
     const prompt = question + '\n接着处理权限。最后核对目录。'
     const user = splitRecallIntents(prompt)
     expect(planMemoryRecall(prompt, user, budget, extra)).toEqual(planMemoryRecall(prompt, user, budget))
+  }
+})
+
+it('recognizes a remembered asynchronous overwrite without inventing one for unrelated incidents', () => {
+  expect(matchingExperiences(instruction, ['过去发生过异步请求覆盖新结果的 Bug'])).toMatchObject([
+    { risk: 'out_of_order', incident: true, mitigation: false },
+  ])
+  expect(matchingExperiences(instruction, ['异步请求覆盖率不足', '异步请求成功返回新结果'])).toEqual([])
+})
+
+it('rebuilds root and delegated probes from the current steering text and a fresh search only', async () => {
+  const calls = [
+    call('ask', 'request_user_input', { text: '需要修改哪些内容？' }),
+    call('find', 'memory_search', { query: '搜索' }),
+    call('stop', 'report_blocked', { reason: 'Stop after collecting the incident.' }),
+  ]
+  const f = await codingHarnessFixture(async () => calls.shift()!, 'node --test base.test.mjs', {}, undefined, {
+    mode: 'agent',
+    userInstruction: '检查目录结构',
+    baselineFiles,
+  })
+  const item = projectMemoryIdentity({ id: 'search-history' }, failure)
+  try {
+    registerProjectMemoryRecall(f.store, {
+      scopeDigest: async () => 'b'.repeat(64),
+      recall: async () => ({ items: [item], degraded: false }),
+      assertCurrent: async () => {},
+    })
+    await f.authorize({ profile: 'os_sandbox', network: 'none' })
+    await f.executor.settled('coding')
+    const before = (await f.get()).snapshot
+    expect(before.status).toBe('waiting_input')
+    await f.executor.harness!.command(
+      {
+        protocolVersion: 2,
+        type: 'steer',
+        codingRunId: 'coding',
+        commandId: 'clarify-search',
+        expectedVersion: before.version,
+        text: '再覆盖搜索乱序',
+      },
+      async () => {},
+    )
+    await f.executor.settled('coding')
+    const s = (await f.store.getNativeCodingSession('native-coding'))!
+    expect(s.objectiveVersion).toBe(2)
+    expect(s.toolReceipts.find((r) => r.id === 'find')).toMatchObject({ objectiveVersion: 2, status: 'completed' })
+    expect(experienceAdvice(s)).toMatchObject({ probes: [{ risk: 'out_of_order', read: false }] })
+    expect(delegatedProbes(s, 'test_author')).toMatchObject([{ risk: 'out_of_order' }])
+    expect(delegatedProbes(s, 'verifier')).toMatchObject([{ risk: 'out_of_order' }])
+    expect(experienceAdvice({ ...s, objectiveVersion: 3 })).toBeUndefined()
+    const stale = structuredClone(s)
+    stale.toolReceipts.find((r) => r.id === 'find')!.objectiveVersion = 1
+    expect(experienceAdvice(stale)).toBeUndefined()
+  } finally {
+    await f.executor.shutdown()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
   }
 })

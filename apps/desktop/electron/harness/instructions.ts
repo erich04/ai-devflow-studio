@@ -1,18 +1,40 @@
-import { instructionSentences, needsImplementation, requestedDelivery, type TestDelivery } from './deliverables'
+import {
+  instructionSentences,
+  needsImplementation,
+  requestedDelivery,
+  testFileDirective,
+  type TestDelivery,
+} from './deliverables'
 import { challengeRequirements } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
 
 /** Questions give the verifier context but only the person's actual words
  * may change the development policy. Also handle persisted pre-upgrade pairs. */
-function humanInputs(session: NativeCodingSession) {
+function recordedInputs(session: NativeCodingSession) {
   const delimiter = '\n用户回答：'
-  const inputs = (session.independentVerification?.humanInputs ?? []).map((input) => {
-    const marker = input.text.startsWith('澄清问题：') ? input.text.lastIndexOf(delimiter) : -1
+  return (session.independentVerification?.humanInputs ?? []).map((input) => {
+    const raw = input.text ?? ''
+    const marker = raw.startsWith('澄清问题：') ? raw.lastIndexOf(delimiter) : -1
     return {
       version: input.objectiveVersion,
-      text: input.answer ?? (marker < 0 ? input.text : input.text.slice(marker + delimiter.length)),
+      text: input.answer ?? (marker < 0 ? raw : raw.slice(marker + delimiter.length)),
     }
   })
+}
+
+// Match hints against the active request only. A prior brief, model question
+// or command transcript must not re-enable a superseded risk or tool family.
+export function activeRequest(session: NativeCodingSession) {
+  if (session.objectiveVersion === 1)
+    return [session.binding?.context?.run?.request, session.binding?.context?.brief?.userInstruction].join('\n')
+  return recordedInputs(session)
+    .filter((item) => item.version === session.objectiveVersion)
+    .map((item) => item.text)
+    .join('\n')
+}
+
+function humanInputs(session: NativeCodingSession) {
+  const inputs = recordedInputs(session)
   if (session.binding?.independentVerificationRequired) return inputs
   for (const [i, message] of session.transcript.entries()) {
     if (message.role !== 'tool') continue
@@ -106,9 +128,13 @@ export function regressionPolicy(session: NativeCodingSession) {
   const sources = approvedInstructions(session)
   let policy: 'required' | 'skip' | 'optional' = 'optional'
   for (const line of instructionSentences(sources)) {
-    if (requestedDelivery([line]).fresh) policy = 'required'
     for (const part of line.split(/[,，]/u)) {
       const sentence = part.trim()
+      const file = testFileDirective(sentence)
+      if (file) {
+        policy = file
+        continue
+      }
       if (
         /(?:\b(?:do not|don't|avoid|skip|no need to)\s+(?:(?:add|write|create|include)\s+)?(?:(?:a|an|new|separate|unit|regression)\s+){0,4}tests?\b|(?:无需|禁止|不(?:用|必|要|需|可))(?:新增|补充|补上|添加|增加|编写)?(?:回归|单元)?测试)/iu.test(
           sentence,

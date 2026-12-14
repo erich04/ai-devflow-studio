@@ -24,8 +24,8 @@ import { codingTestInputUpdate, codingTestInputPermissionDetails, visibleTestSco
 import { requireCodingPermission } from './harness/permissions'
 import { codingMatchingLines, queryCodingSymbols } from './coding-repository-query'
 import { testDelivery } from './harness/instructions'
-import { proveRegression } from './harness/regression-proof'
-import { RegressionRejection } from './harness/regression-comparison'
+import { reconcileComparison } from './harness/regression-proof'
+import { prepareComparison, verifiedComparison, type PreparedComparison } from './harness/submission-comparison'
 import { checkProtectedEdits, inspectProposal, ProposalRepair } from './harness/proposal'
 import { nearbyLines } from './harness/nearby-lines'
 import { editReference, expectedFileDigest } from './harness/edit-reference'
@@ -41,7 +41,11 @@ function commandResult(receipt: CodingCommandReceipt) {
   const { id, status, exitCode, startedAt, completedAt, planDigest, outputBytes, phase, preparationExitCode, temporaryCleanupStatus, sandbox } = receipt
   return { id, status, exitCode, startedAt, completedAt, planDigest, outputBytes, phase, preparationExitCode, temporaryCleanupStatus, sandbox,
     ...(receipt.plan.startRevision && { startRevision: receipt.plan.startRevision }),
-    ...(receipt.plan.candidateTests && {candidateTests:receipt.plan.candidateTests, selectionDigest:receipt.plan.selectionDigest, onlyNewTests:receipt.plan.onlyNewTests}) }
+    ...(receipt.plan.candidateTests && {
+      candidateTests: receipt.plan.candidateTests, selectionDigest: receipt.plan.selectionDigest,
+      onlyNewTests: receipt.plan.onlyNewTests, implementationChanged: receipt.plan.implementationChanged,
+      controlsPreserved: receipt.plan.controlsPreserved,
+    }) }
 }
 
 export type CodingTaskAuthority = { scope: AgentRuntimeScope; runVersion: number; policyVersion: number; expiresAt: string; allowCandidateEdits: boolean; commands: CodingCommandPlan[] }
@@ -212,7 +216,17 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     await saveEffect(effect); return effect.result
   }
   // Reads of one group run at the same time, so each handler finds its own call by the action id.
-  type ExecutionContext = Parameters<CodingLoopTools['execute']>[2] & { safeFailure?: Error }
+  type ExecutionContext = Parameters<CodingLoopTools['execute']>[2] & { safeFailure?: Error; comparison?: PreparedComparison }
+  const submissionState = async (ctx: ExecutionContext, input: Record<string, unknown>) => {
+      const current = await host.store.getNativeCodingSession(host.sessionId)
+      if (!current || current.status !== 'running' || current.objectiveVersion !== ctx.session.objectiveVersion || current.pendingInput.length)
+        throw new ProposalRepair('Submission authority changed while preparing acceptance')
+      validateMemoryCitations(current,input.memoryRefs)
+      const unfinished = unfinishedPlanWork(current)
+      if (unfinished) throw new ProposalRepair(unfinished)
+      if (host.commands.hasActiveCommands) throw new ProposalRepair('Commands are still running; wait before freezing')
+      return current
+  }
   const contexts = new Map<string, ExecutionContext>()
   const run = async (name: string, input: Record<string, unknown>, signal: AbortSignal, operationId: string | undefined): Promise<unknown> => {
     const context = operationId === undefined ? undefined : contexts.get(operationId)
@@ -427,13 +441,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       return commandResult(await host.commands.cancel(String(input.id)))
     }
     if (name === 'propose_changeset') {
-      const current = await host.store.getNativeCodingSession(host.sessionId)
-      if (!current || current.status !== 'running' || current.objectiveVersion !== ctx.session.objectiveVersion || current.pendingInput.length)
-        throw new Error('Submission authority changed while preparing acceptance')
-      validateMemoryCitations(current,input.memoryRefs)
-      const unfinished = unfinishedPlanWork(current)
-      if (unfinished) throw new Error(unfinished)
-      if (host.commands.hasActiveCommands) throw new Error('Commands are still running; wait before freezing')
+      const current = await submissionState(ctx, input)
       if (host.child) {
         const observed = await workspace.inspect(), baseline = new Map(workspace.identity.base.files.map(file => [file.path, file]))
         const changed = [...observed.files.filter(file => baseline.get(file.path)?.hash !== file.hash || baseline.get(file.path)?.mode !== file.mode), ...workspace.identity.base.files.filter(file => !observed.files.some(current => current.path === file.path))]
@@ -443,30 +451,12 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       const dependencies = await codingDependencyPlan(workspace.candidatePath, current.binding?.profile ?? { kind: 'trusted_local' }, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(current.binding?.dependencyCacheVersion))
       const revision = await workspace.freeze({ id: `changeset-${codingDigest(`${host.sessionId}:${ctx.operationId}`)}`, sessionId: host.sessionId, codingRunId: current.codingRunId, objectiveVersion: current.objectiveVersion, policyVersion: host.authority.policyVersion, testPlanDigest: codingDigest(JSON.stringify({ testPlan: current.binding?.testPlanDigest ?? host.testPlanDigest, dependencies: dependencies.digest })), summary: String(input.summary), now: new Date().toISOString() },
         async (changes, target) => {
-          await inspectProposal(workspace, current, changes, target.digest, host.commands, ctx.signal, input.regressionPaths as string[] | undefined)
-          if (!current.binding?.verifyRegression) return
-          if (dependencies.digest !== current.binding.dependencyPlan?.digest)
-            throw new ProposalRepair('regression_comparison: Preserve the original dependency inputs.')
-          try {
-            return await proveRegression({
-              workspace, session: current, runner: host.commands, signal: ctx.signal, target, operationId: ctx.operationId,
-              current: async () => {
-                await host.assertAuthority()
-                const active = await host.store.getNativeCodingSession(host.sessionId)
-                if (!active || active.status !== 'running' || active.objectiveVersion !== current.objectiveVersion ||
-                  active.pendingInput.length || !active.binding?.verifyRegression ||
-                  active.writerEpoch !== current.writerEpoch || Date.parse(active.binding.authorizationExpiresAt ?? active.createdAt) <= Date.now())
-                  throw Error('Comparison superseded')
-              },
-              authorize: value => requireCodingPermission(host.store, host.sessionId, {
-                id: ctx.operationId, kind:'command', value, preapproved:true, details:'离线复现原始与候选版本的回归测试',
-              }),
-            })
-          } catch (error) {
+          if (current.binding?.verifyRegression) {
+            const proof = await verifiedComparison(ctx.comparison, target.digest, dependencies.digest)
             ctx.signal.throwIfAborted()
-            throw new ProposalRepair('regression_comparison: ' + (error instanceof RegressionRejection ? error.message :
-              'Host could not confirm all four offline runs. Check the saved test runner, dependency inputs, command policy and isolated setup before retrying.'))
+            return proof
           }
+          await inspectProposal(workspace, current, changes, target.digest, host.commands, ctx.signal, input.regressionPaths as string[] | undefined)
         })
       await change(draft => { if (!draft.revisions.some(item => item.id === revision.id)) draft.revisions.push(revision) })
       return { revisionId: revision.id, digest: revision.digest, summary: revision.summary, fileCount: revision.operations.length }
@@ -571,6 +561,8 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           const plan = commandPlan(name === 'run_test_plan' ? { planIndex: 0 } : input)
           await requireCodingPermission(host.store, host.sessionId, { id: context.operationId, kind: 'command', value: plan, preapproved: name === 'run_test_plan' || input.planIndex !== undefined, details: `命令：${plan.executable}\n参数：${JSON.stringify(plan.args)}\n目录：本次私有候选目录\n超时：${plan.timeoutMs / 1000} 秒\n执行方式：${plan.profile.kind}` })
         }
+        let dependencyDigest: string | undefined
+        let comparison: PreparedComparison | undefined
         if (name === 'run_test_plan' || (name === 'run_command' && input.planIndex === 0) || name === 'propose_changeset') {
           const session = await host.store.getNativeCodingSession(host.sessionId)
           if (name === 'propose_changeset' && session?.children.some(child => child.state === 'active')) throw new Error('Collect, merge or explicitly cancel every child before freezing')
@@ -585,6 +577,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           const profile = session?.binding?.profile ?? host.authority.commands[0]?.profile ?? { kind: 'trusted_local' as const }
           const dependencies = await codingDependencyPlan(workspace.candidatePath, profile, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(session?.binding?.dependencyCacheVersion))
           if (dependencies.command && session?.binding?.dependencyPlan?.digest !== dependencies.digest) await requireCodingPermission(host.store, host.sessionId, { id: context.operationId, kind: 'dependencies', value: dependencies, details: `为当前依赖输入准备候选及独立验证目录：\n${dependencies.command}\n输入摘要：${dependencies.inputDigest}\n可能下载依赖并执行安装脚本，使用已选执行方式。` })
+          dependencyDigest = dependencies.digest
           if (name === 'propose_changeset' && !dependencies.frozen) throw new Error('Generate a lockfile in the candidate before freezing final verification')
           if (name !== 'propose_changeset') {
             await host.beforeTestPreparation?.(context, dependencies.digest)
@@ -596,6 +589,11 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           await host.beforeSubmission?.(context)
           context.signal.throwIfAborted()
           await host.assertAuthority()
+          if (context.session.binding?.verifyRegression) {
+            const active = await submissionState(context, input)
+            comparison = await prepareComparison(host, active, context.operationId, context.signal,
+              dependencyDigest!, input.regressionPaths as string[] | undefined)
+          }
         }
         const current = await host.store.getNativeCodingSession(host.sessionId)
         // Long commands run in the durable worker; the registry only authorizes and starts them.
@@ -613,7 +611,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           await host.assertAuthority(); context.signal.throwIfAborted()
           const latest = await host.store.getNativeCodingSession(host.sessionId)
           if (latest?.objectiveVersion !== context.session.objectiveVersion || latest.status !== 'running' || latest.pendingInput.length) throw new Error('Coding tool authority was superseded before execution')
-          const executionContext: ExecutionContext = { ...context }
+          const executionContext: ExecutionContext = { ...context, ...(comparison && { comparison }) }
           contexts.set(context.operationId, executionContext)
           try {
             const output = await registry.execute({ grant, runtime: requested.runtime, actionId: context.operationId, input, signal: context.signal })
@@ -655,7 +653,8 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         const revision = session.revisions.find(item => item.id === id) ?? await workspace.revision(id)
         if (revision && (revision.sessionId !== session.id || revision.objectiveVersion !== session.objectiveVersion || revision.policyVersion !== host.authority.policyVersion)) return { state: 'unknown', reason: 'Frozen revision authority changed before publication' }
         if (revision && !session.revisions.some(item => item.id === id)) await change(draft => { if (!draft.revisions.some(item => item.id === id)) draft.revisions.push(revision) })
-        return revision ? completedResult({ revisionId: revision.id, digest: revision.digest, summary: revision.summary, fileCount: revision.operations.length }) : { state: 'not_executed' }
+        if (!revision) return reconcileComparison(workspace, host.commands, host.sessionId, receipt.id)
+        return completedResult({ revisionId: revision.id, digest: revision.digest, summary: revision.summary, fileCount: revision.operations.length })
       }
       if (receipt.name === 'run_command' || receipt.name === 'run_test_plan') {
         const command = await host.commands.get(`${host.sessionId}:${receipt.id}`)

@@ -1,9 +1,12 @@
 // @vitest-environment node
 import { rm, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { parseCodingHarnessCommand } from '@ai-devflow/shared'
-import { codingDigest } from '../coding-candidate-workspace'
+import { codingDigest, CodingCandidateWorkspace } from '../coding-candidate-workspace'
+import { CodingCommandRunner } from '../coding-command-runner'
+import { createNativeCodingTools } from '../native-coding-tools'
+import { verifiedComparison } from './submission-comparison'
 import { updateNativeCodingSession } from '../native-coding-session'
 import { codingHarnessFixture, codingToolReply as call } from '../native-coding-test-fixture'
 const authorize = {
@@ -90,8 +93,62 @@ it.runIf(process.platform === 'darwin')(
       ).toContain('did not reproduce')
       expect(s.status).toBe('review')
       expect(s.revisions).toHaveLength(1)
+      // The four durable workers run under the comparison authorization. Only
+      // the short freeze may consume the one-shot publication grant.
+      const runner = new CodingCommandRunner(join(s.binding!.workspaceRoot, 'commands'))
+      const comparison = (op: string, index: number) =>
+        s.id + ':independent:regression:' + codingDigest(op) + ':' + index
+      const completed = (await runner.get(comparison('propose', 3)))!.completedAt!
+      const grant = (op: string) => s.toolAuthorities.find((item) => item.runtime.activeAction?.id === op)?.grant
+      expect.soft(grant('attempt')).toBeUndefined()
+      expect.soft(Date.parse(grant('propose')!.grantedAt)).toBeGreaterThanOrEqual(Date.parse(completed))
+      const recovered = createNativeCodingTools({
+        store: fixture.store,
+        sessionId: s.id,
+        commands: runner,
+        workspace: await CodingCandidateWorkspace.open(s.binding!.workspaceRoot),
+        assertAuthority: async () => {},
+        sources: [],
+        testPlanDigest: s.binding!.testPlanDigest,
+        authority: {
+          scope: {
+            kind: 'local',
+            organizationId: null,
+            projectId: null,
+            userId: 'user',
+            sessionId: 'auth-session',
+            localProjectId: s.localProjectId,
+          },
+          runVersion: 1,
+          policyVersion: s.revisions[0]!.policyVersion,
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          allowCandidateEdits: true,
+          commands: [],
+        },
+      })
+      const lost = {
+        ...s.toolReceipts.find((item) => item.id === 'attempt')!,
+        status: 'started' as const,
+        result: undefined,
+      }
+      expect(await recovered.reconcile!({ ...lost, id: 'never-started' }, s)).toMatchObject({
+        state: 'not_executed',
+      })
+      expect.soft(await recovered.reconcile!(lost, s)).toMatchObject({ state: 'interrupted' })
+      const active = vi.spyOn(runner, 'hasActiveCommands', 'get').mockReturnValue(true)
+      expect.soft(await recovered.reconcile!(lost, s)).toMatchObject({ state: 'unknown' })
+      active.mockRestore()
+      expect(await recovered.reconcile!({ ...lost, id: 'propose' }, s)).toMatchObject({ state: 'completed' })
       const report = s.revisions[0]!.regression
       expect(report).toMatchObject({ controls: 1, newTests: 1, failedBefore: 1, runner: 'node', runs: 4 })
+      const current = vi.fn(async () => {})
+      const prepared = { proof: report!, current, targetDigest: 'a', dependencyDigest: 'b' }
+      await expect(verifiedComparison(prepared, 'changed', 'b')).rejects.toThrow('Candidate changed')
+      await expect(verifiedComparison(prepared, 'a', 'changed')).rejects.toThrow('Candidate changed')
+      await expect(verifiedComparison(undefined, 'a', 'b')).rejects.toThrow('Candidate changed')
+      expect(current).not.toHaveBeenCalled()
+      current.mockRejectedValueOnce(Error('revoked'))
+      await expect(verifiedComparison(prepared, 'a', 'b')).rejects.toThrow('revoked')
       expect(report?.caseDigest).toMatch(/^[a-f0-9]{64}$/)
       expect(report?.selectionDigest).toMatch(/^[a-f0-9]{64}$/)
       expect((await fixture.get()).snapshot.revision?.regression).toEqual(report)
