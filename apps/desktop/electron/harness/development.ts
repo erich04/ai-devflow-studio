@@ -50,6 +50,12 @@ export function developmentState(session: NativeCodingSession, remaining: number
     // cannot attest to the tree. Wait for an edit receipt or a saved run.
     if (r.name === 'run_command' && !isPlan(r) && data?.id === session.id + ':' + r.id) latestEdit = index
     if (r.effect === 'write' && edits.has(r.name) && !r.error && data && !data.error && data.executed !== false && !data.denied && !data.conflicts && !data.alreadyMerged) {
+      if (Array.isArray(data.changedPaths) && !data.changedPaths.length) {
+        // A no-op cannot fix a failed check or prove another syntax error.
+        // An intervening out-of-band change can still invalidate a pass.
+        if (last && last.index < index && (!last.digest || last.digest !== data.revision)) latestEdit = index
+        continue
+      }
       latestEdit = index
       writes++
       if (Array.isArray(data.changedPaths)) for (const path of data.changedPaths) if (typeof path === 'string') touched.add(path)

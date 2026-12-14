@@ -219,3 +219,25 @@ it('recognizes unchanged new-test failures across real Node timings and differen
   expect(fail(6, 0, 'b'.repeat(64), 'test/new.test.mjs', false).action).not.toContain('test/existing.test.mjs')
   expect(fail(7, 0, 'b'.repeat(64))).toMatchObject({ next: 'repair_behavior', repeats: 1 })
 })
+
+
+it('keeps the last failure on an unchanged edit but never carries a passed result to a different snapshot', () => {
+  const { session, record } = scenario()
+  record(
+    'fail',
+    'run_test_plan',
+    { id: 'dev:fail', startRevision: 'v1', status: 'failed', exitCode: 1, output: 'ERR_ASSERTION' },
+    'command',
+  )
+  record('empty', 'apply_patch', { changedPaths: [], revision: 'v1' }, 'write')
+  expect(developmentState(session, 9)).toMatchObject({
+    next: 'repair_behavior',
+    failure: 'assertion',
+    changedFiles: 0,
+  })
+  record('ok', 'run_test_plan', { id: 'dev:ok', startRevision: 'v1', status: 'passed', exitCode: 0 }, 'command')
+  record('same', 'write_file', { changedPaths: [], revision: 'v1' }, 'write')
+  expect(developmentState(session, 9).publicRun).toContain('passed')
+  record('other', 'write_file', { changedPaths: [], revision: 'v2' }, 'write')
+  expect(developmentState(session, 9)).not.toHaveProperty('publicRun')
+})

@@ -11,6 +11,23 @@ export function isObservation(calls: NativeToolCall[], effects: CodingLoopTools[
     !['read_command', 'request_user_input', 'report_blocked', 'update_plan', 'propose_changeset', 'report_findings', 'await_task'].includes(call.function.name))
 }
 
+// Like observations, compare file edits once their outcomes are known.
+// This does not change how the tools are ordered or authorized.
+export function fileEditGroup(calls: NativeToolCall[], effects: CodingLoopTools['effects']) {
+  return calls.length > 0 && calls.every(({function: {name}}) =>
+    (name === 'apply_patch' || name === 'write_file') && effects[name] === 'write')
+}
+
+export function editOutcome(call: NativeToolCall, result: unknown) {
+  const outcome = result as { revision?: unknown; changedPaths?: unknown; error?: unknown; denied?: unknown; executed?: unknown } | undefined
+  if (outcome && typeof outcome.revision === 'string' && !outcome.error && !outcome.denied &&
+      outcome.executed !== false && Array.isArray(outcome.changedPaths) && !outcome.changedPaths.length) {
+    // Rewriting the same bytes in a different-sized hunk is still a no-op.
+    return ['unchanged', JSON.parse(call.function.arguments).path, outcome.revision]
+  }
+  return [call.function, result]
+}
+
 export function recordCodingProgress(session: NativeCodingSession, kind: 'read' | 'text' | 'tool', identity: unknown): void {
   const next = advanceProgress({
     fingerprints: session.progressFingerprints,

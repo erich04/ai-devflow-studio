@@ -10,7 +10,7 @@ import { focusSearchTurn } from './harness/search-turn'
 import { planDelivery, fitCodingOutput } from './harness/delivery-budget'
 import { pendingCodingPermission } from './harness/permissions'
 import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './harness/policy'
-import { isObservation, recordCodingProgress } from './harness/progress'
+import { editOutcome, fileEditGroup, isObservation, recordCodingProgress } from './harness/progress'
 import { contextEngineeringState, liveCollapseConfig, NothingToCompact, summaryReceipt } from './context-engineering-state'
 import { DEFAULT_CACHE_TTL_MS, type ContextCollapseConfig, type TtlMicrocompactConfig, type ToolResultOffloadConfig } from '@ai-devflow/shared'
 import { applyTtlMicrocompact, compactAtBoundary, providerOverflowFailure, ReactiveOverflowController, runManualCompact } from './ttl-microcompact'
@@ -723,7 +723,8 @@ export class NativeCodingLoop {
             if (codingPolicy(draft).strategy === 'fast') attempt.fastTurn = fastRound(draft)
             draft.transcript.push(response.assistantMessage)
             if (response.kind === 'text') delete draft.invalidToolBatches
-            if (response.kind === 'tools' && isObservation(response.toolCalls, this.host.tools.effects)) return
+            if (response.kind === 'tools' && (isObservation(response.toolCalls, this.host.tools.effects) ||
+              fileEditGroup(response.toolCalls, this.host.tools.effects))) return
             const lastResults = draft.transcript.filter(message => message.role === 'tool').slice(-8)
             recordCodingProgress(draft, response.kind === 'text' ? 'text' : 'tool', {
               request: response.kind === 'tools' ? response.toolCalls.map(call => call.function) : 'text_without_tool_action',
@@ -911,7 +912,9 @@ export class NativeCodingLoop {
             draft.status = 'ready'
           } else draft.status = 'review'
         }
-        if (!draft.pendingInput.length && batch.length === pending.length && isObservation(pending, this.host.tools.effects)) {
+        if (!draft.pendingInput.length && batch.length === pending.length && fileEditGroup(pending, this.host.tools.effects)) {
+          recordCodingProgress(draft, 'tool', pending.map(call => editOutcome(call, results.get(call.id))))
+        } else if (!draft.pendingInput.length && batch.length === pending.length && isObservation(pending, this.host.tools.effects)) {
           // Use the result before offload adds a call-specific path. Ignore
           // tool call IDs, transport formatting and unrelated older results.
           recordCodingProgress(draft, 'read', pending.map((call, i) => [

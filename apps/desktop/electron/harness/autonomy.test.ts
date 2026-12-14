@@ -286,3 +286,46 @@ it('keeps protected inputs unchanged before a direct edit or a two-path rename c
     await rm(fixture.root,{recursive:true,force:true})
   }
 })
+
+
+it('compares the outcomes of unchanged patches and offers a way out before another loop', async () => {
+  let calls = 0
+  const seen: string[] = []
+  const fixture = await codingHarnessFixture(
+    async (request) => {
+      seen.push(JSON.stringify(request.messages.at(-1)))
+      if (++calls > 5) return call('stop', 'report_blocked', { reason: 'unexpected loop' })
+      const before = calls % 2 ? 'export const value = 1' : 'value = 1'
+      return call('patch-' + calls, 'apply_patch', {
+        path: 'value.ts',
+        before,
+        after: before,
+        expectedHash: codingDigest('export const value = 1\n'),
+      })
+    },
+    undefined,
+    {},
+    undefined,
+    { userInstruction: 'Fix the value', mode: 'agent' },
+  )
+  try {
+    await fixture.authorize()
+    await fixture.executor.settled('coding')
+    const session = await fixture.store.getNativeCodingSession('native-coding')
+    expect(session).toMatchObject({ status: 'paused', pauseReason: 'no_progress' })
+    expect(calls).toBe(4)
+    expect(seen[1]).toContain('No file changed')
+    expect(seen[3]).toContain('结果没有变化')
+    expect(session!.toolReceipts.map((r) => (r.result as { changedPaths: string[] }).changedPaths)).toEqual([
+      [],
+      [],
+      [],
+      [],
+    ])
+    expect(session!.revisions).toEqual([])
+  } finally {
+    await fixture.executor.shutdown()
+    await fixture.store.close()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 20000)

@@ -229,7 +229,9 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       { files: workspace.identity.base.files, blob: hash => workspace.blob(hash) },
       current.files, file => workspace.read(file), readable, changedPaths,
     ).catch(() => undefined)
-    effect.result = { changedPaths, revision: current.digest, ...(sourceDiagnostics.length ? { sourceDiagnostics } : {}), ...(baselineCalls && { baselineCalls }), ...(effect.reviewRewrite && { reviewRewrite: effect.reviewRewrite }) }
+    effect.result = { changedPaths, revision: current.digest,
+      ...(!changedPaths.length && { unchanged: 'No file changed. Content and mode were identical. Do not repeat the edit. Check the failing case and compare the current file with the intended change.' }),
+      ...(sourceDiagnostics.length ? { sourceDiagnostics } : {}), ...(baselineCalls && { baselineCalls }), ...(effect.reviewRewrite && { reviewRewrite: effect.reviewRewrite }) }
     await saveEffect(effect); return effect.result
   }
   // Reads of one group run at the same time, so each handler finds its own call by the action id.
