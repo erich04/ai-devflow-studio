@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { cp } from 'node:fs/promises'
+import { copyFile, mkdir, readdir } from 'node:fs/promises'
 import { join, isAbsolute } from 'node:path'
 
 // Only fixtures use an existing system install. No gem access from a project command.
@@ -12,7 +12,17 @@ const resolved =
       })
 const path = resolved?.status === 0 ? resolved.stdout.trim() : ''
 export const hasMinitest = isAbsolute(path)
-export function installMinitestFixture(cwd: string) {
-  if (!hasMinitest) throw new Error('No local Minitest')
-  return cp(join(path, 'lib'), join(cwd, 'vendor/minitest/lib'), { recursive: true })
+// macOS can link individual Ruby libraries. Copy only the trusted system
+// runtime as regular files. Exclude packaging helpers (hoe) and never
+// relax the candidate scanner's refusal to follow repository symlinks.
+export async function installMinitestFixture(cwd: string, lib = hasMinitest ? join(path, 'lib') : undefined) {
+  if (!lib) throw new Error('No local Minitest')
+  const target = join(cwd, 'vendor/minitest/lib')
+  await mkdir(join(target, 'minitest'), { recursive: true })
+  await copyFile(join(lib, 'minitest.rb'), join(target, 'minitest.rb'))
+  for (const file of await readdir(join(lib, 'minitest'))) {
+    if (/^[\w-]+\.rb$/u.test(file)) {
+      await copyFile(join(lib, 'minitest', file), join(target, 'minitest', file))
+    }
+  }
 }
