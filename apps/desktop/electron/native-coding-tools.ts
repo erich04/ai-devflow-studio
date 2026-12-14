@@ -38,7 +38,7 @@ import { baselineCallWarning } from './harness/baseline-calls'
 import { publicEntryPoints } from './harness/entry-points'
 import { suggestReadingRanges } from './harness/reading-ranges'
 import { initialImpact, traceImpact } from './harness/impact'
-import { codingSourceDiagnostics } from './coding-source-diagnostics'
+import { reviewCodingSource } from './coding-source-diagnostics'
 import { codingExtensionNames, type createCodingExtensions } from './native-coding-extensions'
 
 // Keep process identities, host paths, arguments and private recovery details
@@ -212,12 +212,13 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       if (edit.afterHash === null) await workspace.remove(edit.path, edit.beforeHash!)
       else await workspace.write(edit.path, edit.encoding === 'base64' ? Buffer.from(edit.content!, 'base64') : edit.content!, edit.beforeHash, edit.mode)
     }
-    const sourceDiagnostics = effect.edits.flatMap(edit => {
+    const reviews = effect.edits.flatMap(edit => {
       if (edit.afterHash === null) return []
       const bytes = edit.encoding === 'base64' ? Buffer.from(edit.content!, 'base64') : Buffer.from(edit.content!)
-      const diagnostic = codingSourceDiagnostics(edit.path, bytes, edit.afterHash)
-      return diagnostic ? [diagnostic] : []
+      return [reviewCodingSource(edit.path, bytes, edit.afterHash)]
     })
+    const sourceDiagnostics = reviews.flatMap(r => r.syntax ? [r.syntax] : [])
+    const duplicateMethods = reviews.flatMap(r => r.duplicate ? [r.duplicate] : [])
     // Compare durable before/after values. During crash recovery a real edit
     // may already be on disk, while an identical rewrite never changed it.
     const changedPaths = effect.edits.filter(edit =>
@@ -238,6 +239,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       : undefined
     effect.result = { changedPaths, revision: current.digest, ...(nextPatch && { nextPatch }),
       ...(!changedPaths.length && { unchanged: 'No file changed. Content and mode were identical. Do not repeat the edit. Check the failing case and compare the current file with the intended change.' }),
+      ...(duplicateMethods.length ? { duplicateMethods } : {}),
       ...(sourceDiagnostics.length ? { sourceDiagnostics } : {}), ...(baselineCalls && { baselineCalls }), ...(effect.reviewRewrite && { reviewRewrite: effect.reviewRewrite }) }
     await saveEffect(effect); return effect.result
   }

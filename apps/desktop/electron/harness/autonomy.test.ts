@@ -10,12 +10,12 @@ const propose = (id: string) => call(id, 'propose_changeset', { summary: 'Comple
 const write = (id: string, path: string, content: string, prior = '') =>
   call(id, 'write_file', { path, content, expectedHash: prior ? codingDigest(prior) : '' })
 
-async function exercise(userInstruction: string, calls: ReturnType<typeof call>[], command?: string) {
+async function exercise(userInstruction: string, calls: ReturnType<typeof call>[], command?: string, baselineFiles?: Record<string, string>) {
   const inputs: string[] = []
   const fixture = await codingHarnessFixture(async request => {
     inputs.push(JSON.stringify(request.messages))
     return calls[inputs.length - 1] ?? call('stop', 'report_blocked', { reason: 'Unexpected additional turn' })
-  }, command, {}, undefined, { userInstruction, mode: 'agent' })
+  }, command, {}, undefined, { userInstruction, mode: 'agent', baselineFiles })
   try {
     await fixture.authorize()
     await fixture.executor.settled('coding')
@@ -392,4 +392,60 @@ it('shows the shifted parser error before approval and clears it only after a va
     await fixture.store.close()
     await rm(fixture.root, { recursive: true, force: true })
   }
+})
+
+
+it('returns two concrete TypeScript method positions for repair before freezing a single implementation', async () => {
+  const path = 'choices.ts'
+  const first = '  choose() { return 1 }'
+  const second = '  choose(useLast = false) { return useLast ? 2 : 1 }'
+  const candidate = ['export class Choices {', first, second, '}', ''].join('\n')
+  const fixed = candidate.replace(first, '  choose(): number\n  choose(useLast: boolean): number')
+  const { inputs, files, receipts } = await exercise('Add a class with an option for selecting the last item.', [
+    write('initial', path, candidate),
+    propose('premature'),
+    write('correct', path, fixed, candidate),
+    propose('ready'),
+  ])
+  const saved = receipts.find((r) => r.id === 'initial')?.result
+  expect(saved).toMatchObject({
+    sourceDiagnostics: [{ scope: 'syntax_only', status: 'no_syntax_errors' }],
+    duplicateMethods: [
+      { path, hash: codingDigest(candidate), first: { line: 2, column: 3 }, second: { line: 3, column: 3 } },
+    ],
+  })
+  expect(inputs[1]).toContain('one implementation')
+  expect(inputs[2]).toContain('duplicate_implementation')
+  expect(inputs[1]).toContain('repair_implementation')
+  expect(inputs[2]).toContain('repair_implementation')
+  expect(inputs[3]).not.toContain('repair_implementation')
+  expect(receipts.find((r) => r.id === 'correct')?.result).not.toHaveProperty('duplicateMethods')
+  expect(files).toContainEqual(expect.objectContaining({ path, hash: codingDigest(fixed) }))
+})
+
+it('separates a newly introduced duplicate from a pre-existing one in an edited TypeScript file', async () => {
+  const path = 'state.ts'
+  const original = 'export class State { pick() {return 0} }\n'
+  const duplicate = 'export class State { pick() {return 0} pick(first=false) {return first ? 1 : 0} }\n'
+  const correct = 'export class State { pick(first=false) {return first ? 1 : 0} }\n'
+  const base = await exercise(
+    'Add the option to this method.',
+    [
+      write('add', path, duplicate, original),
+      propose('early'),
+      write('fix', path, correct, duplicate),
+      propose('fixed'),
+    ],
+    undefined,
+    { [path]: original },
+  )
+  expect(base.inputs[2]).toContain('duplicate_implementation')
+  expect(base.files).toContainEqual(expect.objectContaining({ path, hash: codingDigest(correct) }))
+  const unrelated = await exercise(
+    'Append an exported constant named revision.',
+    [write('constant', path, duplicate + 'export const revision=2\n', duplicate), propose('ready')],
+    undefined,
+    { [path]: duplicate },
+  )
+  expect(unrelated.inputs).toHaveLength(2)
 })

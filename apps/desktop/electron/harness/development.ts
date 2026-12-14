@@ -13,6 +13,7 @@ const edits = new Set(['apply_patch', 'write_file', 'rename_file', 'delete_file'
 function errorKind(value: string): DevelopmentFailure | undefined {
   if (/^(?:File hash mismatch|Patch context|source_changed)/u.test(value)) return 'stale'
   if (value.startsWith('repair_syntax')) return 'syntax'
+  if (value.startsWith('duplicate_implementation:')) return 'duplicate_implementation'
   if (/^(?:regression_comparison: )?(?:missing|ineffective|unselected)_regression\b/u.test(value)) return 'test_design'
   if (value.startsWith('failed_current_check')) return 'command'
 }
@@ -61,6 +62,11 @@ export function developmentState(session: NativeCodingSession, remaining: number
       if (Array.isArray(data.changedPaths)) for (const path of data.changedPaths) if (typeof path === 'string') touched.add(path)
       syntaxHistory.update(data.changedPaths,data.sourceDiagnostics)
       priorIssue = ''
+      const changed = data.changedPaths
+      if (Array.isArray(changed) && Array.isArray(data.duplicateMethods) &&
+          data.duplicateMethods.some(item => typeof item?.path === 'string' && changed.includes(item.path))) {
+        observeFailure('duplicate_implementation', index, JSON.stringify(data.duplicateMethods))
+      }
     }
   }
   const latestCheck = last && last.index > latestEdit ? last : undefined

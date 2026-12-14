@@ -124,6 +124,8 @@ it.each([
   ["Operation not permitted (Errno::EPERM)\nfrom <internal:gem_prelude>",'inspect_environment'],
   ['ModuleNotFoundError: No module named main','inspect_environment'],
   ['SyntaxError: Unexpected token','repair_syntax'],
+  ['choice.ts(61,3): error TS2393: Duplicate function implementation.', 'repair_implementation'],
+  ['choice.ts(8,4): error TS2392: Multiple constructor implementations are not allowed.', 'repair_implementation'],
   ['AssertionError: stale request','repair_behavior'],
   ['Error: unknown','diagnose'],
 ])('keeps the check diagnosis after a blocked proposal: %s',async(output,next)=>{

@@ -18,6 +18,7 @@ function classify(command: Row, output: unknown): DevelopmentFailure {
   if (command.status !== 'failed') return 'interrupted'
   const log = typeof output === 'string' ? output.slice(0, 8192) : ''
   if (/SyntaxError|Unexpected token|\bTS1\d{3}\b/u.test(log)) return 'syntax'
+  if (/\bTS239[23]\b/u.test(log)) return 'duplicate_implementation'
   if (/\b(?:ModuleNotFoundError|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|LoadError|Errno::(?:EPERM|EACCES))\b|^PermissionError: \[Errno (?:1|13)\]/mu.test(log)) return 'environment'
   if (/AssertionError|ERR_ASSERTION|Expected:|assertion failed/iu.test(log)) return 'assertion'
   return 'command'

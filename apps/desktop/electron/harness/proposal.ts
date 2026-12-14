@@ -1,7 +1,7 @@
 import ts from 'typescript'
 import type { CodingCommandRunner } from '../coding-command-runner'
 import type { CodingCandidateWorkspace, CodingFileOperation } from '../coding-candidate-workspace'
-import { codingSourceDiagnostics } from '../coding-source-diagnostics'
+import { reviewCodingSource } from '../coding-source-diagnostics'
 import type { NativeCodingSession } from '../native-coding-session'
 import {protectedDeliveryPath} from './deliverables'
 import { testDelivery,needsRegression,requiresImplementation } from './instructions'
@@ -106,9 +106,15 @@ export async function inspectProposal(workspace: CodingCandidateWorkspace, sessi
     }
     parsed++
     const bytes = await workspace.blob(after.hash)
-    const check = codingSourceDiagnostics(path, bytes, after.hash)
-    if (check?.status === 'syntax_error' && (!before || before.size <= 1024 * 1024 &&
-      codingSourceDiagnostics(path, await workspace.blob(before.hash), before.hash)?.status !== 'syntax_error')) {
+    const { syntax: check, duplicate } = reviewCodingSource(path, bytes, after.hash)
+    const prior = (duplicate || check?.status === 'syntax_error') && before && before.size <= 1024 * 1024
+      ? reviewCodingSource(path, await workspace.blob(before.hash), before.hash) : undefined
+    if (duplicate && (!before || (prior?.syntax?.status === 'no_syntax_errors' && !prior.duplicate))) {
+      throw new ProposalRepair('duplicate_implementation: ' + JSON.stringify({
+        ...duplicate, path: redactSensitiveText(path).value,
+      }) + '. Review both locations before resubmitting. No revision frozen.')
+    }
+    if (check?.status === 'syntax_error' && (!before || (prior && prior.syntax?.status !== 'syntax_error'))) {
       const location = 'diagnostics' in check ? check.diagnostics[0] : undefined
       throw new ProposalRepair('repair_syntax: ' + JSON.stringify({ path: redactSensitiveText(path).value, hash: after.hash, ...location }) +
         '. Read the surrounding lines, repair the syntax and resubmit. No revision frozen.')

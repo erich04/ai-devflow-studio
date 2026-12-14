@@ -1,4 +1,4 @@
-export type DevelopmentFailure = 'syntax' | 'assertion' | 'test_design' | 'environment' | 'preparation' | 'timeout' | 'stale' | 'interrupted' | 'command'
+export type DevelopmentFailure = 'syntax' | 'duplicate_implementation' | 'assertion' | 'test_design' | 'environment' | 'preparation' | 'timeout' | 'stale' | 'interrupted' | 'command'
 
 interface DevelopmentFacts {
   remaining: number
@@ -13,7 +13,7 @@ interface DevelopmentFacts {
 /** Deterministic from public receipts. This can guide a turn, never accept
  * delivery, authorize a command, or request extra tokens. */
 export type DevelopmentStep = 'clarify' | 'investigate' | 'implement' | 'verify' | 'propose' | 'refresh' | 'repair_syntax' |
-  'repair_behavior' | 'inspect_environment' | 'narrow_check' | 'diagnose' | 'add_regression' | 'replan' | 'reconcile'
+  'repair_behavior' | 'repair_implementation' | 'inspect_environment' | 'narrow_check' | 'diagnose' | 'add_regression' | 'replan' | 'reconcile'
 
 export function decideDevelopment(facts: DevelopmentFacts): { next: DevelopmentStep; action: string } {
   const { failure, reads, writes, remaining, consecutiveReads, repeats } = facts
@@ -22,6 +22,7 @@ export function decideDevelopment(facts: DevelopmentFacts): { next: DevelopmentS
   }
   switch (failure) {
     case 'syntax': return { next: 'repair_syntax', action: 'Read both sides of the reported location. Fix unmatched tokens before a new run.' }
+    case 'duplicate_implementation': return { next: 'repair_implementation', action: 'Inspect both reported declarations. If the edit introduced a second body, combine the behaviors in one implementation. Keep any needed overload signatures.' }
     case 'assertion': return { next: 'repair_behavior', action: 'Trace the failing input from its public call site. Compare expected and observed behavior. Preserve the failing assertion.' }
     case 'test_design': return { next: 'add_regression', action: 'Exercise the changed public route. Include an input distinguishing the old behavior. Assert an observable output.' }
     case 'environment': return { next: 'inspect_environment', action: 'Check the missing dependency, working directory or denied resource in the log. Use only granted paths. Preserve the tests and sandbox.' }
