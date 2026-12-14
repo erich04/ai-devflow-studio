@@ -125,9 +125,14 @@ it.each(['failed', 'not_sent', 'completed'] as const)(
       db.close()
       db = openBudget(folder, limits)
       expect(await db.pending(limits.projectId)).toEqual([settlement])
+      const attempt = { id: request.id, status: 'completed' as const }
+      const rejected = { ...attempt, unbilledResponse: true as const }
+      db.requireCoverage([state === 'not_sent' ? rejected : attempt])
       await db.settle(settlement)
       db.close()
       db = openBudget(folder, limits)
+      db.requireCoverage([state === 'not_sent' ? rejected : attempt])
+      expect(() => db.requireCoverage([state === 'not_sent' ? attempt : rejected])).toThrow(/ledger/)
       expect(db.totals()).toMatchObject({
         calls: 1,
         reserved: state === 'not_sent' ? 0 : 1,
@@ -252,6 +257,67 @@ it.each(["id='alias'", "body='{}'", "body=json_set(body,'$.costUsd',-1)"])(
     } finally {
       b?.close()
       await rm(d, { recursive: true, force: true })
+    }
+  },
+)
+
+it.each(['failed', 'priced', 'bound'] as const)(
+  'rejects inconsistent remote accounting on a restored %s receipt',
+  async (kind) => {
+    const limits = { ...local, provider: 'deepseek' as const, model: 'deepseek-v4-flash', maxUsd: 1 }
+    const folder = await mkdtemp(join(tmpdir(), 'ledger-remote-'))
+    const request: ModelCallQuote = {
+      ...quote('charge'),
+      inputTokens: 10000,
+      createdAt: '2026-11-02T12:00:00.000Z',
+      providerId: limits.provider,
+      model: limits.model,
+      billingProvider: 'deepseek',
+      boundBasis: 'deepseek-request-bytes-v1',
+      task: { ...task, rootMaxTokens: 90000, maxTokens: 90000, maxCostUsd: 1, rootMaxCostUsd: 1 },
+    }
+    try {
+      const ledger = openBudget(folder, limits, 'create')
+      try {
+        expect((await ledger.reserve(request)).accepted).toBe(true)
+        if (kind !== 'bound') {
+          const done = {
+            id: request.id,
+            projectId: request.projectId,
+            ...(kind === 'failed'
+              ? { state: 'failed' as const }
+              : {
+                  state: 'completed' as const,
+                  usage: {
+                    inputTokens: 10,
+                    outputTokens: 50,
+                    cacheStatus: 'complete' as const,
+                    cacheReadTokens: 0,
+                    cacheMissTokens: 10,
+                  },
+                }),
+          }
+          await ledger.persist(done, { final: true })
+          await ledger.settle(done)
+        }
+        expect(ledger.totals().accountedUsd).toBeGreaterThan(0)
+      } finally {
+        ledger.close()
+      }
+      const db = new DatabaseSync(join(folder, 'calls.sqlite'))
+      try {
+        db.exec(
+          kind === 'bound'
+            ? "UPDATE attempts SET body=json_set(body,'$.verifiedBound.costUsd',0.000001,'$.projectedCostUsd',0.000001)"
+            : "UPDATE attempts SET body=json_set(body,'$.costUsd',0)",
+        )
+      } finally {
+        db.close()
+      }
+      for (const mode of ['read', 'existing'] as const)
+        expect(() => openBudget(folder, limits, mode).close()).toThrow(/ledger/)
+    } finally {
+      await rm(folder, { recursive: true, force: true })
     }
   },
 )

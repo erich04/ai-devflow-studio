@@ -774,6 +774,9 @@ export class NativeCodingLoop {
             const attempt = draft.attempts.find(item => item.id === attemptId)!
             attempt.status = responseReceived ? 'completed' : error instanceof AgentProviderRequestError && error.deliveryState === 'not_sent' ? 'not_sent' : 'unknown'
             if (responseReceived) attempt.completedAt = this.now()
+            // HTTP rejection completes the dispatch, but does not always incur a model charge.
+            if (!received && responseReceived && error instanceof AgentProviderRequestError && error.billingState === 'not_incurred')
+              attempt.unbilledResponse = true
             attempt.error = planning && received ? 'Independent acceptance response was invalid' : error instanceof InvalidToolBatch ? `Invalid tool batch: ${error.message}` : error instanceof Error ? error.message : 'Provider request failed'
             if ((error instanceof AgentProviderRequestError || error instanceof InvalidToolBatch) && error.usage) attempt.usage = error.usage
             else if (receivedUsage) attempt.usage = receivedUsage

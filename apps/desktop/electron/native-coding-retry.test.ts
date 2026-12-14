@@ -70,7 +70,7 @@ it('honours Retry-After on a 429 and re-sends the same step under a new reservat
   // The wait runs to the saved notBefore, so time spent recording the failure is part of it.
   expect(result.waits).toHaveLength(1); expect(result.waits[0]).toBeGreaterThan(6000); expect(result.waits[0]).toBeLessThanOrEqual(7000)
   const [first, second] = result.session.attempts
-  expect(first).toMatchObject({ status: 'completed', step: 1, retry: { reason: 'rate_limited', number: 1, limit: 5, delayMs: 7000, retryAfterMs: 7000 } })
+  expect(first).toMatchObject({ status: 'completed', unbilledResponse: true, step: 1, retry: { reason: 'rate_limited', number: 1, limit: 5, delayMs: 7000, retryAfterMs: 7000 } })
   expect(second).toMatchObject({ status: 'completed', step: 1, retryOf: first!.id })
   expect(second!.operationKey).toBe(first!.operationKey)
   expect(result.reservations.map(quote => quote.id)).toEqual([first!.id, second!.id])
@@ -101,6 +101,7 @@ it('treats a DeepSeek 503 as an unbilled overload and re-sends it', async () => 
   const result = await runWith([httpError(503), httpError(503), blocked()])
   expect(result.session).toMatchObject({ status: 'paused', pauseReason: 'scripted stop', steps: 1 })
   expect(result.session.attempts.map(attempt => attempt.retry?.reason ?? null)).toEqual(['overloaded', 'overloaded', null])
+  expect(result.session.attempts.map(attempt => !!attempt.unbilledResponse)).toEqual([true, true, false])
   expect(result.settlements.map(item => item.state)).toEqual(['not_sent', 'not_sent', 'completed'])
   expect(result.reservations).toHaveLength(3)
 })

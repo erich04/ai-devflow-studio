@@ -93,10 +93,19 @@ it.skipIf(process.platform !== 'darwin').each(executions)(
     await mkdir(repo)
     const git = (...args: string[]) => run('git', args, { cwd: repo })
     const fetches: string[] = []
+    // A real HTTP response can be a completed dispatch without a billed model turn.
+    const throttle = item.language === 'node' && !image
+    let unbilled = 0
     const server = createServer(async (req, res) => {
       let wire = ''
       for await (const part of req) wire += String(part)
       const body = JSON.parse(wire)
+      if (throttle && !unbilled) {
+        unbilled++
+        res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '0' })
+        res.end('{}')
+        return
+      }
       const privatePlan = body.tools?.some(
         (t: { function: { name: string } }) => t.function.name === 'submit_independent_checks',
       )
@@ -108,7 +117,7 @@ it.skipIf(process.platform !== 'darwin').each(executions)(
         const state = message.includes(marker)
           ? JSON.parse(message.split(marker).at(-1))
           : JSON.parse(message).devflowRuntimeState
-        allowances.push({ remaining: 10 - fetches.length, state: state?.modelCalls })
+        allowances.push({ remaining: 10 - fetches.length - unbilled, state: state?.modelCalls })
       }
       const previous = body.messages.filter((m: { role: string }) => m.role === 'tool').length
       const reviewer = body.tools?.some(
@@ -307,6 +316,10 @@ it.skipIf(process.platform !== 'darwin').each(executions)(
         ...(proof ? ['--verify-regression'] : []),
       )
       expect(review.status, JSON.stringify({ review, fetches })).toBe('review')
+      if (throttle) {
+        expect(unbilled).toBe(1)
+        expect(review).toMatchObject({ usage: { calls: fetches.length + 1, reserved: 0, accountedUsd: 0 } })
+      }
       if (proof)
         expect(review.revision?.regression).toMatchObject({
           runner: proof,

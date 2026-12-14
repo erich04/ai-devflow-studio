@@ -33,6 +33,7 @@ function checkReceipt(id: unknown, row: Row, limits: Limits) {
   const quote = parseModelCallQuote(row)
   const local = limits.provider === 'local'
   const bound = row.verifiedBound
+  const verified = verifiedModelCallBound(quote)
   if (
     quote.id !== id ||
     quote.projectId !== limits.projectId ||
@@ -41,7 +42,8 @@ function checkReceipt(id: unknown, row: Row, limits: Limits) {
     row.userId !== operator ||
     row.billingProvider !== (local ? 'openai_compatible' : 'deepseek') ||
     (!local && (!bound || !Number.isFinite(bound.costUsd) || bound.costUsd <= 0)) ||
-    row.projectedCostUsd !== (local ? 0 : bound?.costUsd) ||
+    !isDeepStrictEqual(bound, verified ?? undefined) ||
+    row.projectedCostUsd !== (local ? 0 : verified?.costUsd) ||
     (row.costUsd !== null && (!Number.isFinite(row.costUsd) || row.costUsd < 0)) ||
     (local && row.costUsd !== 0)
   )
@@ -49,8 +51,13 @@ function checkReceipt(id: unknown, row: Row, limits: Limits) {
   const final = row.final && parseModelCallSettlement(row.final)
   if (final && (final.id !== id || final.projectId !== limits.projectId)) throw new Error(inconsistent)
   if (row.state === 'reserved') {
-    if (!local && row.costUsd !== null) throw new Error(inconsistent)
-  } else if (!final || final.state !== row.state || !isDeepStrictEqual(row.usage, final.usage)) {
+    if ((!local && row.costUsd !== null) || row.usage !== undefined) throw new Error(inconsistent)
+  } else if (
+    !final ||
+    final.state !== row.state ||
+    !isDeepStrictEqual(row.usage, final.usage) ||
+    (!local && row.costUsd !== settledModelCallCost(quote, final))
+  ) {
     throw new Error(inconsistent)
   }
 }
@@ -185,14 +192,18 @@ export function openBudget(home: string, limits: Limits, mode: LedgerMode = 'exi
       )
     },
   }
-  function requireCoverage(attempts: Pick<CodingModelAttempt, 'id' | 'status'>[]) {
+  function requireCoverage(attempts: Pick<CodingModelAttempt, 'id' | 'status' | 'unbilledResponse'>[]) {
     // Compare identities, not counts. A crash can leave extra reservations.
     // Live readers can observe 'started' just before admission. A writer
     // recovering the run must account for every potentially dispatched call.
     const receipts = new Map(all().map((row) => [row.id, row.state]))
-    for (const { id, status } of attempts) {
+    for (const { id, status, unbilledResponse } of attempts) {
       if (status === 'not_sent' || (mode === 'read' && status === 'started')) continue
-      if (!receipts.has(id) || (status === 'completed' && receipts.get(id) === 'not_sent'))
+      const state = receipts.get(id)
+      if (state === undefined) throw new Error(inconsistent)
+      // The provider records an explicitly unbilled HTTP rejection as not_sent.
+      // A successful response cannot release that call's reservation this way.
+      if (status === 'completed' && state !== 'reserved' && (state === 'not_sent') !== !!unbilledResponse)
         throw new Error(inconsistent)
     }
   }
