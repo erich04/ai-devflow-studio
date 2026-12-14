@@ -39,11 +39,16 @@ describe.skipIf(process.platform !== 'darwin')('independent memory controls', ()
   }, 30000)
   it('separates an out-of-plan test request from a failed approved run without logging arguments or granting it', async () => {
     const c = experienceCases[0]!
+    let discovered = false
     const result = await exerciseMemory(c, 'guided', async (req) => {
       if (req.nativeOperation?.purpose === 'coding-acceptance-plan')
         return reply('author', 'submit_independent_checks', {
           checks: [{ criterionId: 'objective', body: c.acceptance }],
         })
+      if (!discovered) {
+        discovered = true
+        return reply('extra', 'load_tools', { group: 'commands' })
+      }
       return reply('manual', 'run_command', {
         executable: 'node',
         args: ['--test', 'private-marker.test.mjs'],
@@ -53,7 +58,9 @@ describe.skipIf(process.platform !== 'darwin')('independent memory controls', ()
     expect(result).toMatchObject({
       status: 'waiting_permission',
       delivered: false,
-      actions: ['other_test_request'],
+      actions: ['inspect', 'other_test_request'],
+      lastCheck: null,
+      lastDelivery: null,
       permission: 'command',
     })
     expect(JSON.stringify(result)).not.toContain('private-marker')
@@ -89,6 +96,8 @@ describe.skipIf(process.platform !== 'darwin')('independent memory controls', ()
       })
       expect(result).toMatchObject({
         status: 'completed',
+        lastCheck: 'passed',
+        lastDelivery: 'technical_completed',
         delivered: true,
         behavior: true,
         distinguishes: true,

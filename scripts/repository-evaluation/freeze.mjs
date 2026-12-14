@@ -12,6 +12,7 @@ export const runnerFiles = [
   'dispatch.mjs',
   'mac-host.mjs',
   'child.mjs',
+  'outbound.mjs',
   'launch.mjs',
   'judge.mjs',
   'billing.mjs',

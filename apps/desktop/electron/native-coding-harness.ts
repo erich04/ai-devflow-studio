@@ -222,6 +222,7 @@ function createHarnessService(host: HarnessHost): Harness {
     const tools: CodingLoopTools = session.privateAcceptanceFor
       ? { definitions: [], effects: {}, execute: async () => { throw new Error('Private acceptance workers cannot execute candidate tools') } }
       : createNativeCodingTools({ store: host.store, sessionId: session.id, workspace, commands, assertAuthority: checkedAuthority, sources, testPlanDigest: binding.testPlanDigest,
+      includeNewTests: binding.includeNewTests === true,
       ...(session.parent?.role==='reviewer'&&{reviewSource:await openReviewSource(await read(session.parent.codingRunId),session)}),
       ...(memorySearch && { memorySearch }),
       ...(checkInitialMemory && { checkInitialMemory }),

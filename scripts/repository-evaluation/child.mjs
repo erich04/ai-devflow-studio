@@ -1,3 +1,4 @@
+import { installPaidTransport } from './outbound.mjs'
 import { confineSpawnedCommands } from './mac-host.mjs'
 import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
@@ -39,6 +40,7 @@ const verify = await run(
 )
 if (verify.stdout.trim() !== 'restricted') throw Error('Host files unexpectedly readable')
 let intercepted = 0
+if (!dry) installPaidTransport({ key, directory, input })
 if (dry) {
   const original = globalThis.fetch
   globalThis.fetch = async (url, config) => {

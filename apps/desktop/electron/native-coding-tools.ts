@@ -131,6 +131,7 @@ const builtinDefinitions = [
 
 export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNativeCodingSession' | 'saveNativeCodingSession'>; sessionId: string; workspace: CodingCandidateWorkspace; commands: CodingCommandRunner;
   authority: CodingTaskAuthority; assertAuthority(): Promise<void>; sources: CodingSource[]; testPlanDigest: string;
+  includeNewTests?: boolean;
   checkInitialMemory?: (content: string, start: number, path: string, whole: boolean) => { kind:string; lines:number[]; warning:string } | undefined;
   child?: ChildScope; reviewSource?: ReviewSource;
   extensions?: ReturnType<typeof createCodingExtensions>;
@@ -155,7 +156,13 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     if (delegationNames.includes(item.id)) return Boolean(host.delegation)
     return item.id !== 'report_findings'
   })
-  const menu = host.child ? undefined : toolMenu(definitions.map(item => item.id),workspace.identity.base.files.length)
+  const preferPlan = !host.child && host.includeNewTests === true
+  if (preferPlan) {
+    const index = definitions.findIndex(item => item.id === 'run_test_plan')
+    const plan = definitions[index]!
+    definitions[index] = { ...plan, description: '首选此工具验证改动。自动追加符合授权规则的新增测试，不需要手动拼接命令。建议传 waitMs=10000。' + plan.description }
+  }
+  const menu = host.child ? undefined : toolMenu(definitions.map(item => item.id),workspace.identity.base.files.length,preferPlan)
   if (menu) definitions.push(definition(menuTool,menu.description,{ group: menu.selector },['group']))
   if (host.child) {
     const proposal = definitions.findIndex(item => item.id === 'propose_changeset')

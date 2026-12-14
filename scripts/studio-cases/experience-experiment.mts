@@ -226,6 +226,8 @@ export async function exerciseMemory(
       steps: saved.steps,
       actions: saved.toolReceipts.map(actionKind),
       permission: pendingCodingPermission(saved)?.kind ?? null,
+      lastDelivery: saved.deliveryEvidence.at(-1)?.status ?? null,
+      lastCheck: view.independentVerification?.lastResult ?? null,
       toolFailures: saved.toolReceipts.filter((x) => x.error).length,
       resultErrors: saved.toolReceipts.filter((x) => !x.error && row(x.result)?.error).length,
       newTests: revision?.operations.filter((r) => !r.before && testPath(r.path)).length ?? 0,

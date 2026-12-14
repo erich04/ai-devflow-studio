@@ -1,0 +1,220 @@
+{
+  "schemaVersion": 1,
+  "diagnosticOnly": true,
+  "initialSeries": "f58b265f2544164194ed933856c4f2e1a97e2dc1950303a40b5b073c7df12889",
+  "runs": [
+    {
+      "schemaVersion": 1,
+      "diagnosticOnly": true,
+      "commit": "ea9549292b2421c257d09941b13d9cb8c4b70d14",
+      "plan": "339829411a2161a993a8eda467b4b097813520b32bb947c38fcfc51532063866",
+      "order": [
+        {
+          "id": "search",
+          "variant": "guided",
+          "seed": 719
+        },
+        {
+          "id": "duration",
+          "variant": "guided",
+          "seed": 719
+        }
+      ],
+      "source": "81fdfc038702c79c8f7359a97979eba8630be5d42f154a5c7866781325bbcafc",
+      "model": "qwen3.5-4b-local",
+      "weights": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+      "limits": {
+        "calls": 32,
+        "output": 16384,
+        "inferenceWindowMs": 300000
+      },
+      "rows": [
+        {
+          "id": "search",
+          "variant": "guided",
+          "seed": 719,
+          "status": "waiting_permission",
+          "calls": 10,
+          "authors": 1,
+          "reviewed": 0,
+          "elapsedMs": 128662,
+          "delivered": false,
+          "promptDigest": "c1bbdfdeff3b5d92fe294be04d995d1e9b20e1ab79673aef234cc74288b66326",
+          "scenario": "out_of_order",
+          "read": false,
+          "run": "added",
+          "steps": 10,
+          "actions": [
+            "read_source",
+            "read_other",
+            "inspect",
+            "inspect",
+            "stale_edit",
+            "read_source",
+            "edit_source",
+            "edit_test",
+            "other_test_request"
+          ],
+          "permission": "command",
+          "toolFailures": 0,
+          "resultErrors": 1,
+          "newTests": 0,
+          "behavior": false,
+          "distinguishes": false,
+          "verified": false,
+          "plan": "339829411a2161a993a8eda467b4b097813520b32bb947c38fcfc51532063866",
+          "wireCalls": 10,
+          "incomplete": 0,
+          "historyObserved": true,
+          "guidanceObserved": true
+        },
+        {
+          "id": "duration",
+          "variant": "guided",
+          "seed": 719,
+          "status": "paused",
+          "calls": 9,
+          "authors": 1,
+          "reviewed": 1,
+          "elapsedMs": 91517,
+          "delivered": false,
+          "promptDigest": "0031864ca274514662e4866a6786b07cdbb48424387b64bc9b18f435bebaf811",
+          "scenario": "symbol_regression",
+          "read": false,
+          "run": "passed",
+          "steps": 9,
+          "actions": [
+            "read_source",
+            "read_other",
+            "edit_source",
+            "edit_test",
+            "run_pending",
+            "rejected",
+            "run_passed",
+            "submitted"
+          ],
+          "permission": null,
+          "toolFailures": 0,
+          "resultErrors": 1,
+          "newTests": 1,
+          "behavior": false,
+          "distinguishes": false,
+          "verified": false,
+          "plan": "339829411a2161a993a8eda467b4b097813520b32bb947c38fcfc51532063866",
+          "wireCalls": 9,
+          "incomplete": 0,
+          "historyObserved": true,
+          "guidanceObserved": true
+        }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "diagnosticOnly": true,
+      "commit": "cd60cd7e48dd747508b49c13108bb43d9c97c152",
+      "plan": "83b10b3a83c594fffe0aed8551362c1403fc8d77c401e1bcc8a2ff2d14ac4863",
+      "order": [
+        {
+          "id": "search",
+          "variant": "guided",
+          "seed": 719
+        },
+        {
+          "id": "duration",
+          "variant": "guided",
+          "seed": 719
+        }
+      ],
+      "source": "0d66fa5a72db77bf897fcd62732536ec20777a671c8b1beacf810ae2bf8b7a73",
+      "model": "qwen3.5-4b-local",
+      "weights": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+      "limits": {
+        "calls": 32,
+        "output": 16384,
+        "inferenceWindowMs": 300000
+      },
+      "rows": [
+        {
+          "id": "search",
+          "variant": "guided",
+          "seed": 719,
+          "status": "reconciling",
+          "calls": 16,
+          "authors": 1,
+          "reviewed": 0,
+          "elapsedMs": 300070,
+          "delivered": false,
+          "promptDigest": "c1bbdfdeff3b5d92fe294be04d995d1e9b20e1ab79673aef234cc74288b66326",
+          "scenario": "out_of_order",
+          "read": false,
+          "run": "stale",
+          "steps": 16,
+          "actions": [
+            "read_source",
+            "read_other",
+            "inspect",
+            "inspect",
+            "stale_edit",
+            "read_source",
+            "edit_source",
+            "edit_test",
+            "run_failed",
+            "edit_test",
+            "run_failed",
+            "edit_test",
+            "run_failed",
+            "edit_test"
+          ],
+          "permission": null,
+          "toolFailures": 0,
+          "resultErrors": 1,
+          "newTests": 0,
+          "behavior": false,
+          "distinguishes": false,
+          "verified": false,
+          "plan": "83b10b3a83c594fffe0aed8551362c1403fc8d77c401e1bcc8a2ff2d14ac4863",
+          "wireCalls": 16,
+          "incomplete": 1,
+          "historyObserved": true,
+          "guidanceObserved": true
+        },
+        {
+          "id": "duration",
+          "variant": "guided",
+          "seed": 719,
+          "status": "waiting_permission",
+          "calls": 7,
+          "authors": 1,
+          "reviewed": 0,
+          "elapsedMs": 68720,
+          "delivered": false,
+          "promptDigest": "0031864ca274514662e4866a6786b07cdbb48424387b64bc9b18f435bebaf811",
+          "scenario": "symbol_regression",
+          "read": false,
+          "run": "passed",
+          "steps": 7,
+          "actions": [
+            "read_source",
+            "read_other",
+            "edit_source",
+            "edit_test",
+            "run_passed",
+            "other_test_request"
+          ],
+          "permission": "command",
+          "toolFailures": 0,
+          "resultErrors": 0,
+          "newTests": 0,
+          "behavior": false,
+          "distinguishes": false,
+          "verified": false,
+          "plan": "83b10b3a83c594fffe0aed8551362c1403fc8d77c401e1bcc8a2ff2d14ac4863",
+          "wireCalls": 7,
+          "incomplete": 0,
+          "historyObserved": true,
+          "guidanceObserved": true
+        }
+      ]
+    }
+  ]
+}

@@ -157,3 +157,47 @@ it('uses current steering text but never copies a tool request from the question
   expect(revised('澄清问题：请并行调查吗？\n用户回答：查阅文档')).toEqual([...core, 'fetch_document'])
   expect(revised('查阅文档', '先暂停')).toEqual(core)
 })
+
+it.each([
+  ['运行已保存的测试计划，保留原来的测试。', false],
+  ['请单独运行额外命令来检查格式，再跑保存的测试。', true],
+  ['Use run_command to run my separate lint command.', true],
+] as const)(
+  'keeps the saved plan available and makes extra commands discoverable for %s',
+  async (userInstruction, explicit) => {
+    const seen: NativeConversationRequest[] = []
+    const f = await codingHarnessFixture(
+      async (request) => {
+        seen.push(request)
+        if (seen.length === 1) return codingToolReply('find', 'load_tools', { group: 'commands' })
+        return codingToolReply('custom', 'run_command', {
+          executable: 'node',
+          args: ['--version'],
+          timeoutMs: 10000,
+        })
+      },
+      'node --test base.test.mjs',
+      {},
+      undefined,
+      { mode: 'agent', baselineFiles: { 'base.test.mjs': 'import test from "node:test"' }, userInstruction },
+    )
+    try {
+      await f.authorize({ profile: 'os_sandbox', network: 'none', includeNewTests: true })
+      await f.executor.settled('coding')
+      expect(offered(seen[0]!)).toContain('run_test_plan')
+      expect(offered(seen[0]!).includes('run_command')).toBe(explicit)
+      expect(offered(seen[0]!)).toContain('load_tools')
+      const plan = seen[0]!.tools.find((t) => t.function.name === 'run_test_plan')!
+      expect(plan.function.description).toContain('新增测试')
+      expect(offered(seen[1]!)).toContain('run_command')
+      const s = await f.store.getNativeCodingSession('native-coding')
+      expect(s?.status).toBe('waiting_permission')
+      expect(s?.toolReceipts.map((r) => r.name)).toEqual(['load_tools', 'run_command'])
+    } finally {
+      await f.executor.shutdown()
+      await f.store.close()
+      await rm(f.root, { recursive: true, force: true })
+    }
+  },
+  30000,
+)

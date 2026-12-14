@@ -30,14 +30,23 @@ const groups = [
   },
 ]
 
+const commands = {
+  key: 'commands',
+  names: ['run_command'],
+  requested:
+    /(?:自定义|额外|其他|指定|单独|手动|调试|终端|另一条)(?:执行|运行|的)?命令|\b(?:run_command|(?:custom|extra|other|additional|shell|specific|separate|manual) (?:\w+ )?command|terminal|shell|lint|typecheck)\b/iu,
+}
+
 // Registration happens after capability and role filtering. No family can
-// introduce a new tool. Leave the menu unchanged below the file listing limit.
-export function toolMenu(names: string[], fileCount: number) {
-  if (fileCount <= directoryPageSize) return
-  const rows = groups
+// introduce a new tool. When the host already has a plan that includes
+// matching new tests, keep custom commands discoverable on small repos too.
+export function toolMenu(names: string[], fileCount: number, preferPlan = false) {
+  const separate = preferPlan && names.includes('run_command') && names.includes('run_test_plan')
+  if (!separate && fileCount <= directoryPageSize) return
+  const rows = (separate ? [...groups, commands] : groups)
     .map((g) => ({ key: g.key, tools: g.names.filter((name) => names.includes(name)) }))
     .filter((g) => g.tools.length)
-  if (rows.length < 3) return
+  if (!separate && rows.length < 3) return
   const options = rows.map((r) => r.key)
   const description =
     '按需显示一组工具的参数，下一轮可用。只影响展示，权限不变。all 显示全部。' +
@@ -61,13 +70,17 @@ export function offeredTools(session: NativeCodingSession, tools: ReadOnlyFuncti
   const request = activeRequest(session)
   // Append families in discovery order. Loading the next group should not
   // reorder earlier definitions in a provider's cached prefix.
-  const families = new Map(groups.flatMap((g) => g.names.map((n) => [n, g.key] as const)))
+  const available =
+    session.binding?.includeNewTests && tools.some((t) => t.function.name === 'run_test_plan')
+      ? [...groups, commands]
+      : groups
+  const families = new Map(available.flatMap((g) => g.names.map((n) => [n, g.key] as const)))
   const loaded = new Set<string>()
   function include(key: string) {
-    if (key === 'all') for (const g of groups) loaded.add(g.key)
+    if (key === 'all') for (const g of available) loaded.add(g.key)
     else loaded.add(key)
   }
-  for (const group of groups) if (group.requested.test(request)) include(group.key)
+  for (const group of available) if (group.requested.test(request)) include(group.key)
   for (const r of session.toolReceipts) {
     if (r.status !== 'completed' || r.error) continue
     if (
