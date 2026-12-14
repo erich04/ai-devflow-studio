@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, expect } from 'vitest'
@@ -29,7 +30,7 @@ function quote(id: string): ModelCallQuote {
 }
 it('retains unresolved calls and enforces shared child token and request limits on restart', async () => {
   const d = await mkdtemp(join(tmpdir(), 'budget-'))
-  let b = openBudget(d, local)
+  let b = openBudget(d, local, 'create')
   try {
     expect((await b.reserve(quote('one'))).accepted).toBe(true)
     expect((await b.reserve(quote('one'))).accepted).toBe(false)
@@ -61,7 +62,7 @@ it('retains unresolved calls and enforces shared child token and request limits 
 
 it('declines unpriced or out-of-budget remote traffic before dispatch', async () => {
   const d = await mkdtemp(join(tmpdir(), 'budget-'))
-  const b = openBudget(d, { ...local, provider: 'deepseek', model: 'deepseek-flash', maxUsd: 0.000001 })
+  const b = openBudget(d, { ...local, provider: 'deepseek', model: 'deepseek-flash', maxUsd: 0.000001 }, 'create')
   try {
     expect((await b.reserve(quote('one'))).accepted).toBe(false)
     expect(
@@ -107,7 +108,7 @@ it.each(['failed', 'not_sent', 'completed'] as const)(
       task: { ...task, rootMaxTokens: 90_000, maxTokens: 90_000, maxCostUsd: 1, rootMaxCostUsd: 1 },
     }
     const folder = await mkdtemp(join(tmpdir(), 'budget-interrupt-'))
-    let db = openBudget(folder, limits)
+    let db = openBudget(folder, limits, 'create')
     try {
       const held = await db.reserve(request)
       expect(held.accepted).toBe(true)
@@ -155,7 +156,7 @@ it.each(['failed', 'not_sent', 'completed'] as const)(
         await db.persist(done, { final: true })
         await db.settle(done)
         db.close()
-        db = openBudget(folder, limits, true)
+        db = openBudget(folder, limits, 'read')
         const { estimatedUsd, reservedUsd, accountedUsd } = db.totals()
         expect(estimatedUsd).toBeGreaterThan(0)
         expect(reservedUsd).toBe(cost)
@@ -164,6 +165,41 @@ it.each(['failed', 'not_sent', 'completed'] as const)(
     } finally {
       db.close()
       await rm(folder, { recursive: true, force: true })
+    }
+  },
+)
+
+it.each(['missing', 'empty', 'missing-budget', 'missing-attempts'] as const)(
+  'never opens a new allowance when the original ledger is %s',
+  async (failure) => {
+    const d = await mkdtemp(join(tmpdir(), 'lost-ledger-'))
+    const path = join(d, 'calls.sqlite')
+    const first = openBudget(d, local, 'create')
+    try {
+      expect((await first.reserve(quote('spent'))).accepted).toBe(true)
+      first.close()
+      if (failure === 'missing') await rm(path)
+      else if (failure === 'empty') await writeFile(path, '')
+      else {
+        const damaged = new DatabaseSync(path)
+        try {
+          damaged.exec(failure === 'missing-budget' ? 'DELETE FROM budget' : 'DROP TABLE attempts')
+        } finally {
+          damaged.close()
+        }
+      }
+      let opened: ReturnType<typeof openBudget> | undefined
+      try {
+        expect(() => {
+          opened = openBudget(d, local)
+        }).toThrow()
+      } finally {
+        opened?.close()
+      }
+      if (failure === 'missing') await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+      if (failure === 'empty') expect((await stat(path)).size).toBe(0)
+    } finally {
+      await rm(d, { recursive: true, force: true })
     }
   },
 )

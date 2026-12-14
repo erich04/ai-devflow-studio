@@ -24,24 +24,35 @@ const operator = 'local-operator'
 
 // A single writer owns the run directory. Charges and reservations commit
 // independently of the session so a killed worker never regains its allowance.
-export function openBudget(home: string, limits: Limits, readOnly = false) {
-  const db = privateDatabase(home, 'calls.sqlite', readOnly)
+type LedgerMode = 'create' | 'existing' | 'read'
+function checkedLedger(home: string, limits: Limits, mode: LedgerMode) {
+  let db: ReturnType<typeof privateDatabase> | undefined
   try {
+    db = privateDatabase(home, 'calls.sqlite', mode)
     db.exec('PRAGMA trusted_schema=OFF')
-    if (!readOnly) {
+    if (mode === 'create') {
       db.exec(
-        'CREATE TABLE IF NOT EXISTS budget(id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT; CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, body TEXT NOT NULL) STRICT',
+        'CREATE TABLE budget(id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT; CREATE TABLE attempts(id TEXT PRIMARY KEY, body TEXT NOT NULL) STRICT',
       )
-      db.prepare('INSERT OR IGNORE INTO budget VALUES(1,?)').run(JSON.stringify(limits))
+      db.prepare('INSERT INTO budget VALUES(1,?)').run(JSON.stringify(limits))
     }
-    if (
-      !isDeepStrictEqual(JSON.parse(String(db.prepare('SELECT body FROM budget WHERE id=1').get()!.body)), limits)
-    )
-      throw new Error('Run limits changed')
+    // An existing run can never mint a fresh allowance, even on a failed
+    // command or after a crash partway through creating the ledger.
+    const saved = db.prepare('SELECT body FROM budget WHERE id=1').get()
+    db.prepare('SELECT id,body FROM attempts LIMIT 0').all()
+    if (!saved || !isDeepStrictEqual(JSON.parse(String(saved.body)), limits)) throw new Error('Run limits changed')
+    return db
   } catch (error) {
-    db.close()
-    throw error
+    db?.close()
+    if (mode === 'create') throw error
+    throw new Error(
+      'Existing call ledger missing, damaged or inconsistent. Restore the original run before continuing.',
+    )
   }
+}
+
+export function openBudget(home: string, limits: Limits, mode: LedgerMode = 'existing') {
+  const db = checkedLedger(home, limits, mode)
   const all = () =>
     db
       .prepare('SELECT body FROM attempts ORDER BY rowid')

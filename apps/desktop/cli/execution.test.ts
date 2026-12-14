@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createServer } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
-import { cp, mkdtemp, readFile, writeFile, mkdir, rm, stat } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, writeFile, mkdir, rename, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hasMinitest, installMinitestFixture } from '../electron/harness/test-fixtures/minitest'
@@ -443,6 +443,14 @@ it.skipIf(process.platform !== 'darwin').each(cases)(
       if (item.language === 'node') {
         await expect(exportPatch(version)).rejects.toThrow()
         await expect(exportPatch(final.version, 'd'.repeat(64))).rejects.toThrow()
+        const ledgerPath = join(home, 'runs', initial.id, 'calls.sqlite')
+        await rename(ledgerPath, ledgerPath + '.saved')
+        const calls = fetches.length
+        await expect(cli('resume', '--run', initial.id, '--version', String(final.version))).rejects.toThrow()
+        await expect(exportPatch(final.version)).rejects.toThrow()
+        await expect(stat(ledgerPath)).rejects.toMatchObject({ code: 'ENOENT' })
+        expect(fetches).toHaveLength(calls)
+        await rename(ledgerPath + '.saved', ledgerPath)
         const ready = await exportPatch(final.version)
         expect(ready.base).toBe((await git('rev-parse', 'HEAD')).stdout.trim())
         expect(ready.revision).toBe(review.revision!.digest)

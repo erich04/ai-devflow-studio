@@ -48,6 +48,7 @@ const optionProblems = new Set([
   'Unsupported patch input',
   'No verified delivery',
   'Delivery changed after verification',
+  'Existing call ledger missing, damaged or inconsistent. Restore the original run before continuing.',
 ])
 
 export function commandError(error: unknown, aborted: boolean) {

@@ -191,7 +191,7 @@ export async function inspectRun(home: string, id: string, options: Options) {
   const service = await readService(home, id)
   const store = await openNativeSnapshot(join(home, 'studio.sqlite'))
   try {
-    const ledger = openBudget(home, budgetLimits(service), true)
+    const ledger = openBudget(home, budgetLimits(service), 'read')
     try {
       return await inspect(store, service, options, ledger)
     } finally {
@@ -208,7 +208,7 @@ export async function exportRunPatch(home: string, id: string, options: Options)
   const store = await openNativeSnapshot(join(home, 'studio.sqlite'))
   try {
     const { root } = await locate(store, service, {})
-    const ledger = openBudget(home, budgetLimits(service), true)
+    const ledger = openBudget(home, budgetLimits(service), 'read')
     try {
       if (ledger.totals().reserved) throw Error('Unsettled usage')
       return await exportDelivery(
@@ -236,7 +236,7 @@ export async function execute(
   signal: AbortSignal,
   start?: Start,
 ) {
-  const lock = privateDatabase(home, 'writer.sqlite')
+  const lock = privateDatabase(home, 'writer.sqlite', start ? 'create' : 'existing')
   try {
     lock.exec('BEGIN EXCLUSIVE')
     const service = start?.service ?? (await readService(home, id))
@@ -251,7 +251,7 @@ export async function execute(
       throw new Error('Interpreter checks require offline isolation')
     if (start && service.image) await inspectPinnedTestImage(service.image, signal)
     if (start) await writeFile(join(home, 'run.json'), JSON.stringify(service), { flag: 'wx', mode: 0o600 })
-    const ledger = openBudget(home, budgetLimits(service))
+    const ledger = openBudget(home, budgetLimits(service), start ? 'create' : 'existing')
     try {
       const store = await createLocalStore({ dbPath: join(home, 'studio.sqlite') })
       try {

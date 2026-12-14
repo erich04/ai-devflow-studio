@@ -46,17 +46,21 @@ export function privateDirectory(home: string) {
     throw new Error('Use a private directory owned by the current user (0700)')
 }
 
-export function privateDatabase(home: string, name: string, readOnly = false) {
+export function privateDatabase(
+  home: string,
+  name: string,
+  access: 'open' | 'create' | 'existing' | 'read' = 'open',
+) {
   privateDirectory(home)
   const path = join(home, name)
-  if (!readOnly)
-    closeSync(
-      openSync(path, constants.O_CREAT | constants.O_NOFOLLOW | constants.O_RDWR | constants.O_NONBLOCK, 0o600),
-    )
+  if (access === 'create' || access === 'open') {
+    const flags = constants.O_CREAT | constants.O_NOFOLLOW | constants.O_RDWR | constants.O_NONBLOCK
+    closeSync(openSync(path, access === 'create' ? flags | constants.O_EXCL : flags, 0o600))
+  }
   const info = lstatSync(path)
   if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid?.() || info.mode & 0o077)
     throw new Error('Expected a private database')
-  return new DatabaseSync(path, { allowExtension: false, timeout: 1000, readOnly })
+  return new DatabaseSync(path, { allowExtension: false, timeout: 1000, readOnly: access === 'read' })
 }
 
 export function openLibrary(home: string) {
