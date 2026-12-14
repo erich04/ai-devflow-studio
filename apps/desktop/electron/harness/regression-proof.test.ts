@@ -91,6 +91,7 @@ it.runIf(process.platform === 'darwin')(
         traces[5],
         JSON.stringify([s.status, s.pauseReason, s.toolReceipts.map((t) => [t.id, t.status, t.error])]),
       ).toContain('did not reproduce')
+      expect.soft(traces[5]).toContain('add_regression')
       expect(s.status).toBe('review')
       expect(s.revisions).toHaveLength(1)
       // The four durable workers run under the comparison authorization. Only

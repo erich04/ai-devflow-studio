@@ -7,6 +7,7 @@ import { parseCodingHarnessCommand } from '@ai-devflow/shared'
 import { codingDigest } from '../coding-candidate-workspace'
 import { codingHarnessFixture, codingToolReply as call } from '../native-coding-test-fixture'
 import { codingShellPlan } from '../coding-dependency-preparation'
+import { developmentState } from './development'
 import { extendedTestPlan, testSelection, unverifiedNewTests } from './extra-tests'
 
 const command = 'node --test public.test.mjs'
@@ -127,6 +128,36 @@ it.runIf(process.platform === 'darwin')(
         { status: 'passed', candidateTests: ['multiple.test.mjs'] },
       ])
       expect(session?.binding?.testPlan.args).toEqual(['-c', command])
+      const draft = structuredClone(session!)
+      draft.objective = 'Fix cart totals. Add a new test file. Run the saved test command.'
+      draft.toolReceipts = draft.toolReceipts.filter((r) => r.id === 'read' || r.id === 'test')
+      draft.revisions = []
+      const hint = developmentState(draft, 1)
+      expect.soft(hint).toMatchObject({ next: 'verify', action: expect.stringContaining('run_test_plan') })
+      const weak = structuredClone(session!.toolReceipts.find((r) => r.id === 'red')!)
+      Object.assign(weak.result as object, { status: 'passed', exitCode: 0, output: '' })
+      draft.toolReceipts.push(weak)
+      expect.soft(developmentState(draft, 10)).toMatchObject({ next: 'implement' })
+      draft.objective = 'Add a new test file. Run the saved test command.'
+      expect(developmentState(draft, 10)).toMatchObject({ next: 'propose' })
+      draft.binding!.verifyRegression = true
+      expect
+        .soft(developmentState(draft, 10))
+        .toMatchObject({ next: 'add_regression', action: expect.stringContaining('original') })
+      delete draft.binding!.verifyRegression
+      draft.toolReceipts = [...session!.toolReceipts.filter((r) => r.id === 'fix' || r.id === 'green')]
+      const finalRun = draft.toolReceipts.at(-1)!.result as Record<string, unknown>
+      const unselected = structuredClone(draft)
+      const savedOnly = unselected.toolReceipts.at(-1)!.result as Record<string, unknown>
+      delete savedOnly.candidateTests
+      delete savedOnly.selectionDigest
+      expect.soft(developmentState(unselected, 10)).toMatchObject({ next: 'add_regression' })
+      expect(developmentState(draft, 10)).toMatchObject({ next: 'propose' })
+      finalRun.stableCandidate = false
+      expect.soft(developmentState(draft, 10)).toMatchObject({ next: 'verify' })
+      expect.soft(developmentState(draft, 10)).not.toHaveProperty('publicRun')
+      finalRun.stableCandidate = true
+
       const runner = new CodingCommandRunner(join(session!.binding!.workspaceRoot, 'commands'))
       const late = structuredClone(session!)
       const launch = late.toolReceipts.find((item) => item.id === 'green')!

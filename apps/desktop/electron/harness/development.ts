@@ -3,14 +3,15 @@ import { experienceAdvice } from './experience'
 import { decideDevelopment, type DevelopmentFailure, type NativeConversationRequest } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
 import { testDelivery, needsRegression, relevantProbes } from './instructions'
-import { checks, completed, isPlan, row } from './public-checks'
+import { nextCheck } from './next-check'
+import { checks, completed, isPlan, observedSelection, row } from './public-checks'
 
 const edits = new Set(['apply_patch', 'write_file', 'rename_file', 'delete_file', 'merge_task'])
 
 function errorKind(value: string): DevelopmentFailure | undefined {
   if (/^(?:File hash mismatch|Patch context|source_changed)/u.test(value)) return 'stale'
   if (value.startsWith('repair_syntax')) return 'syntax'
-  if (/^(?:missing|ineffective)_regression/u.test(value)) return 'test_design'
+  if (/^(?:regression_comparison: )?(?:missing|ineffective|unselected)_regression\b/u.test(value)) return 'test_design'
   if (value.startsWith('failed_current_check')) return 'command'
 }
 
@@ -69,9 +70,12 @@ export function developmentState(session: NativeCodingSession, remaining: number
     failure='syntax'
     repeats=outstanding.repeats
   }
-  const checked = latestCheck?.passed === true
-  const suggested = decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
+  const launch = latestCheck && row(receipts[latestCheck.index]?.result)
+  const stale = !!(latestCheck?.passed && launch?.candidateTests && !observedSelection(receipts, latestCheck))
+  const checked = latestCheck?.passed === true && !stale
   const requested = testDelivery(session)
+  const step = failure ? undefined : nextCheck(session, requested, touched, latestCheck, receipts, stale)
+  const suggested = step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
   const experience = experienceAdvice(session,destination)
   const counterexamples = relevantProbes(session)
   return { ...suggested, ...(outstanding && {syntax:outstanding.location}), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {

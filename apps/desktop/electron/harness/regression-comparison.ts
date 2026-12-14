@@ -85,7 +85,7 @@ export function compareFour(input: Comparison, observations: Outcome[]) {
     )
   if (outcome.status !== 'changed')
     throw new RegressionRejection(
-      'The new tests did not reproduce the issue on the original code. Trigger the missing behavior and assert the required observable result.',
+      'ineffective_regression: The new tests did not reproduce the issue on the original code. Trigger the missing behavior and assert the required observable result.',
     )
   const { controls, newTests, caseDigest, failed: failedBefore, failuresDigest } = snapshots[0]!
   return { controls, newTests, caseDigest, failedBefore, failuresDigest }
