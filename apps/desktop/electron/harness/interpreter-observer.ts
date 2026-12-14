@@ -30,7 +30,14 @@ class Observed(unittest.TextTestResult):
         trace = err[2]
         while trace is not None and trace.tb_frame.f_code is not code:
             trace = trace.tb_next
-        self.record(test, 'assertion' if err[0] is AssertionError and trace is not None else 'invalid')
+        # Direct assert in the test, or only stdlib unittest frames beneath
+        # it. An import or application call can raise AssertionError while
+        # evaluating an assertion's arguments, before the check ever runs.
+        assertion = err[0] is AssertionError and trace is not None
+        while assertion and trace.tb_next is not None:
+            trace = trace.tb_next
+            assertion = trace.tb_frame.f_globals is vars(unittest.case)
+        self.record(test, 'assertion' if assertion else 'invalid')
         super().addFailure(test, err)
 
     def addSubTest(self, test, subtest, err):
@@ -68,9 +75,15 @@ class StudioReporter < Minitest::AbstractReporter
     if result.passed? && result.assertions > 0
       status = 'pass'
     elsif result.failures.length == 1 && failure.instance_of?(Minitest::Assertion) && result.assertions > 0
-      # Don't classify assertions from the fixture's setup/teardown as a regression.
-      location = /\A#{Regexp.escape(path.to_s)}:\d+:in [\x60']#{Regexp.escape(result.name)}'\z/
-      status = 'assertion' if failure.backtrace.any? { |frame| location.match?(frame) }
+      # Attribute the failure to the first caller outside Minitest's
+      # assertions. A test can have earlier successful assertions and
+      # still fail while loading a module or evaluating an argument.
+      library = Minitest::Assertions.instance_method(:assert).source_location.first
+      frames = failure.backtrace_locations || []
+      origin = frames.drop_while { |f| f.path == library }.first
+      if origin && origin != frames.first && origin.base_label == result.name && ROOT.join(origin.path).cleanpath == path
+        status = 'assertion'
+      end
     end
     @cases << {file: path.relative_path_from(ROOT).to_s,
       id: Digest::SHA256.hexdigest([result.klass,result.name].to_json), status: status}

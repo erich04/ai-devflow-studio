@@ -99,7 +99,7 @@ export async function inspectProposal(workspace: CodingCandidateWorkspace, sessi
       if (test && after.size && /\.(?:go|py|rb|rs|java|kt|swift|php|cs|cpp|c|sh)$/iu.test(path)) {
         parsed++
         const text = (await workspace.blob(after.hash)).toString('utf8')
-        if (path.endsWith('.py')) possibleTest ||= /^\s*(?:async\s+)?def test_/mu.test(text) && /(?:^\s*|:\s*)(?:assert\s+|self\.assert|with pytest\.(?:raises|warns))/mu.test(text)
+        if (path.endsWith('.py')) possibleTest ||= /^\s*(?:async\s+)?def test_/mu.test(text) && /(?:^\s*|:\s*)(?:assert\s+|self\.assert|with[ \t]+(?:pytest\.(?:raises|warns)|self\.assert(?:Raises|Warns|Logs|NoLogs)))/mu.test(text)
         else if (testPath.test(path)) unexaminedTest = true
       }
       continue

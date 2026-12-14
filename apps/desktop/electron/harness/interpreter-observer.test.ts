@@ -26,6 +26,9 @@ const trials = [
     invalid: [
       'self.skipTest("blocked")',
       'raise ValueError()',
+      'from broken import value; self.assertEqual(value, 1)',
+      'self.assertTrue(True); import broken',
+      'from throwing import compute; self.assertEqual(compute(), 1)',
       'pass\n    def setUp(self): self.fail("setup")',
       'pass\n    def tearDown(self): self.fail("cleanup")',
       '\n        with self.subTest(i=2): self.fail()',
@@ -45,6 +48,8 @@ const trials = [
     invalid: [
       'skip; end\nend',
       'raise "bad"; end\nend',
+      "assert true; require_relative 'broken'; assert_equal 1, VALUE; end\nend",
+      "require_relative 'throwing'; assert true; assert_equal 1, compute; end\nend",
       'end\n def setup; flunk; end\nend',
       'assert true; end\n def teardown; flunk; end\nend',
       'end\nend',
@@ -71,6 +76,10 @@ for (const trial of trials) {
       const cwd = await mkdtemp(join(tmpdir(), 'studio-regression-'))
       try {
         if (runner === 'minitest') await installMinitestFixture(cwd)
+        await writeFile(join(cwd, 'broken.py'), 'assert False\nvalue = 1\n')
+        await writeFile(join(cwd, 'throwing.py'), 'def compute():\n    assert False\n')
+        await writeFile(join(cwd, 'broken.rb'), 'raise Minitest::Assertion\nVALUE = 1\n')
+        await writeFile(join(cwd, 'throwing.rb'), 'def compute; raise Minitest::Assertion; end\n')
         await writeFile(join(cwd, spec.module), spec.source)
         await writeFile(join(cwd, trial.controls[0]), trial.control)
         const run = async (body: string) => {
@@ -93,6 +102,12 @@ for (const trial of trials) {
           ]),
         ).toMatchObject({ controls: 1, newTests: 1, failedBefore: 1 })
         const good = await run(trial.good)
+        if (runner === 'unittest') {
+          for (const body of ['assert 1 == 2', '\n        with self.assertRaises(ValueError): int("1")']) {
+            const assertion = await run(body)
+            expect(compareFour(input, [assertion, good, good, assertion])).toMatchObject({ failedBefore: 1 })
+          }
+        }
         for (const value of trial.invalid) {
           const wrong = await run(value)
           expect(() => compareFour(input, [wrong, good, good, wrong]), value).toThrow()

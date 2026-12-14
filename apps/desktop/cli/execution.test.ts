@@ -70,7 +70,7 @@ it.skipIf(process.platform !== 'darwin').each(cases)(
         ? {
             path: 'test_added.py',
             content:
-              'import unittest, value\nclass Additional(unittest.TestCase):\n    def test_twice(self):\n        self.assertEqual(value.value * 2, 4)\n',
+              'import unittest, value\nclass Additional(unittest.TestCase):\n    def test_out_of_bounds(self):\n        with self.assertRaises(IndexError):\n            [10, 20][value.value]\n',
           }
         : privateLanguage === 'ruby'
           ? {
