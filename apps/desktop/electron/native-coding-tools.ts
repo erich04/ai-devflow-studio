@@ -1,3 +1,4 @@
+import { codingToolOutput, sourceDiff } from './harness/source-redaction'
 import { reviewRewrite } from './harness/rewrite-review'
 import { applyExactPatch, CodingEditPreconditionError, patchFields, type Patch } from './harness/exact-patch'
 import { directoryPageSize, menuTool, toolMenu } from './harness/tool-menu'
@@ -271,7 +272,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       }
     }
     // Most tools page by item or line. A command page uses UTF-8 bytes.
-    const defaultPageSize = name === 'read_command' ? 4096 : 100
+    const defaultPageSize = name === 'read_command' ? 4096 : name === 'inspect_diff' && input.path ? 16000 : 100
     const offset = Number(input.offset ?? 0),
       limit = Math.max(1, Number(input.limit ?? defaultPageSize))
     if (name === 'trace_impact') return traceImpact(workspace, readable, String(input.path), String(input.expectedHash), ctx.signal)
@@ -288,8 +289,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       try { after = await workspace.read(relative) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
       const beforeBytes = before ? await workspace.blob(before.hash) : Buffer.alloc(0), afterBytes = after?.bytes ?? Buffer.alloc(0)
       if (beforeBytes.includes(0) || afterBytes.includes(0)) return { path: relative, binary: true, beforeHash: before?.hash, afterHash: after?.hash, beforeBytes: beforeBytes.length, afterBytes: afterBytes.length }
-      const content = JSON.stringify({ before: beforeBytes.toString('utf8'), after: afterBytes.toString('utf8'), beforeMode: before?.mode, afterMode: after?.mode })
-      return { path: relative, beforeHash: before?.hash, afterHash: after?.hash, content: content.slice(offset, offset + Math.min(limit, 16000)), nextOffset: offset + limit < content.length ? offset + limit : null }
+      return sourceDiff(relative, before, after, beforeBytes.toString('utf8'), afterBytes.toString('utf8'), offset, Math.min(limit, 16000))
     }
     if (name === 'memory_search' && host.memorySearch && !host.child) return host.memorySearch(input, ctx)
     if (name === 'read_history') {
@@ -518,9 +518,10 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     return { revision: manifest.digest, changed: changed.slice(offset, offset + limit), removed: removed.slice(offset, offset + limit), nextOffset: offset + limit < Math.max(changed.length, removed.length) ? offset + limit : null }
   }
   const handlers = new Set<Promise<unknown>>()
+  const output = codingToolOutput()
   const registrations: NativeToolRegistration[] = definitions.map(item => ({ definition: item, resourceKinds: ['managed_workspace'], handler: async ({ input, signal, runtime }) => {
     const invocation = run(item.id, input as Record<string, unknown>, signal, runtime.activeAction?.id); handlers.add(invocation)
-    try { return { data: JSON.stringify(await invocation) } }
+    try { return output.encode(item.id, await invocation) }
     catch (error) {
       const context = runtime.activeAction && contexts.get(runtime.activeAction.id)
       if (context && (error instanceof CodingEditPreconditionError || error instanceof ProposalRepair)) context.safeFailure = error
@@ -528,12 +529,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     } finally { handlers.delete(invocation) }
   } }))
   const registry = createNativeToolRegistry({ tools: registrations,
-    // Redact leaf values before serializing the transport envelope. Treating
-    // encoded JSON as prose can consume an escape before a quote and corrupt it.
-    redactResult: raw => {
-      const result = redactSensitiveValue(JSON.parse((raw as { data: string }).data))
-      return { value: { data: JSON.stringify(result.value) }, redacted: result.redacted }
-    }, persistence: {
+    redactResult: output.redactResult, persistence: {
     reserveGrant: async grant => {
       await change(draft => {
         const record = draft.toolAuthorities.find(item => item.runtime.id === grant.runtimeId)

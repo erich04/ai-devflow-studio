@@ -1,0 +1,33 @@
+{
+  "runtime": "662813fa67e7f105e759393f9c62592c1485368c",
+  "rows": [
+    {
+      "id": "repo-01",
+      "baseSha": "2fbb0377ffcffac47b810fa8cf82a42f9eff1b99",
+      "trial": "0e2304f02188f3c81b19e83b644f31887608791c63675218b4e3ed28bb9e7b33",
+      "submittedTestDigest": "d4e2a6aadb1b93edcdcf6aff7dac77f8ce195d9e6949544a15f5a4dbcf516cfb",
+      "outcome": 1,
+      "controls": 3,
+      "total": 13,
+      "assertions": 0,
+      "invalid": 9,
+      "category": "missing_call",
+      "decision": "ineffective_regression",
+      "reportDigest": "835cb3b51a094fe77f832e466057e87a55fc1b4957e16d908a1d4d7e5b425ed9"
+    },
+    {
+      "id": "identifier-search",
+      "baseSha": "1283359b82c081144fad14380079a5aaf9cf67fe",
+      "trial": "e3f529728112a173a8f229074a57611baab4029eccef30e8dcc106c0a6bd9e0e",
+      "submittedTestDigest": "55cfab7b57f741bc6f5cfbb0e5b1f1fc56ed43a5fc5df63bbb10f7f9f9eee110",
+      "outcome": 1,
+      "controls": 15,
+      "total": 7,
+      "assertions": 4,
+      "invalid": 1,
+      "category": "missing_call",
+      "decision": "ineffective_regression",
+      "reportDigest": "420fd3b480476c2362c027ef4a116a48955bfb714b368f8833d99532ee3a1d93"
+    }
+  ]
+}

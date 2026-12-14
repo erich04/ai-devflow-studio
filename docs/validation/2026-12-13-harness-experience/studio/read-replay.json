@@ -1,0 +1,81 @@
+{
+  "source": "1283359b82c081144fad14380079a5aaf9cf67fe",
+  "transport": "80b71146322dc99c3e095ef16794dbd972080907492b46967553bf73486a05f1",
+  "rows": [
+    {
+      "label": "liveIdStrictGiven",
+      "verified": 15,
+      "offlineMessages": 14,
+      "sourcePages": 41,
+      "previouslyMasked": {
+        "apps/desktop/electron/harness/nearby-lines.ts": [
+          12,
+          16,
+          17,
+          19,
+          20,
+          23,
+          36,
+          61
+        ],
+        "packages/shared/src/memory-relevance.ts": [
+          59,
+          72,
+          73,
+          79
+        ]
+      },
+      "mismatchedAfter": 0
+    },
+    {
+      "label": "liveIdStrictAuto",
+      "verified": 28,
+      "offlineMessages": 23,
+      "sourcePages": 57,
+      "previouslyMasked": {
+        "apps/desktop/electron/harness/nearby-lines.ts": [
+          12,
+          16,
+          17,
+          19,
+          20,
+          23,
+          36,
+          61
+        ],
+        "packages/shared/src/memory-relevance.ts": [
+          59,
+          72,
+          73,
+          79
+        ]
+      },
+      "mismatchedAfter": 0
+    },
+    {
+      "label": "liveIdStrictPatch",
+      "verified": 21,
+      "offlineMessages": 20,
+      "sourcePages": 59,
+      "previouslyMasked": {
+        "apps/desktop/electron/harness/nearby-lines.ts": [
+          12,
+          16,
+          17,
+          19,
+          20,
+          23,
+          36,
+          61
+        ],
+        "packages/shared/src/memory-relevance.ts": [
+          59,
+          72,
+          73,
+          79
+        ]
+      },
+      "mismatchedAfter": 0
+    }
+  ]
+}
