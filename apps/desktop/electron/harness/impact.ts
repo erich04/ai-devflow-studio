@@ -9,7 +9,7 @@ const isSource = (file: string) => extensions.includes(posix.extname(file))
 
 // A conservative relative-import graph. Never evaluate repository JS, plugins,
 // tsconfig or follow an import outside the visible manifest.
-export function resolveFile(visible: Map<string, CodingFileEntry>, from: string, specifier: string) {
+export function resolveFile(visible: ReadonlyMap<string, unknown>, from: string, specifier: string) {
   if (!specifier.startsWith('./') && !specifier.startsWith('../')) return
   const file = posix.join(posix.dirname(from), specifier)
   const stem = file.replace(/\.[cm]?jsx?$/u, '')

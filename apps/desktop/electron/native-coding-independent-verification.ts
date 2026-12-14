@@ -6,6 +6,7 @@ import { validPrivateAuthorTurn, type PrivateAuthorTurn } from './native-coding-
 import { requestsTimeBoundary, hasClockStimulus } from './native-coding-clock-fixtures'
 import { hasCommitThenLostReply, lostReplyHelper, requestsLostAcknowledgement } from './harness/lost-reply'
 import { testSelection } from './harness/extra-tests'
+import { rootImportExample } from './harness/entry-points'
 import { checkFieldRepair } from './harness/field-repair'
 import { checkFixtureInputs } from './harness/fixture-inputs'
 import { checkObservedResultFields } from './native-coding-output-assertions'
@@ -26,7 +27,7 @@ import { sourceUnits, NoFixtureChangeWitness, fixtureWitness, FixtureCaseCorrect
 export type IndependentCheckSource = {
   objectiveVersion: number; baselineDigest: string; sourceDigest: string
   criteria: Array<{ id: string; text: string; sourceRef: string }>
-  /** Only new, already authorized offline-container sessions can opt into the Node baseline run. */
+  /** Only a versioned, authorized offline session can opt into the Node baseline run. */
   nodeBaseline?: true
   adapter?: { kind: 'vitest'; directory: string; extension?: 'ts' | 'tsx' }
 }
@@ -311,7 +312,13 @@ export async function independentCheckRequest(session: NativeCodingSession, work
       ...(probes.length && { counterexamplesToConsider: probes.map(p => p.example) }),
       ...(source.nodeBaseline && { executionContract: NODE_CHECK_CONTRACT }),
       ...(source.adapter ? { executionContract: `For this project each body MUST be a complete Vitest TypeScript test module, placed in ${source.adapter.directory}/devflow-acceptance-<id>.test.${source.adapter.extension ?? 'ts'}. Import test/expect/vi from vitest and use relative imports from that directory. The host creates files, runs Vitest and parses its report: do not spawn test commands, create test files, use placeholders, parse reports, call check(), or implement a test runner. Every test must make behavioral expect assertions; skipped or assertion-free tests are invalid. Give baselineExpectation per criterion: fail for changed behavior, pass for preserved behavior. If APIs are new, assert their existence before calling them so a missing API is an assertion failure rather than an import/type error. Inspect complete fixture setup before copying it; remove existing fixture data when testing absence. Assert actual state transitions, effects and counts at all required interruption boundaries; absence of an error/banner is not proof of success, and OR fallbacks must not bypass required behavior. Use concise checks that each cover the entire sourced criterion. Keep all other files unchanged.` } : {}),
-      ...(previous ? { previousDraft: previous.plan?.checks, correctionRequired: previous.feedback, instruction: 'Correct the draft using only this immutable baseline and approved requirements. This is a new, separately metered author attempt. The implementer has not started.' } : {}) }) }],
+      ...(previous ? { previousDraft: previous.plan?.checks, correctionRequired: previous.feedback, instruction: 'Correct the draft using only this immutable baseline and approved requirements. This is a new, separately metered author attempt. The implementer has not started.' } : {}),
+      ...(source.nodeBaseline && { functionBody: {
+        format: 'Supply only executable statements. The body runs once with check(boolean) already in scope. Start at the dynamic import line, call the real API, then call check immediately. Omit function wrappers, static imports, node:test, and assert. Use each actual expected value from the approved criteria.',
+        firstLine: rootImportExample(binding.context.project.testCommand, files),
+        assertion: 'check(actual === expected);',
+      } }),
+    }) }],
     tools: [tool],
   } }
 }

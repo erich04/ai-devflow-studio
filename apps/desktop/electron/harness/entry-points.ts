@@ -33,6 +33,45 @@ export function exportsOf(tree: ts.SourceFile) {
   return locations
 }
 
+function importedSource(files: ReadonlyMap<string, unknown>, test: string, statement: ts.Statement) {
+  if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) return
+  const clause = statement.importClause
+  if (!clause || clause.isTypeOnly) return
+  const { namedBindings: names } = clause
+  if (!clause.name && (!names || (ts.isNamedImports(names) && !names.elements.some((item) => !item.isTypeOnly))))
+    return
+  const path = resolveFile(files, test, statement.moduleSpecifier.text)
+  if (path && !isCodingTestInput(path) && !path.endsWith('.d.ts')) return { path, names }
+}
+
+// Private Node bodies run in an async function at the repository root.
+// Suggest a starting statement only from evidence already selected for this
+// request. Do not read more files, rewrite the author's program or assert a result.
+export function rootImportExample(
+  command: string,
+  files: readonly { path: string; content: string; truncated?: boolean }[],
+) {
+  const selected = testSelection(command)
+  if (selected?.runner !== 'node') return
+  const visible = new Map(files.map((file) => [file.path, file]))
+  for (const test of selected.files.slice(0, 4)) {
+    const file = visible.get(test)
+    if (!file || file.truncated) continue
+    const tree = ts.createSourceFile(test, file.content, ts.ScriptTarget.Latest, false)
+    for (const stmt of tree.statements) {
+      const path = importedSource(visible, test, stmt)?.path
+      if (
+        !path ||
+        path.length > 220 ||
+        !/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.[cm]?[jt]s$/u.test(path) ||
+        redactSecrets(path).redacted
+      )
+        continue
+      return "const api = await import('./" + path + "');"
+    }
+  }
+}
+
 /** Derive starting coordinates only from literal public tests in the authorized
  * base. No source snippets, guessed paths, type-only edges or implied reads.
  * These coordinates are hints, not evidence for an edit or for verification. */
@@ -77,13 +116,10 @@ export async function publicEntryPoints(
     const tree = await source(test)
     if (!tree) continue
     for (const statement of tree.statements) {
-      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue
-      const clause = statement.importClause
-      if (!clause || clause.isTypeOnly || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings))
-        continue
-      const path = resolveFile(visible, test, statement.moduleSpecifier.text)
-      if (!path || isCodingTestInput(path) || path.endsWith('.d.ts')) continue
-      for (const item of clause.namedBindings.elements) {
+      const target = importedSource(visible, test, statement)
+      if (!target?.names || !ts.isNamedImports(target.names)) continue
+      const { path, names } = target
+      for (const item of names.elements) {
         const name = item.propertyName ?? item.name
         if (
           item.isTypeOnly ||

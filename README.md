@@ -20,6 +20,8 @@ _系统与进程边界动态拓扑图：动态箭头与脉冲光点表示运行�
 
 第一次体验可跟着[交付演练](docs/guides/devflow-task-lifecycle.zh-CN.md)从工作请求走到回归。要在自己的项目里使用 Native 或 OpenCode，先看[如何从需求写出会失败的用例](docs/guides/devflow-tested-delivery.md)。[实测索引](docs/validation/README.md)把 30 题执行器对照、12 个 Studio 问题、记忆污染、入队压测和故障接管分别连到实现、结果与已知失败。
 
+**Studio 能不能改好自己的代码？** [一次真实的检索修复](docs/validation/2026-12-13-harness-experience/studio/README.md)里，Native 用 DeepSeek 改了记忆和源码搜索。第一版测试在旧代码上连断言都没跑到。它收到拒绝后自己改用原有接口，重跑时旧版 4 项断言失败，修复版 9 项新测试全过，外部检查通过 27 项。记录包含全部五次尝试、采用的原稿和人工审阅改动。另有[四题对照](docs/validation/2026-12-13-harness-experience/deepseek/README.md)和[本地小模型的失败样本](docs/validation/2026-12-13-repository-evaluation/README.md)，用来核对成功案例之外的表现。
+
 ## 从需求到验收
 
 一个 **工作流实例（Run）** 串联原始需求、产物（Artifact）、代码变更、测试、审查决策和交付记录。默认流程包含六个阶段、八个节点，其中有两个中间人工门禁（Gate）。

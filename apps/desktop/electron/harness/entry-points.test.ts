@@ -190,3 +190,42 @@ it('puts the baseline warning on the actual write receipt without executing comm
     await rm(fixture.root, { recursive: true, force: true })
   }
 }, 30000)
+
+it('shows the private Node author a root-relative dynamic import from the visible public test', async () => {
+  const { rootImportExample } = await import('./entry-points')
+  const files = [
+    {
+      path: 'tests/basic.test.mjs',
+      content:
+        "import test from 'node:test'\nimport type { Info } from '../src/types.ts'\nimport './init.mjs'\nimport { count } from '../src/counter.mjs'",
+    },
+    { path: 'src/types.ts', content: 'export type Info = number' },
+    { path: 'tests/init.mjs', content: 'export {}' },
+    { path: 'src/counter.mjs', content: 'export const count = (v) => v.length' },
+  ]
+  const cmd = 'node --test tests/basic.test.mjs'
+  expect(rootImportExample(cmd, files)).toBe("const api = await import('./src/counter.mjs');")
+  expect(rootImportExample(cmd, files.slice(0, -1))).toBeUndefined()
+  expect(rootImportExample('node --test', files)).toBeUndefined()
+  expect(rootImportExample('vitest run tests/basic.test.mjs', files)).toBeUndefined()
+})
+
+it('never gives a code example derived from fixture text, an unsafe literal or a different test', async () => {
+  const { rootImportExample } = await import('./entry-points')
+  for (const target of [
+    'private.test.mjs',
+    "quotes'file.mjs",
+    '.env.mjs',
+    '../outside.mjs',
+    'missing.mjs?filename=other',
+    'secret.mjs#other',
+  ]) {
+    const files = [
+      { path: 'basic.test.mjs', content: 'import { value } from "./' + target + '"' },
+      { path: target, content: 'export const value = 7' },
+      { path: 'safe.mjs', content: 'export const one = 1' },
+      { path: 'other.test.mjs', content: "import {one} from './safe.mjs'" },
+    ]
+    expect(rootImportExample('node --test basic.test.mjs', files)).toBeUndefined()
+  }
+})

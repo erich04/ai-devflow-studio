@@ -274,6 +274,16 @@ it.runIf(process.platform === 'darwin')(
       expect(offered).toHaveProperty('sandboxNodeChecks', true)
       expect(privateRequests[1]).toContain('Invalid Node checks')
       expect(privateRequests[1]).toContain('MissingImport')
+      for (const raw of privateRequests) {
+        const { functionBody } = JSON.parse(JSON.parse(raw)[0].content)
+        expect(functionBody).toMatchObject({
+          firstLine: "const api = await import('./value.mjs');",
+          assertion: 'check(actual === expected);',
+        })
+        expect(functionBody.format).toContain('Omit function wrappers')
+      }
+      expect(publicRequests.join(' ')).not.toContain('rootImportExample')
+      expect(publicRequests.join(' ')).not.toContain('check(actual === expected);')
       expect(publicRequests.join(' ')).not.toMatch(/private-wrong-path|twice\(37\)|Invalid Node checks/)
       expect(result.independentVerification?.repairRounds).toBe(0)
       expect(await readFile(join(f.delivery, 'value.mjs'), 'utf8')).toBe(replacement)
