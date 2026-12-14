@@ -24,11 +24,11 @@ const cases = [
   },
   {
     language: 'python',
-    file: 'value.py',
+    file: 'clock.py',
     start: 'value = 1\n',
     end: 'value = 2\n',
     test: 'test_value.py',
-    body: 'import value, unittest\nclass ValueTest(unittest.TestCase):\n    def test_value(self): self.assertIsInstance(value.value, int)\n',
+    body: 'import clock, unittest\nclass ValueTest(unittest.TestCase):\n    def test_value(self): self.assertIsInstance(clock.value, int)\n',
     command: 'python3 -B -m unittest test_value.py',
   },
   {
@@ -55,23 +55,27 @@ const cases = [
     : []),
 ]
 const run = promisify(execFile)
-it.skipIf(process.platform !== 'darwin').each(cases)(
-  'executes and verifies a $language task through an isolated checkout, with explicit approval after a restart',
+const executions = cases.flatMap((item) => {
+  const fixture = { ...item, noInstall: item.language !== 'ruby' }
+  return item.language === 'python' ? [fixture, { ...item, noInstall: false }] : [fixture]
+})
+it.skipIf(process.platform !== 'darwin').each(executions)(
+  'executes and verifies a $language task through an isolated checkout, with explicit approval after a restart (noInstall=$noInstall)',
   async (item) => {
     const image = item.language === 'node' && process.env.DEVFLOW_TEST_CLI_IMAGE
     const proof = item.language === 'minitest' ? 'minitest' : item.language === 'python' ? 'unittest' : undefined
     const privateLanguage =
       item.language === 'node' ? undefined : item.language === 'minitest' ? 'ruby' : item.language
-    const noInstall = !image && item.language !== 'ruby'
+    const noInstall = !image && item.noInstall
     const privateRequests: string[] = []
     const visibleTools: string[][] = []
     const allowances: Array<{ remaining: number; state: unknown }> = []
     const generated =
       privateLanguage === 'python'
         ? {
-            path: 'test_added.py',
+            path: 'test_clock.py',
             content:
-              'import unittest, value\nclass Additional(unittest.TestCase):\n    def test_out_of_bounds(self):\n        with self.assertRaises(IndexError):\n            [10, 20][value.value]\n',
+              'import unittest, clock\nclass Additional(unittest.TestCase):\n    def test_out_of_bounds(self):\n        with self.assertRaises(IndexError):\n            [10, 20][clock.value]\n',
           }
         : privateLanguage === 'ruby'
           ? {
@@ -137,7 +141,7 @@ it.skipIf(process.platform !== 'darwin').each(cases)(
                     noInstall && !privateLanguage && privateRequests.length === 1 ? 'pass' : 'fail',
                   body:
                     item.language === 'python'
-                      ? 'import value\ncheck(value.value == 2)'
+                      ? 'import clock\ncheck(clock.value == 2)'
                       : privateLanguage === 'ruby'
                         ? "require_relative 'value'\ncheck(VALUE == 2)"
                         : "const {value}=await import('./value.mjs');check(value===2)",

@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { nodeCorrection } from './harness/node-problems'
 import { codingDigest, snapshotCodingTree, type CodingCandidateWorkspace } from './coding-candidate-workspace'
-import { codingDependencyCacheOptions, codingDependencyPlan, prepareCodingDependencies } from './coding-dependency-preparation'
+import { codingDependencyCacheOptions, codingDependencyPlan, prepareCodingDependencies, type CodingDependencyPlan } from './coding-dependency-preparation'
 import { captureCodingDependencySeed, restoreCodingDependencySeed } from './coding-dependency-seed'
 import type { CodingCommandRunner, CodingExecutionProfile } from './coding-command-runner'
 import { runIndependentChecks, type FrozenIndependentChecks, type IndependentCheckResult } from './native-coding-independent-verification'
@@ -19,7 +19,7 @@ export type IndependentPreflight = {
  * authored. Only this pre-check baseline may publish a reusable package seed. */
 export async function prepareIndependentDependencies(input: {
   workspace: CodingCandidateWorkspace; runner: CodingCommandRunner; profile: CodingExecutionProfile
-  operationId: string; approvedPlanDigest: string; signal: AbortSignal; dependencyCacheVersion?: 1 | 2
+  operationId: string; approvedPlanDigest: string; signal: AbortSignal; dependencyCacheVersion?: 1 | 2; dependencyPlan?: CodingDependencyPlan
 }): Promise<void> {
   const { workspace, runner, profile, signal } = input
   const base = workspace.identity.base
@@ -27,7 +27,7 @@ export async function prepareIndependentDependencies(input: {
   signal.throwIfAborted()
   try {
     await workspace.materialize(base, directory)
-    const plan = await codingDependencyPlan(directory, profile, base.excludedPaths, codingDependencyCacheOptions(input.dependencyCacheVersion ?? 1))
+    const plan = await codingDependencyPlan(directory, profile, base.excludedPaths, codingDependencyCacheOptions(input.dependencyCacheVersion ?? 1, input.dependencyPlan, base))
     if (plan.digest !== input.approvedPlanDigest) throw new Error('Baseline dependency authorization changed')
     const seed = await restoreCodingDependencySeed({ workspace, directory, plan, signal })
     if (seed.status === 'restored') return
@@ -91,7 +91,7 @@ export function classifyIndependentPreflight(
 
 /** Execute only against a fresh B copy. Never inspect C,
  * reference patches or external acceptance tests when validating a draft. */
-export async function preflightIndependentChecks(input: { plan: FrozenIndependentChecks; workspace: CodingCandidateWorkspace; runner: CodingCommandRunner; profile: CodingExecutionProfile; operationId: string; signal: AbortSignal; dependencyCacheVersion?: 1 | 2; approvedPlanDigest?:string; noInstall?: true }): Promise<IndependentPreflight> {
+export async function preflightIndependentChecks(input: { plan: FrozenIndependentChecks; workspace: CodingCandidateWorkspace; runner: CodingCommandRunner; profile: CodingExecutionProfile; operationId: string; signal: AbortSignal; dependencyCacheVersion?: 1 | 2; approvedPlanDigest?:string; noInstall?: true; dependencyPlan?: CodingDependencyPlan }): Promise<IndependentPreflight> {
   if (input.plan.nodeBaseline) {
     const { profile, approvedPlanDigest } = input
     const offline = profile.kind === 'container' && profile.network === 'none' ||
@@ -108,7 +108,7 @@ export async function preflightIndependentChecks(input: { plan: FrozenIndependen
   signal.throwIfAborted()
   await workspace.materialize(base, directory)
   try {
-    const dependencies = await codingDependencyPlan(directory, profile, base.excludedPaths, codingDependencyCacheOptions(input.dependencyCacheVersion, input))
+    const dependencies = await codingDependencyPlan(directory, profile, base.excludedPaths, codingDependencyCacheOptions(input.dependencyCacheVersion, input.dependencyPlan ?? input, base))
     if (input.approvedPlanDigest !== undefined && dependencies.digest !== input.approvedPlanDigest) throw new Error('Preflight dependency authorization changed')
     await restoreCodingDependencySeed({ workspace, directory, plan: dependencies, signal })
     const prepared = await prepareCodingDependencies({ directory, profile, excludedPaths: base.excludedPaths, runner, operationId: input.operationId, plan: dependencies, signal, final: true })

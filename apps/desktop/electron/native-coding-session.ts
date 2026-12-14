@@ -181,6 +181,10 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
   if (session.operatorDeadlineAt !== undefined && !timestamp(session.operatorDeadlineAt)) throw new Error('Invalid operator wall deadline')
   if (session.binding?.independentVerificationVersion !== undefined && ![2, 3, 4, 5, 6, 7].includes(session.binding.independentVerificationVersion)) throw new Error('Invalid independent verification version')
   const install = session.binding?.dependencyPlan
+  const priorInputs = previous?.binding?.dependencyPlan?.inputVersion
+  if ((install?.inputVersion !== undefined && ![1, 2].includes(install.inputVersion)) ||
+      (priorInputs !== undefined && priorInputs !== install?.inputVersion))
+    throw new Error('Invalid dependency input version')
   if (previous && previous.binding?.dependencyPlan?.noInstall !== install?.noInstall)
     throw new Error('Dependency installation policy cannot change')
   if (install?.noInstall !== undefined && (install.noInstall !== true || !install.frozen || install.command !== '' ||

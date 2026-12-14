@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
+import { codingDigest, snapshotCodingTree } from './coding-candidate-workspace'
 import { codingDependencyCacheOptions, codingDependencyPlan } from './coding-dependency-preparation'
 
 it('keeps offline no-install separate from normal plans and pins the approved dependency inputs', async () => {
@@ -69,6 +70,64 @@ it('allows source files containing lock in a no-install run and pins recognized 
         .rejects.toThrow(/inputs changed/)
       await rm(file)
     }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it.each([false, true])(
+  'separates pinned and new dependency inputs across upgrades (offline only: %s)',
+  async (skip) => {
+    const directory = await mkdtemp(join(tmpdir(), 'native-upgrade-'))
+    try {
+      const isolated = { kind: 'os_sandbox', network: 'none' } as const
+      const mode = skip ? { noInstall: true as const } : {}
+      await writeFile(join(directory, 'clock.py'), 'value = 1')
+      await writeFile(join(directory, 'requirements.txt'), 'demo==1')
+      const base = await snapshotCodingTree(directory, [])
+      const prior = {
+        ...mode,
+        inputDigest: codingDigest(JSON.stringify(base.files.filter((f) => f.path === 'clock.py'))),
+      }
+      const legacy = codingDependencyCacheOptions(2, prior, base)
+      const previous = await codingDependencyPlan(directory, isolated, [], legacy)
+      expect(previous.inputDigest).toBe(prior.inputDigest)
+      expect(previous.inputVersion).toBe(1)
+      const fresh = await codingDependencyPlan(directory, isolated, [], mode)
+      expect(fresh.inputVersion).toBe(2)
+      expect(fresh.inputDigest).not.toBe(previous.inputDigest)
+      const current = codingDependencyCacheOptions(2, fresh, base)
+      await writeFile(join(directory, 'clock.py'), 'value = 2')
+      await writeFile(join(directory, 'test_clock.py'), 'import clock')
+      expect(await codingDependencyPlan(directory, isolated, [], current)).toEqual(fresh)
+      if (skip) {
+        await expect(codingDependencyPlan(directory, isolated, [], legacy)).rejects.toThrow(/inputs changed/)
+        // The transitional CLI also persisted unversioned plans made with
+        // the declared-files rule. Only consult the frozen original for these.
+        const transitional = codingDependencyCacheOptions(2, { ...mode, inputDigest: fresh.inputDigest }, base)
+        expect(await codingDependencyPlan(directory, isolated, [], transitional)).toEqual(fresh)
+        await writeFile(join(directory, 'requirements.txt'), 'demo==2')
+        await expect(codingDependencyPlan(directory, isolated, [], transitional)).rejects.toThrow(/inputs changed/)
+      } else {
+        expect((await codingDependencyPlan(directory, isolated, [], legacy)).digest).not.toBe(previous.digest)
+        await writeFile(join(directory, 'requirements.txt'), 'demo==2')
+        expect((await codingDependencyPlan(directory, isolated, [], current)).digest).not.toBe(fresh.digest)
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
+
+it('never infers a legacy no-install rule from a candidate that added a manifest', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'native-upgrade-ambiguous-'))
+  try {
+    const isolated = { kind: 'os_sandbox', network: 'none' } as const
+    const base = await snapshotCodingTree(directory, [])
+    const previous = { noInstall: true as const, inputDigest: codingDigest('[]') }
+    const policy = codingDependencyCacheOptions(2, previous, base)
+    await writeFile(join(directory, 'requirements.txt'), 'demo==2')
+    await expect(codingDependencyPlan(directory, isolated, [], policy)).rejects.toThrow(/inputs changed/)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

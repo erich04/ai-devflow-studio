@@ -277,7 +277,7 @@ function createHarnessService(host: HarnessHost): Harness {
       ...(session.privateAcceptanceFor && binding.dependencyCacheVersion !== undefined && binding.dependencyPlan?.storeDirectory ? {
         prepareIndependentDependencies: async (operationId: string, signal: AbortSignal) => {
           await checkedAuthority()
-          await prepareIndependentDependencies({ workspace, runner: commands, profile: binding.profile, operationId, signal, approvedPlanDigest: binding.dependencyPlan!.digest, dependencyCacheVersion: binding.dependencyCacheVersion ?? 1 })
+          await prepareIndependentDependencies({ workspace, runner: commands, profile: binding.profile, operationId, signal, approvedPlanDigest: binding.dependencyPlan!.digest, dependencyPlan: binding.dependencyPlan!, dependencyCacheVersion: binding.dependencyCacheVersion ?? 1 })
         },
       } : {}),
       ...(concurrentCodingAcceptance(session) ? { prepareIndependentChecksInBackground: (current: NativeCodingSession, signal: AbortSignal) => startAcceptance(current.codingRunId, signal, checkedAuthority).then(() => undefined) } : {}),
@@ -287,7 +287,7 @@ function createHarnessService(host: HarnessHost): Harness {
             plan.privateLanguage && (!binding.executionGranted || !binding.dependencyPlan))
           throw new Error('Missing interpreter preflight authorization')
         if (plan.nodeBaseline && (!binding.dependencyPlan || !authorizedNodePreflight(binding))) throw new Error('Missing Node preflight authorization')
-        return preflightIndependentChecks({ plan, ...(binding.dependencyPlan?.noInstall && { noInstall: true }), workspace, runner: commands, profile: binding.profile, operationId, signal, ...((plan.nodeBaseline || plan.privateLanguage) && {approvedPlanDigest:binding.dependencyPlan!.digest}), ...(binding.dependencyCacheVersion ? { dependencyCacheVersion: binding.dependencyCacheVersion } : {}) })
+        return preflightIndependentChecks({ plan, ...(binding.dependencyPlan && { dependencyPlan: binding.dependencyPlan }), workspace, runner: commands, profile: binding.profile, operationId, signal, ...((plan.nodeBaseline || plan.privateLanguage) && {approvedPlanDigest:binding.dependencyPlan!.digest}), ...(binding.dependencyCacheVersion ? { dependencyCacheVersion: binding.dependencyCacheVersion } : {}) })
       },
       assertAuthority: checkedAuthority,
       assertMemoryCurrent: current => current.parent || current.privateAcceptanceFor
@@ -809,7 +809,7 @@ function createHarnessService(host: HarnessHost): Harness {
         throw new Error('输入排除规则已更新，未启动任务。请重新核对快照和现有改动，再授权执行。')
       }
       if (input.digest !== previousInput?.digest) throw new Error('Input files changed after the authorization was presented; start a fresh run with the new baseline')
-      const dependencyPlan = await codingDependencyPlan(session.binding!.context.workspace.worktreePath, profile, input.excludedPaths, codingDependencyCacheOptions(session.binding!.dependencyCacheVersion, session.binding!.dependencyPlan))
+      const dependencyPlan = await codingDependencyPlan(session.binding!.context.workspace.worktreePath, profile, input.excludedPaths, codingDependencyCacheOptions(session.binding!.dependencyCacheVersion, session.binding!.dependencyPlan, input.digest))
       if (dependencyPlan.inputDigest !== session.binding!.dependencyPlan?.inputDigest || dependencyPlan.command !== session.binding!.dependencyPlan?.command) throw new Error('Dependency plan changed since execution was presented')
       const fixedTests = session.binding!.approvedVerification?.tests
       const approvedPlan = fixedTests ? approvedCodingTestCommand(fixedTests, profile, '.devflow-approved-result.json') : undefined
@@ -857,7 +857,7 @@ function createHarnessService(host: HarnessHost): Harness {
         verifications.set(id, controller)
         try {
           await prepareIndependentDependencies({ workspace: core.workspace, runner: core.commands, profile,
-            operationId: `${session.id}:approved-baseline:${command.commandId}`, approvedPlanDigest: dependencyPlan.digest, signal: controller.signal, dependencyCacheVersion: session.binding!.dependencyCacheVersion ?? 1 })
+            operationId: `${session.id}:approved-baseline:${command.commandId}`, approvedPlanDigest: dependencyPlan.digest, dependencyPlan, signal: controller.signal, dependencyCacheVersion: session.binding!.dependencyCacheVersion ?? 1 })
           controller.signal.throwIfAborted()
           await assertAuthority()
         } catch (error) {
@@ -1124,7 +1124,7 @@ function createHarnessService(host: HarnessHost): Harness {
             await mutate(id, draft => { draft.status = 'verifying' })
             const bundle = examples ? await prepareAcceptance(examples.base, directory) : undefined
             const publicVerification = async (): Promise<CodingVerificationResult> => {
-              const dependencies = await codingDependencyPlan(directory, session.binding!.profile, revision.base.excludedPaths, codingDependencyCacheOptions(session.binding!.dependencyCacheVersion, session.binding!.dependencyPlan))
+              const dependencies = await codingDependencyPlan(directory, session.binding!.profile, revision.base.excludedPaths, codingDependencyCacheOptions(session.binding!.dependencyCacheVersion, session.binding!.dependencyPlan, revision.base))
               if (revision.testPlanDigest !== codingDigest(JSON.stringify({ testPlan: session.binding!.testPlanDigest, dependencies: dependencies.digest }))) throw new Error('Frozen verification plan changed')
               await restoreCodingDependencySeed({ workspace: core.workspace, directory, plan: dependencies, signal: verificationController.signal })
               await prepareCodingDependencies({ directory, profile: session.binding!.profile, excludedPaths: revision.base.excludedPaths, runner: core.commands, operationId: `${session.id}:verify:${command.commandId}`, plan: dependencies, signal: verificationController.signal, final: true })
@@ -1150,7 +1150,7 @@ function createHarnessService(host: HarnessHost): Harness {
               // both outcomes, including on failure, before deciding delivery.
               const [publicResult, fixedResult] = await Promise.allSettled([
                 publicVerification(),
-                runApprovedCodingVerification({ approved, workspace: core.workspace, revision, runner: core.commands,
+                runApprovedCodingVerification({ approved, workspace: core.workspace, revision, runner: core.commands, ...(session.binding!.dependencyPlan && { dependencyPlan: session.binding!.dependencyPlan }),
                   profile: session.binding!.profile, operationId: `${session.id}:verify:${command.commandId}`, signal: verificationController.signal, dependencyCacheVersion: session.binding!.dependencyCacheVersion ?? 1 }),
               ])
               if (publicResult.status === 'rejected') throw publicResult.reason
