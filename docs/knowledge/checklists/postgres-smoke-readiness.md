@@ -4,7 +4,7 @@ category: review_checklist
 stages: [test, accept]
 ownerId: u-erich
 tags: postgres, api, smoke, policy, github-delivery
-summary: Postgres 冒烟测试应证明 Team schema v40、数据保留迁移、有界本地开发身份与原生编码摘要引擎、受控 GitHub 交付、运行时/记忆/协作投影、策略、同步与脱敏。
+summary: Postgres 冒烟测试应证明 Team schema v41、数据保留迁移、有界本地开发身份与原生编码摘要引擎、受控 GitHub 交付、运行时/记忆/协作投影、策略、同步与脱敏。
 ---
 
 <a id="postgres-smoke-readiness-checklist"></a>
@@ -14,7 +14,8 @@ summary: Postgres 冒烟测试应证明 Team schema v40、数据保留迁移、�
 当 API、仓储层、迁移、策略、例外审批、同步、GitHub 交付或管理摘要代码变化时，使用本清单。
 
 - 运行 Postgres 冒烟测试前，显式设置 `DEVFLOW_DATABASE_URL`。
-- 证明可丢弃的新数据库达到 Team schema v40，版本与 `apps/api/src/db/schema.ts` 一致。
+- 证明可丢弃的新数据库达到 Team schema v41，版本与 `apps/api/src/db/schema.ts` 一致。
+- 检查 `run_collaboration_entries` 已强制开启行级安全策略。写入团队交接记录后，同组织能读到对应记录，未设置租户时查询结果为空。
 - 证明包含数据的 v11-to-v12 迁移完整保留仓库绑定、交付请求、审批、发布、恢复和审计数据。
 - 证明失败的 v11-to-v12 迁移事务性回滚，显式重试后成功一次且不产生重复行。
 - 证明包含数据的 v12-to-v13 迁移将每个旧版已签发凭据的契约版本保留为 `0`，`provider_credential_expires_at` 与 `provider_expiry_observed_at` 均为 NULL；因此在无法确认时拒绝放行，不伪造由提供方确认的过期时间。
