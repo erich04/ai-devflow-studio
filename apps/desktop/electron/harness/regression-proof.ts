@@ -187,6 +187,7 @@ export async function proveRegression(input: ProofInput): Promise<CodingRegressi
       'Add a standalone eligible regression file and a production fix. Run the saved test plan before submitting.',
     )
   if (
+    !extended.controlsPreserved ||
     codingTestInputUpdate(base, target) ||
     !selected.files.every((path) => base.files.some((f) => f.path === path))
   )

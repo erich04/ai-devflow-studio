@@ -15,7 +15,7 @@ export function restrictiveSource(name) {
   if (
     typeof name !== 'string' ||
     name.includes('\\') ||
-    /(?:^|\/)\.|\0|(?:^|\/)(?:node_modules|dist|private|fixtures?|secrets?|credentials?|config|__snapshots__)(?:[./-]|$)/iu.test(
+    /(?:^|\/)\.|\0|(?:^|\/)(?:node_modules|dist|private|fixtures?|secrets?|credentials?|configs?|settings\.local|__snapshots__)(?:[./-]|$)/iu.test(
       name,
     )
   )
@@ -42,8 +42,8 @@ const externalFields = new Set([
 ])
 function trimSource(path, directory) {
   if (typeof path !== 'string') return ''
-  if (path.startsWith(directory + '/'))
-    return path.slice(directory.length + 1).replace(/^.*?\/(?=apps\/desktop\/|packages\/shared\/)/u, '')
+  const root = directory + '/run/worktrees/'
+  if (path.startsWith(root)) return /^[\w-][\w.-]*\/(.+)$/u.exec(path.slice(root.length))?.[1] ?? ''
   return path.replace(/^\.\//u, '')
 }
 export function screenRequest(raw, key, directory) {
@@ -186,42 +186,141 @@ export function installPaidTransport({ key, directory, input }) {
   }
 }
 
-// The local project is never sent as an archive. Keep only matching source
-// locations and public test output in the external agent's tool messages.
+// A shell reply has no structured path. Accept only a small grammar with a
+// single unambiguous source, or a test runner with explicit test file names.
+function publicCommand(command, allowed) {
+  if (typeof command !== 'string' || /[^\w ./-]/u.test(command)) return false
+  if (command === 'pwd') return true
+  const read = /^(?:(?:head|tail)(?: -n \d+)?|cat|(?:rg|grep) \w[\w.-]*) ([\w./-]+)$/u.exec(command)
+  if (read) return allowed(read[1])
+  const test = /^(?:corepack )?pnpm (?:exec )?vitest run ([\w./ -]+)$/u.exec(command)
+  return !!test && test[1].split(' ').every((s) => allowed(s) && /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(s))
+}
+
+function grepLines(text, allowed, hide) {
+  const [header, ...lines] = text.split('\n')
+  if (!/^Found \d+ match(?:es)?(?: \([^\n]*\))?$/u.test(header)) return hide()
+  let accept = false
+  const result = [header]
+  for (const line of lines) {
+    if (/^\S.*:$/u.test(line)) {
+      accept = allowed(line.slice(0, -1))
+      if (accept) result.push(line)
+    } else if (accept && /^\s+Line \d+: /u.test(line)) result.push(line)
+  }
+  if (result.length !== lines.length + 1) hide()
+  return result.join('\n')
+}
+
+function object(text) {
+  try {
+    const value = JSON.parse(text)
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value
+  } catch {}
+}
+
+// These Native tools report metadata, edits, or validation feedback. Raw
+// excerpts (including the archived transcript) need separate path provenance.
+const metadataTools = new Set([
+  'list_directory',
+  'glob_files',
+  'trace_impact',
+  'repo_status',
+  'find_symbol',
+  'load_tools',
+  'write_file',
+  'delete_file',
+  'rename_file',
+  'apply_patch',
+  'propose_changeset',
+  'cancel_command',
+  'submit_fixture_cases',
+  'select_behavior_contract',
+])
 function scopeToolReplies(messages, directory, hide) {
-  const calls = new Map()
-  for (const entry of messages) {
-    for (const call of entry.tool_calls ?? []) calls.set(call.id, call.function)
-    if (entry.role !== 'tool') continue
-    const call = calls.get(entry.tool_call_id)
-    if (!call) continue
-    const text = entry.content
-    if (typeof text !== 'string') reject()
-    const args = () => JSON.parse(call.arguments)
-    if (call.name === 'read') {
-      if (restrictiveSource(trimSource(args().filePath, directory)) && text.includes('<content>'))
-        entry.content = hide()
-    } else if (call.name === 'grep' && text.includes(' matches')) {
-      let accept = false
-      entry.content = text
-        .split('\n')
-        .filter((line, i) => {
-          if (!i) return /^Found \d+ matches/u.test(line)
-          if (/^\S.*:$/u.test(line)) accept = !restrictiveSource(trimSource(line.slice(0, -1), directory))
-          return accept
-        })
-        .join('\n')
-      if (text !== entry.content) hide()
-    } else if (call.name === 'bash') {
-      const command = args().command
-      const readOnly =
-        /^(?:rg|grep|cat|head|tail|sed|awk)\s/u.test(command) &&
-        !/[;&|\x60$<>\r\n]|(?:^|\/)\.\.\//u.test(command) &&
-        /(?:^|\s)(?:packages\/shared\/src|apps\/desktop\/(?:src|electron))\/[\w./-]+\.[cm]?[jt]sx?\s*$/u.test(
-          command,
-        )
-      const test = /^(?:corepack )?pnpm (?:exec )?vitest run [\w./ -]+$/u.test(command)
-      if (!readOnly && !test && command !== 'pwd') entry.content = hide()
+  const calls = new Map(),
+    replies = new Set(),
+    invalid = new Set(),
+    launched = new Set()
+  const clean = (path) => trimSource(path, directory)
+  const allowed = (path) => !restrictiveSource(clean(path))
+  // Find duplicates before accepting either occurrence, including a later
+  // duplicate after a legitimate-looking first response.
+  for (const [index, entry] of messages.entries()) {
+    if (entry.role === 'assistant')
+      for (const c of entry.tool_calls ?? []) {
+        if (calls.has(c.id)) invalid.add(c.id)
+        calls.set(c.id, { index, call: c.function })
+      }
+    if (entry.role === 'tool') {
+      if (replies.has(entry.tool_call_id)) invalid.add(entry.tool_call_id)
+      replies.add(entry.tool_call_id)
     }
+  }
+  function select(entry, index) {
+    const text = entry.content,
+      id = entry.tool_call_id
+    const binding = calls.get(id)
+    if (typeof text !== 'string') reject()
+    if (typeof id !== 'string' || !id || invalid.has(id) || !binding?.call || binding.index >= index) return hide()
+    const { name, arguments: encoded } = binding.call
+    const args = object(encoded)
+    if (!args) return hide()
+
+    if (name === 'read') {
+      const paths = [...text.matchAll(/<path>([^<]+)<\/path>/gu)]
+      return allowed(args.filePath) &&
+        paths.length === 1 &&
+        clean(paths[0][1]) === clean(args.filePath) &&
+        text.includes('<content>') &&
+        text.includes('</content>')
+        ? text
+        : hide()
+    }
+    if (name === 'grep') return grepLines(text, allowed, hide)
+    if (name === 'bash') return publicCommand(args.command, allowed) ? text : hide()
+    if (name === 'glob') {
+      const paths = text.split('\n').filter(allowed)
+      if (paths.join('\n') !== text) hide()
+      return paths.join('\n') || omitted
+    }
+    if (name === 'edit' || name === 'write')
+      return allowed(args.filePath) && /^(?:Edit|Write) applied successfully\.?$/u.test(text) ? text : hide()
+
+    const result = object(text)
+    if (!result) return hide()
+    if (name === 'read_file' || name === 'read_ranges' || name === 'inspect_diff') {
+      if (
+        name === 'inspect_diff' &&
+        !args.path &&
+        Array.isArray(result.changed) &&
+        Array.isArray(result.removed) &&
+        !('content' in result)
+      )
+        return text
+      if (!allowed(args.path)) return hide()
+      if (result.path !== args.path)
+        return result.error && !('content' in result) && !('ranges' in result) ? text : hide()
+      return text
+    }
+    if (name === 'search_text') {
+      if (!Array.isArray(result.matches)) return result.error && !('content' in result) ? text : hide()
+      const matches = result.matches.map((item) => (allowed(item?.path) ? item : { notice: hide() }))
+      return result.matches.every((m, i) => m === matches[i]) ? text : JSON.stringify({ ...result, matches })
+    }
+    if (name === 'run_test_plan' || name === 'run_command') {
+      if (name === 'run_command' && args.planIndex !== 0)
+        return result.error && !('output' in result) ? text : hide()
+      if (typeof result.id === 'string' && result.id && !result.id.includes(':independent:'))
+        launched.add(result.id)
+      return text
+    }
+    if (name === 'read_command') return launched.has(args.id) && args.id === result.receipt?.id ? text : hide()
+    // Never trust an arbitrary page cut from *unscreened* local history,
+    // evidence, upstream material, or a new or unrecognized tool.
+    return metadataTools.has(name) ? text : hide()
+  }
+  for (const [index, entry] of messages.entries()) {
+    if (entry.role === 'tool') entry.content = select(entry, index)
   }
 }

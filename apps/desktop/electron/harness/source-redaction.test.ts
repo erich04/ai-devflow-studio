@@ -2,8 +2,8 @@
 import { rm } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 import { codingHarnessFixture, codingToolReply as call } from '../native-coding-test-fixture'
-import { redactSensitiveText } from '@ai-devflow/shared'
-import { sourceDiff, codingToolOutput } from './source-redaction'
+import { DEFAULT_TOOL_OFFLOAD_BYTES, redactSensitiveText } from '@ai-devflow/shared'
+import { sourceDiff, sourceSearchPage, codingToolOutput } from './source-redaction'
 
 const expression = String.raw`const words = text.replace(/([A-Z])([A-Z][a-z])/gu, '$1 $2').split(/[ _./|-]+/u)`
 const condition = String.raw`if (/^(?:export\s+)?(?:class|type)\s+/u.test(line)) return /\.(?:test|spec)\./u.test(file)`
@@ -109,4 +109,32 @@ it('redacts full left and right strings before slicing and rejects unauthenticat
   expect(() => transport.redactResult({ data: JSON.stringify({ content: source }) })).toThrow()
   const forged = transport.encode('read_command', { path: 'word.ts', hash: file.hash, content: source })
   expect(JSON.stringify(transport.redactResult(forged))).not.toContain('([A-Z])([A-Z][a-z])')
+})
+
+it('resumes at the first whole search hit omitted to fit the UTF-8 budget', () => {
+  const lines = Array.from({ length: 36 }, (_, i) => String(i) + ' 中'.repeat(245))
+  const output = codingToolOutput()
+  const seen: number[] = []
+  for (let offset: number | null = 0; offset !== null; ) {
+    const page = sourceSearchPage()
+    for (let i = offset; i < lines.length && i < offset + 30; i++)
+      page.add('src/test.ts', 'd'.repeat(64), lines, i, 5)
+    const parsed = output.redactResult(
+      output.encode('search_text', page.finish({ totalMatches: lines.length, offset, pageSize: 30 })),
+    )
+    const wire = (parsed.value as { data: string }).data
+    expect(Buffer.byteLength(wire)).toBeLessThanOrEqual(DEFAULT_TOOL_OFFLOAD_BYTES)
+    const result = JSON.parse(wire)
+    expect(result.returned).toBe(result.matches.length)
+    expect(result.returned).toBeGreaterThan(0)
+    for (const hit of result.matches) {
+      expect(hit.text).toBe(lines[hit.line - 1])
+      expect(hit.path).toBe('src/test.ts')
+      seen.push(hit.line)
+    }
+    expect(result.nextOffset).toBe(seen.length === lines.length ? null : seen.length)
+    if (seen.length > lines.length) throw Error('cursor repeated a page')
+    offset = result.nextOffset
+  }
+  expect(seen).toEqual(lines.map((_, i) => i + 1))
 })

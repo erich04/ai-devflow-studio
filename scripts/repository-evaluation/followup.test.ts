@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { verifyFollowup, verifyPublicControls, studioSummary } from './followup.mjs'
+import { diagnosticSchedule } from './study.mjs'
 const folder = 'docs/validation/2026-12-13-harness-experience/'
 function json(name: string) {
   return JSON.parse(readFileSync(folder + name + '.json', 'utf8'))
@@ -63,10 +64,54 @@ it('keeps authored checks, predeclared grading and the subsequent review separat
     (v: typeof sample) => (v.rows[auto].originalMissingCall = false),
     (v: typeof sample) => (v.rows[auto].grade.checks.independent.caseDigest = '1'.repeat(64)),
     (v: typeof sample) => v.rows[auto].review.green--,
+    (v: typeof sample) => (v.rows[auto].grade.changes[0].after = 'a'.repeat(64)),
+    (v: typeof sample) => (v.integrated.changes[0].after = 'a'.repeat(64)),
+    (v: typeof sample) => (v.integrated.delivered = v.integrated.reviewed),
+    (v: typeof sample) => (v.integrated.reviewed = v.integrated.delivered),
+    (v: typeof sample) => (v.integrated.changes[0] = v.integrated.changes[1]),
+    (v: typeof sample) => {
+      v.integrated.changes[1].before = v.rows[auto].grade.changes[1].before = 'a'.repeat(64)
+    },
     (v: typeof sample) => v.rows[auto].charge.accountedCny++,
   ]) {
     const copy = structuredClone(sample)
     corrupt(copy)
     expect(() => studioSummary(copy)).toThrow()
   }
+})
+
+it('binds the diagnostic budget to the same subset at launch and grading', () => {
+  const plan = json('remedy/plan')
+  const { schedule, followup } = plan
+  expect(diagnosticSchedule(plan)).toEqual([schedule[1]])
+  expect(diagnosticSchedule({ schedule })).toEqual(schedule)
+  expect(diagnosticSchedule(sample().plan).map((s: { scopeId: string }) => s.scopeId)).toEqual(
+    sample().observations.map((s: { scopeId: string }) => s.scopeId),
+  )
+  for (const override of [
+    { singleScope: 'repo-02/new' },
+    { singleScope: 'repo-01/any' },
+    { singleScope: null },
+    { singleScope: '' },
+    { taskIds: ['repo-01', 'repo-07'] },
+    { taskIds: ['repo-01', 'repo-01'] },
+    { taskIds: [] },
+    { ceiling: 0 },
+    { reservedCny: -1 },
+  ])
+    expect(() => diagnosticSchedule({ schedule, followup: { ...followup, ...override } })).toThrow()
+  for (const invalid of [
+    [...schedule, schedule[1]],
+    schedule.slice(2),
+    [{ ...schedule[1], variant: 'old' }],
+    [{ ...schedule[1], engine: 'opencode' }],
+  ]) {
+    expect(() => diagnosticSchedule({ schedule: invalid, followup })).toThrow()
+  }
+  expect(() =>
+    verifyFollowup({
+      ...sample(),
+      plan: { ...sample().plan, followup: { ...sample().plan.followup, singleScope: '' } },
+    }),
+  ).toThrow()
 })

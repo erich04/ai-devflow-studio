@@ -1,4 +1,4 @@
-import { codingToolOutput, sourceDiff } from './harness/source-redaction'
+import { codingToolOutput, sourceDiff, sourceLines, sourceSearchPage } from './harness/source-redaction'
 import { reviewRewrite } from './harness/rewrite-review'
 import { applyExactPatch, CodingEditPreconditionError, patchFields, type Patch } from './harness/exact-patch'
 import { directoryPageSize, menuTool, toolMenu } from './harness/tool-menu'
@@ -89,7 +89,7 @@ const builtinDefinitions = [
   definition('glob_files', '按仓库相对路径 glob 查找文件。*.ts 仅匹配根目录，**/*.ts 包括子目录。返回总数及下一页；空文件范围不等于文字没有命中。', { pattern: string(1000), offset: integer(200000), limit: integer(directoryPageSize) }, ['pattern']),
   definition('read_file', '从仓库根目录读取相对路径，如 README.md 或 src/index.ts，不加 ./、绝对路径或工作区前缀。按行读取文本，默认 100 行，最多 400 行；用 nextLine 续读，也可将 suggestedRanges 传给 read_ranges 核对未读段。返回 hash 和简短的 editRef 供编辑校验；二进制不冒充文本。persisted-output 的 path 可直接读取，用 nextOffset 续读超长行。', { path: string(1000), startLine: integer(10000000), limit: integer(400), offset: integer(100000000) }, ['path']),
   definition('read_ranges', '使用仓库相对路径（无 ./ 或工作区前缀），一次读取同一文件的多组行范围，返回 hash 和 editRef。', { path: string(1000), ranges: { type: 'array', maxItems: 16, items: { type: 'object', properties: { startLine: integer(10000000), limit: integer(400) }, required: ['startLine', 'limit'], additionalProperties: false } } }, ['path', 'ranges']),
-  definition('search_text', '检索文字（默认）或 regex=true 的正则。glob 按仓库相对路径匹配，**/*.ts 包含子目录；单页最多 30 个命中，每行展示最多 500 字，返回总数、扫描范围及 nextOffset。完整内容用 read_file 读取。', { query: string(2000), regex: { type: 'boolean' }, contextLines: integer(5), glob: string(1000), offset: integer(200000), limit: integer(200) }, ['query']),
+  definition('search_text', '检索文字（默认）或 regex=true 的正则。glob 按仓库相对路径匹配，**/*.ts 包含子目录；单页最多 30 个命中，内容过长时按完整命中提前分页，每行展示最多 500 字，返回总数、扫描范围及 nextOffset。完整内容用 read_file 读取。', { query: string(2000), regex: { type: 'boolean' }, contextLines: integer(5), glob: string(1000), offset: integer(200000), limit: integer(200) }, ['query']),
   definition('trace_impact', '根据已读 JS/TS 文件的哈希查找依赖、引用方及关联测试。返回相对导入的文件、行号和哈希。用 read_ranges 核对实际调用。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash']),
   definition('find_symbol', '查询带版本的 TypeScript/JavaScript 语义索引；其他语言会说明不可用。', { query: string(500), offset: integer(200000), limit: integer(100) }, ['query']),
   definition('find_references', '按已读文件摘要及行列定位 TypeScript/JavaScript 符号引用。', { path: string(1000), expectedHash: string(64), line: integer(10000000), column: integer(10000000), offset: integer(200000), limit: integer(100) }, ['path', 'expectedHash', 'line', 'column']),
@@ -212,7 +212,11 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       const diagnostic = codingSourceDiagnostics(edit.path, bytes, edit.afterHash)
       return diagnostic ? [diagnostic] : []
     })
-    const changedPaths = effect.edits.map(edit => edit.path)
+    // Compare durable before/after values. During crash recovery a real edit
+    // may already be on disk, while an identical rewrite never changed it.
+    const changedPaths = effect.edits.filter(edit =>
+      edit.beforeHash !== edit.afterHash || (edit.afterHash !== null && edit.beforeMode !== edit.mode),
+    ).map(edit => edit.path)
     const current = await workspace.inspect()
     // A missing or stale advisory source must not make an already persisted edit ambiguous.
     const baselineCalls = host.child ? undefined : await baselineCallWarning(
@@ -335,7 +339,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         throw error
       })
       if (file.bytes.includes(0)) return { path: relative, hash: file.hash, binary: true, bytes: file.bytes.length }
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes), lines = text.split('\n'), start = Math.max(1, Number(input.startLine ?? 1))
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes), lines = sourceLines(text), start = Math.max(1, Number(input.startLine ?? 1))
       const count = Math.min(limit, 400)
       const editRef = editReference(ctx.session, relative, file.hash)
       const impact = await initialImpact(workspace, readable, ctx, relative, file.hash)
@@ -482,10 +486,9 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     }
     if (name === 'search_text') {
       if (!input.query) throw new Error('Search query is empty')
-      const matches: Array<{ path: string; line: number; text: string; hash: string; contextStart: number; context: string[] }> = []
+      const page = sourceSearchPage()
       const alternatives = !offset && !input.regex ? nearbyLines(String(input.query)) : undefined
       let total = 0, matchedFiles = 0, scannedTextFiles = 0, binaryFilesSkipped = 0
-      let displayedLinesTruncated = false
       const pageSize = Math.min(limit, 30)
       for (const file of files) {
         if (input.glob && !path.matchesGlob(file.path, String(input.glob))) continue
@@ -494,23 +497,19 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         const value = await workspace.read(file.path)
         if (value.bytes.includes(0)) { binaryFilesSkipped++; continue }
         scannedTextFiles++
-        const text = value.bytes.toString('utf8'), lines = text.split('\n'), contextLines = Number(input.contextLines ?? 0)
+        const text = value.bytes.toString('utf8'), lines = sourceLines(text), contextLines = Number(input.contextLines ?? 0)
         for (const line of await codingMatchingLines(text, String(input.query), Boolean(input.regex), signal)) {
-          if (total++ >= offset && matches.length < pageSize) {
-            const context = lines.slice(Math.max(0, line - contextLines), line + 1 + contextLines)
-            displayedLinesTruncated ||= lines[line]!.length > 500 || context.some(value => value.length > 500)
-            matches.push({ path: file.path, line: line + 1, text: lines[line]!.slice(0, 500), hash: value.hash, contextStart: Math.max(1, line + 1 - contextLines), context: context.map(value => value.slice(0, 500)) })
-          }
+          if (total++ >= offset && page.size < pageSize) page.add(file.path, value.hash, lines, line, contextLines)
         }
         if(!total) alternatives?.visit(file.path,lines)
       }
       const nearby = total ? undefined : alternatives?.result()
-      return { ...(nearby && { nearby }), matches, totalMatches: total, returned: matches.length, offset, pageSize, matchedFiles, scannedTextFiles, binaryFilesSkipped,
-        glob: input.glob ?? '**', regex: Boolean(input.regex), displayedLinesTruncated,
+      return page.finish({ ...(nearby && { nearby }), totalMatches: total, offset, pageSize, matchedFiles, scannedTextFiles, binaryFilesSkipped,
+        glob: input.glob ?? '**', regex: Boolean(input.regex),
         ...(!total && scannedTextFiles && !input.regex && /[|^$*+?()[\]{}]/u.test(String(input.query)) ? { hint: '本次按字面文本检索。若 query 中的 |、括号或量词用于正则，请显式传 regex=true 再检索。' } : {}),
         ...(!matchedFiles ? emptySelection(input.glob, files) : {}),
-        emptyReason: !matchedFiles ? 'no_matching_files' : !scannedTextFiles ? 'no_text_files' : !total ? 'no_text_matches' : !matches.length ? 'page_exhausted' : null,
-        nextOffset: offset + matches.length < total ? offset + matches.length : null, revision: manifest.digest }
+        emptyReason: !matchedFiles ? 'no_matching_files' : !scannedTextFiles ? 'no_text_files' : !total ? 'no_text_matches' : !page.size ? 'page_exhausted' : null,
+        revision: manifest.digest })
     }
     const base = new Map(workspace.identity.base.files.map(file => [file.path, file]))
     const changed = manifest.files.filter(file => base.get(file.path)?.hash !== file.hash || base.get(file.path)?.mode !== file.mode)

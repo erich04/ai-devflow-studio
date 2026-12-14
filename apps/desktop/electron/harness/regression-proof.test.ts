@@ -248,3 +248,46 @@ it.runIf(process.platform === 'darwin')(
   },
   90000,
 )
+
+it.runIf(process.platform === 'darwin')(
+  'refuses a candidate-only fixture before comparing the test on two different inputs',
+  async () => {
+    const turns = [
+      call('review', 'read_file', { path: 'cart.mjs' }),
+      call('fix', 'write_file', { path: 'cart.mjs', expectedHash: codingDigest(old), content: updated }),
+      call('test', 'write_file', { path: 'new.test.mjs', expectedHash: '', content: test('[2,3]', 5) }),
+      call('fixture', 'write_file', { path: 'fixture.json', expectedHash: '', content: '[2,3]' }),
+      call('check', 'run_test_plan', { waitMs: 9500 }),
+      call('submit', 'propose_changeset', { summary: 'Check totals with new fixture' }),
+    ]
+    const feedback: string[] = []
+    const fixture = await codingHarnessFixture(
+      async (request) => {
+        feedback.push(JSON.stringify(request.messages.at(-1)))
+        return turns.shift() ?? call('stop', 'report_blocked', { reason: 'attempt recorded' })
+      },
+      'node --test saved.test.mjs',
+      {},
+      undefined,
+      {
+        mode: 'agent',
+        userInstruction: 'Fix cart totals. Add a regression test in a new test file. Run the saved test command.',
+        baselineFiles: { 'cart.mjs': old, 'saved.test.mjs': test('[2]', 2) },
+      },
+    )
+    try {
+      await fixture.authorize(authorize)
+      await fixture.executor.settled('coding')
+      const state = (await fixture.store.getNativeCodingSession('native-coding'))!
+      expect(state.revisions).toHaveLength(0)
+      expect(feedback.join(' ')).toMatch(/fixtures unchanged/)
+      const runner = new CodingCommandRunner(join(state.binding!.workspaceRoot, 'commands'))
+      expect(await runner.get(state.id + ':independent:regression:' + codingDigest('submit') + ':0')).toBeFalsy()
+    } finally {
+      await fixture.executor.shutdown()
+      await fixture.store.close()
+      await rm(fixture.root, { recursive: true, force: true })
+    }
+  },
+  60000,
+)

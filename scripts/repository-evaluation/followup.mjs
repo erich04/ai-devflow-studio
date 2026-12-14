@@ -1,11 +1,12 @@
 // Review the published observations offline. This can check consistency and
 // provenance, not recreate model responses or authenticate a provider invoice.
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { replayArchive, rebuildPlan, checkPreflight } from './replay.mjs'
-import { readJson, sha, fileSha } from './study.mjs'
+import { readJson, sha, fileSha, diagnosticSchedule } from './study.mjs'
 import { assessFiles, classify, reproducedAssertion } from './judge.mjs'
 import { summarizeControls } from './control-compatibility.mjs'
 
@@ -64,10 +65,7 @@ function windowValid(window, duration) {
   )
 }
 export function verifyFollowup({ plan, observations, activity, scoring }) {
-  const f = plan.followup
-  const scope = plan.schedule.filter((s) =>
-    f.singleScope ? s.scopeId === f.singleScope : f.taskIds.includes(s.taskId),
-  )
+  const scope = diagnosticSchedule(plan)
   requireMatch(
     hash(plan.frozenDigest) &&
       plan.frozenDigest === activity.plan &&
@@ -187,7 +185,57 @@ function passedStudio(base, { changes, checks, seal }, claimed) {
   )
 }
 
-export function studioSummary({ rows, base, review, integrated, totals, ceilingCny }) {
+// Resolve the actual Git blobs. The reviewed revision can change the content
+// of the delivery, but it must keep the same file set relative to the base.
+// Refuse shallow archives instead of treating self-reported hashes as proof.
+function checkStudioPatch(repository, base, changes, integrated) {
+  const { delivered, reviewed } = integrated
+  const git = (...args) => execFileSync('git', args, { cwd: repository, stdio: ['ignore', 'pipe', 'pipe'] })
+  const parent = (ref) =>
+    git('rev-parse', '--verify', ref + '^')
+      .toString()
+      .trim()
+  requireMatch(
+    [base, delivered, reviewed].every((id) => typeof id === 'string' && /^[a-f0-9]{40}$/u.test(id)) &&
+      parent(reviewed) === delivered &&
+      delivered !== base,
+    'Studio commits',
+  )
+  const original = parent(delivered)
+  const names = (from, to) =>
+    git('diff', '--name-only', '--no-renames', '-z', from, to, '--').toString().split('\0').filter(Boolean).sort()
+  const paths = changes.map((c) => c.path).sort()
+  requireMatch(
+    new Set(paths).size === 3 &&
+      paths.length === 3 &&
+      isDeepStrictEqual(names(original, delivered), paths) &&
+      isDeepStrictEqual(names(original, reviewed), paths) &&
+      isDeepStrictEqual(integrated.changes.map((c) => c.path).sort(), paths),
+    'Studio paths',
+  )
+  const hashAt = (commit, path) =>
+    git('ls-tree', '-z', commit, '--', path).length ? sha(git('cat-file', 'blob', commit + ':' + path)) : null
+  for (const c of changes) {
+    const after = integrated.changes.find((x) => x.path === c.path)
+    requireMatch(
+      /^(?:apps\/desktop\/electron|packages\/shared\/src)\/[\w./-]+\.ts$/u.test(c.path) &&
+        c.kind === after.kind &&
+        c.before === after.before &&
+        c.before === hashAt(base, c.path) &&
+        c.before === hashAt(original, c.path) &&
+        hash(c.after) &&
+        hash(after.after) &&
+        c.after === hashAt(delivered, c.path) &&
+        after.after === hashAt(reviewed, c.path),
+      'Studio file identities',
+    )
+  }
+}
+
+export function studioSummary(
+  { rows, base, review, integrated, totals, ceilingCny, commit },
+  repository = process.cwd(),
+) {
   requireMatch(reproducedAssertion(base) && base.total === 27 && review.baseline.green === 4, 'original Studio')
   const ids = new Set()
   let cny = 0,
@@ -244,11 +292,8 @@ export function studioSummary({ rows, base, review, integrated, totals, ceilingC
           row.review.total === 4,
         'selected delivery',
       )
-      requireMatch(
-        passedStudio(base, integrated, true) &&
-          integrated.changes.every((c) => grade.changes.some((r) => r.path === c.path && r.before === c.before)),
-        'reviewed patch',
-      )
+      requireMatch(passedStudio(base, integrated, true), 'reviewed patch')
+      checkStudioPatch(repository, commit, grade.changes, integrated)
       reviewedDelivery = true
     }
   }
@@ -290,7 +335,7 @@ export function checkPublications(repository) {
     requireMatch(!summary.releaseReady, 'local diagnostic')
     summaries.local = { observed: summary.observed }
   }
-  const studio = studioSummary(readJson(join(folder, 'studio', 'observations.json')))
+  const studio = studioSummary(readJson(join(folder, 'studio', 'observations.json')), repository)
   return { controls, ...summaries, studio }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -26,6 +26,9 @@ it('pages beyond the initial files and applies a digest-bound edit through the e
   const page = await tools.execute('glob_files', { pattern: '*.txt', offset: 10, limit: 5 }, context('list')) as { files: Array<{ path: string }> }
   expect(page.files.map(file => file.path)).toEqual(['10.txt', '11.txt', '12.txt', '13.txt', '14.txt'])
   const file = await tools.execute('read_file', { path: '14.txt' }, context('read')) as { hash: string }
+  const noChange = { path: '14.txt', content: 'value 14', expectedHash: file.hash }
+  expect(await tools.execute('write_file', noChange, context('same-bytes'))).toMatchObject({ changedPaths: [] })
+  expect(await tools.execute('write_file', { ...noChange, mode: 0o755 }, context('change-mode'))).toMatchObject({ changedPaths: ['14.txt'] })
   await tools.execute('write_file', { path: '14.txt', content: 'updated', expectedHash: file.hash }, context('write'))
   const currentHash = codingDigest('updated')
   await expect(tools.execute('write_file', { path: '14.txt', content: 'stale', expectedHash: file.hash }, context('stale'))).rejects.toThrow(`File hash mismatch; current file hash is ${currentHash}`)
@@ -217,6 +220,23 @@ it('distinguishes an empty file scope from no text matches and exposes the actua
       matchedFiles:0, visibleScope:{readableFiles:4, testOrFixturePaths:1, configurationPaths:1},
     })
     expect(await call('glob_files', {pattern:'**/*.spec.ts'},'visible-spec')).not.toHaveProperty('visibleScope')
+    const longSource = 'find-me '.padEnd(495, ' ') + 'sk-' + 'z'.repeat(20)
+    const block = ['-----BEGIN PRIVATE KEY-----', 'inside-block', '-----END PRIVATE KEY-----']
+    await writeFile(path.join(workspace.candidatePath, 'src', 'boundary.ts'), [longSource, ...block].join('\n'))
+    const found = await call('search_text', { query: 'find-me', contextLines: 2 }, 'long-search') as {matches:{text:string;context:string[]}[]}
+    expect(found).toMatchObject({ totalMatches: 1, displayedLinesTruncated: true })
+    expect(found.matches[0]!.text.length).toBeLessThanOrEqual(500)
+    expect(found.matches[0]!.text).toContain('find-me')
+    expect(JSON.stringify(found)).not.toMatch(/sk-zz|inside-block/)
+    const partials = [
+      await call('search_text',{query:'inside-block'},'inside-key'),
+      await call('read_file',{path:'src/boundary.ts',startLine:3,limit:1},'inside-one'),
+      await call('read_ranges',{path:'src/boundary.ts',ranges:[{startLine:3,limit:1}]},'inside-ranges'),
+    ]
+    for(const page of partials) {
+      expect(JSON.stringify(page)).not.toContain('inside-block')
+      expect(JSON.stringify(page)).toContain('[REDACTED:private_key]')
+    }
   } finally { await store.close() }
 })
 
