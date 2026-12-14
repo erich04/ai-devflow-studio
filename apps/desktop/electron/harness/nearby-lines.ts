@@ -1,4 +1,4 @@
-import { redactSensitiveText } from '@ai-devflow/shared'
+import { redactSensitiveText, splitIdentifierBoundaries } from '@ai-devflow/shared'
 import { privateCodingInput } from './input-policy'
 
 type Candidate = { path: string; line?: number; basis: 'filename' | 'terms' }
@@ -12,12 +12,10 @@ export function nearbyLines(input: string) {
   const leaf = /^[\w.-]+\.[a-z0-9]{1,8}$/iu.test(query) ? query.toLowerCase() : undefined
   const terms = [
     ...new Set(
-      query
-        .replace(/([a-z0-9])([A-Z])/gu, '$1 $2')
-        .replace(/([A-Z])([A-Z][a-z])/gu, '$1 $2')
+      splitIdentifierBoundaries(query)
         .toLowerCase()
         .split(/[ _./|-]+/u)
-        .filter((t) => /^[a-z]{3,40}$|^\p{Script=Han}{2,16}$/u.test(t)),
+        .filter((t) => /^[a-z][a-z0-9]{2,39}$|^\p{Script=Han}{2,16}$/u.test(t)),
     ),
   ]
   const alternatives = /^[a-z]{5,40}(?:\|[a-z]{5,40}){1,5}$/iu.test(query)

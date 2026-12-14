@@ -62,14 +62,27 @@ function stemAsciiWord(word: string): string {
 }
 
 /**
- * Exact-match tokens: ASCII words split on camelCase and every non-alphanumeric character
+ * Shared identifier boundary splitter: inserts one space at each camelCase, acronym-to-word
+ * and digit-to-word boundary so every caller can keep its own token filter. Digits stay glued
+ * to the word they follow, so `HTTP2`/`URL2` survive and `HTTP2Response`/`loadURL2` still split.
+ */
+export function splitIdentifierBoundaries(text: string): string {
+  return text
+    .replace(/([A-Z]\d+)(?=[A-Z])/gu, '$1 ')
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, '$1 $2')
+    .replace(/([a-z0-9])([A-Z])/gu, '$1 $2')
+}
+
+/**
+ * Exact-match tokens: ASCII words split on identifier boundaries (camelCase, acronym-to-word,
+ * digit-to-word) and every non-alphanumeric character
  * (so paths such as `coding-context.ts` yield `coding` and `context`), lower-cased, with
  * stop words removed and a conservative plural fold; Han text yields overlapping bigrams.
  */
 export function tokenizeMemoryText(text: string): string[] {
   const normalized = text.normalize('NFKC')
   const tokens: string[] = []
-  const ascii = normalized.replace(/([a-z0-9])([A-Z])/gu, '$1 $2').toLowerCase()
+  const ascii = splitIdentifierBoundaries(normalized).toLowerCase()
   for (const match of ascii.matchAll(/[a-z0-9]+/gu)) {
     const word = match[0] ?? ''
     if (word.length < 3 || ENGLISH_STOP_WORDS.has(word) || STRUCTURAL_ASCII_TOKENS.has(word)) continue
