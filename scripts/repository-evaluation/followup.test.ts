@@ -222,7 +222,7 @@ it("never promotes the later private patch or borrows its predecessor's test rep
   expect(() => sourceOnlyReplay({ ...sample, replay: json('recheck/source-only') })).toThrow()
   const old = json('recheck/source-only').rows[0]
   expect(old.patchDigest).not.toEqual(sample.replay.rows[0].patchDigest)
-  for (const field of ['patchDigest', 'trialDigest']) {
+  for (const field of ['patchDigest', 'trialDigest', 'source', 'publicCheck', 'independent', 'typecheck']) {
     const changed = get()
     changed.replay.rows[0][field] = old[field]
     expect(() => sourceOnlyReplay(changed)).toThrow()

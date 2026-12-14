@@ -431,6 +431,10 @@ export function studioSummary(
 // A private draft and a delivery with added tests answer different questions.
 // Check their bindings and the recorded source-only runs without rescoring either.
 export function sourceOnlyReplay({ plan, observations, replay, draftOnly = false }) {
+  // Bind the trial, source and all report hashes to the original export.
+  // This detects mixed runs, not deliberate replacement of the whole record.
+  const { receipt, ...original } = replay
+  requireMatch(receipt === sha(JSON.stringify(original, null, 2) + '\n'), 'source replay receipt')
   const typed = (result) =>
     result.code === 0 && result.signal === null && result.timedOut === false && hash(result.digest)
   const passed = (result, expected) =>
