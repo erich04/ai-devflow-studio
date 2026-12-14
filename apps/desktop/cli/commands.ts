@@ -1,3 +1,4 @@
+import { privateLanguageFor } from '../electron/harness/extra-tests'
 import { comparisonRunner } from '../electron/harness/regression-scope'
 import { suiteCommand } from './suites'
 import { randomUUID } from 'node:crypto'
@@ -118,12 +119,11 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, signal = ne
       throw new Error('--verify-regression needs explicit Node, Vitest, unittest or Minitest files')
     if (options['no-install'] && options.registry) throw new Error('--no-install requires offline execution')
     const id = randomUUID()
+    const privateLanguage = privateLanguageFor(test)
     const service: Service = {
       ...model,
       ...(options['no-install'] && { noInstall: true as const }),
-      ...((language === 'python' || language === 'ruby' || language === 'minitest') && {
-        privateLanguage: language === 'minitest' ? 'ruby' : language,
-      }),
+      ...(privateLanguage && { privateLanguage }),
       ...(image && { image }),
       id,
       projectId: 'project-' + id,

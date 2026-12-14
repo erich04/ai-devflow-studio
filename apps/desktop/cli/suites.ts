@@ -1,20 +1,10 @@
-import { testSelection, rubyRunner, minitestRunner } from '../electron/harness/extra-tests'
-import { pythonSuite, rubySuite } from '../electron/harness/languages'
+import { testSelection, suiteForLanguage } from '../electron/harness/extra-tests'
 import { privateCodingInput } from '../electron/harness/input-policy'
 
-const nodeSuite = /\.(?:test|spec)\.[cm]?[jt]sx?$/u
-
 export function suiteCommand(language: string, tracked: string[]) {
-  const suite =
-    language === 'node'
-      ? nodeSuite
-      : language === 'python'
-        ? pythonSuite
-        : language === 'ruby' || language === 'minitest'
-          ? rubySuite
-          : undefined
+  const suite = suiteForLanguage(language)
   if (!suite) throw new Error('Use --test for this runner')
-  const files = tracked.filter((p) => suite.test(p.trimEnd())).sort()
+  const files = tracked.filter((p) => suite.pattern.test(p.trimEnd())).sort()
   const unique = new Set(files.map((p) => p.toLowerCase()))
   if (
     !files.length ||
@@ -32,15 +22,7 @@ export function suiteCommand(language: string, tracked: string[]) {
     )
   )
     throw new Error('Choose an explicit test command')
-  const prefix =
-    language === 'node'
-      ? 'node --test'
-      : language === 'python'
-        ? 'python3 -B -m unittest'
-        : language === 'minitest'
-          ? minitestRunner
-          : rubyRunner
-  const command = prefix + ' ' + files.join(' ')
+  const command = suite.prefixes[0] + files.join(' ')
   if (command.length > 2048 || !testSelection(command)) throw new Error('Use --test for this suite')
   return command
 }

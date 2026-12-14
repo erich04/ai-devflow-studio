@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { it, expect } from 'vitest'
 import { runCli } from './commands'
+import { suiteCommand } from './suites'
 import { codingDigest } from '../electron/coding-candidate-workspace'
 
 const cases = [
@@ -37,7 +38,7 @@ const cases = [
     end: 'VALUE = 2\n',
     test: 'test_value.rb',
     body: "require_relative 'value'\nraise unless VALUE == 2\n",
-    command: 'ruby --disable-gems test_value.rb',
+    command: suiteCommand('ruby', ['test_value.rb']),
   },
   ...(hasMinitest
     ? [
@@ -48,7 +49,7 @@ const cases = [
           end: 'VALUE = 2\n',
           test: 'test_value.rb',
           body: "require_relative 'value'\nclass ValueTest < Minitest::Test\n def test_value; assert_kind_of Integer, VALUE; end\nend\n",
-          command: '',
+          command: suiteCommand('minitest', ['test_value.rb']),
         },
       ]
     : []),
@@ -236,7 +237,8 @@ it.skipIf(process.platform !== 'darwin').each(cases)(
             : 'Update the exported value in value.mjs to 2.',
         ...(image ? ['--image', image] : []),
         ...(noInstall ? ['--no-install'] : []),
-        ...(detached || privateLanguage ? ['--language', item.language] : ['--test', item.command]),
+        // Cover both CLI forms against the same execution and approval assertions.
+        ...(detached ? ['--language', item.language] : ['--test', item.command]),
         '--model',
         'local-fixture',
         '--endpoint',

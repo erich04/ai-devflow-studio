@@ -15,9 +15,6 @@ export const rubyRunner = "ruby --disable-gems -Ilib -e '" + rubyLoader
 export const minitestRunner =
   "MT_NO_PLUGINS=1 ruby --disable-gems -Ivendor/minitest/lib -Ilib -rminitest -rminitest/spec -rminitest/mock -e 'Minitest.autorun; " +
   rubyLoader
-const minitestPrefix = minitestRunner + ' '
-const rubyPrefix = rubyRunner + ' '
-const pythonPrefix = 'python3 -B -m unittest '
 const safePython = (path: string) =>
   /^(?:[a-zA-Z_]\w*\/)*[a-zA-Z_]\w*\.py$/u.test(path) && !path.split('/').includes('__pycache__')
 const suite = /\.(?:test|spec)\.[cm]?[jt]sx?$/u
@@ -52,43 +49,74 @@ export function nodeTestFiles(command: string) {
 
 // Only commands whose trailing arguments are literal test paths. A shell fragment, flags, glob,
 // test-runner script, implicit discovery or another language needs its own explicit plan.
+// CLI discovery, saved-command approval and independent checks share the
+// same language mapping. Only complete literal commands select an interpreter.
+const suiteRules = [
+  {
+    language: 'node',
+    runner: 'node',
+    prefixes: ['node --test '],
+    pattern: suite,
+    example: 'regression.test.mjs',
+    privateLanguage: undefined,
+  },
+  {
+    language: 'python',
+    runner: 'unittest',
+    prefixes: ['python3 -B -m unittest '],
+    pattern: pythonSuite,
+    example: 'test_regression.py',
+    privateLanguage: 'python',
+  },
+  {
+    language: 'ruby',
+    runner: 'ruby',
+    prefixes: [rubyRunner + ' '],
+    pattern: rubySuite,
+    example: 'regression_test.rb',
+    privateLanguage: 'ruby',
+  },
+  {
+    language: 'minitest',
+    runner: 'minitest',
+    prefixes: [minitestRunner + ' '],
+    pattern: rubySuite,
+    example: 'regression_test.rb',
+    privateLanguage: 'ruby',
+  },
+  {
+    language: undefined,
+    runner: 'vitest',
+    prefixes: ['corepack pnpm exec vitest run ', 'pnpm exec vitest run ', 'vitest run '],
+    pattern: suite,
+    example: 'regression.test.ts',
+    privateLanguage: undefined,
+  },
+] as const
+type Runner = (typeof suiteRules)[number]['runner']
+export const suiteForLanguage = (language: string) => suiteRules.find((rule) => rule.language === language)
+const ruleFor = (runner: Runner) => suiteRules.find((rule) => rule.runner === runner)!
+
 export function testSelection(command: string) {
-  const prefix = [
-    rubyPrefix,
-    minitestPrefix,
-    pythonPrefix,
-    'node --test ',
-    'corepack pnpm exec vitest run ',
-    'pnpm exec vitest run ',
-    'vitest run ',
-  ].find((p) => command.startsWith(p))
-  const files = literalFiles(command, prefix, 'append')
-  if (!files) return
-  if (prefix === rubyPrefix || prefix === minitestPrefix) {
-    if (!files.every((path) => rubySuite.test(path))) return
-    return { files, runner: prefix === rubyPrefix ? 'ruby' : 'minitest' }
+  for (const { runner, prefixes, pattern } of suiteRules) {
+    const prefix = prefixes.find((candidate) => command.startsWith(candidate))
+    if (!prefix) continue
+    const files = literalFiles(command, prefix, 'append')
+    if (!files?.every((file) => pattern.test(file) && (runner !== 'unittest' || safePython(file)))) return
+    return { files, runner }
   }
-  if (prefix === pythonPrefix) {
-    if (!files.every((path) => safePython(path) && pythonSuite.test(path))) return
-    return { files, runner: 'unittest' }
-  }
-  if (!files.every((path) => suite.test(path))) return
-  return { files, runner: prefix === 'node --test ' ? 'node' : 'vitest' }
 }
 
-const patternFor = (runner: string) =>
-  runner === 'ruby' || runner === 'minitest' ? rubySuite : runner === 'unittest' ? pythonSuite : suite
+export function privateLanguageFor(command: string) {
+  const selected = testSelection(command)
+  if (selected) return ruleFor(selected.runner).privateLanguage
+}
+
+const patternFor = (runner: Runner) => ruleFor(runner).pattern
 
 export function testScope(command: string) {
   const runner = testSelection(command)?.runner
-  const example =
-    runner === 'unittest'
-      ? 'test_regression.py'
-      : runner === 'ruby' || runner === 'minitest'
-        ? 'regression_test.rb'
-        : runner === 'node'
-          ? 'regression.test.mjs'
-          : 'regression.test.ts'
+  const example = runner ? ruleFor(runner).example : 'regression.test.ts'
   return (
     'For this candidate only, run_test_plan appends up to eight eligible new test files to the saved command. Choose a literal relative test path such as ' +
     example +
@@ -99,9 +127,12 @@ export function testScope(command: string) {
 export function eligibleNewTest(command: string, path: string) {
   const selection = testSelection(command)
   if (!selection || !safePath(path)) return false
-  if (selection.runner === 'unittest') return safePython(path) && pythonSuite.test(path)
-  if (selection.runner === 'ruby' || selection.runner === 'minitest') return rubySuite.test(path)
-  return suite.test(path) && (selection.runner !== 'node' || /\.[cm]?[jt]s$/u.test(path))
+  return patternFor(selection.runner).test(path) && appendable(selection.runner, path)
+}
+
+function appendable(runner: Runner, path: string) {
+  if (runner === 'unittest') return safePython(path)
+  return runner !== 'node' || /\.[cm]?[jt]s$/u.test(path)
 }
 
 export function implementationPath(path: string) {
@@ -164,8 +195,7 @@ export function extendedTestPlan(
       !size ||
       size > 512 * 1024 ||
       paths.length === 8 ||
-      (selection.runner === 'unittest' && !safePython(path)) ||
-      (selection.runner === 'node' && !/\.[cm]?[jt]s$/u.test(path))
+      !appendable(selection.runner, path)
     )
       throw Error('新增测试需使用无歧义的相对路径，每个文件最多 512 KiB，每次最多 8 个')
     seen.add(path.toLowerCase())
