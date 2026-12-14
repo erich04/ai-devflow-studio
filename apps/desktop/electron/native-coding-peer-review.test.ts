@@ -391,6 +391,7 @@ it('keeps the frozen human gate intact when an in-flight review uses the remaini
 
 it('points a reviewer back to the first hole in a frozen diff before accepting ready', async () => {
   let i = 0
+  const menus: string[][] = []
   const prompts: string[] = [],
     errors: string[] = []
   const target = 'value.ts'
@@ -406,6 +407,7 @@ it('points a reviewer back to the first hole in a frozen diff before accepting r
         return call('propose_changeset', { summary: 'Finish the export' })
       }
       prompts.push(request.systemPrompt)
+      menus.push(request.tools.map((tool) => tool.function.name))
       const read = (offset: number, limit: number) => call('inspect_diff', { path: target, offset, limit })
       const done = () =>
         call('report_findings', { verdict: 'ready', summary: 'Reviewed the frozen value.', sources: [target] })
@@ -434,11 +436,62 @@ it('points a reviewer back to the first hole in a frozen diff before accepting r
     const result = await collect(f, (await f.get()).snapshot)
     for (const i of [1, 2, 3]) expect(prompts[i]).toContain('{"path":"value.ts","offset":100}')
     expect(errors[0]).toContain('{"path":"value.ts","offset":100}')
+    expect([...menus[1]!].sort()).toEqual(['inspect_diff', 'report_findings'])
+    expect(menus[4]).toContain('read_file')
     expect(prompts[4]).not.toContain('"offset":100')
     expect(prompts[4]).toContain('counterexample')
     expect(prompts.join(' ')).not.toContain('sample sample')
     expect(result.peerReview?.verdict).toBe('ready')
     expect(prompts).toHaveLength(5)
+  } finally {
+    await close(f)
+  }
+}, 30000)
+
+it('keeps an ordinary diff whole and fits escaped multi-byte pages inside the tool envelope', async () => {
+  const { inspectFrozenChange } = await import('./native-coding-peer-review')
+  const { DEFAULT_TOOL_OFFLOAD_BYTES } = await import('@ai-devflow/shared')
+  const { f, before } = await sample()
+  try {
+    const snapshot = await collect(f, before)
+    const child = (await f.store.getNativeCodingSession('native-' + snapshot.peerReview!.codingRunId))!
+    const { revision, workspace } = await (
+      await import('./native-coding-peer-review')
+    ).openReviewSource((await f.store.getNativeCodingSession('native-coding'))!, child)
+    const blob = vi.spyOn(workspace, 'blob')
+    const inspect = async (text: string, offset = 0, limit?: number) => {
+      blob.mockResolvedValueOnce(Buffer.alloc(0)).mockResolvedValueOnce(Buffer.from(text))
+      const page = await inspectFrozenChange(
+        { workspace, revision },
+        { path: 'value.ts', offset, limit },
+        () => {},
+      )
+      if (!('content' in page) || !page.content) throw Error('Missing page')
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(DEFAULT_TOOL_OFFLOAD_BYTES)
+      return page
+    }
+    const ascii = '// abc\n'.repeat(700)
+    expect((await inspect(ascii)).nextOffset).toBeNull()
+    const short = await inspect(ascii, 10, 120)
+    expect(short.nextOffset).toBe(130)
+    const text = '// 一二三四五\t"\\\n'.repeat(1920)
+    let all = '',
+      offset: number | null = 0
+    while (offset !== null && all.length < 100000) {
+      const page = await inspect(text, offset)
+      expect(page.offset).toBe(all.length)
+      all += page.content
+      offset = page.nextOffset
+    }
+    expect(offset).toBeNull()
+    expect(all).toContain(
+      text
+        .trimEnd()
+        .split('\n')
+        .map((line) => '+' + line)
+        .join('\n'),
+    )
+    blob.mockRestore()
   } finally {
     await close(f)
   }

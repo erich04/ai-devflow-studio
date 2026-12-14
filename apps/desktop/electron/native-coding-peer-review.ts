@@ -2,6 +2,7 @@ import { firstUnread, type PageRange } from './harness/page-coverage'
 import { reviewSource } from './coding-review-source'
 import {
   codingReviewVerdicts,
+  DEFAULT_TOOL_OFFLOAD_BYTES,
   redactSensitiveText,
   type CodingPeerReview,
   type CodingReviewVerdict,
@@ -178,12 +179,9 @@ export async function inspectFrozenChange(
     ...lines.before.split('\n').map((line) => '-' + line),
     ...lines.after.split('\n').map((line) => '+' + line),
   ].join('\n')
-  // Keep each page under the normal offload threshold even for multibyte text.
-  const content = delta.slice(offset, offset + Math.max(1, Math.min(3500, Number(input.limit ?? 3500))))
-  return {
+  const detail = {
     ...metadata,
     offset,
-    content,
     ...((safeLeft.regexLiterals || safeRight.regexLiterals) && {
       syntax: '⟦RegExp PATTERN · flags=FLAGS⟧ represents a parsed JS regular expression literal.',
     }),
@@ -191,7 +189,20 @@ export async function inspectFrozenChange(
       masked: true,
       warning: 'Some source has been masked. Cite concrete visible defects or use inconclusive.',
     }),
-    nextOffset: offset + content.length < delta.length ? offset + content.length : null,
+  }
+  // Charge for JSON escaping and UTF-8, including the header. Leave room for
+  // the envelope, and keep four default diff pages within one tool batch.
+  const budget = Math.min(DEFAULT_TOOL_OFFLOAD_BYTES - 512, 12 * 1024)
+  let count = Math.max(1, Math.min(16000, Number(input.limit ?? 8192)))
+  for (;;) {
+    const content = delta.slice(offset, offset + count)
+    const page = {
+      ...detail,
+      content,
+      nextOffset: offset + content.length < delta.length ? offset + content.length : null,
+    }
+    if (Buffer.byteLength(JSON.stringify(page)) <= budget || count <= 1) return page
+    count = Math.max(1, Math.floor(count / 2))
   }
 }
 
@@ -271,7 +282,7 @@ function reviewCoverage(child: NativeCodingSession, revision: CodingRevision) {
       : complete.size < items.size
         ? 'Some changes are unread. Use inspect_diff with a path for every remaining change.'
         : undefined
-  return { seen, complete, hint }
+  return { seen, complete, hint, missing }
 }
 
 export function reviewFinding(
@@ -422,22 +433,22 @@ export function focusReviewTurn(
     (r) => r.status === 'completed' && !r.error && r.name === 'inspect_diff' && r.input.path,
   )
   const last = remaining <= 1
+  const coverage =
+    revision && revision.digest === session.parent?.reviewRevision && pages.length
+      ? reviewCoverage(session, revision)
+      : undefined
   const focused = pages.length === 0 || session.steps >= 3
   const tools = turn.tools.filter(({ function: { name } }) => {
     if (name === 'report_findings') return true
     if (last) return false
-    if (!pages.length) return name === 'inspect_diff'
+    if (!pages.length || coverage?.missing) return name === 'inspect_diff'
     return !focused || ['inspect_diff', 'read_file', 'read_ranges', 'read_history'].includes(name)
   })
-  const gap =
-    revision && revision.digest === session.parent?.reviewRevision && pages.length
-      ? reviewCoverage(session, revision).hint
-      : undefined
   const instruction = last
     ? 'Final turn. Submit report_findings now. If evidence is incomplete, use inconclusive with an empty sources list.'
     : !pages.length
       ? 'Start with inspect_diff for each changed path, then decide.'
-      : (gap ??
-        'Check a concrete counterexample against the objective before report_findings. Vary one input independently so a proxy for the required behavior would give a different result. Trace what the code actually returns. Cite a mismatch with changes_requested. Use ready only after checking every change. Avoid repeated reads.')
+      : (coverage?.hint ??
+        'Check a concrete counterexample against the objective before report_findings. Pick two inputs that would distinguish the requirement from an accidental correlation in the tests. For ordering rules, reverse the input order and vary values independently. Trace expected and actual results. Cite a mismatch with changes_requested. Use ready only after checking every change. Avoid repeated reads.')
   return { tools, systemPrompt: turn.systemPrompt + '\n' + instruction }
 }
