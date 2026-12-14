@@ -162,7 +162,14 @@ export type CodingHarnessSnapshot = CodingHarnessSummary & {
   requestBudget?: CodingRequestBudgetView
   policy?: NativeCodingPolicy
   codingRunId: string; objectiveVersion: number; pauseReason?: string; steps: number; activeMilliseconds: number
-  development?: { next: import('./harness/development').DevelopmentStep; reads: number; changedFiles: number; risks: number }
+  development?: {
+    next: import('./harness/development').DevelopmentStep
+    reads: number
+    changedFiles: number
+    risks: number
+    /** Parser observation at write time, independent of test execution. */
+    syntax?: { path: string; line: number; column: number; code: number; repeats: number }
+  }
   plan?: CodingPlanRevision
   controlUnavailableReason?: string
   messages: Array<{ id: string; role: 'user' | 'assistant' | 'tool'; text: string; truncated?: boolean }>

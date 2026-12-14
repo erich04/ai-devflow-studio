@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto'
+import { codingSourceDiagnostics } from '../coding-source-diagnostics'
 import { expect, it } from 'vitest'
 import { createNativeCodingSession, type CodingToolReceipt } from '../native-coding-session'
 import { developmentState } from './development'
@@ -407,4 +409,34 @@ it('flags matching object displays in a strict identity failure without assuming
     { expected: "{ label: 'other' }" },
   ])
     expect(example(options).state.action).not.toContain('deepStrictEqual')
+})
+
+it('replans when a second parser run sees the same stray brace one line later (#327)', () => {
+  const { session, record } = scenario()
+  const path = 'src/dom.js'
+  function write(id: string, text: string) {
+    const bytes = Buffer.from(text)
+    const report = codingSourceDiagnostics(path, bytes, createHash('sha256').update(bytes).digest('hex'))
+    record(id, 'write_file', { changedPaths: [path], sourceDiagnostics: [report] }, 'write')
+    return developmentState(session, 8)
+  }
+  const initial = '\n'.repeat(265) + '}\n'
+  const shifted = 'const selected = true;\n' + initial
+  const fixed = 'const selected = true;\n'
+  expect(write('first', initial)).toMatchObject({
+    syntax: { path, code: 1128, line: 266, column: 1 },
+    failure: 'syntax',
+    repeats: 1,
+    next: 'repair_syntax',
+  })
+  expect(write('shift', shifted)).toMatchObject({
+    syntax: { path, code: 1128, line: 267, column: 1 },
+    failure: 'syntax',
+    repeats: 2,
+    next: 'replan',
+  })
+  const clean = write('fixed', fixed)
+  expect(clean).not.toHaveProperty('syntax')
+  expect(clean).not.toHaveProperty('failure')
+  expect(write('again', initial)).toMatchObject({ syntax: { path, line: 266 }, repeats: 1, next: 'repair_syntax' })
 })

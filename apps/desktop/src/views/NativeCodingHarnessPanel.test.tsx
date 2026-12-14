@@ -527,3 +527,35 @@ it('shows the exact comparison result on this revision while keeping approval se
  expect(view).toHaveTextContent('仍需审批')
  expect(view).toHaveTextContent('b'.repeat(64))
 })
+
+
+it.each([1, 2])('shows only the most recent parser location and repetition count (%i)', async (repeats) => {
+  const snapshot: CodingHarnessSnapshot = {
+    protocolVersion: 2,
+    codingRunId: 'coding',
+    sessionId: 'session',
+    status: 'running',
+    version: 3,
+    objectiveVersion: 1,
+    steps: 4,
+    activeMilliseconds: 10,
+    messages: [],
+    evidence: [],
+    children: [],
+    development: {
+      next: repeats > 1 ? 'replan' : 'repair_syntax',
+      reads: 2,
+      changedFiles: 1,
+      risks: 0,
+      syntax: { path: 'src/dom.js', line: 267, column: 1, code: 1128, repeats },
+    },
+    cost: { inputTokens: 0, outputTokens: 0, costUsd: 0, unknownAttempts: 0, pendingSettlements: 0 },
+  }
+  render(<NativeCodingHarnessPanel codingRunId="coding" api={{ codingHarness: async () => snapshot }} />)
+  const diagnostic = await screen.findByLabelText('写入时的语法诊断')
+  expect(diagnostic.textContent).toContain('src/dom.js')
+  expect(diagnostic.textContent).toContain('第 267 行第 1 列')
+  expect(diagnostic.textContent).toContain('TS1128')
+  expect(diagnostic.textContent?.includes('连续 2 次')).toBe(repeats === 2)
+  expect(diagnostic.textContent).not.toContain('测试通过')
+})

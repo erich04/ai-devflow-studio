@@ -329,3 +329,61 @@ it('compares the outcomes of unchanged patches and offers a way out before anoth
     await rm(fixture.root, { recursive: true, force: true })
   }
 }, 20000)
+
+
+it('shows the shifted parser error before approval and clears it only after a valid rewrite', async () => {
+  const path = 'dom.js'
+  const broken = '\n'.repeat(265) + '}\n'
+  const fixed = 'export const id = 1\n'
+  const shifted = fixed + broken
+  const calls = [
+    write('one', path, broken),
+    propose('first'),
+    write('two', path, shifted, broken),
+    propose('second'),
+    write('three', path, fixed, shifted),
+    propose('done'),
+  ]
+  const views: Array<import('@ai-devflow/shared').CodingHarnessSnapshot> = []
+  const requests: string[] = []
+  let capture: () => Promise<void>
+  const fixture = await codingHarnessFixture(
+    async (req) => {
+      await capture()
+      requests.push(JSON.stringify(req.messages))
+      return calls[requests.length - 1] ?? call('stop', 'report_blocked', { reason: 'Unexpected additional turn' })
+    },
+    undefined,
+    {},
+    undefined,
+    { userInstruction: 'Add dom.js', mode: 'agent' },
+  )
+  capture = async () => {
+    views.push((await fixture.get()).snapshot)
+  }
+  try {
+    await fixture.authorize()
+    await fixture.executor.settled('coding')
+    expect(views.map((view) => view.revision)).toEqual(Array(6).fill(undefined))
+    expect(views[2]?.development).toMatchObject({
+      next: 'repair_syntax',
+      syntax: { path, line: 266, code: 1128, column: 1, repeats: 1 },
+    })
+    expect(views[4]?.development).toMatchObject({
+      next: 'replan',
+      syntax: { path, line: 267, code: 1128, column: 1, repeats: 2 },
+    })
+    expect(requests[4]).toContain('replan')
+    expect(views[5]?.development).not.toHaveProperty('syntax')
+    const session = await fixture.store.getNativeCodingSession('native-coding')
+    expect(session?.status).toBe('review')
+    expect(session?.revisions).toHaveLength(1)
+    expect(session?.revisions[0]?.target.files).toContainEqual(
+      expect.objectContaining({ path, hash: codingDigest(fixed) }),
+    )
+  } finally {
+    await fixture.executor.shutdown()
+    await fixture.store.close()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+})

@@ -103,7 +103,13 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       historyPage: { offset: historyOffset, total: session.transcript.length, previous: historyOffset > 0 ? Math.max(0, historyOffset - 40) : null, next: historyOffset + 40 < session.transcript.length ? historyOffset + 40 : null },
       limits: { maxSteps: session.limits.maxSteps, maxActiveMilliseconds: session.limits.maxActiveMilliseconds },
       ...(plan ? { plan } : {}),
-      ...(advice && { development: { next: advice.next, reads: advice.reads, changedFiles: advice.changedFiles, risks: advice.counterexamples?.length ?? 0 } }),
+      ...(advice && { development: {
+        next: advice.next, reads: advice.reads, changedFiles: advice.changedFiles, risks: advice.counterexamples?.length ?? 0,
+        ...(advice.syntax && advice.failure === 'syntax' && { syntax: {
+          path: redactSensitiveText(advice.syntax.path).value, line: advice.syntax.line, column: advice.syntax.column,
+          code: advice.syntax.code, repeats: advice.repeats ?? 1,
+        } }),
+      } }),
       ...(memoryChecks && { memoryChecks }),
       acceptance: session.acceptance.map(({ id, text, sourceRef, resolution }) => ({ id, text, sourceRef, resolution })),
       ...(binding.manualValidationPlan ? { manualValidationPlan: binding.manualValidationPlan } : {}),

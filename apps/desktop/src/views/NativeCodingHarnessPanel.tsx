@@ -150,6 +150,7 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
     [snapshot.experience.proof.before, snapshot.experience.proof.after].includes(snapshot.detail.id)
   const viewingMemoryCheck = !viewingExperience && snapshot.detail?.kind === 'message' &&
     snapshot.memoryChecks?.items.some(item => item.messageId === snapshot.detail?.id)
+  const syntax = snapshot.development?.syntax
   const detailPanel = snapshot.detail ? <section aria-label="完整内容分页"><h4>{snapshot.detail.kind === 'diff' ? '改动全文' : '记录全文'} · {snapshot.detail.id}</h4><pre>{snapshot.detail.text}</pre><p>字符 {snapshot.detail.offset}–{snapshot.detail.offset + snapshot.detail.text.length} / {snapshot.detail.total}</p><button disabled={snapshot.detail.previous === null} onClick={() => void detail({ ...snapshot.detail!, offset: snapshot.detail!.previous! })}>上页内容</button><button disabled={snapshot.detail.next === null} onClick={() => void detail({ ...snapshot.detail!, offset: snapshot.detail!.next! })}>下页内容</button></section> : null
   return <section className="agent-evidence-card native-coding-harness" aria-label="Native 编码任务">
     <div className="section-heading"><strong>Native {title} · {snapshot.status === 'completed' && snapshot.manualValidationPlan ? '人工验收完成（无自动测试）' : snapshot.parent && snapshot.status==='review'?'已返回结果':labels[snapshot.status]}</strong><span>{snapshot.steps} 轮 · 活跃 {Math.ceil(snapshot.activeMilliseconds / 1000)} 秒</span></div>
@@ -170,6 +171,11 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
       下一步建议先{stepAdvice[snapshot.development.next]}。已读 {snapshot.development.reads} 个文件，编辑涉及 {snapshot.development.changedFiles} 个文件。
       {snapshot.development.risks > 0 && <>有 {snapshot.development.risks} 个边界场景可供核对。</>}
     </p>}
+    {syntax && <div className="syntax-finding" role="note" aria-label="写入时的语法诊断">
+      <div><strong>写入时发现语法错误</strong><code>TS{syntax.code}</code></div>
+      <div><code>{syntax.path}</code><span>第 {syntax.line} 行第 {syntax.column} 列</span></div>
+      {syntax.repeats > 1 && <p>连续 {syntax.repeats} 次写入都在附近报错，请检查这一行和前后的代码。</p>}
+    </div>}
     {snapshot.experience && <CodingExperience data={snapshot.experience} completed={finished}
       active={viewingExperience ? snapshot.detail?.id : undefined} inspect={id => void detail({kind:'message',id,offset:0})}>
       {viewingExperience ? detailPanel : null}
