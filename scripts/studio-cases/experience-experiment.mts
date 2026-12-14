@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
+import { nodeProblemCodes } from '../../apps/desktop/electron/harness/node-problems'
 import { join } from 'node:path'
 import { mkdtemp, writeFile, rm, readFile, lstat, readdir } from 'node:fs/promises'
 import { codingHarnessFixture } from '../../apps/desktop/electron/native-coding-test-fixture'
@@ -102,16 +103,7 @@ type Conversation = NonNullable<AgentProvider['completeNativeConversation']>
 const suffix =
   '只修改 feature.mjs，保留已有测试。请在新的测试文件中添加回归测试，文件名为 *.test.mjs，使用 node:test 和 node:assert/strict。运行已保存的测试命令，确认后提交候选。'
 
-export const nodeProblems = [
-  'MissingImport',
-  'UnknownBinding',
-  'TypeError',
-  'SyntaxError',
-  'NoAssertion',
-  'OutcomeMismatch',
-  'ChangedBaseline',
-  'Other',
-] as const
+export const nodeProblems = [...nodeProblemCodes, 'OutcomeMismatch', 'ChangedBaseline', 'Other'] as const
 function privateProblem(text: string) {
   if (text.startsWith('Baseline behavior disagrees')) return 'OutcomeMismatch'
   if (text.startsWith('The generated checks modified')) return 'ChangedBaseline'

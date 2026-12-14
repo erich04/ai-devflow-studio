@@ -268,6 +268,25 @@ it('only associates a repair with implementation bytes and unmodified control in
     controlsPreserved: true,
   })
   expect(inspect(...base, entry('docs/example.md'))).toMatchObject({ implementationChanged: false })
+  for (const asset of ['src/search.css', 'src/detail.scss', 'src/layout.html', 'src/empty.less']) {
+    expect(inspect(change(0), control, helper, entry(asset))).toMatchObject({
+      implementationChanged: true,
+      controlsPreserved: true,
+    })
+  }
+  for (const asset of [
+    'fixtures/search.css',
+    'styles.spec.css',
+    'tests/help.html',
+    'testdata/style.scss',
+    'fixture.html',
+    'tailwind.config.css',
+  ]) {
+    expect(inspect(change(0), control, helper, entry(asset))).toMatchObject({
+      implementationChanged: true,
+      controlsPreserved: false,
+    })
+  }
   expect(inspect(source, change(1), helper)).toMatchObject({
     implementationChanged: false,
     controlsPreserved: false,

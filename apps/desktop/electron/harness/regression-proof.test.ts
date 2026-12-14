@@ -62,6 +62,11 @@ it.runIf(process.platform === 'darwin')(
       call('green', 'run_test_plan', { waitMs: 9500 }),
       call('attempt', 'propose_changeset', { summary: 'Fix total and test a value' }),
       call('show', 'read_file', { path }),
+      call('style', 'write_file', {
+        path: 'cart.css',
+        expectedHash: '',
+        content: '.total { font-weight: bold; }',
+      }),
       call('strengthen', 'write_file', { path, expectedHash: codingDigest(weak), content: test('[2,3]', 5) }),
       call('rerun', 'run_test_plan', { waitMs: 9500 }),
       call('propose', 'propose_changeset', { summary: 'Compare multiple values' }),
@@ -77,7 +82,8 @@ it.runIf(process.platform === 'darwin')(
       undefined,
       {
         mode: 'agent',
-        userInstruction: 'Fix cart totals. Add a regression test in a new test file. Run the saved test command.',
+        userInstruction:
+          'Fix cart totals. Add cart.css to emphasize the total. Add a regression test in a new test file. Run the saved test command.',
         baselineFiles: { 'cart.mjs': old, 'saved.test.mjs': test('[2]', 2) },
       },
     )
@@ -186,6 +192,7 @@ it.runIf(process.platform === 'darwin')(
       expect(final.snapshot.status).toBe('completed')
       expect(final.completion?.testEvidence?.summary).toContain('原版两次均有 1/1 项新增测试断言失败')
       expect(final.completion?.testEvidence?.summary).not.toContain(report!.caseDigest)
+      expect(await readFile(join(fixture.delivery, 'cart.css'), 'utf8')).toBe('.total { font-weight: bold; }')
     } finally {
       await fixture.executor.shutdown()
       await fixture.store.close()

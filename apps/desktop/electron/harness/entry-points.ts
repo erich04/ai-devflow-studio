@@ -3,7 +3,7 @@ import { redactSecrets } from '@ai-devflow/shared'
 import type { CodingFileEntry } from '../coding-candidate-workspace'
 import { isCodingTestInput } from '../coding-test-inputs'
 import { resolveFile } from './impact'
-import { testSelection } from './extra-tests'
+import { nodeTestFiles, testSelection } from './extra-tests'
 
 export type Baseline = { files: readonly CodingFileEntry[]; blob(hash: string): Promise<Buffer> }
 type Location = { test: string; importLine: number; path: string; symbol: string; line: number }
@@ -51,10 +51,10 @@ export function rootImportExample(
   command: string,
   files: readonly { path: string; content: string; truncated?: boolean }[],
 ) {
-  const selected = testSelection(command)
-  if (selected?.runner !== 'node') return
+  const selected = nodeTestFiles(command)
+  if (!selected) return
   const visible = new Map(files.map((file) => [file.path, file]))
-  for (const test of selected.files.slice(0, 4)) {
+  for (const test of selected.slice(0, 4)) {
     const file = visible.get(test)
     if (!file || file.truncated) continue
     const tree = ts.createSourceFile(test, file.content, ts.ScriptTarget.Latest, false)

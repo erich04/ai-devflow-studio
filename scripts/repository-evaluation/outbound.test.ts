@@ -255,3 +255,32 @@ describe('provenance of model-visible excerpts', () => {
     }
   })
 })
+
+it('keeps scoped reference and symbol locations, excluding other roots, unrelated fields and mismatched sources', () => {
+  const digest = 'd'.repeat(64)
+  const here = { path: source, hash: digest, line: 3, column: 5, length: 9 }
+  const other = { ...here, path: 'apps/api/src/server.ts' }
+  const location = { ...here, isWriteAccess: true }
+  const symbol = { ...here, name: 'visible', kind: 'function' }
+  const format = (entry: unknown) =>
+    JSON.stringify({
+      available: true,
+      revision: digest,
+      languageService: 'typescript-5.9.3',
+      nextOffset: 2,
+      unsafe: 'discard-me',
+      entries: [entry, { ...other, name: 'unrelated' }, { kind: 'other', value: 'discard-me' }],
+    })
+  const args = { path: source, expectedHash: digest, line: 3, column: 5 }
+  for (const [tool, request, item] of [
+    ['find_references', args, location],
+    ['find_symbol', { query: 'visible' }, symbol],
+  ] as const) {
+    const out = sent(tool, request, format({ ...item, randomText: 'discard-me' }))
+    expect(out).not.toMatch(/discard-me|unrelated|apps\/api/u)
+    expect(JSON.parse(out)).toMatchObject({ revision: digest, nextOffset: 2, available: true, entries: [item] })
+  }
+  expect(sent('find_references', { ...args, path: other.path }, format(location))).not.toContain(source)
+  expect(sent('find_references', { ...args, expectedHash: 'short' }, format(location))).not.toContain(source)
+  expect(sent('find_references', args, format({ ...location, hash: 'b'.repeat(64) }))).not.toContain(source)
+})

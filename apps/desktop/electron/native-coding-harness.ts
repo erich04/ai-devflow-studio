@@ -204,7 +204,7 @@ function createHarnessService(host: HarnessHost): Harness {
     const commandRoot = session.privateAcceptanceFor
       ? path.join(binding.workspaceRoot, 'private-acceptance', session.codingRunId, 'commands')
       : path.join(binding.workspaceRoot, 'commands')
-    const commands = new CodingCommandRunner(commandRoot, (id, active) => activity(`command:${id}`, active), host.stageOfflinePackages)
+    const commands = new CodingCommandRunner(commandRoot, (id, active) => activity(`command:${id}`, active), host.stageOfflinePackages, binding.permissionPolicy?.rules)
     const { context, request } = binding
     const sources = [{ id: 'coding-brief', title: '已批准任务与约束', version: request.contextDigest, content: context.brief.prompt },
       ...context.upstreamArtifacts.map(artifact => ({ id: artifact.id, title: artifact.title, version: codingDigest(artifact.content), content: artifact.content }))]
@@ -790,7 +790,12 @@ function createHarnessService(host: HarnessHost): Harness {
       if (dependencyPlan.inputDigest !== session.binding!.dependencyPlan?.inputDigest || dependencyPlan.command !== session.binding!.dependencyPlan?.command) throw new Error('Dependency plan changed since execution was presented')
       const fixedTests = session.binding!.approvedVerification?.tests
       const approvedPlan = fixedTests ? approvedCodingTestCommand(fixedTests, profile, '.devflow-approved-result.json') : undefined
-      for (const plan of [shellPlan(session.binding!.context.project.testCommand, profile), dependencyPlan.plan, approvedPlan].filter(Boolean)) {
+      // A generated Node or Vitest check always launches Node directly.
+      // Reject a blanket denial before paying for any acceptance drafts.
+      // The exact command (including its generated path) is checked at launch.
+      const verifier = session.binding!.independentVerificationRequired && !command.manualValidationPlan && !fixedTests
+        ? { executable: 'node', args: [] } : undefined
+      for (const plan of [shellPlan(session.binding!.context.project.testCommand, profile), dependencyPlan.plan, approvedPlan, verifier].filter(Boolean)) {
         if (decideCodingCommand({ rules: session.binding!.permissionPolicy?.rules ?? [], mode: 'ask', sandboxed: profile.kind !== 'trusted_local', executable: plan!.executable, args: plan!.args }) === 'deny') throw new Error('Initial test or dependency plan conflicts with a deny rule')
       }
       await mkdir(host.root, { recursive: true, mode: 0o700 })
@@ -1137,7 +1142,7 @@ function createHarnessService(host: HarnessHost): Harness {
       session.binding.input = await inspectCodingInput(context.workspace.worktreePath, context.workspace.baseCommitSha)
       session.binding.testInputPolicyVersion = 1
       session.binding.independentVerificationRequired = true
-      session.binding.independentVerificationVersion = 6
+      session.binding.independentVerificationVersion = 7
       session.independentVerification = { plans: [], humanInputs: [] }
       session.acceptance = await initialCodingCriteria(context.run, context.upstreamArtifacts)
       const taskId = `coding-task-${codingDigest(session.id)}`

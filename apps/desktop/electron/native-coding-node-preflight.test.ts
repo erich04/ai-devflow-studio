@@ -11,6 +11,7 @@ import { codingDependencyPlan } from './coding-dependency-preparation'
 import { CodingCommandRunner } from './coding-command-runner'
 import { classifyIndependentPreflight, preflightIndependentChecks } from './native-coding-check-preflight'
 import {
+  independentCheckRequest,
   independentChecksFromResponse,
   nodePreflightOffer,
   freezeIndependentChecks,
@@ -126,6 +127,8 @@ for (const profile of [
           ],
           ['const unused=true', 'pass', 'invalid'],
           ['check(unknownPrivate === 1)', 'fail', 'invalid'],
+          ["throw Error('private runtime details')", 'fail', 'invalid'],
+          ["import {value} from './value.mjs';check(value===2)", 'fail', 'invalid'],
         ].entries()) {
           const plan = make(code!, expectation!, workspace.identity.base.digest)
           const args = {
@@ -147,6 +150,14 @@ for (const profile of [
           if (code?.includes('unknownPrivate')) {
             expect(result.feedback).toContain('UnknownBinding')
             expect(result.feedback).not.toContain('unknownPrivate')
+          }
+          if (code?.includes('private runtime details')) {
+            expect(result.feedback).toContain('RuntimeError')
+            expect(result.feedback).not.toContain('private runtime details')
+          }
+          if (code?.startsWith('import ')) {
+            expect(result.feedback).toContain('SyntaxError')
+            expect(result.feedback).not.toContain('value.mjs')
           }
           if (index === 0) {
             expect(
@@ -301,11 +312,67 @@ it('keeps container-only consent for older sessions and requires explicit Node t
   expect(nodePreflightOffer(4, command)).toEqual({ sandbox: false, container: false })
   expect(nodePreflightOffer(5, command)).toEqual({ sandbox: false, container: true })
   expect(nodePreflightOffer(6, command)).toEqual({ sandbox: true, container: true })
+  expect(nodePreflightOffer(7, 'node --test test/search.mjs')).toEqual({ sandbox: true, container: true })
+  expect(nodePreflightOffer(7, 'node --test tests/vitest/search.test.ts').sandbox).toBe(true)
+  for (const cmd of [
+    'node --test',
+    'node --test .env.js',
+    'node --test *.mjs',
+    'node --test a.d.ts',
+    'node --test package.json',
+    'node --test ../x.js',
+    'node --test --watch foo.mjs',
+    'node --test ok.mjs | cat',
+    'node --test ok.mjs && node main.mjs',
+  ])
+    expect(nodePreflightOffer(7, cmd).sandbox).toBe(false)
   for (const other of [
     'node --test',
+    'node --test tests/basic.mjs',
     'pnpm exec vitest run name.test.ts',
     'node --test ../x.test.js',
     'node --test x.test.js; pwd',
   ])
     expect(nodePreflightOffer(6, other).sandbox).toBe(false)
+})
+
+it('uses the saved Node entry point in a project whose test path also contains the name vitest', async () => {
+  const command = 'node --test tests/vitest/search.test.ts'
+  const f = await codingHarnessFixture(
+    async () => {
+      throw Error('no model')
+    },
+    command,
+    {},
+    undefined,
+    {
+      omitSampleSource: true,
+      baselineFiles: {
+        'package.json': JSON.stringify({ private: true, devDependencies: { vitest: '3.2.6' } }),
+        'tests/vitest/search.test.ts': "import { search } from '../../src/search.ts'",
+        'src/search.ts': 'export const search = () => true',
+      },
+    },
+  )
+  try {
+    const session = (await f.store.getNativeCodingSession('native-coding'))!
+    const binding = session.binding!
+    binding.executionGranted = true
+    binding.profile = { kind: 'os_sandbox', network: 'none' }
+    binding.testPlan = { ...binding.testPlan, profile: binding.profile }
+    const workspace = await CodingCandidateWorkspace.create({
+      root: join(f.root, 'isolated'),
+      delivery: f.delivery,
+      baseCommitSha: binding.context.workspace.baseCommitSha!,
+      excludedPaths: ['node_modules'],
+    })
+    const plan = await independentCheckRequest(session, workspace)
+    expect(plan.source.adapter).toBeUndefined()
+    expect(plan.source.nodeBaseline).toBe(true)
+    expect((await f.get()).snapshot.independentVerification?.sandboxNodeChecks).toBe(true)
+  } finally {
+    await f.executor.shutdown()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
 })

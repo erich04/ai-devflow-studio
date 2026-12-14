@@ -18,6 +18,20 @@ function safePath(path: string) {
   )
 }
 
+// Preflight runs only the private verifier on the original snapshot. It may
+// follow a saved literal test path even if a name like test/basic.mjs would
+// not qualify for appending new tests to that command.
+export function nodeTestFiles(command: string) {
+  const prefix = 'node --test '
+  if (!command.startsWith(prefix) || command.length > 4096) return
+  const files = command
+    .slice(prefix.length)
+    .split(' ')
+    .map((f) => f.replace(/^\.\//u, ''))
+  if (files.every((file) => safePath(file) && /\.[cm]?[jt]s$/u.test(file) && !/\.d\.[cm]?ts$/u.test(file)))
+    return files
+}
+
 // Only commands whose trailing arguments are literal test paths. A shell fragment, flags, glob,
 // test-runner script, implicit discovery or another language needs its own explicit plan.
 export function testSelection(command: string) {
@@ -50,7 +64,9 @@ export function implementationPath(path: string) {
   return (
     !isCodingTestInput(path) &&
     !/(?:^|\/)(?:test_.+|.+_test|[^/]*\.config)\.[^/]+$/iu.test(path) &&
-    /\.(?:[cm]?[jt]sx?|py|rs|go|java|rb|kt|cs|swift|c|cpp|php|scala|vue|svelte)$/iu.test(path)
+    /\.(?:[cm]?[jt]sx?|py|rs|go|java|rb|kt|cs|swift|c|cpp|php|scala|vue|svelte|html?|css|scss|sass|less|styl)$/iu.test(
+      path,
+    )
   )
 }
 

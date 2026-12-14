@@ -226,7 +226,6 @@ const metadataTools = new Set([
   'glob_files',
   'trace_impact',
   'repo_status',
-  'find_symbol',
   'load_tools',
   'write_file',
   'delete_file',
@@ -237,6 +236,60 @@ const metadataTools = new Set([
   'submit_fixture_cases',
   'select_behavior_contract',
 ])
+// Language service replies can span a whole repository. Return only the
+// location metadata needed to read an authorized caller, never arbitrary
+// properties, source text or paths from unrelated roots.
+function symbolLocations(name, args, result, allowed, clean, hide) {
+  const refs = name === 'find_references'
+  const positive = (n) => Number.isSafeInteger(n) && n > 0
+  const hash = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v)
+  if (refs && (!allowed(args.path) || !hash(args.expectedHash) || !positive(args.line) || !positive(args.column)))
+    return hide()
+  if (result.available === false) return JSON.stringify({ available: false })
+  const { available, revision, entries, nextOffset } = result
+  if (
+    available !== true ||
+    !hash(revision) ||
+    !Array.isArray(entries) ||
+    entries.length > 100 ||
+    (nextOffset !== null && !positive(nextOffset))
+  )
+    return hide()
+  const visible = []
+  for (const entry of entries) {
+    const { path, line, column, length, hash: fileHash, isWriteAccess, name: symbol, kind } = entry ?? {}
+    const safeSymbol =
+      typeof symbol === 'string' &&
+      symbol.length <= 128 &&
+      /^[#$_\p{ID_Start}][$_\p{ID_Continue}]*$/u.test(symbol) &&
+      typeof kind === 'string' &&
+      /^[a-z ]{1,32}$/iu.test(kind)
+    if (
+      !allowed(path) ||
+      !hash(fileHash) ||
+      !positive(line) ||
+      !positive(column) ||
+      !positive(length) ||
+      (refs
+        ? typeof isWriteAccess !== 'boolean' ||
+          (clean(path) === clean(args.path) && fileHash !== args.expectedHash)
+        : !safeSymbol)
+    ) {
+      hide()
+      continue
+    }
+    visible.push({
+      path: clean(path),
+      line,
+      column,
+      length,
+      hash: fileHash,
+      ...(refs ? { isWriteAccess } : { name: symbol, kind }),
+    })
+  }
+  return JSON.stringify({ available, revision, entries: visible, nextOffset })
+}
+
 function scopeToolReplies(messages, directory, hide) {
   const calls = new Map(),
     replies = new Set(),
@@ -289,6 +342,8 @@ function scopeToolReplies(messages, directory, hide) {
 
     const result = object(text)
     if (!result) return hide()
+    if (name === 'find_references' || name === 'find_symbol')
+      return symbolLocations(name, args, result, allowed, clean, hide)
     if (name === 'read_file' || name === 'read_ranges' || name === 'inspect_diff') {
       if (
         name === 'inspect_diff' &&

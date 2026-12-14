@@ -277,3 +277,28 @@ it.runIf(process.platform === 'darwin')(
   },
   20000,
 )
+
+
+it('checks the exact argv of each launch including host verification and preparation, before either runs', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-policy-'))
+  directories.push(root)
+  const allowed = { executable: process.execPath, args: ['--help'], timeoutMs: 5000 }
+  const denied = { executable: process.execPath, args: ['--version'], timeoutMs: 5000 }
+  const rules = [
+    { prefix: [process.execPath], decision: 'allow' as const },
+    { prefix: [process.execPath, '--version'], decision: 'deny' as const },
+  ]
+  const runner = new CodingCommandRunner(path.join(root, 'commands'), undefined, undefined, rules)
+  const profile = { kind: 'trusted_local' as const }
+  for (const [idx, plan] of [
+    { ...denied, profile },
+    { ...allowed, preparation: denied, profile },
+    { ...denied, preparation: allowed, profile },
+  ].entries()) {
+    const id = 'denied-' + idx
+    await expect(runner.start(id, plan, root)).rejects.toThrow('conflicts with a deny rule')
+    expect(await runner.get(id)).toBeFalsy()
+  }
+  const job = await runner.start('allow', { ...allowed, profile }, root)
+  expect((await runner.wait(job.id)).status).toBe('passed')
+})

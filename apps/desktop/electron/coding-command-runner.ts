@@ -8,7 +8,7 @@ import path from 'node:path'
 import { atomicCodingFile, codingDigest, codingFilePath } from './coding-candidate-workspace'
 import { terminateProcessGroup, terminateProcessTree } from './opencode-process'
 import { publicCommandPage, testOutputTail } from './command-log'
-import { isCodingSandboxNetwork, type CodingSandboxNetwork } from '@ai-devflow/shared'
+import { decideCodingCommand, isCodingSandboxNetwork, type CodingCommandRule, type CodingSandboxNetwork } from '@ai-devflow/shared'
 import { runsIsolatedInstall, type StageOfflinePackages } from './coding-offline-install'
 import { prepareCodingSandbox } from './coding-os-sandbox'
 import { createNpmMirror } from './harness/npm-mirror'
@@ -178,6 +178,7 @@ export class CodingCommandRunner {
     readonly root: string,
     private readonly activity?: (id: string, active: boolean) => Promise<void>,
     private readonly stageOfflinePackages?: StageOfflinePackages,
+    private readonly commandRules: CodingCommandRule[] = [],
   ) {}
   private file(id: string, suffix: string) { return path.join(this.root, `${codingDigest(id)}.${suffix}`) }
   private save(receipt: CodingCommandReceipt) {
@@ -243,12 +244,24 @@ export class CodingCommandRunner {
     if (!plan.executable || plan.executable.includes('\0') || !Array.isArray(plan.args) || plan.args.some(arg => typeof arg !== 'string' || arg.includes('\0')) ||
       !Number.isSafeInteger(plan.timeoutMs) || plan.timeoutMs < 1 || plan.timeoutMs > 60 * 60_000 || !path.isAbsolute(cwd)) throw new Error('Invalid command plan')
     if (plan.corepackHome !== undefined && plan.corepackHome !== codingCorepackHome) throw new Error('Invalid workspace Corepack cache')
+    if (plan.preparation && (!plan.preparation.executable || plan.preparation.executable.includes('\0') || plan.preparation.args.some(arg => typeof arg !== 'string' || arg.includes('\0')) || !Number.isSafeInteger(plan.preparation.timeoutMs) || plan.preparation.timeoutMs < 1 || plan.preparation.timeoutMs > 30 * 60_000)) throw new Error('Invalid dependency command')
+    let commands = [...(plan.preparation ? [plan.preparation] : []), { executable: plan.executable, args: plan.args }].map(({ executable, args }) => ({ executable, args: [...args] }))
+    // An authorized shell plan cannot override a deny on a direct child
+    // invocation made by the host (private verifier, dependency step or MCP).
+    // Check both steps before the first runs, prior to any sandbox wrapping.
+    for (const { executable, args } of commands) {
+      if (decideCodingCommand({
+        rules: this.commandRules,
+        mode: 'ask',
+        sandboxed: plan.profile.kind !== 'trusted_local',
+        executable,
+        args,
+      }) === 'deny') throw new Error('Command conflicts with a deny rule')
+    }
     const corepackDirectory = plan.corepackHome ? path.dirname(await codingFilePath(cwd, `${codingCorepackHome}/.path-check`)) : undefined
     await mkdir(this.root, { recursive: true, mode: 0o700 })
     const privateHome = path.join(this.root, 'home'); await mkdir(privateHome, { recursive: true, mode: 0o700 })
     const emptyConfig = path.join(this.root, 'empty-gitconfig'); await writeFile(emptyConfig, '', { mode: 0o600 })
-    if (plan.preparation && (!plan.preparation.executable || plan.preparation.executable.includes('\0') || plan.preparation.args.some(arg => typeof arg !== 'string' || arg.includes('\0')) || !Number.isSafeInteger(plan.preparation.timeoutMs) || plan.preparation.timeoutMs < 1 || plan.preparation.timeoutMs > 30 * 60_000)) throw new Error('Invalid dependency command')
-    let commands = [...(plan.preparation ? [plan.preparation] : []), { executable: plan.executable, args: plan.args }].map(({ executable, args }) => ({ executable, args }))
     if (this.stageOfflinePackages && !transport && plan.profile.kind === 'os_sandbox' &&
         plan.profile.network === 'none' && corepackDirectory && runsIsolatedInstall(commands[0]!)) {
       await this.stageOfflinePackages(cwd, signal)

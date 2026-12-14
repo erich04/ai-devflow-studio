@@ -1,5 +1,6 @@
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
+import { nodeCorrection } from './harness/node-problems'
 import { codingDigest, snapshotCodingTree, type CodingCandidateWorkspace } from './coding-candidate-workspace'
 import { codingDependencyCacheOptions, codingDependencyPlan, prepareCodingDependencies } from './coding-dependency-preparation'
 import { captureCodingDependencySeed, restoreCodingDependencySeed } from './coding-dependency-seed'
@@ -33,17 +34,6 @@ export async function prepareIndependentDependencies(input: {
     const prepared = await prepareCodingDependencies({ directory, profile, excludedPaths: base.excludedPaths, runner, operationId: input.operationId, plan, signal, final: true })
     if (prepared.logId) await captureCodingDependencySeed({ workspace, directory, plan, preparationLogId: prepared.logId, signal })
   } finally { await rm(directory, { recursive: true, force: true }) }
-}
-
-function nodeCorrection(category:string) {
-  switch(category) {
-    case 'MissingImport': return 'MissingImport. Use await import with an existing path relative to the project root, including its extension.'
-    case 'UnknownBinding': return 'UnknownBinding. Only check is supplied. Define each other name locally and do not use require in an ES module.'
-    case 'TypeError': return 'TypeError. Verify export names, argument order, return types and asynchronous results against the original API.'
-    case 'SyntaxError': return 'SyntaxError. Submit the body of an async function with dynamic imports. Omit Markdown, static imports and test runner wrappers.'
-    case 'NoAssertion': return 'NoAssertion. Execute at least one check(boolean) on every path. Assertions registered through a test runner do not count.'
-    default: return 'Check ESM paths and fixture setup.'
-  }
 }
 
 export function classifyIndependentPreflight(

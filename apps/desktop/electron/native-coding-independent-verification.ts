@@ -5,8 +5,9 @@ import { assembleSelection } from './harness/coverage-repair'
 import { validPrivateAuthorTurn, type PrivateAuthorTurn } from './native-coding-author-continuation'
 import { requestsTimeBoundary, hasClockStimulus } from './native-coding-clock-fixtures'
 import { hasCommitThenLostReply, lostReplyHelper, requestsLostAcknowledgement } from './harness/lost-reply'
-import { testSelection } from './harness/extra-tests'
+import { nodeTestFiles, testSelection } from './harness/extra-tests'
 import { rootImportExample } from './harness/entry-points'
+import { nodeProblem } from './harness/node-problems'
 import { checkFieldRepair } from './harness/field-repair'
 import { checkFixtureInputs } from './harness/fixture-inputs'
 import { checkObservedResultFields } from './native-coding-output-assertions'
@@ -121,12 +122,12 @@ export function needsIndependentChecks(session: NativeCodingSession): boolean {
 }
 type VerificationBinding = NonNullable<NativeCodingSession['binding']>
 
-// Version 5 stored the consent for offline containers only. A pending or
-// resumed v5 session cannot gain an extra execution on the system sandbox.
+// Existing grants are immutable. v5 covered containers, v6 also covered
+// recognized test suites. v7 distinguishes explicit paths from test discovery.
 export function nodePreflightOffer(version: VerificationBinding['independentVerificationVersion'], command: string) {
   return {
-    container: version === 5 || version === 6,
-    sandbox: version === 6 && testSelection(command)?.runner === 'node',
+    container: version === 5 || version === 6 || version === 7,
+    sandbox: version === 7 ? Boolean(nodeTestFiles(command)) : version === 6 && testSelection(command)?.runner === 'node',
   }
 }
 export function authorizedNodePreflight(binding: VerificationBinding) {
@@ -179,7 +180,10 @@ export async function independentCheckRequest(session: NativeCodingSession, work
   // budget with unrelated suites before the author ever sees the target code.
   const mentioned = [...binding.context.project.testCommand.matchAll(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?)/gu)].map(match => match[0].replace(/^(?:\.\/)+/u, '')).filter(file => available.has(file))
   const packageFile = eligible.find(file => file.path === 'package.json')
-  if (binding.independentVerificationVersion !== undefined && packageFile && /\bvitest\b/u.test(binding.context.project.testCommand)) {
+  // A directory named vitest in a Node suite does not select the Vitest runner.
+  const command = binding.context.project.testCommand
+  if (binding.independentVerificationVersion !== undefined && packageFile &&
+      !/^node\s+--test(?:\s|$)/u.test(command) && /\bvitest\b/u.test(command)) {
     const manifest = JSON.parse((await workspace.blob(packageFile.hash)).toString('utf8')) as { dependencies?: Record<string, unknown>; devDependencies?: Record<string, unknown> }
     const target = mentioned.find(file => /\.(?:test|spec)\.tsx?$/u.test(file))
     if (target && (manifest.dependencies?.vitest || manifest.devDependencies?.vitest)) source.adapter = { kind: 'vitest', directory: path.posix.dirname(target), extension: mentioned.some(file => file.endsWith('.test.tsx') || file.endsWith('.spec.tsx')) ? 'tsx' : 'ts' }
@@ -559,9 +563,7 @@ export function independentCheckResult(plan: FrozenIndependentChecks, nonce: str
     // category can reach the private author. Never forward the stack or log.
     const problem = rows.find(row => row.invalid || row.assertions === 0)
     if (problem && report) {
-      const reason = problem.reason
-      report(!problem.invalid ? 'NoAssertion' : typeof reason==='string' &&
-        ['MissingImport','UnknownBinding','TypeError','SyntaxError'].includes(reason) ? reason : 'RuntimeError')
+      report(!problem.invalid ? 'NoAssertion' : nodeProblem(problem.reason))
     }
     const failed = rows.filter(row => !row.passed && !invalid.includes(row.id)).map(row => row.id)
     return { planDigest: plan.digest, status: invalid.length || !failed.length && (receipt.status !== 'passed' || receipt.exitCode !== 0) ? 'invalid' : failed.length ? 'failed' : 'passed',
