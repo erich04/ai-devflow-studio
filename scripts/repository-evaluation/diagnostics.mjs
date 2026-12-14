@@ -72,6 +72,22 @@ export function editReply(model) {
   return keys === 'changes stateVersion summary' && Object.keys(value).length === 3 ? 'changes' : 'other'
 }
 
+// A request or an unchanged rewrite is not evidence of a candidate edit.
+export function changedCandidate({ name, status, result, error }) {
+  return (
+    status === 'completed' &&
+    ['write_file', 'apply_patch', 'retry_last_write', 'delete_file', 'rename_file', 'merge_task'].includes(name) &&
+    !error &&
+    !result?.error &&
+    !result?.denied &&
+    result?.executed !== false &&
+    !result?.conflicts &&
+    !result?.alreadyMerged &&
+    Array.isArray(result?.changedPaths) &&
+    result.changedPaths.some((p) => typeof p === 'string' && p)
+  )
+}
+
 // These events can coincide or occur out of order. Keep attempts separate
 // from approved handoff and never promote a tool receipt to a delivery.
 export function nativeProgress(root, authors) {
@@ -89,12 +105,7 @@ export function nativeProgress(root, authors) {
         /^[a-f0-9]{64}$/u.test(result.hash) &&
         (typeof result.content === 'string' || Array.isArray(result.ranges)),
     ),
-    edited: successful.some(
-      ({ name, result }) =>
-        ['write_file', 'apply_patch', 'retry_last_write', 'delete_file', 'rename_file', 'merge_task'].includes(name) &&
-        Array.isArray(result.changedPaths) &&
-        result.changedPaths.length > 0,
-    ),
+    edited: completed.some(changedCandidate),
     ranPlan: successful.some(
       ({ name, input, result, id }) =>
         (name === 'run_test_plan' || (name === 'run_command' && input?.planIndex === 0)) &&

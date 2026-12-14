@@ -96,6 +96,13 @@ it('keeps private plan errors apart from a lost root request without disclosing 
     nativeProgress({ ...root, toolReceipts: [done('retry', 'retry_last_write', result)] }, [])?.edited
   expect(retried({ changedPaths: ['PRIVATE'] })).toBe(true)
   expect(retried({ error: 'stale' })).toBe(false)
+  for (const result of [
+    { changedPaths: [''] },
+    { changedPaths: 'PRIVATE' },
+    { changedPaths: ['PRIVATE'], alreadyMerged: true },
+    { changedPaths: ['PRIVATE'], conflicts: ['PRIVATE'] },
+  ])
+    expect(retried(result)).toBe(false)
   root.toolReceipts.push(
     done('5', 'write_file', { changedPaths: ['PRIVATE'] }),
     done('6', 'run_test_plan', { id: 'x:6', status: 'failed' }),

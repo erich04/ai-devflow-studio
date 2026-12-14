@@ -223,6 +223,26 @@ it('recognizes unchanged new-test failures across real Node timings and differen
     session.toolReceipts.at(-1)!.input = { path: original }
     expect(developmentState(session, 8).action).toBe(first.action)
   }
+  const beforePages = session.toolReceipts.length
+  const page = (startLine: number, nextLine: number | null, hash = read.hash, revision = read.revision) => {
+    const content = nextLine ? Array(nextLine - startLine).fill('line').join('\n') : 'last'
+    record('page-' + startLine, 'read_file', { ...read, startLine, nextLine, content, hash, revision })
+    session.toolReceipts.at(-1)!.input = { path: original, startLine }
+  }
+  page(1, 401)
+  page(401, null, 'd'.repeat(64))
+  page(401, null, read.hash, 'v0')
+  page(402, null)
+  expect(developmentState(session, 8).action).toBe(first.action)
+  page(401, null)
+  expect(developmentState(session, 8).action).toContain('test/new.test.mjs:8')
+  session.toolReceipts.length = beforePages
+  page(301, null)
+  page(1, 201)
+  expect(developmentState(session, 8).action).toBe(first.action)
+  page(151, 301)
+  expect(developmentState(session, 8).action).toContain('test/new.test.mjs:8')
+  session.toolReceipts.length = beforePages
   record('read-it', 'read_file', read)
   session.toolReceipts.at(-1)!.input = { path: original }
   const focused = developmentState(session, 8)

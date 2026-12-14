@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
+import { changedCandidate } from './diagnostics.mjs'
 import { assessFiles } from './judge.mjs'
 import { assertClosed } from './closure.mjs'
 import { readJson, fileSha } from './study.mjs'
@@ -12,17 +13,7 @@ import { screenRequest } from './outbound.mjs'
 // A request to write can be rejected. Native receipts are durable but lack a
 // per-tool timestamp. Bound the actual event by messages on either side.
 export function nativeWindow(receipts, models, start) {
-  const edit = receipts.find(
-    (r) =>
-      r.effect === 'write' &&
-      r.status === 'completed' &&
-      !r.error &&
-      !r.result?.error &&
-      r.result?.executed !== false &&
-      !r.result?.denied &&
-      ['write_file', 'apply_patch', 'retry_last_write', 'delete_file', 'rename_file'].includes(r.name) &&
-      r.result?.changedPaths?.some((p) => typeof p === 'string' && p),
-  )
+  const edit = receipts.find((r) => r.effect === 'write' && r.name !== 'merge_task' && changedCandidate(r))
   if (!edit) return null
   const main = models.filter((m) => m.request?.nativeOperation?.purpose === 'coding')
   const replies = main.filter((m) =>

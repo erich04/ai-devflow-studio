@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { canRetryWrite, resolveRetryWrite } from './rejected-write'
+import { canRetryWrite, resolveRetryWrite, retryContentHint } from './rejected-write'
 import type { NativeCodingSession } from '../native-coding-session'
 import { expect, it } from 'vitest'
 import { codingHarnessFixture, codingToolReply as call } from '../native-coding-test-fixture'
@@ -85,6 +85,14 @@ it('offers the rejected text for one explicit new call, keeping the normal schem
     })
     expect(menus.flatMap((menu, index) => (menu ? [index] : []))).toEqual([3])
     expect(canRetryWrite(pending!)).toBe(true)
+    const binary = structuredClone(pending!)
+    const rejected = binary.toolReceipts.at(-1)!
+    rejected.status = 'started'
+    delete rejected.result
+    expect(retryContentHint(binary, rejected.id, codingDigest(broken), read)).toBe(contentRef)
+    rejected.input.content = 'first\0second'
+    rejected.inputDigest = codingDigest(JSON.stringify(rejected.input))
+    expect(retryContentHint(binary, rejected.id, codingDigest(broken), read)).toBeUndefined()
     const replayInput = row('retry')!.input
     const checkpoint = structuredClone(pending!)
     const assistant = current!.transcript.find((m) => m.role === 'assistant' && m.tool_calls?.[0]?.id === 'retry')!

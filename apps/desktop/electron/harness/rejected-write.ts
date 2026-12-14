@@ -1,5 +1,5 @@
 import { retryWrite } from './file-edits'
-import { codingDigest } from '../coding-candidate-workspace'
+import { codingDigest, isBinaryContent } from '../coding-candidate-workspace'
 import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
 import { expectedFileDigest } from './edit-reference'
 import { CodingEditPreconditionError } from './exact-patch'
@@ -43,7 +43,8 @@ function proposal(session: NativeCodingSession, index: number) {
     mode !== undefined ||
     typeof content !== 'string' ||
     !content ||
-    content.length > 120000
+    content.length > 120000 ||
+    isBinaryContent(Buffer.from(content))
   )
     return
   const seen = textRead(session, read, path)

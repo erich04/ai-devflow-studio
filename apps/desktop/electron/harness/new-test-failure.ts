@@ -42,18 +42,38 @@ function inspectedAfterFailure(
   run: PublicCheck,
   path: string,
 ) {
-  return receipts.some((receipt, i) => {
-    if (i <= run.observedAt || receipt.name !== 'read_file') return false
-    const page = textRead(session, receipt, path)?.result
-    return (
-      page &&
-      page.revision === run.digest &&
-      page.startLine === 1 &&
-      page.nextLine === null &&
-      typeof page.content === 'string' &&
-      page.content.length > 0
+  // A read covers at most 400 lines. Pages can overlap or arrive out of order,
+  // but the chain must cover line one through EOF on one verified snapshot.
+  const pages = new Map<string, Array<{ start: number; next: number | null }>>()
+  for (let i = run.observedAt + 1; i < receipts.length; i++) {
+    const receipt = receipts[i]!
+    if (receipt.name !== 'read_file') continue
+    const seen = textRead(session, receipt, path)
+    if (!seen || seen.result.revision !== run.digest) continue
+    const { startLine: start, nextLine: next, content } = seen.result
+    if (
+      typeof start !== 'number' ||
+      !Number.isSafeInteger(start) ||
+      start < 1 ||
+      start !== (receipt.input.startLine ?? 1) ||
+      typeof content !== 'string' ||
+      (!content && start === 1 && next === null) ||
+      (next !== null && (typeof next !== 'number' || next !== start + content.split('\n').length))
     )
-  })
+      continue
+    const parts = pages.get(seen.hash) ?? []
+    parts.push({ start, next })
+    pages.set(seen.hash, parts)
+  }
+  for (const parts of pages.values()) {
+    let uncovered = 1
+    for (const { start, next } of parts.sort((a, b) => a.start - b.start)) {
+      if (start > uncovered) break
+      if (next === null) return true
+      uncovered = Math.max(uncovered, next)
+    }
+  }
+  return false
 }
 
 function observation(parsed: ReturnType<typeof report>) {
