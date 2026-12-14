@@ -1,0 +1,178 @@
+// @vitest-environment node
+import { expect, it } from 'vitest'
+import { createNativeCodingSession, type CodingToolReceipt } from '../native-coding-session'
+import type { IndependentCheckResult } from '../native-coding-independent-verification'
+import { developmentState } from './development'
+
+function submitted(status: IndependentCheckResult['status'] = 'failed') {
+  const now = new Date().toISOString()
+  const session = createNativeCodingSession({
+    id: 'demo',
+    codingRunId: 'run',
+    workflowRunId: 'workflow',
+    nodeId: 'build',
+    localProjectId: 'local',
+    providerId: 'provider',
+    model: 'model',
+    objective: 'Fix the cache.',
+    now,
+  })
+  const { objectiveVersion } = session
+  const manifest = { schemaVersion: 1 as const, files: [], excludedPaths: [], digest: 'snapshot' }
+  const revision = {
+    schemaVersion: 1 as const,
+    id: 'rev',
+    sessionId: session.id,
+    codingRunId: session.codingRunId,
+    objectiveVersion,
+    policyVersion: 3,
+    baseCommitSha: 'head',
+    base: { ...manifest, digest: 'base' },
+    target: manifest,
+    operations: [],
+    testPlanDigest: 'plan',
+    summary: 'Update',
+    createdAt: now,
+    digest: 'revision',
+  }
+  session.revisions.push(revision)
+  function event(name: string, result: object, effect: CodingToolReceipt['effect']) {
+    session.toolReceipts.push({
+      id: String(session.toolReceipts.length),
+      name,
+      input: {},
+      inputDigest: 'a'.repeat(64),
+      effect,
+      status: 'completed',
+      objectiveVersion,
+      result,
+    })
+  }
+  const edit = (revision: string, changedPaths = ['cache.ts']) =>
+    event('apply_patch', { revision, changedPaths }, 'write')
+  function run(snap = 'snapshot', exitCode = 0) {
+    event(
+      'run_test_plan',
+      {
+        id: session.id + ':' + session.toolReceipts.length,
+        startRevision: snap,
+        status: exitCode ? 'failed' : 'passed',
+        exitCode,
+        ...(exitCode && { output: 'SyntaxError: invalid source', phase: 'command' }),
+      },
+      'command',
+    )
+  }
+  edit('snapshot')
+  run()
+  event('propose_changeset', { revisionId: revision.id, digest: revision.digest }, 'write')
+  session.deliveryEvidence.push({
+    schemaVersion: 1,
+    id: 'proof',
+    revisionDigest: revision.digest,
+    testPlanDigest: 'plan',
+    approvalId: 'allow',
+    status: 'test_failed',
+    targetDigest: manifest.digest,
+    verificationBefore: manifest.digest,
+    verificationAfter: manifest.digest,
+    deliveryAfter: null,
+    startedAt: now,
+    completedAt: now,
+    result: {
+      exitCode: 1,
+      logId: 'log',
+      status: status === 'cancelled' ? 'cancelled' : 'failed',
+      independentVerification: {
+        planDigest: 'sealed',
+        status,
+        checkedCriteria: ['hidden-id'],
+        failedCriteria: ['hidden-id'],
+        failedRequirements: [{ id: 'hidden-id', sourceRef: 'isolated', text: 'untrusted diagnostic' }],
+      },
+    },
+  })
+  return { session, edit, run, state: () => developmentState(session, 10) }
+}
+
+it('keeps a rejected revision in repair even after repeated successful public runs', () => {
+  const { run, state } = submitted()
+  for (let i = 0; i < 4; i++) {
+    const view = state()
+    expect.soft(view).toMatchObject({
+      next: i < 2 ? 'repair_behavior' : 'replan',
+      failure: 'assertion',
+      publicRun: 'passed, independent verification failed',
+    })
+    expect.soft(view.action).toMatch(/independent/i)
+    expect(JSON.stringify(view)).not.toMatch(/hidden-id|isolated|untrusted diagnostic|sealed/)
+    run()
+  }
+})
+
+it('checks the actual snapshot after an identical rewrite or a revert and releases the hint after a real edit', () => {
+  const { edit, run, state } = submitted()
+  edit('snapshot', [])
+  run()
+  expect.soft(state().next).toBe('repair_behavior')
+  edit('updated')
+  expect(state()).not.toHaveProperty('failure')
+  run('updated')
+  expect(state().next).toBe('propose')
+  edit('snapshot')
+  run()
+  expect(state().next).toBe('repair_behavior')
+})
+
+it('preserves the more immediate diagnosis without treating that public run as independent', () => {
+  const { run, state } = submitted()
+  run('snapshot', 1)
+  expect(state()).toMatchObject({ next: 'repair_syntax' })
+  run()
+  expect(state()).toMatchObject({ next: 'repair_behavior' })
+})
+
+it.each(['invalid', 'cancelled', 'timed_out'] as const)(
+  'never attributes %s independent checks to a behavioral defect',
+  (status) => {
+    const { state } = submitted(status)
+    expect(state()).toMatchObject({ next: status === 'timed_out' ? 'narrow_check' : 'reconcile' })
+    expect(state().publicRun).not.toMatch(/pending|verification failed/)
+  },
+)
+
+it('ignores superseded evidence and prior objectives', () => {
+  const { session, state } = submitted()
+  session.deliveryEvidence.push({ ...session.deliveryEvidence[0]!, id: 'success', status: 'technical_completed' })
+  expect(state().next).not.toBe('repair_behavior')
+  session.deliveryEvidence.pop()
+  session.objectiveVersion++
+  expect(state()).not.toHaveProperty('failure')
+})
+
+it('counts two distinct matching launches rather than old log pages or checks on another tree', () => {
+  const { run, state, session } = submitted()
+  run('different')
+  run()
+  const last = session.toolReceipts.at(-1)!
+  for (const id of ['first', 'second']) {
+    session.toolReceipts.push({
+      ...last,
+      effect: 'read',
+      name: 'read_command',
+      id,
+      result: { receipt: last.result },
+    })
+  }
+  expect(state().next).toBe('repair_behavior')
+  run()
+  expect(state().next).toBe('replan')
+})
+
+it('keeps a failed public command separate from a rejected independent check', () => {
+  const { session, state, run } = submitted()
+  delete session.deliveryEvidence[0]!.result!.independentVerification
+  run()
+  expect(state().publicRun).not.toContain('independent verification failed')
+  expect(state().next).toBe('propose')
+})

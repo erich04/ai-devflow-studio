@@ -1,3 +1,4 @@
+import { deliveryAdvice } from './delivery-repair'
 import { SyntaxHistory } from './syntax-history'
 import { experienceAdvice } from './experience'
 import { decideDevelopment, type DevelopmentFailure, type NativeConversationRequest } from '@ai-devflow/shared'
@@ -59,12 +60,6 @@ export function developmentState(session: NativeCodingSession, remaining: number
     repeats = 0
     for (let i = publicChecks.length - 1; i >= 0 && publicChecks[i]?.signature === latestCheck.signature; i--) repeats++
   }
-  const revision = session.revisions.filter(r => r.objectiveVersion === session.objectiveVersion).at(-1)
-  if (revision && !failure && session.deliveryEvidence.some(e => e.revisionDigest === revision.digest && e.status === 'test_failed' &&
-    e.result?.independentVerification?.status !== 'invalid' && e.result?.status !== 'cancelled')) {
-    const proposed = receipts.findIndex(r => r.name === 'propose_changeset' && row(r.result)?.revisionId === revision.id)
-    if (proposed >= 0 && proposed >= latestEdit && proposed > (latestCheck?.index ?? -1)) failure = 'assertion'
-  }
   const outstanding=syntaxHistory.latest()
   if (outstanding && (!failure || failure === 'syntax' || issueIndex <= latestEdit)) {
     failure='syntax'
@@ -74,14 +69,17 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const stale = !!(latestCheck?.passed && launch?.candidateTests && !observedSelection(receipts, latestCheck))
   const checked = latestCheck?.passed === true && !stale
   const requested = testDelivery(session)
+  const delivery = deliveryAdvice(session, receipts, latestEdit, publicChecks, checked)
+  const repair = failure ? undefined : delivery?.step
+  failure ??= delivery?.failure
   const step = failure ? undefined : nextCheck(session, requested, touched, latestCheck, receipts, stale)
-  const suggested = step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
+  const suggested = repair ?? step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
   const experience = experienceAdvice(session,destination)
   const counterexamples = relevantProbes(session)
   return { ...suggested, ...(outstanding && {syntax:outstanding.location}), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {
     next: 'clarify' as const, action: 'Confirm which conflicting directive applies before editing.',
   }), ...(failure && { failure, repeats }), reads: sources.size, changedFiles: touched.size,
-    ...(checked && { publicRun: 'passed, pending independent verification' }),
+    ...(checked && { publicRun: delivery?.publicRun ?? 'passed, pending independent verification' }),
     ...(Object.keys(requested).length && {deliveryRequirements: {
        ...(requested.run && {run:'Run the saved plan after the final edit. Verify the result before submission.'}),
        ...(requested.fresh && {fresh:'Create a separate new test file. Exercise an existing public caller on both versions. Show the wrong result with an assertion on the original and the correct result after the fix. Avoid import or missing-function errors when adding an API.'}),
@@ -104,5 +102,5 @@ export function focusDevelopment(session: NativeCodingSession, turn: Turn, state
     last.name === 'propose_changeset' ? ['propose_changeset'] : edits.has(last.name) ? ['apply_patch', 'write_file'] : []
   if (!pause.length) return turn
   return { ...turn, tools: turn.tools.filter(t => !pause.includes(t.function.name)),
-    systemPrompt: turn.systemPrompt + '\n重复失败。仅本轮暂停同一动作，先换一个证据源核对假设或更新计划。' }
+    systemPrompt: turn.systemPrompt + '\n仅本轮暂停重复动作，先换一个证据源核对假设或更新计划。' }
 }
