@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest'
 import { codingDigest } from './coding-candidate-workspace'
-import { fixtureTemplate, FixtureCaseCorrection } from './native-coding-fixture-cases'
+import { fixtureTemplate, FixtureCaseCorrection, partialFixtureCases } from './native-coding-fixture-cases'
 import {
   fixtureChecksFromResponse,
   validateFrozenIndependentChecks,
@@ -90,6 +90,16 @@ it('retains a valid private variation while correcting its sibling and freezes o
       ],
     }),
   ).toThrow(/partial/)
+  const beforeUpgrade = partialFixtureCases(correction!.partial.selectionDigest, [
+    { ...correction!.partial.cases[0]!, body: "const value=2\nexpect(value).toBe(1)\nimport 'whole-file'" },
+  ])
+  const second = reply([{ ...first, scenario: 's2' }])
+  expect(() => fixtureChecksFromResponse({ ...p, partial: beforeUpgrade }, second, now, true)).toThrow(
+    expect.objectContaining({
+      message: expect.stringMatching(/s1: .*callback line 3.*import/i),
+      partial: expect.objectContaining({ cases: [expect.objectContaining({ scenario: 's2' })] }),
+    }),
+  )
   const retry = { ...p, partial: correction!.partial }
   expect(() => fixtureChecksFromResponse(retry, reply([first]), now)).toThrow()
   const plan = fixtureChecksFromResponse(retry, reply([{ ...first, scenario: 's2' }]), now)
@@ -116,7 +126,7 @@ it('retains a valid private variation while correcting its sibling and freezes o
   expect(broken.feedback).toMatch(/case-1.*declared fail.*observed pass/i)
 })
 
-it.each(['resubmit', 'amend', 'restart', 'field', 'last-case', 'still-broken'])('corrects cases through the governed plan-authoring loop (%s)', async (mode) => {
+it.each(['resubmit', 'amend', 'restart', 'field', 'last-case', 'still-broken', 'module'])('corrects cases through the governed plan-authoring loop (%s)', async (mode) => {
   const deps = await import('./coding-dependency-preparation')
   const { symlink, rm } = await import('node:fs/promises')
   const path = await import('node:path')
@@ -212,6 +222,12 @@ it.each(['resubmit', 'amend', 'restart', 'field', 'last-case', 'still-broken'])(
         expect(form.fixtures).toHaveLength(1)
         return codingToolReply('revised', 'submit_fixture_cases', { cases: [changed, { ...changed, scenario: 's2' }] })
       }
+      if (mode === 'module') {
+        if (cases === 1) return codingToolReply('whole-file', 'submit_fixture_cases', {
+          cases: [changed, { scenario: 's2', baseline: 'fail', append: "import { expect } from 'vitest'\nexpect(value).toBe('changed')" }],
+        })
+        expect(form.correction).toMatch(/s2: .*callback line .*import.*export/i)
+      }
       if (cases === 1)
         return codingToolReply('partial', 'submit_fixture_cases', {
           cases: [
@@ -282,6 +298,10 @@ it.each(['resubmit', 'amend', 'restart', 'field', 'last-case', 'still-broken'])(
     expect(state.plans[0]?.checks[1]?.body).toContain(
       mode === 'field' ? 'readOrder({orders:[{id:target.id' : "const value='changed'",
     )
+    if (mode === 'module') {
+      expect(state.drafts?.filter((d) => d.preflightStatus).map((d) => d.preflightStatus)).toEqual(['valid'])
+      expect(state.drafts?.find((d) => d.partial)?.feedback).toMatch(/callback line/i)
+    }
     if (['restart', 'last-case', 'still-broken'].includes(mode))
       expect(state.drafts?.filter((d) => d.feedback.includes('out of bounds'))).toHaveLength(2)
     else expect(state.drafts?.find((d) => d.partial)?.partial?.cases.map((c) => c.scenario)).toEqual(['s1'])

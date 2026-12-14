@@ -8,6 +8,7 @@ import {
   type PublicStoreRoundTrip,
 } from './native-coding-storage-fixtures'
 import ts from 'typescript'
+import { callbackScopeIssue } from './harness/callback-scope'
 import { observesPresentationProjection } from './native-coding-presentation-fixtures'
 import { codingSourceDiagnostics } from './coding-source-diagnostics'
 import { codingDigest } from './coding-candidate-workspace'
@@ -972,10 +973,29 @@ export function varyPublicFixture(control: string, edits: unknown, fileName = 'f
   return preservePublicAssertions(control, result, fileName)
 }
 
+const callbackPrefix = 'async function exercise(){\n'
+
+function callbackFile(fileName: string, body: string) {
+  return ts.createSourceFile(
+    fileName,
+    callbackPrefix + body + '\n}',
+    ts.ScriptTarget.Latest,
+    true,
+    fileName.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  )
+}
+
+export function checkedCallbackFile(fileName: string, body: string) {
+  const file = callbackFile(fileName, body)
+  const issue = callbackScopeIssue(file)
+  if (issue) throw new InvalidFixtureDraft(issue)
+  return file
+}
+
 function preservePublicAssertions(control: string, result: string, fileName: string) {
   type Capture = { start: number; end: number; subject: string }
   type Assertion = { key: string; line: number; promised?: string; capture?: Capture }
-  const prefix = 'async function exercise(){\n'
+  const prefix = callbackPrefix
   const bytes = Buffer.from(prefix + result + '\n}')
   const syntax = codingSourceDiagnostics(fileName, bytes, codingDigest(bytes))
   if (syntax?.status === 'syntax_error' && 'diagnostics' in syntax && syntax.diagnostics[0]) {
@@ -984,14 +1004,7 @@ function preservePublicAssertions(control: string, result: string, fileName: str
       `Variation syntax error after applying edits at callback line ${Math.max(1, line - 1)}, column ${column} (TS${code}). Use original callback line numbers for the correction.`,
     )
   }
-  function assertions(body: string): Assertion[] {
-    const file = ts.createSourceFile(
-      fileName,
-      prefix + body + '\n}',
-      ts.ScriptTarget.Latest,
-      true,
-      fileName.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-    )
+  function assertions(file: ts.SourceFile): Assertion[] {
     const found: Assertion[] = []
     function signature(node: ts.Node): string {
       const children = node.getChildren(file)
@@ -1059,8 +1072,8 @@ function preservePublicAssertions(control: string, result: string, fileName: str
     visit(file)
     return found
   }
-  const expected = assertions(control),
-    actual = assertions(result),
+  const expected = assertions(callbackFile(fileName, control)),
+    actual = assertions(checkedCallbackFile(fileName, result)),
     captures: Capture[] = []
   if (!expected.length) throw new InvalidFixtureDraft('Public fixture has no supported original assertion')
   let at = 0

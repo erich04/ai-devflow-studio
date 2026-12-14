@@ -228,3 +228,39 @@ it('reports original edit coordinates and the actual callback boundary without p
   expect(()=>varyPublicFixture('setup()\nverify()',[{line:4,deleteCount:1,insert:'private'}])).toThrow(/line 4.*1.*2.*append.*3/u)
   expect(()=>varyPublicFixture('setup()\nverify()',[{line:3,deleteCount:1,insert:'private'}])).toThrow(/deleteCount 0/u)
 })
+
+
+it.each([
+  "import { it as unrelatedCase } from 'test-suite'",
+  "import 'test-suite'",
+  "if (active) { import type { Hidden } from './test-suite' }",
+  "export { value }",
+  "export const other = 1",
+])('rejects a module declaration before retaining a callback variation (%s)', (insert) => {
+  const update = () => varyPublicFixture('const value=1\nexpect(value).toBe(1)', [{ line: 3, deleteCount: 0, insert }])
+  expect(update).toThrow(/callback line 3.*import.*export/i)
+  expect(update).not.toThrow(/test-suite|unrelatedCase/)
+})
+
+it('keeps the whole variation inside the public callback', () => {
+  const update = () => varyPublicFixture('expect(true).toBe(true)', [
+    { line: 2, deleteCount: 0, insert: '}\nfunction unrelated() {' },
+  ])
+  expect(update).toThrow(/inside.*callback/)
+})
+
+it('flags a copied local declaration while permitting destructured keys, shadowing and dynamic imports', () => {
+  const original = 'const { id: value } = data\nexpect(value).toBe(1)'
+  const update = (insert: string) => varyPublicFixture(original, [{ line: 3, deleteCount: 0, insert }], 'order.test.ts')
+  expect(() => update('const [value] = more')).toThrow(/callback line 3.*declared.*line 1/i)
+  expect(() => update('let { entry: { id: value } } = more')).toThrow(/callback line 3.*declared.*line 1/i)
+  expect(() => update('const [other, other] = more')).toThrow(/already declared/i)
+  const ok = [
+    'const { value: fresh } = await import("./more")',
+    'const text = "import example from module"',
+    '// export { value }',
+    'if (fresh) { const value=2; expect(value).toBe(2) }',
+    'function read() { const value=3; return value }',
+  ].join('\n')
+  expect(update(ok)).toBe(original + '\n' + ok)
+})

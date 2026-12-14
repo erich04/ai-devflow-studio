@@ -23,7 +23,7 @@ import type { CodingCommandRunner, CodingExecutionProfile } from './coding-comma
 import type { NativeCodingSession } from './native-coding-session'
 import { checkOwnedFixtureInputs } from './native-coding-owned-fixtures'
 import { fixturePlanning, type AcceptancePlanning } from './native-coding-fixture-planning'
-import { sourceUnits, NoFixtureChangeWitness, fixtureWitness, FixtureCaseCorrection, partialFixtureCases, validPartialFixtureCases, type PartialFixtureCases, InvalidFixtureDraft, bindFixtureCases, bindFixtureContrast, requireNamedFixtureSubjects, varyPublicFixture, readFixtureSelection, requireOperationalSelection, separateOperationUnits, canBindFixtureSubject, requireStoredSelection, requireReplySelection, validSelectionRecord, validateCoverageBinding, type FixtureBinding, type FixtureSelection, type CoverageRecord } from './native-coding-fixture-cases'
+import { checkedCallbackFile, sourceUnits, NoFixtureChangeWitness, fixtureWitness, FixtureCaseCorrection, partialFixtureCases, validPartialFixtureCases, type PartialFixtureCases, InvalidFixtureDraft, bindFixtureCases, bindFixtureContrast, requireNamedFixtureSubjects, varyPublicFixture, readFixtureSelection, requireOperationalSelection, separateOperationUnits, canBindFixtureSubject, requireStoredSelection, requireReplySelection, validSelectionRecord, validateCoverageBinding, type FixtureBinding, type FixtureSelection, type CoverageRecord } from './native-coding-fixture-cases'
 
 export type IndependentCheckSource = {
   objectiveVersion: number; baselineDigest: string; sourceDigest: string
@@ -398,6 +398,7 @@ export function fixtureChecksFromResponse(
       try {
         if (!scenario || !fixture || !anchor?.control) throw new InvalidFixtureDraft('Retained public fixture is unavailable')
         const control = scopedPublicFixture(fixture.path, anchor.control, item.throughLine)
+        checkedCallbackFile(fixture.path, item.body)
         validateReply(fixture.path, item.body, scenario.units, !!anchor?.replySeam, !!item.contrast)
         checkObservedResultFields(fixture.path,control,item.body,approvedFor(scenario.units))
         checkFixtureInputs(planning.inputContracts,control,item.body,approvedFor(scenario.units))
