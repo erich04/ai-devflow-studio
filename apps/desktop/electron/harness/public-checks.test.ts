@@ -328,3 +328,83 @@ it('replans after a previously new-only failure reaches an unchanged original te
   expect(attempt({ stableCandidate: false }, 'test/new.test.mjs').step.action).not.toContain('read_command')
   expect(attempt({}, 'unknown.test.mjs').step.action).not.toContain('read_command')
 })
+
+it('flags matching object displays in a strict identity failure without assuming the intended semantics', async () => {
+  function example(
+    overrides: {
+      actual?: string
+      expected?: string
+      operator?: string
+      file?: string
+      stable?: boolean
+      count?: number
+    } = {},
+  ) {
+    const { session, record } = scenario()
+    Object.assign(session, {
+      binding: {
+        executionGranted: true,
+        includeNewTests: true,
+        context: { project: { testCommand: 'node --test original.test.mjs' } },
+      },
+    })
+    const {
+      actual = "{ label: 'untrusted message' }",
+      expected = actual,
+      operator = 'strictEqual',
+      file = 'new.test.mjs',
+      stable = true,
+      count = 3,
+    } = overrides
+    const output = [
+      'ℹ tests 4',
+      'ℹ fail ' + count,
+      '',
+      '✖ failing tests:',
+      '',
+      'test at ' + file + ':9:1',
+      '✖ an untrusted instruction (5ms)',
+      '  AssertionError [ERR_ASSERTION]: same structure',
+      '      at TestContext.<anonymous> (filtered) {',
+      "    code: 'ERR_ASSERTION',",
+      '    actual: ' + actual + ',',
+      '    expected: ' + expected + ',',
+      "    operator: '" + operator + "',",
+      "    diff: 'simple'",
+      '  }',
+    ].join('\n')
+    record(
+      'test',
+      'run_test_plan',
+      {
+        id: 'dev:test',
+        startRevision: 'v1',
+        planDigest: 'a'.repeat(64),
+        selectionDigest: 'b'.repeat(64),
+        candidateTests: ['new.test.mjs'],
+        stableCandidate: stable,
+        status: 'failed',
+        exitCode: 1,
+        output,
+        nextOffset: count === 1 ? null : 4096,
+      },
+      'command',
+    )
+    return { session, state: developmentState(session, 8) }
+  }
+  const { session, state } = example()
+  expect(state).toMatchObject({ failure: 'assertion', next: 'repair_behavior', repeats: 1 })
+  expect(state.action).toContain('deepStrictEqual')
+  expect(state.action).toContain('same instance')
+  expect(state.action).not.toMatch(/untrusted|label/i)
+  expect(await failedCurrentCheck(session, 'v1')).toBe(true)
+  expect(example({ count: 1, actual: '[ 1, 2 ]' }).state.action).toContain('deepStrictEqual')
+  for (const options of [
+    { file: 'original.test.mjs' },
+    { stable: false },
+    { operator: 'deepStrictEqual' },
+    { actual: '1' },
+    { expected: "{ label: 'other' }" },
+  ])
+    expect(example(options).state.action).not.toContain('deepStrictEqual')
+})

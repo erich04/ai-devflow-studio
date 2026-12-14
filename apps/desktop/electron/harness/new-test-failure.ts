@@ -86,6 +86,18 @@ function originalNowFails(
   }
 }
 
+// Node's spec reporter may print two different objects identically.
+// Keep this hint out of the verdict and never echo either value.
+function looksLikeIdentityComparison(block: string) {
+  const pair = /^    actual: (.+),\n    expected: (.+),\n    operator: 'strictEqual',?$/mu.exec(block)
+  const actual = pair?.[1]
+  return (
+    actual !== undefined &&
+    actual === pair?.[2] &&
+    ((actual.startsWith('{') && actual.endsWith('}')) || (actual.startsWith('[') && actual.endsWith(']')))
+  )
+}
+
 export function newTestFailure(session: NativeCodingSession, receipts: CodingToolReceipt[], runs: PublicCheck[]) {
   const binding = session.binding
   const last = runs.at(-1)
@@ -94,26 +106,28 @@ export function newTestFailure(session: NativeCodingSession, receipts: CodingToo
   if (suite?.runner !== 'node') return
   const current = report(receipts, last)
   if (!current) return
+  const added = current.blocks.filter((block) => {
+    const file = assertionFile(...block.split('\n', 3))
+    return file && current.files.includes(file)
+  })
+  const comparison = added.some(looksLikeIdentityComparison)
+    ? 'A new assertion uses strictEqual on objects that print alike. Check whether the contract requires the same instance. ' +
+      'If it requires matching fields, use deepStrictEqual with the same expected values. If identity matters, inspect the returned reference. '
+    : ''
   const key = observation(current)
   if (!key) {
     const regression = originalNowFails(receipts, runs.at(-2), last, suite.files, current)
     if (regression) return regression
     // Missing pages cannot identify a repeated failure. A visible new
     // assertion still warrants checking its premise before changing code.
-    if (
-      !current.paged ||
-      !current.blocks.some((block) => {
-        const file = assertionFile(...block.split('\n', 3))
-        return file && current.files.includes(file)
-      })
-    )
-      return
+    if (!added.length || !(current.paged || comparison)) return
     return {
       repeats: undefined,
       replan: false,
       action:
-        'A new test assertion failed. Check its inputs and expected result against the exact requirement, including boundary values. ' +
-        'Use read_command for unseen failures. Correct a mistaken expectation in your new test if necessary. ' +
+        (comparison ||
+          'A new test assertion failed. Check its inputs and expected result against the exact requirement, including boundary values. ') +
+        (current.paged ? 'Use read_command for unseen failures. ' : '') +
         'Keep original tests and coverage intact. Rerun the saved tests.',
     }
   }
@@ -124,7 +138,8 @@ export function newTestFailure(session: NativeCodingSession, receipts: CodingToo
   const example = redactSensitiveText(suite.files[0]!).value
   const action =
     (repeats > 1 ? 'Same assertions failed again. Change strategy. ' : '') +
-    'An assertion in your new tests failed. Read the original public test ' +
+    (comparison || 'An assertion in your new tests failed. ') +
+    'Read the original public test ' +
     example +
     ' and compare its calls with yours. Trace the inputs and expected values step by step against the requirement. ' +
     'Fix the implementation or a mistaken test assumption with evidence. Do not weaken or remove coverage. Rerun the saved tests.'
