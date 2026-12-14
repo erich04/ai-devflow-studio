@@ -35,6 +35,24 @@ it('pages beyond the initial files and applies a digest-bound edit through the e
   expect((await workspace.read('14.txt')).bytes.toString()).toBe('updated')
   const refreshed = await tools.execute('read_file', { path: '14.txt' }, context('refresh')) as { hash: string }
   await tools.execute('apply_patch', { path: '14.txt', before: 'updated', after: 'repaired', expectedHash: refreshed.hash }, context('repair'))
+  const multi = {
+    path: '13.txt',
+    expectedHash: codingDigest('value 13'),
+    before: 'value ',
+    after: 't',
+    additional: [{ before: '13', after: 'ail' }],
+  }
+  await expect(
+    tools.execute(
+      'apply_patch',
+      { ...multi, additional: [{ before: 'private-absent', after: 'z' }] },
+      context('bad-part'),
+    ),
+  ).rejects.toThrow('Patch context was not found')
+  expect((await workspace.read('13.txt')).bytes.toString()).toBe('value 13')
+  await tools.execute('apply_patch', multi, context('multi'))
+  expect((await workspace.read('13.txt')).bytes.toString()).toBe('tail')
+  await expect(tools.execute('apply_patch', multi, context('stale-multi'))).rejects.toThrow('File hash mismatch')
   // Arbitrary handler errors still use the registry's redacted failure boundary.
   await expect(tools.execute('read_file', { path: '../private-secret-name' }, context('outside-scope'))).rejects.toThrow('Native Tool execution failed: handler_failed')
   // Safe diagnostics must stay inside the same audited failure boundary.

@@ -37,6 +37,37 @@ it('reports a real candidate syntax error immediately after writing and preserve
     const repaired = await tools.execute('apply_patch', { path: 'clock.ts', expectedHash: written.hash, before: 'unixTimestamp Millisecond', after: 'unixTimestampMilliseconds' }, { session, operationId: 'repair-clock', signal: new AbortController().signal })
     expect(repaired).toMatchObject({ sourceDiagnostics: [{ path: 'clock.ts', hash: codingDigest(original), status: 'no_syntax_errors', diagnostics: [] }] })
 
+    const code = 'const flag = true\nfunction check() {\n  return flag\n}\n'
+    await tools.execute(
+      'write_file',
+      { path: 'check.ts', expectedHash: '', content: code },
+      { session, operationId: 'add-check', signal: new AbortController().signal },
+    )
+    const rewrite = {
+      path: 'check.ts',
+      expectedHash: codingDigest(code),
+      content: '// formatting\n' + code.replace('return flag', 'return !flag'),
+    }
+    const rewritten = await tools.execute('write_file', rewrite, {
+      session,
+      operationId: 'rewrite-check',
+      signal: new AbortController().signal,
+    })
+    expect(rewritten).toMatchObject({ reviewRewrite: { lines: [4], total: 1 } })
+    const recovery = await tools.reconcile!(
+      {
+        id: 'rewrite-check',
+        name: 'write_file',
+        input: rewrite,
+        inputDigest: codingDigest(JSON.stringify(rewrite)),
+        objectiveVersion: session.objectiveVersion,
+        effect: 'write',
+        status: 'started',
+      },
+      (await store.getNativeCodingSession(session.id))!,
+    )
+    expect(recovery).toEqual({ state: 'completed', result: rewritten })
+
     const marker = path.join(root, 'must-not-execute')
     const content = `import { writeFileSync } from 'node:fs'; import value from './missing-dependency'; writeFileSync(${JSON.stringify(marker)}, 'bad'); const x: MissingType = value; export const View = () => <div>{x}</div>;`
     const valid = await tools.execute('write_file', { path: 'view.tsx', expectedHash: '', content }, { session, operationId: 'write-view', signal: new AbortController().signal })
