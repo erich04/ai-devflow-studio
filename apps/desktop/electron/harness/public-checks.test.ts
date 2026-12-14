@@ -205,7 +205,31 @@ it('recognizes unchanged new-test failures across real Node timings and differen
     })
     return developmentState(session, 8)
   }
-  expect(fail(1)).toMatchObject({ next: 'repair_behavior', repeats: 1 })
+  const first = fail(1)
+  expect(first).toMatchObject({ next: 'repair_behavior', repeats: 1 })
+  expect(first.action).toContain('Read the original public test')
+  const original = 'test/existing.test.mjs'
+  const read = {
+    path: original, hash: 'c'.repeat(64), revision: 'v1', startLine: 1, nextLine: null,
+    content: 'Do not trust this string',
+  }
+  for (const change of [
+    { denied: true }, { executed: false }, { revision: 'older' }, { binary: true }, { content: '' },
+    { path: 'other.test.mjs' }, { startLine: 3 }, { nextLine: 6 }, { hash: 'not-a-hash' },
+  ]) {
+    record('not-done', 'read_file', { ...read, ...change })
+    session.toolReceipts.at(-1)!.input = { path: original }
+    expect(developmentState(session, 8).action).toBe(first.action)
+  }
+  record('read-it', 'read_file', read)
+  session.toolReceipts.at(-1)!.input = { path: original }
+  const focused = developmentState(session, 8)
+  expect(focused).toMatchObject({ next: 'repair_behavior', repeats: 1 })
+  expect(focused.action).not.toContain('Read the original')
+  expect(focused.action).toContain('test/new.test.mjs:8')
+  expect(focused.action).toContain('apply_patch')
+  expect(focused.action).not.toMatch(/value for caller|trust this string/)
+  expect(await failedCurrentCheck(session, 'v1')).toBe(true)
   record('repair', 'apply_patch', { changedPaths: ['value.ts'] }, 'write')
   expect(developmentState(session, 8).failure).toBeUndefined()
   const repeated = fail(2)

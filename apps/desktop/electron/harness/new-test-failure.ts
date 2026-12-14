@@ -1,6 +1,7 @@
 import { redactSensitiveText } from '@ai-devflow/shared'
 import { codingDigest } from '../coding-candidate-workspace'
 import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
+import { textRead } from './file-receipt'
 import { testSelection } from './extra-tests'
 import { observedSelection, row, type checks } from './public-checks'
 
@@ -29,9 +30,30 @@ function report(receipts: CodingToolReceipt[], run: PublicCheck) {
   return { blocks, count, files: launch.candidateTests, selection: launch.selectionDigest, paged }
 }
 
-function assertionFile(location?: string, title?: string, error?: string) {
-  if (title?.startsWith('✖ ') && error?.startsWith('  AssertionError [ERR_ASSERTION]'))
-    return /^([^:]+):\d+:\d+$/u.exec(location ?? '')?.[1]
+function assertionPosition(location?: string, title?: string, error?: string) {
+  if (!title?.startsWith('✖ ') || !error?.startsWith('  AssertionError [ERR_ASSERTION]')) return
+  const match = /^([^:]+):([1-9]\d{0,7}):[1-9]\d{0,7}$/u.exec(location ?? '')
+  if (match) return { file: match[1]!, line: Number(match[2]) }
+}
+
+function inspectedAfterFailure(
+  session: NativeCodingSession,
+  receipts: CodingToolReceipt[],
+  run: PublicCheck,
+  path: string,
+) {
+  return receipts.some((receipt, i) => {
+    if (i <= run.observedAt || receipt.name !== 'read_file') return false
+    const page = textRead(session, receipt, path)?.result
+    return (
+      page &&
+      page.revision === run.digest &&
+      page.startLine === 1 &&
+      page.nextLine === null &&
+      typeof page.content === 'string' &&
+      page.content.length > 0
+    )
+  })
 }
 
 function observation(parsed: ReturnType<typeof report>) {
@@ -42,7 +64,7 @@ function observation(parsed: ReturnType<typeof report>) {
     const stack = block.indexOf('\n      at ')
     if (stack < 0) return
     const [location, title, ...assertion] = block.slice(0, stack).split('\n')
-    const file = assertionFile(location, title, assertion[0])
+    const file = assertionPosition(location, title, assertion[0])?.file
     if (!file || !title || !files.includes(file)) return
     details.push([location, title.replace(/ \(\d+(?:\.\d+)?ms\)$/u, ''), assertion])
   }
@@ -72,7 +94,7 @@ function originalNowFails(
   )
     return
   for (const block of current.blocks) {
-    const file = assertionFile(...block.split('\n', 3))
+    const file = assertionPosition(...block.split('\n', 3))?.file
     if (file && files.includes(file)) {
       return {
         replan: true,
@@ -106,11 +128,11 @@ export function newTestFailure(session: NativeCodingSession, receipts: CodingToo
   if (suite?.runner !== 'node') return
   const current = report(receipts, last)
   if (!current) return
-  const added = current.blocks.filter((block) => {
-    const file = assertionFile(...block.split('\n', 3))
-    return file && current.files.includes(file)
+  const added = current.blocks.flatMap((block) => {
+    const position = assertionPosition(...block.split('\n', 3))
+    return position && current.files.includes(position.file) ? [{ ...position, block }] : []
   })
-  const comparison = added.some(looksLikeIdentityComparison)
+  const comparison = added.some(({ block }) => looksLikeIdentityComparison(block))
     ? 'A new assertion uses strictEqual on objects that print alike. Check whether the contract requires the same instance. ' +
       'If it requires matching fields, use deepStrictEqual with the same expected values. If identity matters, inspect the returned reference. '
     : ''
@@ -135,13 +157,22 @@ export function newTestFailure(session: NativeCodingSession, receipts: CodingToo
   for (let i = runs.length - 2; i >= 0 && observation(report(receipts, runs[i]!)) === key; i--) repeats++
   // The filename comes from the authorized command. Never copy a test
   // title, a diagnostic, or another instruction from logs into the prompt.
-  const example = redactSensitiveText(suite.files[0]!).value
+  const original = suite.files[0]!
+  const focus = added[0]
+  const followUp =
+    focus && inspectedAfterFailure(session, receipts, last, original)
+      ? 'You already read the original test. Focus on the failing case starting at ' +
+        redactSensitiveText(focus.file).value +
+        ':' +
+        focus.line +
+        '. Derive the expected result for this input from the task. Prefer a small apply_patch. '
+      : 'Read the original public test ' +
+        redactSensitiveText(original).value +
+        ' and compare its calls with yours. Trace the inputs and expected values step by step against the requirement. '
   const action =
     (repeats > 1 ? 'Same assertions failed again. Change strategy. ' : '') +
     (comparison || 'An assertion in your new tests failed. ') +
-    'Read the original public test ' +
-    example +
-    ' and compare its calls with yours. Trace the inputs and expected values step by step against the requirement. ' +
+    followUp +
     'Fix the implementation or a mistaken test assumption with evidence. Do not weaken or remove coverage. Rerun the saved tests.'
   return { repeats, action, replan: repeats > 1 }
 }

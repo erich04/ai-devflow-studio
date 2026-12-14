@@ -1,6 +1,7 @@
 import { codingDigest } from '../coding-candidate-workspace'
 import type { NativeCodingSession } from '../native-coding-session'
 import { row } from './public-checks'
+import { textRead, textWrite } from './file-receipt'
 
 type Scope = Pick<NativeCodingSession, 'id' | 'objectiveVersion'>
 
@@ -19,30 +20,9 @@ function readDigest(
   path: string,
   expected: string,
 ) {
-  if (
-    read.objectiveVersion !== session.objectiveVersion ||
-    read.status !== 'completed' ||
-    read.effect !== 'read' ||
-    read.error ||
-    (read.name !== 'read_file' && read.name !== 'read_ranges') ||
-    read.input.path !== path
-  )
-    return
-  const result = row(read.result)
-  if (
-    !result ||
-    result.editRef !== expected ||
-    result.path !== path ||
-    result.error ||
-    result.denied ||
-    result.binary ||
-    result.executed === false ||
-    typeof result.hash !== 'string' ||
-    !/^[0-9a-f]{64}$/u.test(result.hash) ||
-    editReference(session, path, result.hash) !== expected
-  )
-    return
-  return result.hash
+  const observed = textRead(session, read, path)
+  if (observed?.result.editRef === expected && editReference(session, path, observed.hash) === expected)
+    return observed.hash
 }
 
 // A patch may build on bytes this task actually wrote. Keep the namespace
@@ -59,24 +39,11 @@ function writtenDigest(
   path: string,
   expected: string,
 ) {
-  if (
-    write.objectiveVersion !== session.objectiveVersion ||
-    write.status !== 'completed' ||
-    write.effect !== 'write' ||
-    write.error ||
-    (write.name !== 'apply_patch' && write.name !== 'write_file') ||
-    write.input.path !== path ||
-    write.input.encoding === 'base64'
-  )
-    return
-  const result = row(write.result)
+  const result = textWrite(session, write, path)
   const patch = row(result?.nextPatch)
   const hash = patch?.hash
   if (
     !result ||
-    result.error ||
-    result.denied ||
-    result.executed === false ||
     !Array.isArray(result.changedPaths) ||
     result.changedPaths.length !== 1 ||
     result.changedPaths[0] !== path ||

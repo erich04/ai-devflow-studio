@@ -1,5 +1,7 @@
 import { codingDelegateRoles, redactSensitiveText, type CodingChildRole } from '@ai-devflow/shared'
 import { codingDigest, codingRelativePath, type CodingManifest } from './coding-candidate-workspace'
+import { textRead } from './harness/file-receipt'
+import { row } from './harness/public-checks'
 import type { NativeCodingSession } from './native-coding-session'
 
 type Child = NonNullable<NativeCodingSession['parent']>
@@ -182,42 +184,18 @@ export function observedSource(
   before = session.toolReceipts.length,
 ) {
   return session.toolReceipts.some((receipt, index) => {
-    if (
-      index >= before ||
-      receipt.effect !== 'read' ||
-      receipt.status !== 'completed' ||
-      receipt.error ||
-      receipt.objectiveVersion !== session.objectiveVersion ||
-      (receipt.name !== 'read_file' && receipt.name !== 'read_ranges') ||
-      receipt.input.path !== path
-    )
-      return false
-    type Slice = { startLine?: number; content?: unknown }
-    const result = receipt.result as
-      | (Slice & {
-          path?: string
-          hash?: string
-          binary?: boolean
-          ranges?: Slice[]
-          error?: unknown
-          denied?: boolean
-          executed?: boolean
-        })
-      | undefined
-    if (
-      !result ||
-      result.error ||
-      result.denied ||
-      result.executed === false ||
-      result.path !== path ||
-      result.hash !== hash ||
-      result.binary
-    )
-      return false
-    const observed = (page: Slice) =>
-      typeof page.content === 'string' &&
-      (page.content.length > 0 || (page.startLine === 1 && hash === codingDigest('')))
-    return receipt.name === 'read_ranges' ? result.ranges?.some(observed) : observed(result)
+    if (index >= before) return false
+    const read = textRead(session, receipt, path)
+    if (!read || read.hash !== hash) return false
+    const observed = (value: unknown) => {
+      const page = row(value)
+      return typeof page?.content === 'string' &&
+        (page.content.length > 0 || (page.startLine === 1 && hash === codingDigest('')))
+    }
+    const { result } = read
+    return receipt.name === 'read_ranges'
+      ? Array.isArray(result.ranges) && result.ranges.some(observed)
+      : observed(result)
   })
 }
 // Recheck the persisted receipt chain at collection and at submission.
