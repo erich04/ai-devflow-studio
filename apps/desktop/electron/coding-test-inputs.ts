@@ -1,4 +1,5 @@
 import path from 'node:path'
+import {rubySuite} from './harness/languages'
 import { codingDigest, type CodingFileEntry, type CodingManifest, type CodingRevision } from './coding-candidate-workspace'
 import type { NativeCodingSession } from './native-coding-session'
 
@@ -14,7 +15,7 @@ export function isTestConfiguration(file: string): boolean {
 export function isCodingTestInput(file: string): boolean {
   const name = path.posix.basename(file)
   return /(?:^|\/)(?:tests?|__tests__|__fixtures__|__mocks__|__snapshots__|fixtures|testdata)(?:\/|$)/iu.test(file) ||
-    /\.(?:test|spec)\.[^/]+$/iu.test(name) || /^test_.+\.py$/iu.test(name) || /_test\.(?:go|py|rs)$/iu.test(name) ||
+    /\.(?:test|spec)\.[^/]+$/iu.test(name) || rubySuite.test(file) || /^test_.+\.py$/iu.test(name) || /_test\.(?:go|py|rs)$/iu.test(name) ||
     /^(?:fixtures?)\.[^/]+$/iu.test(name) || isTestConfiguration(file)
 }
 

@@ -91,7 +91,7 @@ export function childToolAllowed(scope: ChildScope, name: string) {
   return edits.has(name) || (childRole(scope) === 'developer' && development.has(name))
 }
 
-const testFile = /(?:^|\/)(?:[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|(?:test_[^/]+|[^/]+_test)\.py|[^/]+_test\.go)$/u
+const testFile = /(?:^|\/)(?:[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|(?:test_[^/]+|[^/]+_test)\.py|[^/]+_test\.go|(?:test_[^/]+|[^/]+_(?:test|spec))\.rb)$/u
 export function validateChildScope(scope: ChildScope) {
   const role = childRole(scope)
   const readOnly = role !== 'developer' && role !== 'test_author'
@@ -139,9 +139,11 @@ export function childWriteAllowed(scope: ChildScope, path: string, base: CodingM
 export function childBinding(parent: NativeCodingSession, child: NativeCodingSession, workspaceRoot: string) {
   const binding = structuredClone(parent.binding!)
   delete binding.includeNewTests
+  delete binding.assignment
   delete binding.verifyRegression
   const ctx = binding.context
   delete binding.approvedVerification
+  delete binding.privateLanguage
   delete binding.independentVerificationRequired
   delete binding.independentVerificationVersion
   const { runId, nodeId, projectId, testCommand, branchName, worktreePath } = ctx.brief

@@ -1,6 +1,7 @@
 import { testScope } from './harness/extra-tests'
 import { canRepairDraft } from './harness/case-amendment'
 import { focusReviewTurn } from './native-coding-peer-review'
+import { agentGuidance } from './harness/profiles'
 import { childPrompt, childRole, focusDelegatedEdit } from './native-coding-delegation'
 import { nextHarnessTurn, requestInputTokenBound } from '@ai-devflow/shared'
 import { deferCodingSummary, preserveCodingResults, warmCodingPrefix } from './harness/context-priority'
@@ -22,7 +23,7 @@ import { randomUUID } from 'node:crypto'
 import { AgentProviderRequestError, redactSensitiveText, evaluateToolTimeoutDecision, nativeCallEnvelope, validateNativeHistory, nativeToolValueProblem, type NativeToolJsonSchema, type AgentProvider, type AgentProviderUsage, type CodingModelRetryReason, type NativeConversationRequest, type NativeToolCall, type ReadOnlyFunctionDefinition, type ToolTimeoutDeliveryState } from '@ai-devflow/shared'
 import type { LocalStore } from './local-store'
 import { codingDigest, type CodingCandidateWorkspace } from './coding-candidate-workspace'
-import { updateNativeCodingSession, type NativeCodingSession, type CodingModelAttempt, type CodingModelRetry, type CodingToolReceipt } from './native-coding-session'
+import { unresolvedModelAttempt, updateNativeCodingSession, type NativeCodingSession, type CodingModelAttempt, type CodingModelRetry, type CodingToolReceipt } from './native-coding-session'
 import { codingContext, codingHistory, codingProjection, codingSummaryFallback } from './native-coding-context'
 import { IndependentCoverageMismatch, fixtureSelectionFromResponse, fixtureChecksFromResponse, independentCheckRequest, independentCheckSourceDigest, independentChecksFromResponse, currentIndependentChecks, currentApprovedVerification, needsIndependentChecks, type FrozenIndependentChecks } from './native-coding-independent-verification'
 import { NoFixtureChangeWitness, FixtureCaseCorrection, InvalidFixtureDraft } from './native-coding-fixture-cases'
@@ -280,7 +281,13 @@ export class NativeCodingLoop {
   async pause(id: string, reason = 'user'): Promise<NativeCodingSession> {
     const current = await this.read(id)
     if (terminal(current)) return current
-    const result = await this.change(id, session => { if (!terminal(session)) { session.status = 'paused'; session.pauseReason = reason } })
+    const result = await this.change(id, session => {
+      // The transport may have checkpointed the interrupt before shutdown
+      // reached this loop. A pause must never erase a reconciliation gate.
+      if (terminal(session) || session.status === 'reconciling' || session.status === 'delivery_conflict') return
+      session.status = 'paused'
+      session.pauseReason = reason
+    })
     this.active.get(id)?.controller.abort(); return result
   }
   // A rejected plan blocks new work. An already sent request owned by this
@@ -311,10 +318,26 @@ export class NativeCodingLoop {
   }
   async resume(id: string): Promise<NativeCodingSession> {
     return this.change(id, session => {
-      if (session.status !== 'paused' || session.attempts.some(item => item.status === 'started' || (item.status === 'unknown' && !item.acknowledgedBy))) throw new Error('Reconciliation required before resuming')
+      if (session.status !== 'paused' || session.attempts.some(unresolvedModelAttempt)) throw new Error('Reconciliation required before resuming')
       session.status = session.question ? 'waiting_input' : session.permissions.some(permission => permission.objectiveVersion === session.objectiveVersion && permission.decision === 'pending') ? 'waiting_permission' : 'ready'
       delete session.reviewOnResume
       delete session.pauseReason; session.progressFingerprints = []; delete session.progressReads; delete session.progressNudge; delete session.invalidToolBatches
+    })
+  }
+  // Used after draining or during recovery, before scheduling any new tool
+  // or model work. Only the root can acknowledge a private author's request.
+  async reconcileInterruptedRequest(session: NativeCodingSession, privatePending: boolean) {
+    const { id, writer, writerEpoch } = session
+    const stopped = !writer || await this.host.stopPreviousWorker?.(writer)
+    const reason = stopped ? 'model_delivery_unknown' : 'previous_worker_not_stopped'
+    if (session.status === 'reconciling' && session.pauseReason === reason && !(stopped && writer)) return session
+    return this.change(id, draft => {
+      if (draft.writerEpoch !== writerEpoch || JSON.stringify(draft.writer) !== JSON.stringify(writer) ||
+          draft.version !== session.version) throw new Error('Coding checkpoint changed during reconciliation')
+      if (!privatePending && !draft.attempts.some(unresolvedModelAttempt)) return
+      if (stopped) delete draft.writer
+      draft.status = 'reconciling'
+      draft.pauseReason = reason
     })
   }
   async runBatch(id: string): Promise<NativeCodingSession> {
@@ -353,7 +376,7 @@ export class NativeCodingLoop {
       const epoch = session.writer!.epoch
       activityId = `${this.owner}:${epoch}`
       await this.host.activity?.(activityId, true)
-      if (session.attempts.some(attempt => attempt.status === 'started' || (attempt.status === 'unknown' && !attempt.acknowledgedBy))) {
+      if (session.attempts.some(unresolvedModelAttempt)) {
         return await this.change(id, draft => { draft.status = 'reconciling'; draft.pauseReason = 'model_delivery_unknown' })
       }
       if (needsIndependentChecks(session) && this.host.prepareIndependentDependencies) {
@@ -453,6 +476,14 @@ export class NativeCodingLoop {
           : undefined
         const runtimeState = {
           ...(entryPoints && { publicEntryPoints: entryPoints }),
+          ...(session.binding?.assignment && !session.privateAcceptanceFor && { localAdvice: agentGuidance(session.binding.assignment) }),
+          ...(session.binding?.assignment?.squad && !session.parent && !session.privateAcceptanceFor &&
+            session.providerId === 'local' && session.taskBudget?.maxCostUsd === 0 && {
+              delegationBudget: {
+                instruction: 'For each delegate_task set maxCostUsd=0. maxTokens covers all calls including tools, instructions, history and output. Allow several full turns. Call and token limits remain shared.',
+                suggestedMaxTokens: Math.min(350000, delivery.remainingTokens ?? session.taskBudget.maxTokens),
+              },
+            }),
           ...(development && { development }), steps: { usedBeforeThisCall: usedSteps, remainingIncludingThisCall: turnBudget.remaining, maximum: session.limits.maxSteps },
           activeMilliseconds: { usedBeforeThisCall: elapsed, remaining: Math.max(0, session.limits.maxActiveMilliseconds - elapsed) },
           ...(wallClock ? { wallClock } : {}), ...(acceptanceSchedule ? { acceptanceSchedule: { ...acceptanceSchedule, ...(approved ? { repairRoundsRemaining: null } : {}) } } : {}),
@@ -634,7 +665,7 @@ export class NativeCodingLoop {
             }
             const dependencyFailure = await preparation
             const preflight = dependencyFailure ?? await this.host.preflightIndependentChecks?.(plan, `${session.id}:independent:preflight-${attemptId}`, controller.signal)
-            if ((plan.adapter || plan.nodeBaseline) && !preflight) throw new Error('Independent framework preflight is required')
+            if ((plan.adapter || plan.nodeBaseline || plan.privateLanguage) && !preflight) throw new Error('Independent framework preflight is required')
             session = await this.change(id, draft => {
               const attempt = draft.attempts.find(item => item.id === attemptId)!
               attempt.status = 'completed'; attempt.completedAt = this.now(); if (response.usage) attempt.usage = response.usage
@@ -646,7 +677,7 @@ export class NativeCodingLoop {
                 if (preflight.status === 'unavailable' || !canRepairDraft(draft.independentVerification.drafts, plan)) { draft.status = 'paused'; draft.pauseReason = preflight.status === 'unavailable' ? 'independent_verification_preflight_unavailable' : 'independent_verification_plan_invalid' }
                 return
               }
-              if ((plan.adapter || plan.nodeBaseline) && preflight) {
+              if ((plan.adapter || plan.nodeBaseline || plan.privateLanguage) && preflight) {
                 draft.independentVerification.drafts ??= []
                 draft.independentVerification.drafts.push({ attemptId, ...(receivedTurn ? {authorTurn:receivedTurn} : {}), objectiveVersion: plan.objectiveVersion, sourceDigest: plan.sourceDigest, feedback: preflight.feedback, preflightStatus: preflight.status, plan })
               }

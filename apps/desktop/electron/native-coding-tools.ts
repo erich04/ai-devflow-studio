@@ -1,3 +1,4 @@
+import { requireContributions } from './harness/squad'
 import { codingToolOutput, sourceDiff, sourceLines, sourceSearchPage } from './harness/source-redaction'
 import { reviewRewrite } from './harness/rewrite-review'
 import { applyExactPatch, CodingEditPreconditionError, patchFields, type Patch } from './harness/exact-patch'
@@ -90,7 +91,7 @@ const builtinDefinitions = [
   definition('read_file', '从仓库根目录读取相对路径，如 README.md 或 src/index.ts，不加 ./、绝对路径或工作区前缀。按行读取文本，默认 100 行，最多 400 行；用 nextLine 续读，也可将 suggestedRanges 传给 read_ranges 核对未读段。返回 hash 和简短的 editRef 供编辑校验；二进制不冒充文本。persisted-output 的 path 可直接读取，用 nextOffset 续读超长行。', { path: string(1000), startLine: integer(10000000), limit: integer(400), offset: integer(100000000) }, ['path']),
   definition('read_ranges', '使用仓库相对路径（无 ./ 或工作区前缀），一次读取同一文件的多组行范围，返回 hash 和 editRef。', { path: string(1000), ranges: { type: 'array', maxItems: 16, items: { type: 'object', properties: { startLine: integer(10000000), limit: integer(400) }, required: ['startLine', 'limit'], additionalProperties: false } } }, ['path', 'ranges']),
   definition('search_text', '检索文字（默认）或 regex=true 的正则。glob 按仓库相对路径匹配，**/*.ts 包含子目录；单页最多 30 个命中，内容过长时按完整命中提前分页，每行展示最多 500 字，返回总数、扫描范围及 nextOffset。完整内容用 read_file 读取。', { query: string(2000), regex: { type: 'boolean' }, contextLines: integer(5), glob: string(1000), offset: integer(200000), limit: integer(200) }, ['query']),
-  definition('trace_impact', '根据已读 JS/TS 文件的哈希查找依赖、引用方及关联测试。返回相对导入的文件、行号和哈希。用 read_ranges 核对实际调用。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash']),
+  definition('trace_impact', '根据已读 JS/TS、Python 或 Ruby 文件的哈希查找依赖、引用方及关联测试。返回静态导入线索、行号和哈希。用 read_ranges 核对实际调用。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash']),
   definition('find_symbol', '查询带版本的 TypeScript/JavaScript 语义索引；其他语言会说明不可用。', { query: string(500), offset: integer(200000), limit: integer(100) }, ['query']),
   definition('find_references', '按已读文件摘要及行列定位 TypeScript/JavaScript 符号引用。', { path: string(1000), expectedHash: string(64), line: integer(10000000), column: integer(10000000), offset: integer(200000), limit: integer(100) }, ['path', 'expectedHash', 'line', 'column']),
   definition('repo_status', '读取当前候选的真实内容身份和变化。', {}, []),
@@ -127,7 +128,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   includeNewTests?: boolean;
   checkInitialMemory?: (content: string, start: number, path: string, whole: boolean) => { kind:string; lines:number[]; warning:string } | undefined;
   child?: ChildScope; reviewSource?: ReviewSource;
-  extensions?: ReturnType<typeof createCodingExtensions>;
+  extensions?: ReturnType<typeof createCodingExtensions>; projectSkillsOnly?: true;
   memorySearch?(input: Record<string, unknown>, context: Parameters<CodingLoopTools['execute']>[2]): Promise<unknown>;
   beforeSubmission?(context: Parameters<CodingLoopTools['execute']>[2]): Promise<void>;
   beforeTestPreparation?(context: Parameters<CodingLoopTools['execute']>[2], dependencyPlanDigest: string): Promise<void>;
@@ -143,6 +144,10 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   const safeResolution = (resolution: Awaited<ReturnType<NonNullable<CodingLoopTools['reconcile']>>>) => resolution.state === 'completed' ? completedResult(resolution.result) : resolution
   const delegationNames = ['delegate_task', 'await_task', 'cancel_task', 'merge_task']
   const definitions = builtinDefinitions.filter((item) => {
+    // The detached CLI has a per-run store without a document provider or
+    // installed MCP servers. Keep project Skill discovery and its authority.
+    if (host.projectSkillsOnly && codingExtensionNames.includes(item.id) &&
+        !['list_skills','read_skill'].includes(item.id)) return false
     if (host.child) return childToolAllowed(host.child, item.id)
     if (item.id === 'memory_search') return Boolean(host.memorySearch)
     if (codingExtensionNames.includes(item.id)) return Boolean(host.extensions)
@@ -398,7 +403,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       if ((name === 'run_test_plan' || input.planIndex === 0) && ctx.session.binding?.manualValidationPlan) throw new Error('本任务使用事先选择的人工验收；没有自动测试计划。额外命令需要单独授权，其结果不替代人工验收。')
       let plan = commandPlan(name === 'run_test_plan' ? { planIndex: 0 } : input)
       if (name === 'run_test_plan' || input.planIndex === 0) {
-        const dependencies = await codingDependencyPlan(workspace.candidatePath, plan.profile, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(ctx.session.binding?.dependencyCacheVersion))
+        const dependencies = await codingDependencyPlan(workspace.candidatePath, plan.profile, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(ctx.session.binding?.dependencyCacheVersion, ctx.session.binding?.dependencyPlan))
         await restoreCodingDependencySeed({ workspace, directory: workspace.candidatePath, plan: dependencies, signal: ctx.signal })
         plan = codingCommandWithDependencyCache(plan, dependencies)
         if (dependencies.plan) plan = { ...plan, preparation: { executable: dependencies.plan.executable, args: dependencies.plan.args, timeoutMs: dependencies.plan.timeoutMs } }
@@ -456,9 +461,10 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         if (changed.some((file) => !childWriteAllowed(host.child!, file.path, workspace.identity.base)))
           throw new Error('Child command changed a file outside delegated scope')
       }
-      const dependencies = await codingDependencyPlan(workspace.candidatePath, current.binding?.profile ?? { kind: 'trusted_local' }, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(current.binding?.dependencyCacheVersion))
+      const dependencies = await codingDependencyPlan(workspace.candidatePath, current.binding?.profile ?? { kind: 'trusted_local' }, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(current.binding?.dependencyCacheVersion, current.binding?.dependencyPlan))
       const revision = await workspace.freeze({ id: `changeset-${codingDigest(`${host.sessionId}:${ctx.operationId}`)}`, sessionId: host.sessionId, codingRunId: current.codingRunId, objectiveVersion: current.objectiveVersion, policyVersion: host.authority.policyVersion, testPlanDigest: codingDigest(JSON.stringify({ testPlan: current.binding?.testPlanDigest ?? host.testPlanDigest, dependencies: dependencies.digest })), summary: String(input.summary), now: new Date().toISOString() },
         async (changes, target) => {
+          await requireContributions(host.store, current, changes, target.digest)
           if (current.binding?.verifyRegression) {
             const proof = await verifiedComparison(ctx.comparison, target.digest, dependencies.digest)
             ctx.signal.throwIfAborted()
@@ -574,7 +580,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
             if (update) await requireCodingPermission(host.store, host.sessionId, { id: context.operationId, kind: 'test_inputs', value: update, details: codingTestInputPermissionDetails(update) })
           }
           const profile = session?.binding?.profile ?? host.authority.commands[0]?.profile ?? { kind: 'trusted_local' as const }
-          const dependencies = await codingDependencyPlan(workspace.candidatePath, profile, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(session?.binding?.dependencyCacheVersion))
+          const dependencies = await codingDependencyPlan(workspace.candidatePath, profile, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(session?.binding?.dependencyCacheVersion, session?.binding?.dependencyPlan))
           if (dependencies.command && session?.binding?.dependencyPlan?.digest !== dependencies.digest) await requireCodingPermission(host.store, host.sessionId, { id: context.operationId, kind: 'dependencies', value: dependencies, details: `为当前依赖输入准备候选及独立验证目录：\n${dependencies.command}\n输入摘要：${dependencies.inputDigest}\n可能下载依赖并执行安装脚本，使用已选执行方式。` })
           dependencyDigest = dependencies.digest
           if (name === 'propose_changeset' && !dependencies.frozen) throw new Error('Generate a lockfile in the candidate before freezing final verification')

@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "corepack pnpm --parallel --filter @ai-devflow/desktop --filter @ai-devflow/api --filter @ai-devflow/web dev",
     "dev:desktop": "corepack pnpm --filter @ai-devflow/desktop dev",
+    "devflow": "node apps/desktop/dist-cli/devflow.mjs",
+    "build:cli": "corepack pnpm --filter @ai-devflow/desktop build:cli",
     "dev:electron": "corepack pnpm --filter @ai-devflow/desktop dev:electron",
     "dev:web": "corepack pnpm --filter @ai-devflow/web dev",
     "dev:api": "corepack pnpm --filter @ai-devflow/api dev",
@@ -71,6 +73,7 @@
     "test:worker-faults": "tsx scripts/worker-faults.mts",
     "bench:workers": "tsx scripts/worker-load.mts",
     "bench:sandbox": "tsx scripts/sandbox-startup.mts",
+    "test:run-collaboration": "tsx scripts/run-collaboration-smoke.mts",
     "test:task-lifecycle": "tsx scripts/labels-lifecycle.mts",
     "test:delivery-docker": "tsx scripts/delivery-docker-smoke.mts",
     "test:docker-smoke": "tsx scripts/docker-smoke.mjs",

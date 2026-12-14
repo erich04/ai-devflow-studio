@@ -15,7 +15,7 @@ export function isCodingSandboxNetwork(value: unknown): value is CodingSandboxNe
 /** Four sandbox runs on the same new test bytes. A project-supplied suite
  * remains distinct from the independent acceptance evidence. */
 export type CodingRegressionProof = {
-  runner: 'node' | 'vitest'
+  runner: 'node' | 'vitest' | 'unittest' | 'minitest'
   runs: 4
   controls: number
   newTests: number

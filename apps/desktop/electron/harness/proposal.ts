@@ -64,7 +64,7 @@ function testSignals(file: string, bytes: Buffer) {
 }
 
 const js = /\.(?:[cm]?[jt]s|[jt]sx)$/iu
-const testPath = /(?:\.(?:spec|test)\.[\w]+$|(?:^|\/)(?:tests?|__tests__|spec)\/|(?:^|\/)test_.+\.py$|_test\.(?:go|py|rs)$)/iu
+const testPath = /(?:\.(?:spec|test)\.[\w]+$|(?:^|\/)(?:tests?|__tests__|spec)\/|(?:^|\/)test_.+\.py$|_test\.(?:go|py|rs|rb)$|_spec\.rb$|(?:^|\/)test_.+\.rb$)/iu
 
 export function checkProtectedEdits(delivery:ReturnType<typeof testDelivery>, changes:CodingFileOperation[]){
   const forbidden=changes.find(c=>protectedDeliveryPath(delivery,c.path,Boolean(c.before)))
@@ -99,7 +99,7 @@ export async function inspectProposal(workspace: CodingCandidateWorkspace, sessi
       if (test && after.size && /\.(?:go|py|rb|rs|java|kt|swift|php|cs|cpp|c|sh)$/iu.test(path)) {
         parsed++
         const text = (await workspace.blob(after.hash)).toString('utf8')
-        if (path.endsWith('.py')) possibleTest ||= /^\s*(?:async\s+)?def test_/mu.test(text) && /^\s*(?:assert\s+|self\.assert|with pytest\.(?:raises|warns))/mu.test(text)
+        if (path.endsWith('.py')) possibleTest ||= /^\s*(?:async\s+)?def test_/mu.test(text) && /(?:^\s*|:\s*)(?:assert\s+|self\.assert|with pytest\.(?:raises|warns))/mu.test(text)
         else if (testPath.test(path)) unexaminedTest = true
       }
       continue

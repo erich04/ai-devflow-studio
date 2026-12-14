@@ -7,9 +7,12 @@ import { CodingCommandRunner, codingCorepackHome, type CodingCommandPlan, type C
 import { frozenPnpmInstall, isolatedPnpmInstall, packageStore } from './coding-offline-install'
 
 export const codingDependencyStoreDirectory = packageStore
-export type CodingDependencyPlan = { digest: string; inputDigest: string; command: string; frozen: boolean; plan: CodingCommandPlan | null; storeDirectory?: typeof codingDependencyStoreDirectory }
-export function codingDependencyCacheOptions(version?: 1 | 2) {
-  return { isolatedStore: version !== undefined, corepackCache: version === 2 }
+export type CodingDependencyPlan = { noInstall?: true; digest: string; inputDigest: string; command: string; frozen: boolean; plan: CodingCommandPlan | null; storeDirectory?: typeof codingDependencyStoreDirectory }
+export function codingDependencyCacheOptions(version?: 1 | 2, previous?: { noInstall?: true; inputDigest?: string }) {
+  return {
+    isolatedStore: version !== undefined, corepackCache: version === 2,
+    ...(previous?.noInstall && { noInstall: true as const, expectedInput: previous.inputDigest }),
+  }
 }
 export function codingCommandWithDependencyCache(command: CodingCommandPlan, dependencies: CodingDependencyPlan): CodingCommandPlan {
   return dependencies.plan?.corepackHome ? { ...command, corepackHome: dependencies.plan.corepackHome } : command
@@ -19,12 +22,20 @@ export function codingShellPlan(command: string, profile: CodingExecutionProfile
     ? { executable: 'cmd.exe', args: ['/d', '/s', '/c', command], timeoutMs: 15 * 60_000, profile }
     : { executable: '/bin/sh', args: ['-c', command], timeoutMs: 15 * 60_000, profile }
 }
-export async function codingDependencyPlan(directory: string, profile: CodingExecutionProfile, excludedPaths: string[], options: { isolatedStore?: boolean; corepackCache?: boolean } = {}): Promise<CodingDependencyPlan> {
+export async function codingDependencyPlan(directory: string, profile: CodingExecutionProfile, excludedPaths: string[], options: { isolatedStore?: boolean; corepackCache?: boolean; noInstall?: true; expectedInput?: string | undefined } = {}): Promise<CodingDependencyPlan> {
   const files = await readProjectFileSnapshot(directory)
   const manifest = await snapshotCodingTree(directory, excludedPaths)
   const inputDigest = codingDigest(JSON.stringify(manifest.files.filter(file => /(?:^|\/)(?:package\.json|.*lock.*|\.npmrc|pnpm-workspace\.yaml|\.node-version|\.nvmrc)$/u.test(file.path))))
   const decision = Object.hasOwn(files, 'package.json') ? selectDependencyBootstrap({ files, nodeModulesPresent: false }) : undefined
   const frozen = decision?.status !== 'needs_approval'
+  if (options.noInstall) {
+    if (!frozen || profile.kind === 'trusted_local' || profile.network !== 'none')
+      throw new Error('Skipping installation requires an offline sandbox and locked dependency inputs')
+    if (options.expectedInput !== undefined && options.expectedInput !== inputDigest)
+      throw new Error('Dependency inputs changed in a no-install run')
+    const digest = codingDigest(JSON.stringify({ inputDigest, plan: null, frozen, noInstall: true }))
+    return { digest, inputDigest, command: '', plan: null, frozen, noInstall: true }
+  }
   // Non-frozen preparation is candidate-only and must create a lock for final verification.
   let command = !decision || decision.status === 'skipped' ? '' : decision.status === 'needs_approval' ? decision.command.replace(' --package-lock=false', '') : decision.command
   const storeDirectory = options.isolatedStore && excludedPaths.includes('.cache') && command === frozenPnpmInstall ? codingDependencyStoreDirectory : undefined
@@ -41,7 +52,7 @@ export function codingDependencyCommandId(directory: string, operationId: string
   return `${operationId}:dependencies:${codingDigest(path.resolve(directory))}`
 }
 export async function prepareCodingDependencies(input: { directory: string; profile: CodingExecutionProfile; excludedPaths: string[]; runner: CodingCommandRunner; operationId: string; plan: CodingDependencyPlan; signal?: AbortSignal; final?: boolean }): Promise<{ logId?: string; inputDigest: string }> {
-  const current = await codingDependencyPlan(input.directory, input.profile, input.excludedPaths, { isolatedStore: input.plan.storeDirectory === codingDependencyStoreDirectory, corepackCache: input.plan.plan?.corepackHome === codingCorepackHome })
+  const current = await codingDependencyPlan(input.directory, input.profile, input.excludedPaths, { ...(input.plan.noInstall && { noInstall: true, expectedInput: input.plan.inputDigest }), isolatedStore: input.plan.storeDirectory === codingDependencyStoreDirectory, corepackCache: input.plan.plan?.corepackHome === codingCorepackHome })
   if (current.digest !== input.plan.digest) throw new Error('Dependency inputs changed after authorization')
   if (input.final && !current.frozen) throw new Error('Final verification requires a lockfile in the approved revision')
   if (!current.plan) return { inputDigest: current.inputDigest }

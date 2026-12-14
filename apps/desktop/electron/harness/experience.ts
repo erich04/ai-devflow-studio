@@ -12,7 +12,7 @@ import { matchingExperiences, scenarios } from './experience-catalog'
 export { experienceIntent, matchingExperiences } from './experience-catalog'
 type Advice = NonNullable<CodingHarnessSnapshot['experience']>
 const changes = new Set(['apply_patch', 'write_file', 'delete_file', 'rename_file', 'merge_task'])
-const testPath = /\.(?:test|spec)\.[cm]?[jt]sx?$/u
+const testPath = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)test_[^/]+\.(?:py|rb)|_(?:test|spec)\.(?:py|rb|go))$/u
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value)
 
 // Reconstruct from the same authorized excerpts and committed search receipts the

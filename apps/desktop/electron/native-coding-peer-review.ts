@@ -24,7 +24,7 @@ export function reviewOffer(root: NativeCodingSession) {
   const revision = currentRevision(root)
   if (!revision?.operations.length || root.children.some((c) => c.reviewRevision === revision.digest)) return
   const remaining = root.limits.maxSteps - (root.rootStepAttempts?.length ?? root.attempts.length)
-  if (remaining < 2 || root.taskBudget.maxTokens <= 0 || root.taskBudget.maxCostUsd <= 0) return
+  if (remaining < 2 || root.taskBudget.maxTokens <= 0 || !(root.taskBudget.maxCostUsd > 0 || (root.providerId === 'local' && root.taskBudget.maxCostUsd === 0))) return
   const reservedSteps = Math.min(3, remaining - 2)
   const maxSteps = Math.min(8, remaining - reservedSteps)
   return {

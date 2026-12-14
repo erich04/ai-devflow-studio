@@ -34,6 +34,7 @@ import initSqlJs, { type Database, type SqlJsStatic, type SqlValue } from 'sql.j
 import {
   DEFAULT_LOCAL_SETTINGS,
   migrateLocalStoreSchema,
+  CURRENT_SCHEMA_VERSION,
   readLocalStoreSchemaVersion,
 } from './local-store-schema'
 import {
@@ -14730,6 +14731,29 @@ function serializeLocalStoreMutations(store: SqlJsLocalStore): LocalStore {
   })
   storeRevisions.set(serialized, () => store.persistedRevision)
   return serialized
+}
+
+export type NativeSnapshotReader = Pick<LocalStore, 'getNativeCodingSession' | 'listNativeCodingSessions' | 'listCodingAgentRuns' | 'close'>
+
+/** Readers see one atomically published image, never a live writer's in-memory
+ * transaction. Only the owner may upgrade the schema or replay settlements. */
+export async function openNativeSnapshot(path: string): Promise<NativeSnapshotReader> {
+  const SQL = await loadSql()
+  const db = new SQL.Database(await readFile(path))
+  try {
+    db.run('PRAGMA query_only=ON')
+    if (readLocalStoreSchemaVersion(db) !== CURRENT_SCHEMA_VERSION) throw new Error('Run requires a schema upgrade')
+    const store = new SqlJsLocalStore(SQL, db, path)
+    return {
+      getNativeCodingSession: store.getNativeCodingSession.bind(store),
+      listNativeCodingSessions: store.listNativeCodingSessions.bind(store),
+      listCodingAgentRuns: store.listCodingAgentRuns.bind(store),
+      close: () => db.close(),
+    }
+  } catch (error) {
+    db.close()
+    throw error
+  }
 }
 
 export async function createLocalStore(options: LocalStoreOptions): Promise<LocalStore> {

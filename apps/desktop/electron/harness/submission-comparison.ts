@@ -7,6 +7,7 @@ import type { NativeCodingSession } from '../native-coding-session'
 import { requireCodingPermission, CodingPermissionWait } from './permissions'
 import { inspectProposal, ProposalRepair } from './proposal'
 import { RegressionRejection } from './regression-comparison'
+import { requireContributions } from './squad'
 import { proveRegression } from './regression-proof'
 
 type Host = {
@@ -71,15 +72,9 @@ export async function prepareComparison(
   try {
     await current()
     const target = await workspace.capture()
-    await inspectProposal(
-      workspace,
-      session,
-      codingManifestChanges(workspace.identity.base, target),
-      target.digest,
-      runner,
-      signal,
-      paths,
-    )
+    const changes = codingManifestChanges(workspace.identity.base, target)
+    await requireContributions(host.store, session, changes, target.digest)
+    await inspectProposal(workspace, session, changes, target.digest, runner, signal, paths)
     const proof = await proveRegression({
       workspace,
       session,

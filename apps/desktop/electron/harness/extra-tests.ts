@@ -4,7 +4,22 @@ import { codingDigest, type CodingFileEntry, type CodingFileOperation } from '..
 import type { CodingCommandPlan, CodingCommandRunner } from '../coding-command-runner'
 import { isCodingTestInput } from '../coding-test-inputs'
 import { privateCodingInput } from './input-policy'
+import { pythonSuite, rubySuite } from './languages'
 
+// Ruby normally runs just one script and passes the rest as arguments. Use
+// the same host-owned loader for the base run and for explicit new files.
+const rubyLoader = "ARGV.shift(ARGV.length).map { |file| File.expand_path(file) }.each { |file| load file }' --"
+export const rubyRunner = "ruby --disable-gems -Ilib -e '" + rubyLoader
+// minitest/autorun would load RubyGems, including directories outside
+// the project's grants. Use the checked-in library and start it explicitly.
+export const minitestRunner =
+  "MT_NO_PLUGINS=1 ruby --disable-gems -Ivendor/minitest/lib -Ilib -rminitest -rminitest/spec -rminitest/mock -e 'Minitest.autorun; " +
+  rubyLoader
+const minitestPrefix = minitestRunner + ' '
+const rubyPrefix = rubyRunner + ' '
+const pythonPrefix = 'python3 -B -m unittest '
+const safePython = (path: string) =>
+  /^(?:[a-zA-Z_]\w*\/)*[a-zA-Z_]\w*\.py$/u.test(path) && !path.split('/').includes('__pycache__')
 const suite = /\.(?:test|spec)\.[cm]?[jt]sx?$/u
 const pathPattern = /^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/u
 
@@ -38,18 +53,42 @@ export function nodeTestFiles(command: string) {
 // Only commands whose trailing arguments are literal test paths. A shell fragment, flags, glob,
 // test-runner script, implicit discovery or another language needs its own explicit plan.
 export function testSelection(command: string) {
-  const prefix = ['node --test ', 'corepack pnpm exec vitest run ', 'pnpm exec vitest run ', 'vitest run '].find(
-    (p) => command.startsWith(p),
-  )
+  const prefix = [
+    rubyPrefix,
+    minitestPrefix,
+    pythonPrefix,
+    'node --test ',
+    'corepack pnpm exec vitest run ',
+    'pnpm exec vitest run ',
+    'vitest run ',
+  ].find((p) => command.startsWith(p))
   const files = literalFiles(command, prefix, 'append')
   if (!files) return
+  if (prefix === rubyPrefix || prefix === minitestPrefix) {
+    if (!files.every((path) => rubySuite.test(path))) return
+    return { files, runner: prefix === rubyPrefix ? 'ruby' : 'minitest' }
+  }
+  if (prefix === pythonPrefix) {
+    if (!files.every((path) => safePython(path) && pythonSuite.test(path))) return
+    return { files, runner: 'unittest' }
+  }
   if (!files.every((path) => suite.test(path))) return
   return { files, runner: prefix === 'node --test ' ? 'node' : 'vitest' }
 }
 
+const patternFor = (runner: string) =>
+  runner === 'ruby' || runner === 'minitest' ? rubySuite : runner === 'unittest' ? pythonSuite : suite
+
 export function testScope(command: string) {
   const runner = testSelection(command)?.runner
-  const example = runner === 'node' ? 'regression.test.mjs' : 'regression.test.ts'
+  const example =
+    runner === 'unittest'
+      ? 'test_regression.py'
+      : runner === 'ruby' || runner === 'minitest'
+        ? 'regression_test.rb'
+        : runner === 'node'
+          ? 'regression.test.mjs'
+          : 'regression.test.ts'
   return (
     'For this candidate only, run_test_plan appends up to eight eligible new test files to the saved command. Choose a literal relative test path such as ' +
     example +
@@ -60,6 +99,8 @@ export function testScope(command: string) {
 export function eligibleNewTest(command: string, path: string) {
   const selection = testSelection(command)
   if (!selection || !safePath(path)) return false
+  if (selection.runner === 'unittest') return safePython(path) && pythonSuite.test(path)
+  if (selection.runner === 'ruby' || selection.runner === 'minitest') return rubySuite.test(path)
   return suite.test(path) && (selection.runner !== 'node' || /\.[cm]?[jt]s$/u.test(path))
 }
 
@@ -116,13 +157,14 @@ export function extendedTestPlan(
   const seen = new Set(baseline.map((file) => file.path.toLowerCase()))
   const paths: string[] = []
   for (const { path, size } of current) {
-    if (original.has(path) || !suite.test(path.trimEnd())) continue
+    if (original.has(path) || !patternFor(selection.runner).test(path.trimEnd())) continue
     if (
       !safePath(path) ||
       seen.has(path.toLowerCase()) ||
       !size ||
       size > 512 * 1024 ||
       paths.length === 8 ||
+      (selection.runner === 'unittest' && !safePython(path)) ||
       (selection.runner === 'node' && !/\.[cm]?[jt]s$/u.test(path))
     )
       throw Error('新增测试需使用无歧义的相对路径，每个文件最多 512 KiB，每次最多 8 个')
@@ -158,7 +200,10 @@ export async function unverifiedNewTests(
   if (!original) return true
   const added = changes
     .filter(
-      (item) => item.kind === 'create' && suite.test(item.path.trimEnd()) && !original.files.includes(item.path),
+      (item) =>
+        item.kind === 'create' &&
+        patternFor(original.runner).test(item.path.trimEnd()) &&
+        !original.files.includes(item.path),
     )
     .map((item) => item.path)
     .sort()

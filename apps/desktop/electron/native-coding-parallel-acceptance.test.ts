@@ -164,7 +164,7 @@ it('codes against C while the private author sees B, then waits for its frozen p
   } finally { releaseAuthor() }
 })
 
-it('stops on an unknown private request and requires the root command to authorize a new attempt', async () => {
+it.each(['current', 'legacy-pause'])('stops on a %s unknown private request until root retry', async checkpoint => {
   let releaseAuthor!: () => void
   const gate = new Promise<void>(resolve => { releaseAuthor = resolve })
   const author = vi.fn(async () => {
@@ -192,6 +192,15 @@ it('stops on an unknown private request and requires the root command to authori
     expect(await readFile(path.join(fixture.delivery, 'value.ts'), 'utf8')).toBe(original)
     await fixture.executor.shutdown()
     restarted = createNativeCodingExecutorV3({ store: fixture.store, provider: fixture.provider, root: path.join(fixture.root, 'harness'), configVersion: 2 })
+    if (checkpoint === 'legacy-pause') {
+      const previous = (await fixture.store.getNativeCodingSession('native-coding'))!
+      for (const session of [previous, ...await codingAcceptanceWorkers(fixture.store, previous)]) {
+        await mutateNativeCodingSession(fixture.store, session.id, draft => {
+          draft.status = 'paused'
+          draft.pauseReason = 'application_shutdown'
+        })
+      }
+    }
     await restarted.harness!.recover(blocked.codingRun, async () => {})
     await restarted.settled('coding')
     const recovered = await fixture.get()
@@ -362,4 +371,48 @@ it.each(['returned', 'lost'] as const)('drains a sent coding request when the pr
   expect(root).toMatchObject(outcome === 'returned'
     ? { status: 'paused', pauseReason: 'independent_verification_plan_invalid' }
     : { status: 'reconciling', pauseReason: 'model_delivery_unknown' })
+})
+
+
+it('preserves an interrupted private request on shutdown while the lead waits to submit', async () => {
+  const author = vi.fn(async (request: NativeConversationRequest) => {
+    if (author.mock.calls.length === 1) await new Promise<never>((_, reject) => {
+      const interrupted = () => reject(new AgentProviderRequestError({
+        code: 'connection_reset', deliveryState: 'possibly_delivered', billingState: 'unknown',
+        retryable: false, sanitizedCause: 'socket_lost',
+      }))
+      if (request.signal!.aborted) interrupted()
+      else request.signal!.addEventListener('abort', interrupted, { once: true })
+    })
+    return plan()
+  })
+  let turn = 0
+  const fixture = await codingHarnessFixture(async () => ++turn === 1
+    ? codingToolReply('edit', 'write_file', { path: 'value.ts', expectedHash: codingDigest(original), content: changed })
+    : codingToolReply('submit-' + turn, 'propose_changeset', { summary: 'Review' }), undefined, {}, author)
+  fixtures.push(fixture)
+  await timebox(fixture)
+  await fixture.authorize()
+  await vi.waitFor(async () => {
+    const before = (await fixture.store.getNativeCodingSession('native-coding'))!
+    expect(author).toHaveBeenCalledTimes(1)
+    expect(before.toolReceipts).toContainEqual(expect.objectContaining({ name: 'propose_changeset', status: 'started' }))
+  }, { timeout: 5000 })
+  await fixture.executor.shutdown()
+  const checkpoint = await fixture.get()
+  expect(checkpoint.snapshot).toMatchObject({ status: 'reconciling', pauseReason: 'model_delivery_unknown' })
+  const restarted = createNativeCodingExecutorV3({ store: fixture.store, provider: fixture.provider, root: path.join(fixture.root, 'harness'), configVersion: 2 })
+  try {
+    await restarted.harness!.recover(checkpoint.codingRun, async () => {})
+    await restarted.drain()
+    const recovered = await fixture.get()
+    expect(recovered.snapshot).toMatchObject({ status: 'reconciling', pauseReason: 'model_delivery_unknown' })
+    expect(author).toHaveBeenCalledTimes(1)
+    expect(turn).toBe(2)
+    await restarted.harness!.command({ protocolVersion: 2, type: 'retry_unknown', codingRunId: 'coding', commandId: 'confirmed', expectedVersion: recovered.snapshot.version }, async () => {})
+    await restarted.drain()
+    expect(author).toHaveBeenCalledTimes(2)
+    expect((await fixture.get()).snapshot.status).toBe('review')
+    expect(await readFile(path.join(fixture.delivery, 'value.ts'), 'utf8')).toBe(original)
+  } finally { await restarted.shutdown() }
 })

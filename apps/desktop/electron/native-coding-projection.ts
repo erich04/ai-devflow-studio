@@ -52,7 +52,7 @@ export function latestCodingRequest(session: NativeCodingSession): CodingHarness
 }
 
 export async function codingHarnessSnapshot(session: NativeCodingSession, host: {
-  store: LocalStore; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; runtimeUnavailableReason?: string
+  store: Pick<LocalStore, 'getNativeCodingSession' | 'listCodingAgentRuns'>; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; runtimeUnavailableReason?: string
   costRecords?(projectId: string): Promise<ModelCostRecord[]>
 }, page?: CodingHarnessPage): Promise<CodingHarnessSnapshot> {
     const binding = session.binding!

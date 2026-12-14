@@ -1,0 +1,169 @@
+// @vitest-environment node
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { it, expect } from 'vitest'
+import { type ModelCallQuote } from '@ai-devflow/shared'
+import { openBudget } from './budget'
+const task = {
+  rootId: 'root',
+  taskId: 'root',
+  maxTokens: 5000,
+  rootMaxTokens: 5000,
+  maxCostUsd: 0,
+  rootMaxCostUsd: 0,
+}
+const local = { provider: 'local' as const, model: 'toy', maxCalls: 2, maxUsd: 0, projectId: 'project' }
+function quote(id: string): ModelCallQuote {
+  return {
+    id,
+    model: local.model,
+    providerId: local.provider,
+    projectId: local.projectId,
+    createdAt: new Date().toISOString(),
+    inputTokens: 1200,
+    maxOutputTokens: 1500,
+    billingProvider: 'openai_compatible',
+    task,
+  }
+}
+it('retains unresolved calls and enforces shared child token and request limits on restart', async () => {
+  const d = await mkdtemp(join(tmpdir(), 'budget-'))
+  let b = openBudget(d, local)
+  try {
+    expect((await b.reserve(quote('one'))).accepted).toBe(true)
+    expect((await b.reserve(quote('one'))).accepted).toBe(false)
+    b.close()
+    expect(() => openBudget(d, { ...local, maxCalls: 3 })).toThrow()
+    b = openBudget(d, local)
+    expect((await b.reserve(quote('two'))).accepted).toBe(false)
+    const result = {
+      projectId: 'project',
+      id: 'one',
+      state: 'completed' as const,
+      usage: { inputTokens: 100, outputTokens: 200 },
+    }
+    await b.persist(result, { final: true })
+    expect(await b.pending('project')).toEqual([result])
+    await b.settle(result)
+    expect(await b.pending('project')).toEqual([])
+    await expect(b.persist({ ...result, state: 'not_sent' }, { final: true })).rejects.toThrow()
+    const child = { ...quote('two'), task: { ...task, parentTaskId: 'root', taskId: 'child', maxTokens: 500 } }
+    expect((await b.reserve(child)).accepted).toBe(false)
+    expect((await b.reserve({ ...child, task: { ...child.task, maxTokens: 3000 } })).accepted).toBe(true)
+    expect((await b.reserve({ ...quote('end'), inputTokens: 7, maxOutputTokens: 6 })).accepted).toBe(false)
+    expect(b.totals()).toMatchObject({ calls: 2, reserved: 1, inputTokens: 100, outputTokens: 200 })
+  } finally {
+    b.close()
+    await rm(d, { recursive: true, force: true })
+  }
+})
+
+it('declines unpriced or out-of-budget remote traffic before dispatch', async () => {
+  const d = await mkdtemp(join(tmpdir(), 'budget-'))
+  const b = openBudget(d, { ...local, provider: 'deepseek', model: 'deepseek-flash', maxUsd: 0.000001 })
+  try {
+    expect((await b.reserve(quote('one'))).accepted).toBe(false)
+    expect(
+      (
+        await b.reserve({
+          ...quote('two'),
+          inputTokens: 10000,
+          task: {
+            ...task,
+            rootMaxTokens: 90000,
+            maxTokens: 90000,
+            rootMaxCostUsd: 0.000001,
+            maxCostUsd: 0.000001,
+          },
+          model: 'deepseek-flash',
+          providerId: 'deepseek',
+          billingProvider: 'deepseek',
+          boundBasis: 'deepseek-request-bytes-v1',
+        })
+      ).accepted,
+    ).toBe(false)
+    expect(b.totals().calls).toBe(0)
+  } finally {
+    b.close()
+    await rm(d, { recursive: true, force: true })
+  }
+})
+
+it.each(['failed', 'not_sent', 'completed'] as const)(
+  'retains only potentially billed exposure after a %s settlement and restart',
+  async (state) => {
+    // Price the recorded request using the repository catalog, with no provider.
+    // One fits the run cap. Two full reservations must not fit.
+    const limits = { ...local, provider: 'deepseek' as const, model: 'deepseek-v4-flash', maxUsd: 0.0078 }
+    const request: ModelCallQuote = {
+      ...quote('stopped'),
+      createdAt: '2026-11-02T12:00:00.000Z',
+      inputTokens: 10_000,
+      providerId: 'deepseek',
+      model: limits.model,
+      billingProvider: 'deepseek',
+      boundBasis: 'deepseek-request-bytes-v1',
+      task: { ...task, rootMaxTokens: 90_000, maxTokens: 90_000, maxCostUsd: 1, rootMaxCostUsd: 1 },
+    }
+    const folder = await mkdtemp(join(tmpdir(), 'budget-interrupt-'))
+    let db = openBudget(folder, limits)
+    try {
+      const held = await db.reserve(request)
+      expect(held.accepted).toBe(true)
+      const cost = held.decision.projectedCostUsd
+      expect(cost).toBeGreaterThan(limits.maxUsd / 2)
+      // Even a completed response without a cache breakdown remains unpriced.
+      const settlement = {
+        id: request.id,
+        projectId: limits.projectId,
+        state,
+        ...(state === 'completed' && { usage: { inputTokens: 200, outputTokens: 75 } }),
+      }
+      await db.persist(settlement, { final: true })
+      db.close()
+      db = openBudget(folder, limits)
+      expect(await db.pending(limits.projectId)).toEqual([settlement])
+      await db.settle(settlement)
+      db.close()
+      db = openBudget(folder, limits)
+      expect(db.totals()).toMatchObject({
+        calls: 1,
+        reserved: state === 'not_sent' ? 0 : 1,
+        accountedUsd: state === 'not_sent' ? 0 : cost,
+        estimatedUsd: 0,
+        reservedUsd: state === 'not_sent' ? 0 : cost,
+      })
+      expect((await db.reserve({ ...request, id: 'retry' })).accepted).toBe(state === 'not_sent')
+      if (state === 'failed') {
+        // A smaller request fits. A returned usage estimate and an unresolved
+        // hold must remain individually visible in the same status snapshot.
+        const small = { ...request, id: 'small', inputTokens: 8400, maxOutputTokens: 200 }
+        expect((await db.reserve(small)).accepted).toBe(true)
+        const done = {
+          id: small.id,
+          projectId: limits.projectId,
+          state: 'completed' as const,
+          usage: {
+            inputTokens: 150,
+            outputTokens: 75,
+            cacheStatus: 'complete' as const,
+            cacheReadTokens: 0,
+            cacheMissTokens: 150,
+          },
+        }
+        await db.persist(done, { final: true })
+        await db.settle(done)
+        db.close()
+        db = openBudget(folder, limits, true)
+        const { estimatedUsd, reservedUsd, accountedUsd } = db.totals()
+        expect(estimatedUsd).toBeGreaterThan(0)
+        expect(reservedUsd).toBe(cost)
+        expect(accountedUsd).toBeCloseTo(estimatedUsd + reservedUsd, 12)
+      }
+    } finally {
+      db.close()
+      await rm(folder, { recursive: true, force: true })
+    }
+  },
+)
