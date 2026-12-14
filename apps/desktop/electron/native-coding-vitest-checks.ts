@@ -6,7 +6,7 @@ import path from 'node:path'
 import { codingDigest, codingFilePath, type CodingCandidateWorkspace } from './coding-candidate-workspace'
 import { privateAcceptancePath } from './native-coding-acceptance-context'
 import { preflightFrameReader, privatePreflightDiagnostics } from './native-coding-preflight-diagnostics'
-import { fixtureTemplate, witnessedBaselineBody, type FixtureTemplate } from './native-coding-fixture-cases'
+import { fixtureTemplate, witnessedFixtureBody, type FixtureTemplate } from './native-coding-fixture-cases'
 import type { CodingCommandRunner, CodingExecutionProfile } from './coding-command-runner'
 import type { FrozenIndependentChecks, IndependentCheckResult } from './native-coding-independent-verification'
 
@@ -91,7 +91,7 @@ export async function runVitestIndependentChecks(input: { plan: FrozenIndependen
         }
         body = withInput(binding.contrast.requested)
       }
-      if (binding.witnessed && input.baselinePreflight) body = witnessedBaselineBody(binding.path, body)
+      if (binding.witnessed) body = witnessedFixtureBody(binding.path, body, !!input.baselinePreflight)
       if (binding.lostReply) {
         matched = {
           file: path.posix.join(targetDirectory, `${stem}-acknowledged-${index}.test.${extension}`),

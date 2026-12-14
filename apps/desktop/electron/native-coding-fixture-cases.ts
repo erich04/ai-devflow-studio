@@ -379,11 +379,19 @@ export function fixtureWitness(
   return { start: node.getStart(tree), end: node.end }
 }
 
-export function witnessedBaselineBody(fileName: string, body: string) {
+export function witnessedFixtureBody(fileName: string, body: string, baseline: boolean) {
   const witness = fixtureWitness(fileName, body)
   if (!witness) throw new Error('Missing frozen baseline assertion witness')
   const name = '__devflowBoundary' + codingDigest(body).slice(0, 16)
   const statement = body.slice(witness.start, witness.end)
+  // On a candidate every failed assertion is relevant. A normal exit must
+  // additionally prove that the selected observation completed successfully.
+  if (!baseline) return `let ${name}Observed = false;
+await (async () => {
+${body.slice(0, witness.start)}{ ${statement}
+${name}Observed = true; }${body.slice(witness.end)}
+})();
+if (!${name}Observed) throw new Error('DevFlowFixtureWitnessNotReached');`
   return `let ${name}Reached = false, ${name}Failure;
 try {
   await (async () => {

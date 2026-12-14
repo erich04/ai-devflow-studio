@@ -7,7 +7,7 @@ import * as dependencies from './coding-dependency-preparation'
 import { CodingCandidateWorkspace } from './coding-candidate-workspace'
 import { CodingCommandRunner } from './coding-command-runner'
 import { fixtureTemplate } from './native-coding-fixture-cases'
-import { fixtureChecksFromResponse } from './native-coding-independent-verification'
+import { fixtureChecksFromResponse, runIndependentChecks } from './native-coding-independent-verification'
 import { preflightIndependentChecks } from './native-coding-check-preflight'
 import { codingToolReply } from './native-coding-test-fixture'
 
@@ -16,12 +16,13 @@ it('requires a compound change to fail at its declared behavior, not while arran
     delivery = path.join(root, 'delivery')
   await mkdir(delivery)
   const file = 'queue.test.ts',
-    code = `import {it,expect} from 'vitest'
+    code = `import {it,expect} from 'vitest'; import {read} from './queue'
 it('reads the queue',()=>{
 const queue={available:true, sent:false}
 expect(queue.available).toBe(true)
 })`
   await writeFile(path.join(delivery, file), code)
+  await writeFile(path.join(delivery, 'queue.ts'), 'export const read = () => 0\n')
   await writeFile(path.join(delivery, 'package.json'), '{"private":true,"type":"module","packageManager":"pnpm@9.15.0"}')
   await writeFile(path.join(delivery, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n")
   await writeFile(
@@ -102,6 +103,24 @@ expect(queue.available).toBe(true)
       expect(result.status, JSON.stringify(result)).toBe(wanted)
       if (wanted === 'invalid') expect(result.feedback).toMatch(/WitnessNotReached/)
     }
+    const guarded = draft("const value=read()\nif (value===undefined) return\n" + mark + "expect(value).toBe(42)")
+    const profile = { kind: 'trusted_local' } as const
+    expect((await preflightIndependentChecks({
+      plan: guarded, workspace, runner, profile, operationId: 'zero', signal: new AbortController().signal,
+    })).status).toBe('valid')
+    const deliveryCheck = async (name: string, value: string, plan = guarded) => {
+      const directory = path.join(root, name)
+      await workspace.materialize(workspace.identity.base, directory)
+      await symlink(path.resolve('node_modules'), path.join(directory, 'node_modules'), 'dir')
+      await writeFile(path.join(directory, 'queue.ts'), 'export const read = () => ' + value + '\n')
+      return runIndependentChecks({ plan, baseline: workspace, directory, runner, profile, operationId: name })
+    }
+    // Passing the untouched assertion alone must not make the candidate green.
+    expect((await deliveryCheck('skipped', 'undefined')).status).toBe('invalid')
+    expect((await deliveryCheck('observable', '1')).status).toBe('failed')
+    expect((await deliveryCheck('correct', '42')).status).toBe('passed')
+    const after = draft('const value=read()\n' + mark + 'expect(value).toBe(42)\nexpect(value).not.toBe(42)')
+    expect((await deliveryCheck('other-assertion', '42', after)).status).toBe('failed')
   } finally {
     prep.mockRestore()
     await runner.cancelAll()
