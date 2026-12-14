@@ -131,6 +131,7 @@ export const teamMigrationCatalog = [
   { version: 38, name: '0038_worker_capacity', fileName: '0038_worker_capacity.sql' },
   { version: 39, name: '0039_worker_model_dispatch', fileName: '0039_worker_model_dispatch.sql' },
   { version: 40, name: '0040_worker_model_gateway', fileName: '0040_worker_model_gateway.sql' },
+  { version: 41, name: '0041_run_collaboration', fileName: '0041_run_collaboration.sql' },
 ] as const
 
 export function splitSqlStatements(sql: string): string[] {

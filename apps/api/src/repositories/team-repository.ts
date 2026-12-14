@@ -87,6 +87,7 @@ import {
 import type { WorkRequestRepository } from './work-request-contract'
 import type { GateCommandRepository } from './gate-command-contract'
 import type { GitHubDeliveryRepository } from './github-delivery-contract'
+import { seedCollaboration, type CollaborationRepository } from './run-collaboration'
 import { createSeedWorkRequestRepository } from './seed-work-request-repository'
 import { createSeedGateCommandRepository } from './seed-gate-command-repository'
 import { createSeedGitHubDeliveryRepository } from './seed-github-delivery-repository'
@@ -231,7 +232,7 @@ export type TeamProjectCreateInput = {
   testCommand?: string
 }
 
-export type TeamRepository = WorkRequestRepository &
+export type TeamRepository = CollaborationRepository & WorkRequestRepository &
   GateCommandRepository &
   GitHubDeliveryRepository & {
   importHistoricalModelCall(input:HistoricalModelCall,context:TeamRepositorySyncContext):Promise<ModelCallSettlementReceipt>
@@ -877,6 +878,11 @@ export function createSeedTeamRepository(options: { onBudgetLock?: (scope: 'org'
       return [...modelCalls.values()].filter((row) => row.organizationId === context.organizationId && row.value.projectId === projectId && row.value.userId === context.userId && row.value.state === 'reserved')
         .flatMap((row) => isFinalModelCallSettlement(row.value.pendingSettlement, row.value.pendingSettlementFinal) ? [row.value.pendingSettlement] : [])
     },
+    ...seedCollaboration(({runId, projectId, organizationId}) =>
+      projectOrganizationIds.get(projectId) === organizationId
+        ? syncedRuns.find(run => run.id === runId && run.projectId === projectId)?.version
+        : undefined,
+      () => members.map(member => member.id)),
     ...workRequestRepository,
     ...gateCommandRepository,
     async createGateCommand(input, principal) {

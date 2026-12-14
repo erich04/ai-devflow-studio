@@ -132,3 +132,23 @@ describe('control plane browser session forwarding', () => {
     expect(fetcher.mock.calls[0]?.[0]).toBe('https://api.internal/api/team/projects/p/work-requests')
   })
 })
+it('forwards exactly the scoped run collaboration endpoint without trusting cross-origin hints or actor headers',async()=>{
+  vi.stubEnv('DEVFLOW_INTERNAL_API_BASE_URL','https://api.internal')
+  const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({version:1}))
+    .mockResolvedValueOnce(Response.json({error:'origin_mismatch'},{status:403}))
+  vi.stubGlobal('fetch',fetcher)
+  const path='/api/team/projects/shop/runs/run-123.1/collaboration'
+  const headers={cookie,origin:'https://untrusted.invalid','x-devflow-user-id':'someone','content-type':'application/json'}
+  expect((await GET(new NextRequest(base+path,{headers}))).status).toBe(200)
+  expect((await POST(new NextRequest(base+path,{method:'POST',headers,body:'{}'}))).status).toBe(403)
+  expect(fetcher.mock.calls[0]?.[0]).toBe('https://api.internal'+path)
+  const forwarded=new Headers(fetcher.mock.calls[1]?.[1]?.headers)
+  expect(forwarded.get('origin')).toBe(headers.origin)
+  expect(forwarded.get('cookie')).toBe('devflow_session=abc')
+  expect(forwarded.has('x-devflow-user-id')).toBe(false)
+  expect((await PUT(new NextRequest(base+path,{method:'PUT',headers,body:'{}'}))).status).toBe(404)
+  for(const url of [path+'/x',path.replace('shop','shop%2Fother'),path.replace('run-123','run%2Ftwo')]){
+    expect((await GET(new NextRequest(base+url,{headers}))).status).toBe(404)
+  }
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})

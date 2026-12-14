@@ -2210,3 +2210,81 @@ button {
   .queue-records .delivery-cases li { grid-template-columns: minmax(0, 1fr) max-content max-content; gap: 10px; }
   .delivery-evidence > section { padding: 10px; }
 }
+
+
+.run-collaboration { font-size: 14px; overflow-wrap: anywhere; }
+.run-collaboration header { flex-wrap: wrap; }
+.run-collaboration .collaboration-connection { display: inline-flex; gap: 7px; align-items: center; }
+.run-collaboration .collaboration-connection::before {
+  content: "";
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  background: var(--studio-amber);
+}
+.run-collaboration .collaboration-connection[data-live="true"]::before { background: var(--studio-teal); }
+.run-collaboration .collaboration-hint,
+.run-collaboration time { color: var(--studio-muted); font-size: 13px; }
+.run-collaboration ol {
+  margin: 14px 0 18px;
+  max-height: 244px;
+  overflow: auto;
+  padding: 14px 14px 14px 18px;
+  border-radius: 8px;
+  background: var(--studio-surface-soft);
+  list-style: none;
+}
+.run-collaboration li {
+  position: relative;
+  border-left: 1px solid var(--studio-line-strong);
+  padding: 0 0 16px 15px;
+}
+.run-collaboration li:last-child { padding-bottom: 0; border-color: transparent; }
+.run-collaboration li::before {
+  position: absolute;
+  content: "";
+  top: 5px;
+  left: -4px;
+  width: 7px;
+  height: 7px;
+  background: var(--studio-teal);
+  border: 2px solid var(--studio-surface-soft);
+  box-sizing: content-box;
+  margin-left: -2px;
+  border-radius: 50%;
+}
+.run-collaboration li[data-action="note"]::before { background: var(--studio-indigo); }
+.run-collaboration li[data-action="release"]::before { background: var(--studio-faint); }
+.run-collaboration li div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 6px; }
+.run-collaboration time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.run-collaboration li p { white-space: pre-wrap; margin: 4px 0 0; line-height: 1.6; }
+.run-collaboration fieldset { border: 0; padding: 0; min-width: 0; margin: 0; }
+.run-collaboration label { display: grid; gap: 8px; font-weight: 600; }
+.run-collaboration textarea,
+.run-collaboration select {
+  background: var(--studio-surface);
+  color: var(--studio-text);
+  border: 1px solid var(--studio-line-strong);
+  border-radius: 8px;
+  font: inherit;
+  min-width: 0;
+}
+.run-collaboration textarea { width: 100%; min-height: 76px; padding: 10px 12px; font-weight: 400; line-height: 1.5; resize: vertical; }
+.run-collaboration textarea::placeholder { color: var(--studio-muted); }
+.run-collaboration :is(textarea,button,select):focus-visible { outline: 2px solid var(--studio-teal); outline-offset: 2px; }
+.run-collaboration .collaboration-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.run-collaboration button, .run-collaboration select { min-height: 36px; max-width: 100%; padding-inline: 12px; cursor: pointer; }
+.run-collaboration button { border-color: var(--studio-line-strong); background: var(--studio-surface); color: var(--studio-text); }
+.run-collaboration button:enabled:hover { border-color: var(--studio-teal); color: var(--studio-teal); }
+.run-collaboration .collaboration-primary:enabled { color: var(--studio-on-accent); background: var(--studio-teal); border-color: var(--studio-teal); }
+.run-collaboration .collaboration-primary:enabled:hover { color: var(--studio-on-accent); filter: brightness(.9); }
+.run-collaboration .collaboration-release { margin-left: auto; }
+.run-collaboration :is(button,select):disabled { cursor: default; background: var(--studio-surface-soft); border-color: var(--studio-line); color: var(--studio-faint); }
+.run-collaboration [role="status"]:not(:empty) { margin-top: 8px; color: var(--studio-muted); font-size: 13px; }
+.run-collaboration [role="alert"] { color: var(--studio-red); }
+@media (max-width: 560px) {
+  .run-collaboration .collaboration-actions { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+  .run-collaboration .collaboration-release { grid-row: 1; grid-column: 2; margin: 0; }
+  .run-collaboration :is(button,select) { min-height: 44px; }
+  .run-collaboration time { margin-left: 0; flex-basis: 100%; font-size: 12px; }
+}

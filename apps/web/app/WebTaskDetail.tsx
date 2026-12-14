@@ -13,6 +13,7 @@ import type {
   GateCommandEvaluationSnapshot,
   TeamOverviewResponse,
 } from './lib/devflow-api'
+import { RunCollaboration } from './RunCollaboration'
 import { CopyValue } from './CopyValue'
 import { GateCommandPanel } from './GateCommandPanel'
 import { selectGateCommandTarget } from './gate-command-view-model'
@@ -200,6 +201,11 @@ export function WebTaskDetail({
       </section>
 
       {deliverySection}
+
+      {hasBrowserSession && session && (
+        <RunCollaboration actorId={session.user.id} projectId={project.id} runId={run.id}
+          runVersion={run.version ?? 1} members={overview.members.map(({ id, name }) => ({ id, name }))} />
+      )}
 
       <section className="studio-chain-panel" id="evidence-chain" aria-label="进度与材料">
         <div className="studio-section-heading">
