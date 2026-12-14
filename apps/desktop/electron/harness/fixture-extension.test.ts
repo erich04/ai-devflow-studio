@@ -6,7 +6,9 @@ import {
   validateFrozenIndependentChecks,
 } from '../native-coding-independent-verification'
 import { codingToolReply } from '../native-coding-test-fixture'
-import type { AcceptancePlanning } from '../native-coding-fixture-planning'
+import { fixturePlanning, type AcceptancePlanning } from '../native-coding-fixture-planning'
+import { capturePrivateAuthorTurn } from '../native-coding-author-continuation'
+import type { IndependentVerificationState } from '../native-coding-independent-verification'
 
 const fixture = fixtureTemplate(
   'cart.test.ts',
@@ -63,4 +65,89 @@ it('never guesses what an out of range line meant and checks the same variation 
     { append: append + '\n' + append },
   ])
     expect(() => prepare(args)).toThrow()
+})
+
+it('recognizes only one inert form row beside an explicit append and still validates its body', () => {
+  const blank = { line: 24, deleteCount: 0, insert: '' }
+  const before = structuredClone(blank)
+  // A placeholder places no bytes. Its position must never move an explicit append.
+  expect(prepare({ append, edits: [blank] })).toEqual(prepare({ append }))
+  expect(blank).toEqual(before)
+  for (const edits of [
+    [blank, blank],
+    [],
+    [{ ...blank, line: 0 }],
+    [{ ...blank, line: '1' }],
+    [{ ...blank, extra: true }],
+    [{ ...blank, insert: ' ' }],
+    [{ ...blank, deleteCount: 1 }],
+    [{ ...blank, insert: append }],
+    [{ ...blank, line: 1, deleteCount: 1 }],
+    [{ ...blank, line: 2, insert: 'save()' }],
+  ])
+    expect(() => prepare({ append, edits })).toThrow()
+  for (const invalid of ['', ' ', 'const x = ;', append + '\n' + append, 'x'.repeat(12001)])
+    expect(() => prepare({ append: invalid, edits: [blank] })).toThrow()
+  expect(() => prepare({ edits: [blank] })).toThrow()
+  expect(() => prepare({ throughLine: 100, append, edits: [blank] })).toThrow()
+})
+
+it('asks for a fresh append after a mixed submission without choosing either of the disputed changes', async () => {
+  const { hash, path, source } = fixture
+  const workspace = {
+    identity: { base: { files: [{ hash, path, size: Buffer.byteLength(source), mode: 0o644 }] } },
+    blob: async () => Buffer.from(source),
+  } as unknown as Parameters<typeof fixturePlanning>[1]
+  const base = { sourceDigest: p.source.sourceDigest, objectiveVersion: p.source.objectiveVersion }
+  const selected = { ...base, attemptId: 'select', feedback: 'selected', selection: p.selection! }
+  const build = (drafts: NonNullable<IndependentVerificationState['drafts']>) =>
+    fixturePlanning(
+      p.source,
+      workspace,
+      [path],
+      { plans: [], humanInputs: [], drafts: [selected, ...drafts] },
+      true,
+    )
+  const first = await build([])
+  if (!first) throw Error('Missing original request')
+  const call = (v: object) =>
+    codingToolReply('make', 'submit_fixture_cases', { cases: [{ scenario: 's1', baseline: 'fail', ...v }] })
+  const edits = [{ line: 1, deleteCount: 0, insert: 'const rejectedEdit = 1' }]
+  const mixed = call({ edits, append: append + '\n// rejectedAppend' })
+  const freeze = (plan: AcceptancePlanning, response: ReturnType<typeof call>) =>
+    fixtureChecksFromResponse(plan, response, '2026-12-13T18:00:00.000Z')
+  expect(() => freeze(first, mixed)).toThrow(/never both/)
+  const authorTurn = capturePrivateAuthorTurn(
+    p.source.baselineDigest,
+    first.request.messages,
+    mixed.assistantMessage,
+  )!
+  const rejected = {
+    ...base,
+    authorTurn,
+    attemptId: 'reject',
+    feedback: 's1: Specify either append with a new exercise or numbered edits, never both',
+  }
+  const retry = await build([rejected])
+  if (!retry) throw Error('Missing correction')
+  const shape = (planning: AcceptancePlanning) =>
+    JSON.parse(JSON.stringify(planning.request.tools[0]!.function.parameters)).properties.cases.items
+  expect(shape(first).properties).toHaveProperty('edits')
+  expect(shape(retry).properties).not.toHaveProperty('edits')
+  expect(shape(retry).required).toContain('append')
+  expect(retry.freshCaseDraft).toBe(true)
+  expect(JSON.stringify(retry.request)).not.toMatch(
+    /rejectedEdit|rejectedAppend|Supply exactly one of append or edits/,
+  )
+  expect(() => freeze(retry, mixed)).toThrow()
+  expect(() => freeze(retry, call({ edits }))).toThrow()
+  expect(() => freeze(retry, call({ append: 'const broken = ;' }))).toThrow()
+  const fixed = freeze(retry, call({ append }))
+  expect(fixed.checks[0]?.body).toBe(fixture.anchors[0]!.control + '\n' + append)
+  expect(() => validateFrozenIndependentChecks(fixed)).not.toThrow()
+  expect(shape((await build([{ ...rejected, sourceDigest: 'f'.repeat(64) }]))!).properties).toHaveProperty('edits')
+  expect(shape((await build([{ ...rejected, feedback: 'unrelated' }]))!).properties).toHaveProperty('edits')
+  expect(
+    shape((await build([{ ...rejected, authorTurn: { ...authorTurn, digest: 'a'.repeat(64) } }]))!).properties,
+  ).toHaveProperty('edits')
 })

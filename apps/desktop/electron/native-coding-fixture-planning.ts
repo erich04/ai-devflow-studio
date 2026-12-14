@@ -55,6 +55,7 @@ export type AcceptancePlanning = {
   amendments?: Variations
   fieldRepairs?: FieldRepairInput[]
   freshCaseDraft?: true
+  appendOnly?: true
 }
 const string = { type: 'string' }
 function selectTool(keys: string[], sourceIds: string[], repair?: SelectionRepair): ReadOnlyFunctionDefinition {
@@ -67,7 +68,8 @@ function selectTool(keys: string[], sourceIds: string[], repair?: SelectionRepai
   const contextOnly = {
     type: 'array',
     maxItems: sourceIds.length,
-    description: 'Only approved source spans that supply context rather than a scenario. Omit unused public fixtures.',
+    description:
+      'Only approved source spans that supply context rather than a scenario. Omit unused public fixtures.',
     items: {
       type: 'object',
       additionalProperties: false,
@@ -86,15 +88,37 @@ function selectTool(keys: string[], sourceIds: string[], repair?: SelectionRepai
         required: ['scenarios', 'contextOnly'],
         properties: {
           contextOnly,
-          ...(repair && {alsoCovers:{
-            type:'array',maxItems:sourceIds.length,
-            description:'Only if an existing scenario already exercises the omitted detail of the same criterion. Still use scenarios for any different trigger or observation.',
-            items:{type:'object',additionalProperties:false,required:['scenario','unit'],properties:{scenario:{type:'string',enum:repair.kept.scenarios.map((_,i)=>'s'+(i+1))},unit}}
-          }}),
+          ...(repair?.conflicts && {
+            keepAsBehavior: {
+              type: 'array',
+              minItems: repair.conflicts.length,
+              maxItems: repair.conflicts.length,
+              items: { type: 'string', enum: repair.conflicts },
+              description:
+                'Only to keep every disputed source in its proposed behavioral scenario. List each disputed ID once. Omit when replacing the entire selection.',
+            },
+          }),
+          ...(repair?.pending.length && {
+            alsoCovers: {
+              type: 'array',
+              maxItems: sourceIds.length,
+              description:
+                'Only if an existing scenario already exercises the omitted detail of the same criterion. Still use scenarios for any different trigger or observation.',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['scenario', 'unit'],
+                properties: {
+                  scenario: { type: 'string', enum: repair.kept.scenarios.map((_, i) => 's' + (i + 1)) },
+                  unit: { ...unit, enum: repair.pending },
+                },
+              },
+            },
+          }),
           scenarios: {
             type: 'array',
             minItems: repair && !repair.untested.length ? 0 : 1,
-            maxItems: 16 - (repair?.kept.scenarios.length ?? 0),
+            maxItems: repair?.conflicts ? 16 : 16 - (repair?.kept.scenarios.length ?? 0),
             items: {
               type: 'object',
               additionalProperties: false,
@@ -176,13 +200,17 @@ const trust =
 const selectPrompt =
   trust +
   'Identify the requested change that must fail on unchanged B before selecting preservation checks. A plan predicting only passing outcomes cannot enter preflight. Choose the smallest public fixture that ALREADY reaches the requested lifecycle transition through the normal action. The actions and injected faults come from the immutable public callback. Distinguish an in-flight state from a second action taken after an earlier operation ended. Prefer one causal witness over overlapping simulations. Do not manufacture a persisted revision to stand in for the transition. For each request identify its owning production entry point, the pre-existing state that must already hold, and the trigger. For a capability with preconditions, select a public control that already executes its owning operation successfully with valid material and asserts the resulting effects; exercise denial separately if required. A case that only refuses bad input cannot establish the positive capability. For an interrupted operation, select a fixture that enters the documented interrupted state and can actually finish. Keep the control assertions true under the variant. Use the smallest decisive set and avoid redundant tests for reporting and host-enforced preservation constraints. Identify the logical operation and other operations it contains from the documented contracts. Each source unit needs a scenario or a reason why it supplies context, host enforcement or reporting. Interpret units with their full original criterion. Use the provided anchor keys verbatim, such as f1:t2. Return one select_behavior_contract call.'
-const casePrompt = (allowAmendment: boolean) =>
+const casePrompt = (mode: 'append' | 'amend' | 'variation') =>
   trust +
-  'For each assigned scenario the host executes the original public fixture as a positive control, then a separate variant with fresh fixture setup. At least one variation must expose the approved change as a failing assertion on immutable B. A declaration that all variants already pass is returned before execution. Change an existing input, clock or injected callback at the requested transition. Keep the variation to a few lines whenever possible. Do not create an unrelated persisted state or hand-write application revision metadata. Exercise new states via public operations or documented injection seams. Make the smallest change to its stimulus that exercises the assigned source units at the owning production entry point. Preserve the original assertion statements and their reachability. A permitted distinct attempt is different from duplicating an existing effect. Have the original setup reach the named precondition before you perturb it. Choose a trigger late enough that unrelated subsequent stages do not invalidate the original assertions; the selected positive action must still be able to finish. Include additional assertions about explicit changed behavior if needed. For an additional invocation with a different input and a new assertion, prefer append (code only, in the same callback). For a change inside the callback, use edits with its numbered original lines. ' +
-  (allowAmendment
-    ? 'For a small fix to your previous variation in amendableScenarios, prefer amend with one unique literal before and after in your own inserted code. Keep the same baseline. Supply exactly one of amend, append or edits. Use a complete variation for larger changes. '
-    : 'Supply exactly one of append or edits. ') +
-  'protectedAssertionLines are inclusive statement ranges whose assertions must survive. Prefer inserting a stimulus before those lines or adding observations after them. Edits refer only to these original lines and are applied from bottom to top. New imports, fixture side effects, or an expectation copied from the current broken behavior do not establish the required contract. Use assertion matchers when an ordinary product refusal must fail a required positive action. Declare whether the variant should pass or fail on unchanged B. Return exactly one variation per selected scenario.'
+  'For each assigned scenario the host executes the original public fixture as a positive control, then a separate variant with fresh fixture setup. At least one variation must expose the approved change as a failing assertion on immutable B. A declaration that all variants already pass is returned before execution. Change an existing input, clock or injected callback at the requested transition. Keep the variation to a few lines whenever possible. Do not create an unrelated persisted state or hand-write application revision metadata. Exercise new states via public operations or documented injection seams. Make the smallest change to its stimulus that exercises the assigned source units at the owning production entry point. Preserve the original assertion statements and their reachability. A permitted distinct attempt is different from duplicating an existing effect. Have the original setup reach the named precondition before you perturb it. Choose a trigger late enough that unrelated subsequent stages do not invalidate the original assertions; the selected positive action must still be able to finish. Include additional assertions about explicit changed behavior if needed.' +
+  (mode === 'append'
+    ? ' Your last reply gave two incompatible operations. Start over from the original public control. For each scenario return one complete append with a separate invocation and assertion inside the same callback. Preserve every original assertion and its reachability.'
+    : ' For an additional invocation with a different input and a new assertion, prefer append (code only, in the same callback). For a change inside the callback, use edits with its numbered original lines. ' +
+      (mode === 'amend'
+        ? 'For a small fix to your previous variation in amendableScenarios, prefer amend with one unique literal before and after in your own inserted code. Keep the same baseline. Supply exactly one of amend, append or edits. Use a complete variation for larger changes. '
+        : 'Supply exactly one of append or edits. ') +
+      'protectedAssertionLines are inclusive statement ranges whose assertions must survive. Prefer inserting a stimulus before those lines or adding observations after them. Edits refer only to these original lines and are applied from bottom to top.') +
+  ' New imports, fixture side effects, or an expectation copied from the current broken behavior do not establish the required contract. Use assertion matchers when an ordinary product refusal must fail a required positive action. Declare whether the variant should pass or fail on unchanged B. Return exactly one variation per selected scenario.'
 
 /** Each author call is stateless. A private case number alone cannot tell the
  * next selector which public operation it tried or why B disproved the plan. */
@@ -386,7 +414,9 @@ export async function fixturePlanning(
         systemPrompt:
           selectPrompt +
           (delivery.length ? ' The deliveryHints list flags possible instructions about how to submit work. For every such unit decide explicitly: if it also specifies product behavior, cover it in scenarios.units. For a delivery-only instruction (new test file, run command or unchanged inputs), use contextOnly with the unit ID and a concrete reason about the required artifact. Do not omit it, turn it into a fake runtime test or assume it was done. Retain at least one real behavior per criterion.' : '') +
-          (repair ? ' The host has retained earlier mappings. Return ONLY the pending IDs in repair.pendingUnitIds. Each untested criterion needs an exercised behavior. Never invent missing results.' : '') +
+          (repair?.conflicts ?
+            ' You classified the same IDs as both tested and background. To keep the proposed scenarios, explicitly confirm all conflicts in keepAsBehavior and account for any pending IDs. If the scenarios are wrong, submit a new complete selection without keepAsBehavior or alsoCovers.' :
+          repair ? ' The host has retained earlier mappings. Return ONLY the pending IDs in repair.pendingUnitIds. Each untested criterion needs an exercised behavior. Never invent missing results.' : '') +
           ' This phase selects public controls only. The next phase supplies their full setup and implementation excerpts. Choose the smallest scenario set that demonstrates all requested behavioral differences. Every selected case already runs its unchanged original control. Avoid extra cases that only repeat the same observation.' +
           (fixtures.some((f) => f.anchors.some((a) => a.selectable && a.row))
             ? ' Some existing public tests exercise concrete parameter rows. When the approved behavior depends on an existing setting, prefer its working row and the operation that actually receives it. Changing a similarly named field on a different adapter does not establish that precondition.'
@@ -411,12 +441,13 @@ export async function fixturePlanning(
               ...(delivery.length ? {deliveryHints:delivery}:{}),
               ...selectionIndex(objective, pending, indexed, evidence.contracts),
               ...(repair ? {
-                units: pending,
+                units: repair.conflicts ? approvedUnits : pending,
                 repair: {
                   pendingUnitIds: repair.pending,
+                  ...(repair.conflicts && {conflicts:repair.conflicts}),
                   requiresScenario: repair.untested,
                   retained: repair.kept.scenarios.map(({ anchor,units,precondition },i) => ({ scenario:'s'+(i+1),anchor, units,precondition })),
-                  action: 'Account for every missing span. Use alsoCovers only for a detail already observed by a retained scenario in that same criterion. Use contextOnly for a delivery-only constraint with a specific reason. Never skip a behavior.',
+                  action: !repair.pending.length ? 'If every disputed ID is covered by the shown behavior, return keepAsBehavior with the exact conflicts list, scenarios=[] and contextOnly=[]. Otherwise replace the whole selection.' : 'Account for every missing span. Use alsoCovers only for a detail already observed by a retained scenario in that same criterion. Use contextOnly for a delivery-only constraint with a specific reason. Never skip a behavior.',
                 },
               } : previous ? { correction: previous.feedback } : {}),
               ...(!repair && previous?.feedback.includes('Incomplete independent behavior coverage') ? {
@@ -431,7 +462,7 @@ export async function fixturePlanning(
         tools: [
           selectTool(
             indexed.flatMap((f) => f.anchors.map((a) => a.key)),
-            repair?.pending ?? approvedUnits.map((u) => u.id),
+            repair && !repair.conflicts ? repair.pending : approvedUnits.map((u) => u.id),
             repair,
           ),
         ],
@@ -537,12 +568,24 @@ export async function fixturePlanning(
       : s
   })
   const tool = structuredClone(casesTool)
-  const schema = tool.function.parameters as { properties: { cases: { maxItems: number; items: { properties: Record<string, unknown> } } } }
+  const schema = tool.function.parameters as {
+    properties: { cases: { maxItems: number; items: { required: string[]; properties: Record<string, unknown> } } }
+  }
   schema.properties.cases.maxItems = pendingScenarios.length
   schema.properties.cases.items.properties.scenario = { type: 'string', enum: pendingScenarios.map((s) => s.id) }
-  const scopes = [...new Set(selectedFixtures.flatMap(f => f.examples.flatMap(e => e.throughLineOptions)))]
+  const scopes = [...new Set(selectedFixtures.flatMap((f) => f.examples.flatMap((e) => e.throughLineOptions)))]
   const properties = schema.properties.cases.items.properties
-  const { amendments, fresh } = variationRecovery(source, scenarios, history)
+  const { amendments, fresh, appendOnly } = variationRecovery(source, scenarios, history)
+  if (appendOnly) {
+    delete properties.edits
+    properties.append = {
+      type: 'string',
+      minLength: 1,
+      maxLength: 12000,
+      description: 'Complete new exercise and assertion after the original test body. Supply code only.',
+    }
+    schema.properties.cases.items.required.push('append')
+  }
   const inputContracts = await fixtureInputContracts(products, base.files, hash => workspace.blob(hash))
   const baselineRecords = inputShapeAdvice(inputContracts,source.criteria.map(c=>c.text).join('\n'))
   const corrections = fieldRepair(inputContracts, pendingScenarios.map(s => s.id), amendments, history?.drafts?.at(-1)?.feedback ?? '')
@@ -572,6 +615,7 @@ export async function fixturePlanning(
     phase: 'cases',
     ...(amendments.size ? { amendments } : {}),
     ...(fresh || corrections ? { freshCaseDraft: true } : {}),
+    ...(appendOnly ? {appendOnly:true as const} : {}),
     ...(corrections && { fieldRepairs: corrections.inputs }),
     scenarioBatch: pendingScenarios.map((s) => s.id),
     requireWitness,
@@ -584,11 +628,11 @@ export async function fixturePlanning(
     inputExamples: examples,
     request: corrections?.request ?? {
       systemPrompt:
-        casePrompt(amendments.size > 0) +
+        casePrompt(appendOnly ? 'append' : amendments.size ? 'amend' : 'variation') +
         ' Build new inputs with the public baseline types or constructors. Check required fields and avoid inventing aliases for members of nested arrays.' +
         ' Omit throughLine by default. For unrelated later observations only, choose a line from that exact example’s throughLineOptions. An empty list means use the complete body. Preserve all assertions inside that prefix. The host refuses a scope that would drop later setup, actions or cleanup. Cover other requested behaviors in their own scenarios; the complete public test suite still runs separately.' +
         ' Observe derived states from actual output or documented provenance. A synthetic record name, missing optional input chunk, or fixture label does not prove that a producer omitted, truncated, persisted or injected that record. Establish the claimed boundary through its real supported input and assert the resulting relationship.' +
-        ' Author only the displayed batch. Other scenarios remain queued. The host retains valid batches unchanged and runs the full baseline preflight before any implementation.' +
+        ' Author only the displayed batch. Other scenarios remain queued. The host retains valid batches unchanged and requires the full baseline preflight before accepting a candidate.' +
         (selectedFixtures.some((f) => f.examples.some((example) => 'immutableParameters' in example))
           ? ' The host binds the displayed immutableParameters from the selected public table row in both the control and the variation. Use those parameters directly without declaring replacements. Trace the entry that actually receives their values.'
           : '') +
@@ -608,7 +652,9 @@ export async function fixturePlanning(
             scenarios,
             ...(amendments.size ? { amendableScenarios: [...amendments.keys()] } : {}),
             changeWitness: witness,
-            ...(fresh ? {
+            ...(appendOnly ? {
+              retry: 'Use only scenario, baseline, append and applicable contrast or throughLine fields. Omit previous code. Cover all requested scenario IDs.'
+            } : fresh ? {
               retry: 'The same submission failed twice. Work from the original numbered control again. Read correction first. Try a different stimulus or append a small separate exercise. Omit throughLine when keeping the complete control.',
             } : {}),
             batchProgress: { total: selection.scenarios.length, retained: retained.size, pendingAfterBatch: allPending.length - pendingScenarios.length },
@@ -621,7 +667,7 @@ export async function fixturePlanning(
               : {}),
             contextOnly: selection.contextOnly,
             fixtures: selectedFixtures,
-            ...(previous
+            ...(previous && !appendOnly
               ? {
                   correction: previous.feedback,
                   previousDraft: previous.plan?.checks

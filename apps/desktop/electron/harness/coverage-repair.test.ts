@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { it, expect } from 'vitest'
 import { capturePrivateAuthorTurn } from '../native-coding-author-continuation'
+import { fixturePlanning } from '../native-coding-fixture-planning'
 import { fixtureTemplate } from '../native-coding-fixture-cases'
 import { fixtureSelectionFromResponse } from '../native-coding-independent-verification'
 import { codingToolReply } from '../native-coding-test-fixture'
@@ -118,4 +119,99 @@ it('lets the author explicitly attach an omitted detail to its existing scenario
   expect(() =>
     fixtureSelectionFromResponse({ ...plan, repair }, reply({ ...data, scenarios: [row('r1.2')] })),
   ).toThrow()
+})
+
+function disputed(units: string[], remaining = true) {
+  const notes = units.map((unit) => ({ unit, reason: 'Background explanation' }))
+  const item = logged({
+    scenarios: [row('r1.1', 'r1.2', ...(remaining ? [] : ['r1.3'])), row('r2.1')],
+    contextOnly: notes,
+  })
+  return {
+    ...item,
+    feedback:
+      'Source ' +
+      units[0] +
+      ' is already covered. Do not repeat a behavioral or previously noted span in contextOnly.',
+  }
+}
+it('requires the private author to resolve every conflict and still account for omitted behavior', () => {
+  const item = disputed(['r1.1', 'r2.1'])
+  const repair = selectionRepair(source, fixtures, [item])
+  if (!repair) throw Error('Expected disputed behavior')
+  expect(repair).toMatchObject({ pending: ['r1.3'], conflicts: ['r1.1', 'r2.1'], kept: { contextOnly: [] } })
+  const allowed = { ...draft('r1.3'), keepAsBehavior: ['r2.1', 'r1.1'] }
+  const fix = (a: unknown) => fixtureSelectionFromResponse({ ...plan, repair }, reply(a))
+  const result = fix(allowed)
+  expect(result.scenarios.map((s) => s.units)).toEqual([['r1.1', 'r1.2'], ['r2.1'], ['r1.3']])
+  expect(result.contextOnly).toEqual([])
+  for (const def of [undefined, [], ['r1.1'], ['r2.1', 'r2.1'], ['r2.1', 'r1.3'], 'yes'])
+    expect(() => fix({ ...allowed, keepAsBehavior: def })).toThrow()
+  expect(() => fix({ ...allowed, scenarios: [] })).toThrow(/r1\.3/)
+  expect(() => fix({ ...allowed, scenarios: [row('r2.1')] })).toThrow()
+  expect(() => fixtureSelectionFromResponse(plan, reply(allowed))).toThrow()
+  // A new, full proposal can replace a rejected one. No conflict is accepted implicitly.
+  expect(fix({ scenarios: [row('r1.1', 'r1.2', 'r1.3'), row('r2.1')], contextOnly: [] }).scenarios).toHaveLength(2)
+})
+
+it('presents the disputed source IDs without accepting them, even when no other gaps remain', async () => {
+  const item = disputed(['r1.2'], false)
+  const { path, source: body, hash } = fixtures[0]!
+  const workspace = {
+    identity: { base: { files: [{ path, hash, size: Buffer.byteLength(body), mode: 0o644 }] } },
+    blob: async () => Buffer.from(body),
+  }
+  const result = await fixturePlanning(
+    source,
+    workspace as unknown as Parameters<typeof fixturePlanning>[1],
+    [path],
+    { plans: [], humanInputs: [], drafts: [item] },
+  )
+  expect(result?.phase).toBe('select')
+  if (!result) throw Error('Missing request')
+  const request = JSON.stringify(result.request)
+  expect(request).toContain('keepAsBehavior')
+  expect(request).not.toContain('"enum":[]')
+  expect(result.repair).toMatchObject({ pending: [], conflicts: ['r1.2'] })
+  expect(() => fixtureSelectionFromResponse(result, reply({ scenarios: [], contextOnly: [] }))).toThrow()
+  const accepted = fixtureSelectionFromResponse(
+    result,
+    reply({ scenarios: [], contextOnly: [], keepAsBehavior: ['r1.2'] }),
+  )
+  expect(accepted.scenarios).toHaveLength(2)
+  expect(accepted.contextOnly).toEqual([])
+})
+
+it('rejects stale conflict hints, repeated background notes and invalid source IDs', () => {
+  const item = disputed(['r1.2'])
+  for (const invalid of [
+    { ...item, sourceDigest: 'd'.repeat(64) },
+    { ...item, objectiveVersion: 2 },
+    { ...item, feedback: 'Source r2.1 is already covered.' },
+    { ...item, authorTurn: { ...item.authorTurn, digest: 'd'.repeat(64) } },
+    disputed(['r1.2', 'r1.2']),
+    disputed(['r1.2', 'r3.1']),
+    disputed(['r1.3', 'r1.3']),
+  ])
+    expect(selectionRepair(source, fixtures, [invalid])).toBeUndefined()
+})
+
+it('rebuilds a confirmed conflict after a restart without granting coverage to a still missing detail', () => {
+  const conflict = disputed(['r1.2'])
+  const accepted = logged({ keepAsBehavior: ['r1.2'], scenarios: [], contextOnly: [] })
+  const recovered = selectionRepair(source, fixtures, [accepted, conflict])
+  if (!recovered) throw Error('Expected pending coverage after confirmation')
+  expect(recovered).toMatchObject({ pending: ['r1.3'], kept: { contextOnly: [] } })
+  expect(recovered).not.toHaveProperty('conflicts')
+  const add = reply({ scenarios: [], contextOnly: [], alsoCovers: [{ scenario: 's1', unit: 'r1.3' }] })
+  expect(fixtureSelectionFromResponse({ ...plan, repair: recovered }, add).scenarios[0]!.units).toEqual([
+    'r1.1',
+    'r1.2',
+    'r1.3',
+  ])
+  expect(selectionRepair(source, fixtures, [accepted])).toBeUndefined()
+  expect(selectionRepair(source, fixtures, [accepted, { ...conflict, objectiveVersion: 3 }])).toBeUndefined()
+  const unresolved = selectionRepair(source, fixtures, [conflict])
+  if (!unresolved) throw Error('Expected an unconfirmed conflict')
+  expect(() => fixtureSelectionFromResponse({ ...plan, repair: unresolved }, add)).toThrow()
 })

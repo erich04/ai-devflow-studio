@@ -20,6 +20,28 @@ type Authored = Variation &
 export type Variations = ReadonlyMap<string, Authored>
 
 const only = (object: object, keys: string[]) => Object.keys(object).every((k) => keys.includes(k))
+// Some tool decoders fill an unused edits array with one empty row. With an
+// explicit append its line has no meaning: it inserts and removes no bytes.
+// Never infer an append from edits, or discard even a whitespace insertion.
+function explicitVariation(item: Variation): Variation {
+  const { append, edits } = item
+  if (typeof append !== 'string' || !append.trim() || !Array.isArray(edits) || edits.length !== 1) return item
+  const row = edits[0]
+  if (
+    !row ||
+    typeof row !== 'object' ||
+    !only(row, ['line', 'deleteCount', 'insert']) ||
+    !Number.isSafeInteger(row.line) ||
+    row.line < 1 ||
+    row.deleteCount !== 0 ||
+    row.insert !== ''
+  )
+    return item
+  const result = { ...item }
+  delete result.edits
+  return result
+}
+
 function authored(item: Variation): item is Authored {
   if (
     !only(item, ['scenario', 'baseline', 'throughLine', 'contrast', 'edits', 'append']) ||
@@ -51,7 +73,18 @@ export function previousVariations(
   scenarios: readonly Assigned[],
   state?: IndependentVerificationState,
 ): Variations {
-  const result = new Map<string, Authored>()
+  return priorProposal(source, scenarios, state).amendments
+}
+
+export const variationConflict = 'Specify either append with a new exercise or numbered edits, never both'
+
+function priorProposal(
+  source: IndependentCheckSource,
+  scenarios: readonly Assigned[],
+  state?: IndependentVerificationState,
+) {
+  const empty = () => ({ amendments: new Map<string, Authored>(), mixed: false })
+  const result = empty()
   const last = state?.drafts?.at(-1)
   const turn = last?.authorTurn
   if (
@@ -82,10 +115,21 @@ export function previousVariations(
       const match = previous.filter((p) => p?.id === scenario.id)
       if (match.length !== 1 || JSON.stringify(match[0]) !== JSON.stringify(scenario)) continue
       const cases = values.filter((item) => item?.scenario === scenario.id)
-      if (cases.length === 1 && authored(cases[0])) result.set(scenario.id, cases[0])
+      if (cases.length !== 1) continue
+      const proposal = explicitVariation(cases[0])
+      if (authored(proposal)) result.amendments.set(scenario.id, proposal)
+      else if (
+        last.feedback.includes(variationConflict) &&
+        typeof proposal.append === 'string' &&
+        proposal.append.trim() &&
+        Array.isArray(proposal.edits) &&
+        proposal.edits.length &&
+        !Object.hasOwn(proposal, 'amend')
+      )
+        result.mixed = true
     }
   } catch {
-    return new Map()
+    return empty()
   }
   return result
 }
@@ -122,7 +166,7 @@ function replacement(value: unknown): value is { before: string; after: string }
 /** Expand to an ordinary variation before applying any existing fixture,
  * coverage, witness or execution checks. Never alter the saved turn. */
 export function resolveVariation(item: Variation, variations?: Variations): Variation {
-  if (!Object.hasOwn(item, 'amend')) return item
+  if (!Object.hasOwn(item, 'amend')) return explicitVariation(item)
   const old = variations?.get(item.scenario)
   if (
     !old ||
@@ -160,7 +204,10 @@ export function variationRecovery(
   scenarios: readonly Assigned[],
   state?: IndependentVerificationState,
 ) {
-  const amendments = previousVariations(source, scenarios, state)
+  const { amendments, mixed } = priorProposal(source, scenarios, state)
+  // Neither competing piece of code becomes the answer. Ask the author
+  // to start over with one operation, within the original retry budget.
+  if (mixed && !amendments.size) return { fresh: true, appendOnly: true as const, amendments }
   const last = state?.drafts?.at(-1)
   const prior = state?.drafts?.at(-2)
   if (

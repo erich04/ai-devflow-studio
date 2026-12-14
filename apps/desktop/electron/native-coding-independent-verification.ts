@@ -1,6 +1,6 @@
 import { boundedCodingPaths, codingIdentifiers, privateCodingPath, rankCodingPaths } from './coding-repository-focus'
 import { focusFixtureEvidence } from './native-coding-acceptance-context'
-import { resolveVariation, type Variation } from './harness/case-amendment'
+import { resolveVariation, variationConflict, type Variation } from './harness/case-amendment'
 import { assembleSelection } from './harness/coverage-repair'
 import { validPrivateAuthorTurn, type PrivateAuthorTurn } from './native-coding-author-continuation'
 import { requestsTimeBoundary, hasClockStimulus } from './native-coding-clock-fixtures'
@@ -418,8 +418,9 @@ export function fixtureChecksFromResponse(
       if (anchor?.control === undefined) throw new InvalidFixtureDraft('Missing public control')
       const control = scopedPublicFixture(fixture!.path, anchor.control, reply.throughLine)
       const extension = Object.hasOwn(reply, 'append')
+      if (planning.appendOnly && !extension) throw new InvalidFixtureDraft('Provide a fresh append for each requested scenario')
       if (extension && (Object.hasOwn(reply, 'edits') || typeof reply.append !== 'string' || !reply.append.trim()))
-        throw new InvalidFixtureDraft('Specify either append with a new exercise or numbered edits, never both')
+        throw new InvalidFixtureDraft(variationConflict)
       // Translate only an explicit append. Run all the normal variation, witness
       // and preflight checks. Never infer an append from malformed coordinates.
       const edits = extension

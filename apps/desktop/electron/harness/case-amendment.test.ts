@@ -197,3 +197,19 @@ it('distinguishes a predicted baseline failure from a verified one and never rel
   expect(claimed.instruction).toContain('unverified')
   expect(priorPass[0]!.baseline).toBe('pass')
 })
+
+it('retains the exact private turn while repairing only the explicit appended bytes', () => {
+  const submitted = {
+    ...identity,
+    append: 'save({ key: value })',
+    edits: [{ line: 24, deleteCount: 0, insert: '' }],
+  }
+  const data = state([submitted])
+  const original = structuredClone(data)
+  const amendments = previous(data)
+  expect(amendments.get('s1')).toEqual({ ...identity, append: submitted.append })
+  expect(resolveVariation(amendment, amendments)).toEqual({ ...identity, append: 'save({ $&: value })' })
+  expect(data).toEqual(original)
+  expect(previous(state([{ ...submitted, edits: [{ line: 2, deleteCount: 0, insert: 'real()' }] }])).size).toBe(0)
+  expect(() => resolveVariation({ ...submitted, ...amendment }, amendments)).toThrow()
+})
