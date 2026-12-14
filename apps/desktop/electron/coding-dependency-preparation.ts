@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { selectDependencyBootstrap } from '@ai-devflow/shared'
+import { dependencyInput } from './harness/dependency-inputs'
 import { readProjectFileSnapshot } from './test-runner'
 import { codingDigest, snapshotCodingTree } from './coding-candidate-workspace'
 import { CodingCommandRunner, codingCorepackHome, type CodingCommandPlan, type CodingExecutionProfile } from './coding-command-runner'
@@ -25,7 +26,11 @@ export function codingShellPlan(command: string, profile: CodingExecutionProfile
 export async function codingDependencyPlan(directory: string, profile: CodingExecutionProfile, excludedPaths: string[], options: { isolatedStore?: boolean; corepackCache?: boolean; noInstall?: true; expectedInput?: string | undefined } = {}): Promise<CodingDependencyPlan> {
   const files = await readProjectFileSnapshot(directory)
   const manifest = await snapshotCodingTree(directory, excludedPaths)
-  const inputDigest = codingDigest(JSON.stringify(manifest.files.filter(file => /(?:^|\/)(?:package\.json|.*lock.*|\.npmrc|pnpm-workspace\.yaml|\.node-version|\.nvmrc)$/u.test(file.path))))
+  // Leave the authorized install digest stable for in-flight runs.
+  const inputs = options.noInstall
+    ? manifest.files.filter(file => dependencyInput(file.path))
+    : manifest.files.filter(file => /(?:^|\/)(?:package\.json|.*lock.*|\.npmrc|pnpm-workspace\.yaml|\.node-version|\.nvmrc)$/u.test(file.path))
+  const inputDigest = codingDigest(JSON.stringify(inputs))
   const decision = Object.hasOwn(files, 'package.json') ? selectDependencyBootstrap({ files, nodeModulesPresent: false }) : undefined
   const frozen = decision?.status !== 'needs_approval'
   if (options.noInstall) {
