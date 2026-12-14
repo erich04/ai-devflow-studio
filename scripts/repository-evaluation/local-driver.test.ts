@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { localSources, localEndpoint, transportBody } from './local-driver.mjs'
+import { initializeLocalLedger, localSources, localEndpoint, transportBody } from './local-driver.mjs'
 
 test('loopback adapter cannot redirect or select a different model, and never inherits billing bindings', () => {
   for (const v of ['localhost', '127.0.0.1', '53', 70000, -1, '8383@example.org', '8555/path'])
@@ -74,4 +74,35 @@ test('keeps a local follow-up to its frozen prefix when resumed and rejects a la
   for (const n of [0, 1.5, '2', -1, 46, 124]) assert.throws(() => localTrialLimit(program, n))
   assert.throws(() => localTrialLimit({ ...program, followup: { source: 'x', until: 45 } }))
   assert.throws(() => localTrialLimit({ ...program, followup: { until: 1230 } }))
+})
+
+test('seals a zero-call startup failure without replacing a prior ledger or joining a funded round', async (context) => {
+  const { mkdtemp, rm, readFile, writeFile, stat } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const output = await mkdtemp(join(tmpdir(), 'offline-zero-'))
+  context.onTestFinished(() => rm(output, { recursive: true, force: true }))
+  const input = { output, maxCalls: 11, maxCostUsd: 100 }
+  const projectId = 'evaluation-project'
+  const empty = { records: () => [] }
+  const file = join(output, 'ledger.json')
+  const { client } = localSources(process.cwd())
+  const opened = client.indexOf('await mkdir(input.output)')
+  const initialized = client.indexOf('await initializeLocalLedger(input, projectId, ledger)')
+  const session = client.indexOf('await createLocalStore(')
+  assert.ok(opened > 0 && initialized > opened && session > initialized)
+  await assert.rejects(initializeLocalLedger({ ...input, scopeId: 'funded' }, projectId, empty))
+  await assert.rejects(initializeLocalLedger(input, projectId, { records: () => [{}] }))
+  await initializeLocalLedger(input, projectId, empty)
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
+    schemaVersion: 1,
+    projectId,
+    maxCalls: 11,
+    maxCostUsd: 100,
+    rows: [],
+  })
+  if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600)
+  await writeFile(file, 'prior state')
+  await assert.rejects(initializeLocalLedger(input, projectId, empty), /EEXIST/)
+  assert.equal(await readFile(file, 'utf8'), 'prior state')
 })

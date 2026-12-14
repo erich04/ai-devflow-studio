@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join, isAbsolute } from 'node:path'
 import { sha } from './study.mjs'
 export const model = 'qwen3.5-4b-local'
@@ -67,13 +68,17 @@ export function localSources(source, template = source) {
       'No external API. Count and wall time limited on device.',
     )
   const client =
-    "import {localEndpoint,transportBody} from '" +
+    "import {initializeLocalLedger,localEndpoint,transportBody} from '" +
     import.meta.url +
     "'\n" +
     resolve(original.slice(0, original.indexOf('\nif (process.argv[1]')))
       .replace(source + '/scripts/native-coding-live-support.ts', './support.mts')
       .replace(source + '/scripts/native-coding-live-operator.ts', './operator.mts')
       .replace('paid trial', 'local-only trial')
+      .replace(
+        'await mkdir(input.output)',
+        'await mkdir(input.output)\n  await initializeLocalLedger(input, projectId, ledger)',
+      )
       .replaceAll('deepseek-evaluation', 'loopback-evaluation')
       .replaceAll('DeepSeek V4.1 Flash', 'Qwen3.5 4B Q4_K_M')
       .replaceAll('DeepSeek-V4.1-Flash', 'Qwen3.5-4B-Q4_K_M')
@@ -94,6 +99,7 @@ export function localSources(source, template = source) {
   if (
     !client.includes("from './operator.mts'") ||
     !client.includes('body:transportBody(') ||
+    !client.includes('await initializeLocalLedger(input, projectId, ledger)') ||
     client.includes('deepseek') ||
     !client.includes('baseUrl: endpoint') ||
     !support.includes("quote.providerId === 'loopback-evaluation'") ||
@@ -103,7 +109,29 @@ export function localSources(source, template = source) {
   return { client, support, operator }
 }
 
-import { mkdir, writeFile } from 'node:fs/promises'
+// The governed ledger normally persists on its first reserve. Preserve the
+// difference between a failed engine startup and a missing accounting file.
+// This runs only after creation of a fresh output directory, never on resume.
+export async function initializeLocalLedger(input, projectId, ledger) {
+  const { output, maxCalls, maxCostUsd } = input
+  if (
+    input.roundRoot ||
+    input.scopeId ||
+    process.env.DEVFLOW_NATIVE_EVALUATION_ROUND ||
+    typeof projectId !== 'string' ||
+    !projectId ||
+    !Number.isSafeInteger(maxCalls) ||
+    maxCalls < 1 ||
+    !Number.isFinite(maxCostUsd) ||
+    maxCostUsd < 0
+  )
+    throw Error('Invalid offline ledger scope')
+  const rows = ledger.records()
+  if (!Array.isArray(rows) || rows.length) throw Error('Expected a new local trial')
+  const record = { schemaVersion: 1, projectId, maxCalls, maxCostUsd, rows }
+  await writeFile(join(output, 'ledger.json'), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
+}
+
 export async function generateLocalClient(source, directory, template = source) {
   const texts = localSources(source, template)
   await mkdir(directory, { mode: 0o700 })

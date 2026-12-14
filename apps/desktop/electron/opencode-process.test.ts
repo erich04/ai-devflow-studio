@@ -18,10 +18,6 @@ describe('opencode process manager', () => {
       createRuntimeRoot: async () => '/unused-readiness-root', removeRuntimeRoot })
     vi.useFakeTimers()
     vi.stubGlobal('fetch', fetcher)
-    // AbortSignal.timeout uses the platform timer; mirror it with the test clock.
-    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
-      const controller = new AbortController(); setTimeout(() => controller.abort(), ms); return controller.signal
-    })
     try {
       const started = manager.ensure({ projectId: 'project', binaryPath: 'opencode', env: {} })
       const assertion = expect(started).rejects.toThrow('Timed out waiting')
@@ -474,6 +470,54 @@ describe('opencode process manager', () => {
     expect(child.kill).toHaveBeenCalled()
     expect(removeRuntimeRoot).toHaveBeenCalledWith('/tmp/devflow-opencode-serve-cancelled')
   })
+
+  it.each(['health', 'permissions', 'auth', 'backoff'])(
+    'cancels the %s readiness probe on early process exit',
+    async (stage) => {
+      const child = fakeChild({ exitOnKill: true })
+      let pending: AbortSignal | undefined
+      const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+        if (stage === 'backoff') throw Error('Not listening')
+        const health = String(url).endsWith('/global/health')
+        const authenticated = new Headers(init?.headers).has('authorization')
+        if (stage !== 'health' && health) return new Response('{}')
+        if (stage === 'auth' && authenticated) return new Response('[]')
+        pending = init!.signal!
+        return new Promise<Response>((_, reject) =>
+          pending!.addEventListener('abort', () => reject(new Error('aborted')), { once: true }),
+        )
+      })
+      const removeRuntimeRoot = vi.fn(async () => undefined)
+      const manager = createOpencodeProcessManager({
+        spawnProcess: () => child,
+        findPort: async () => 4097,
+        fetcher,
+        createRuntimeRoot: async () => '/unused-readiness-root',
+        removeRuntimeRoot,
+      })
+      vi.useFakeTimers()
+      try {
+        const startup = manager.ensure({ projectId: 'local', binaryPath: 'opencode', env: {} })
+        const rejected = expect(startup).rejects.toThrow('opencode serve exited before becoming ready')
+        await vi.advanceTimersByTimeAsync(1)
+        const count = stage === 'auth' ? 3 : stage === 'permissions' ? 2 : 1
+        expect(fetcher).toHaveBeenCalledTimes(count)
+        if (stage === 'backoff') expect(vi.getTimerCount()).toBeGreaterThan(0)
+        else expect(pending?.aborted).toBe(false)
+        child.exitCode = 1
+        child.emit('exit')
+        await rejected
+        if (stage !== 'backoff') expect(pending?.aborted).toBe(true)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(vi.getTimerCount()).toBe(0)
+        expect(removeRuntimeRoot).toHaveBeenCalledOnce()
+        expect(fetcher).toHaveBeenCalledTimes(count)
+      } finally {
+        await manager.stopAll()
+        vi.useRealTimers()
+      }
+    },
+  )
 
   it('rejects startup and cleans the runtime root when the child exits before readiness', async () => {
     const child = fakeChild()

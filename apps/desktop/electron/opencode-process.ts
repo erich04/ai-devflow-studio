@@ -236,6 +236,7 @@ export function createOpencodeProcessManager(deps: OpencodeProcessManagerDeps = 
     }
 
     servers.set(processKey(input), server)
+    const readiness = new AbortController()
     let startupComplete = false
     let terminal = false
     let startupError: Error | undefined
@@ -273,7 +274,7 @@ export function createOpencodeProcessManager(deps: OpencodeProcessManagerDeps = 
       }
       await Promise.race([
         deps.waitUntilReady ? deps.waitUntilReady(baseUrl, transport.fetcher) :
-          waitForOpencodeReady(baseUrl, 30_000, transport.fetcher, deps.fetcher ?? fetch),
+          waitForOpencodeReady(baseUrl, 30_000, transport.fetcher, deps.fetcher ?? fetch, readiness.signal),
         startupFailure,
       ])
       if (stopping) {
@@ -285,6 +286,9 @@ export function createOpencodeProcessManager(deps: OpencodeProcessManagerDeps = 
       startupComplete = true
       server.ready = true
     } catch (error) {
+      // Promise.race only stops waiting. Stop the losing startup probes as
+      // well, before removing the profile or releasing the server port.
+      readiness.abort()
       startupComplete = true
       const spawnFailedBeforePid = Boolean(startupError && child.pid === undefined)
       const teardownErrors: unknown[] = []
@@ -670,37 +674,80 @@ function processTransport(baseUrl: string, password: string, request: typeof fet
   return { fetcher, revoke: () => { authorization = '' } }
 }
 
-/** An incompatible local binary that ignores its password must not accept a project. */
-export async function assertOpencodeRequiresAuth(baseUrl: string, request: typeof fetch = fetch) {
-  const response = await request(baseUrl + '/permission', {
-    redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(2000),
-  })
-  await response.body?.cancel()
-  if (response.status !== 401 && response.status !== 403) throw new Error('OpenCode did not require authentication')
+async function readinessStep<T>(
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  check: (signal: AbortSignal) => Promise<T>,
+) {
+  signal?.throwIfAborted()
+  const deadline = new AbortController()
+  const timer = setTimeout(() => deadline.abort(), Math.max(1, timeoutMs))
+  try {
+    return await check(signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal)
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
-async function waitForOpencodeReady(baseUrl: string, timeoutMs: number, fetcher: typeof fetch, request: typeof fetch) {
+/** An incompatible local binary that ignores its password must not accept a project. */
+export async function assertOpencodeRequiresAuth(
+  baseUrl: string,
+  request: typeof fetch = fetch,
+  signal?: AbortSignal,
+) {
+  await readinessStep(signal, 2000, async (active) => {
+    const response = await request(baseUrl + '/permission', {
+      redirect: 'error',
+      credentials: 'omit',
+      signal: active,
+    })
+    await response.body?.cancel()
+    if (response.status !== 401 && response.status !== 403)
+      throw new Error('OpenCode did not require authentication')
+  })
+}
+
+function waitForNextProbe(signal: AbortSignal, ms: number) {
+  signal.throwIfAborted()
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    signal.addEventListener('abort', finish, { once: true })
+  })
+}
+
+async function waitForOpencodeReady(
+  baseUrl: string,
+  timeoutMs: number,
+  fetcher: typeof fetch,
+  request: typeof fetch,
+  signal: AbortSignal,
+) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    signal.throwIfAborted()
     try {
-      // A socket can accept a connection before OpenCode has finished
-      // installing its routes. Probe the instance-free endpoint first. A
-      // legacy server may lack that route and still support permission checks.
-      const health = await fetcher(baseUrl + '/global/health', {
-        signal: AbortSignal.timeout(Math.max(1, Math.min(1_000, deadline - Date.now()))),
+      // A socket may accept connections before routes are installed. Older
+      // binaries may lack the health route and still support permissions.
+      await readinessStep(signal, Math.min(1000, deadline - Date.now()), async (active) => {
+        const health = await fetcher(baseUrl + '/global/health', { signal: active })
+        await health.body?.cancel()
+        if (!health.ok && health.status !== 404) throw new Error('OpenCode is starting')
       })
-      await health.body?.cancel()
-      if (!health.ok && health.status !== 404) throw new Error('OpenCode is starting')
       if (Date.now() >= deadline) break
-      // A connected request may initialize OpenCode's isolated profile/plugins.
-      // Give it the remaining startup window; a one-second per-poll timeout
-      // repeatedly cancels that initialization and can prevent readiness forever.
-      await listOpencodePermissions({ baseUrl, fetcher, signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) })
+      // Give connected profile/plugin initialization the remaining window.
+      await readinessStep(signal, deadline - Date.now(), (active) =>
+        listOpencodePermissions({ baseUrl, fetcher, signal: active }),
+      )
     } catch {
-      await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(500, deadline - Date.now()))))
+      await waitForNextProbe(signal, Math.max(0, Math.min(500, deadline - Date.now())))
       continue
     }
-    await assertOpencodeRequiresAuth(baseUrl, request)
+    await assertOpencodeRequiresAuth(baseUrl, request, signal)
     return
   }
 
