@@ -2,7 +2,7 @@
 import { it, expect } from 'vitest'
 import { createNativeCodingSession } from '../native-coding-session'
 import { needsRegression, testDelivery } from './instructions'
-import { deliveryHints, protectedDeliveryPath, needsImplementation } from './deliverables'
+import { deliveryHints, protectedChanges, protectedDeliveryPath, needsImplementation } from './deliverables'
 
 function task(objective: string) {
   return createNativeCodingSession({
@@ -144,4 +144,23 @@ it('honors direct scoped requests for a new test file without promoting suggesti
     expect(testDelivery(task(value)).fresh, value).toBeUndefined()
     expect(needsRegression(task(value)), value).toBe(false)
   }
+})
+
+
+it('checks both sides of a move, permits exact restoration and leaves new tests editable', () => {
+  const original = { path: 'old.test.ts', hash: 'original', mode: 0o644, size: 8 }
+  const base = { schemaVersion: 1 as const, files: [original], excludedPaths: [], digest: 'base' }
+  const policy = { existing: true, locks: true, config: true, manifests: true } as const
+  const guard = (path: string, after: typeof original | null) => protectedChanges(policy, base, [{ path, after }])
+  expect(
+    protectedChanges(policy, base, [
+      { path: original.path, after: null },
+      { path: 'lib/vitest.config.ts', after: original },
+    ]),
+  ).toEqual([original.path, 'lib/vitest.config.ts'])
+  expect(guard(original.path, original)).toEqual([])
+  expect(guard(original.path, { ...original, mode: 0o755 })).toEqual([original.path])
+  expect(guard('extra.test.ts', original)).toEqual([])
+  expect(guard('sub/pyproject.toml', original)).toEqual(['sub/pyproject.toml'])
+  expect(guard('Gemfile.lock', original)).toEqual(['Gemfile.lock'])
 })

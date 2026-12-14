@@ -28,6 +28,7 @@ import { codingTestInputUpdate, codingTestInputPermissionDetails, visibleTestSco
 import { requireCodingPermission } from './harness/permissions'
 import { codingMatchingLines, queryCodingSymbols } from './coding-repository-query'
 import { testDelivery } from './harness/instructions'
+import { protectedChanges } from './harness/deliverables'
 import { reconcileComparison } from './harness/regression-proof'
 import { prepareComparison, verifiedComparison, type PreparedComparison } from './harness/submission-comparison'
 import { checkProtectedEdits, inspectProposal, ProposalRepair } from './harness/proposal'
@@ -396,6 +397,16 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         }
         if (await fileHash(destination) !== null) throw new Error('Rename destination exists')
         edits.unshift({ path: destination, beforeHash: null, beforeMode: null, afterHash: existing.hash, content: existing.bytes.toString('base64'), encoding: 'base64', mode: existing.mode })
+      }
+      const delivery = testDelivery(ctx.session)
+      const protectedPaths = protectedChanges(delivery, workspace.identity.base, edits.map(edit => ({
+        path: edit.path, after: edit.afterHash === null ? null : { hash: edit.afterHash, mode: edit.mode },
+      })))
+      if (protectedPaths.length) {
+        const instruction = delivery.existing
+          ? 'Keep the original test inputs intact. For new coverage, write a separate test file with expectedHash="".'
+          : 'Keep the requested files intact. Ask for clarification if the task requires changing them.'
+        throw new ProposalRepair('preserve_requested_inputs: This edit would change a file the user asked to preserve. No edit was applied. ' + instruction)
       }
       await mkdir(path.join(workspace.root, 'effects'), { recursive: true, mode: 0o700 })
       const effect: Effect = { id: ctx.operationId, objectiveVersion: ctx.session.objectiveVersion, inputDigest: codingDigest(JSON.stringify(input)), edits }

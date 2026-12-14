@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { join } from 'node:path'
 import { CodingCommandRunner } from '../coding-command-runner'
-import { rm } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { expect, it, vi } from 'vitest'
 import { codingDigest } from '../coding-candidate-workspace'
 import { codingHarnessFixture, codingToolReply as call } from '../native-coding-test-fixture'
@@ -202,7 +202,7 @@ it('requires a real test in the requested new file, rerunning the saved plan aft
 },30000)
 
 
-it('repairs a disallowed edit before requesting permission to change a protected test',async()=>{
+it('rejects a protected edit before writing and still catches a later out-of-band change before submission',async()=>{
  const original="import assert from 'node:assert/strict';assert.equal(1,1)"
  const actual=original+'\n'
  const inputs:string[]=[]
@@ -213,6 +213,11 @@ it('repairs a disallowed edit before requesting permission to change a protected
  ]
  const fixture=await codingHarnessFixture(async req=>{
     inputs.push(JSON.stringify(req.messages))
+    if(inputs.length===3) {
+      // Even if a command bypasses the edit tools, proposal inspects the actual bytes.
+      const session = (await fixture.store.getNativeCodingSession('native-coding'))!
+      await writeFile(join(session.binding!.workspaceRoot, 'candidate','unit.test.ts'),actual)
+    }
     return steps.shift()??call('done','report_blocked',{reason:'No more actions'})
  },undefined,{},undefined,{mode:'agent',userInstruction:'Export sum. Preserve existing tests.',baselineFiles:{'unit.test.ts':original}})
  try{
@@ -220,7 +225,9 @@ it('repairs a disallowed edit before requesting permission to change a protected
    await fixture.executor.settled('coding')
    const session=await fixture.store.getNativeCodingSession('native-coding')
    expect(session?.status).toBe('review')
+   expect(inputs[2]).toContain('preserve_requested_inputs')
    expect(inputs[3]).toContain('preserve_requested_inputs')
+   expect(session?.toolReceipts.find(r=>r.id==='restore')?.result).toMatchObject({changedPaths:['unit.test.ts']})
    expect(session!.revisions[0]!.operations.map(c=>c.path)).toEqual(['api.js'])
  }finally{
   await fixture.executor.shutdown()
@@ -241,4 +248,41 @@ it('sends a premature empty implementation back for work', async()=>{
 it('allows an inspection to finish without edits', async()=>{
  const checked=await exercise('请仅检查是否已实现，不要修改代码。',[propose('inspected')])
  expect(checked.inputs).toHaveLength(1)
+})
+
+
+it('keeps protected inputs unchanged before a direct edit or a two-path rename can affect a public test', async () => {
+  const path = 'cart.test.mjs'
+  const content = 'import assert from "node:assert/strict"; assert.equal(1,1)\n'
+  const existing = {path, expectedHash:codingDigest(content)}
+  const steps = [
+    call('modify', 'apply_patch', {...existing,before:'equal(1,1)',after:'equal(0,0)'}),
+    call('rename', 'rename_file', {...existing,destination:'copy.test.mjs'}),
+    call('remove', 'delete_file', existing),
+    call('chmod', 'write_file', {...existing,content,mode:493}),
+    call('read-back', 'read_file', {path}),
+    write('fresh', 'regression.test.mjs',content),
+    call('recheck','read_file',{path:'regression.test.mjs'}),
+  ]
+  const fixture = await codingHarnessFixture(async () => steps.shift() ?? call('finish','report_blocked',{reason:'Checked protected input'}),undefined,{},undefined,{
+    userInstruction:'Add a new test file. Preserve existing tests.', mode:'agent', baselineFiles:{[path]:content}
+  })
+  try {
+    await fixture.authorize()
+    await fixture.executor.settled('coding')
+    const s=(await fixture.store.getNativeCodingSession('native-coding'))!
+    const output=(id:string)=>s.toolReceipts.find(r=>r.id===id)?.result
+    for (const id of ['modify','rename','remove','chmod']) {
+      expect(output(id),id).toMatchObject({error:expect.stringContaining('preserve_requested_inputs')})
+      expect(output(id)).not.toHaveProperty('changedPaths')
+    }
+    expect(output('read-back')).toMatchObject({content,hash:existing.expectedHash,mode:420})
+    expect(output('fresh')).toMatchObject({changedPaths:['regression.test.mjs']})
+    expect(output('recheck')).toMatchObject({content})
+    expect(s.permissions).toHaveLength(0)
+  } finally {
+    await fixture.executor.shutdown()
+    await fixture.store.close()
+    await rm(fixture.root,{recursive:true,force:true})
+  }
 })

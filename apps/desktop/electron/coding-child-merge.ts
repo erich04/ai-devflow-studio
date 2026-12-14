@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { protectedChanges, type TestDelivery } from './harness/deliverables'
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { atomicCodingFile, codingDigest, type CodingCandidateWorkspace, type CodingFileEntry, type CodingManifest, type CodingRevision } from './coding-candidate-workspace'
@@ -10,7 +11,7 @@ const same = (a: CodingFileEntry | null | undefined, b: CodingFileEntry | null |
 const exec = promisify(execFile)
 
 /** Three-way merge against the child's immutable base, never blindly reapply a stale patch. */
-export async function mergeCodingChild(input: { parent: CodingCandidateWorkspace; child: CodingCandidateWorkspace; revision: CodingRevision; expectedParentRevision: string; objectiveVersion: number; assertWriter(): Promise<void> }) {
+export async function mergeCodingChild(input: { parent: CodingCandidateWorkspace; child: CodingCandidateWorkspace; revision: CodingRevision; expectedParentRevision: string; objectiveVersion: number; protectedInputs?: TestDelivery; assertWriter(): Promise<void> }) {
   const { parent, child, revision } = input
   const journalFile = path.join(parent.root, 'merges', `${codingDigest(revision.id)}.json`)
   let journal: MergeJournal | undefined
@@ -46,6 +47,8 @@ export async function mergeCodingChild(input: { parent: CodingCandidateWorkspace
       edits.push({ path: operation.path, before: local, after: target, bytes: bytes?.toString('base64') ?? null })
     }
     if (conflicts.length) return { conflicts, merged: false as const, parentRevision: current.digest }
+    const protectedPaths = protectedChanges(input.protectedInputs ?? {}, parent.identity.base, edits)
+    if (protectedPaths.length) return { conflicts: protectedPaths, reason: 'preserve_requested_inputs', merged: false as const, parentRevision: current.digest }
     edits.sort((a, b) => Number(a.after !== null) - Number(b.after !== null) || (a.after ? a.path.length - b.path.length : b.path.length - a.path.length))
     journal = { id: revision.id, parentBefore: current, childDigest: revision.digest, objectiveVersion: input.objectiveVersion, edits, status: 'applying' }
     await mkdir(path.dirname(journalFile), { recursive: true, mode: 0o700 })

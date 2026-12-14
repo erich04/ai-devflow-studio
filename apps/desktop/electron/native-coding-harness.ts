@@ -34,6 +34,7 @@ import { pendingCodingPermission } from './harness/permissions'
 import { computeSourceTreeDigest } from './source-tree-digest'
 import { captureWorktreeDiff } from './coding-runner'
 import { mergeCodingChild } from './coding-child-merge'
+import { testDelivery } from './harness/instructions'
 import { codingActiveMilliseconds } from './coding-activity-clock'
 import type { CodingLoopTools } from './native-coding-loop'
 import { createCodingExtensions } from './native-coding-extensions'
@@ -592,6 +593,7 @@ function createHarnessService(host: HarnessHost): Harness {
         child: core.workspace,
         revision,
         expectedParentRevision: String(input.expectedParentRevision),
+        protectedInputs: testDelivery(parent),
         objectiveVersion: parent.objectiveVersion,
         assertWriter: async () => {
           await assertAuthority()
