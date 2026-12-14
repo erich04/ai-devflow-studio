@@ -93,6 +93,12 @@
       "seal": {
         "when": "post_grade",
         "stateDigest": "969c8f8cfa0a81452c5657704199ab051dde40cea603c5747d1d8b67de3165cd",
+        "candidateView": {
+          "privateOmissions": 0,
+          "visibleChanges": 3,
+          "patchDigest": "edbe53ebb0acc15445a816af270767f57a18c31dfc07c71791449578a6a98764",
+          "matchesDelivery": false
+        },
         "gradeDigest": "96cd70f80dc7c1a94ef43cb30529281db4dbf2d2c788f1a5a394c8fccead2f6f"
       },
       "ledgerDigest": "5530b0a00d0bb9cc4d5335b4b8e460af309f6d17dc442d1aef886871137a287d",
@@ -242,6 +248,12 @@
       "seal": {
         "when": "post_grade",
         "stateDigest": "a8c9361fc04062628f12242db078181035111a383b9d50fbb50c53e1a4682c84",
+        "candidateView": {
+          "privateOmissions": 2,
+          "visibleChanges": 3,
+          "patchDigest": "8d99d4a863c3f19b69257d2c716665c6bed2c534babe3a5813ade9965a09cc1c",
+          "matchesDelivery": false
+        },
         "gradeDigest": "227b8f9b56e8be6ea2a20fea8d8183a937be89b2ce108e65c01d4594793791a1"
       },
       "ledgerDigest": "8ffe646807a5878b2d6fe291914c66f8eb808e184bd99f7838c289f53cd473a3",

@@ -37,6 +37,12 @@
 
 配对比较逐题报告同时成功、仅一方成功、同时失败和缺测。缺测时不计算该组差值。原协议的 8 类交互故障、商业模型费用与人工证据审查有独立要求。本机组不能替代这些发布条件。另见[外部模型的独立样本](paid/README.md)。
 
+### 候选看到的文件
+
+`diagnostic.patchDigest` 和 `diagnostic.matchesDelivery` 保留第一次按完整目录逐路径比较的结果。Native 新版会在构造候选副本时排除 `.env.*` 等私有输入，即使没有任何编辑，原始比较也会把基线里的 `.env.example` 记作候选缺少的文件。
+
+[导出复核](../../../scripts/repository-evaluation/audit.mjs)新增 `seal.candidateView`。只有当清单摘要、文件数、排除规则均与会话相符，且原始差异指向未进入候选清单的私有文件缺失时，才单独计入 `privateOmissions`。`visibleChanges` 统计剩余差异。重新比对摘要可以判断候选可见的变更是否与交付一致。新增、改写、已进入清单的删除全部保留。交付目录始终与完整基线比对，任何候选诊断都不参与放行或加分。
+
 ## 复查路径
 
 在仓库根目录用 `corepack pnpm eval:repository-report` 和 `corepack pnpm eval:repository-report paid` 分开重算。两条命令都不需要模型和数据库。它们校验任务、清单、公开基线、验收分母、计数和判定，再重算配对结果与历史协议。提交的脱敏数据足以复算得分。要重新检查原始命令与每个断言，需要私有运行目录或[重新执行协议](../../../scripts/repository-evaluation/README.md)。

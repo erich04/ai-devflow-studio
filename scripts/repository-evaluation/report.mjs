@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readJson } from './study.mjs'
+import { readJson, sha } from './study.mjs'
 import { classify, demonstratedRegression } from './judge.mjs'
 
 const round = (value) => Number(value.toFixed(9))
@@ -97,6 +97,22 @@ function validTestClaim(row) {
 }
 
 const counter = (n) => Number.isSafeInteger(n) && n >= 0
+function validCandidateScope({ seal, engine, diagnostic, delivery, patchDigest }) {
+  const scope = seal?.candidateView
+  if (scope === undefined) return true // historical exports predate the extra diagnostic
+  return (
+    engine === 'native-v3' &&
+    scope != null &&
+    counter(scope.privateOmissions) &&
+    counter(scope.visibleChanges) &&
+    digest(scope.patchDigest) &&
+    digest(diagnostic?.patchDigest) &&
+    (scope.privateOmissions === 0) === (scope.patchDigest === diagnostic.patchDigest) &&
+    (scope.visibleChanges === 0) === (scope.patchDigest === sha('[]')) &&
+    scope.matchesDelivery === (delivery === 'managed' && scope.patchDigest === patchDigest)
+  )
+}
+
 function validDiagnostics({ policy: p, author: a, initialReply, engine }) {
   if (initialReply != null && (engine !== 'native-v2' || !['changes', 'analysis', 'other'].includes(initialReply)))
     return false
@@ -160,6 +176,7 @@ function validateTrial(plan, planned, row) {
     !digest(row.seal?.gradeDigest) ||
     !digest(row.ledgerDigest) ||
     !validDiagnostics(row) ||
+    !validCandidateScope(row) ||
     !digest(row.trialDigest) ||
     !digest(row.patchDigest) ||
     typeof row.claimedCompleted !== 'boolean' ||

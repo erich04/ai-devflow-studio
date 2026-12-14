@@ -92,6 +92,16 @@ describe('blind study accounting', () => {
       preflightFailed: 0,
     }
     const row = { ...fixture('old'), author }
+    const view = { privateOmissions: 2, visibleChanges: 3, patchDigest: row.patchDigest, matchesDelivery: true }
+    const withView = (candidateView: object) =>
+      buildReport(plan, [
+        { ...row, diagnostic: { patchDigest: sha('raw') }, seal: { ...row.seal, candidateView } },
+      ])
+    expect(() => withView(view)).not.toThrow()
+    expect(() => withView({ ...view, matchesDelivery: false })).toThrow(/Invalid trial/)
+    expect(() => withView({ ...view, privateOmissions: -1 })).toThrow(/Invalid trial/)
+    expect(() => withView({ ...view, privateOmissions: 0 })).toThrow(/Invalid trial/)
+    expect(() => withView({ ...view, visibleChanges: 0 })).toThrow(/Invalid trial/)
     const policy = { approved: 1, rejected: 3, shell: 2, unsupported: 1, gitWrite: 0, other: 0 }
     expect(() => buildReport(plan, [row])).not.toThrow()
     for (const patch of [
