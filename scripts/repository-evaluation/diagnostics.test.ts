@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { it, expect } from 'vitest'
-import { permissionCounts, authorCounts, editReply } from './diagnostics.mjs'
+import { nativeProgress, permissionCounts, authorCounts, editReply } from './diagnostics.mjs'
 
 it('counts host decisions from the exact run separately from human decisions, without exporting arguments', () => {
   const receipt = (requestId: string, decision: string, code: string) => ({
@@ -66,4 +66,46 @@ it('classifies only the top-level shape of the V2 initial edit reply without cop
   expect(editReply(first('repair', edit))).toBeNull()
   expect(editReply({ ...first('initial', analysis), index: 0 })).toBeNull()
   expect(editReply(undefined)).toBeNull()
+})
+
+it('keeps private plan errors apart from a lost root request without disclosing its content', () => {
+  const done = (id: string, name: string, result: object) => ({ id, status: 'completed', name, result })
+  const root = {
+    id: 'x',
+    toolReceipts: [
+      done('1', 'read_file', { hash: 'a'.repeat(64), content: 'PRIVATE', path: 'PRIVATE' }),
+      done('2', 'write_file', { error: 'unapproved', changedPaths: ['PRIVATE'] }),
+      done('3', 'run_test_plan', { id: 'other:3', status: 'passed' }),
+      done('4', 'propose_changeset', { error: 'PRIVATE' }),
+    ],
+    attempts: [{ status: 'unknown' }],
+    revisions: [],
+  }
+  const authors = [{ pauseReason: 'independent_verification_plan_invalid', content: 'PRIVATE' }]
+  const facts = nativeProgress(root, authors)
+  expect(facts).toEqual({
+    read: true,
+    edited: false,
+    ranPlan: false,
+    proposed: true,
+    revision: false,
+    planRejected: true,
+    rootUnknown: true,
+  })
+  root.toolReceipts.push(
+    done('5', 'write_file', { changedPaths: ['PRIVATE'] }),
+    done('6', 'run_test_plan', { id: 'x:6', status: 'failed' }),
+  )
+  expect(
+    nativeProgress({ ...root, revisions: [{}], attempts: [{ status: 'unknown', acknowledgedBy: 'x' }] }, []),
+  ).toEqual({
+    read: true,
+    edited: true,
+    ranPlan: true,
+    proposed: true,
+    revision: true,
+    planRejected: false,
+    rootUnknown: false,
+  })
+  expect(nativeProgress(null, [])).toBeNull()
 })

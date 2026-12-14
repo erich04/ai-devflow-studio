@@ -72,6 +72,42 @@ export function editReply(model) {
   return keys === 'changes stateVersion summary' && Object.keys(value).length === 3 ? 'changes' : 'other'
 }
 
+// These events can coincide or occur out of order. Keep attempts separate
+// from approved handoff and never promote a tool receipt to a delivery.
+export function nativeProgress(root, authors) {
+  if (!root) return null
+  const completed = (root.toolReceipts ?? []).filter((r) => r.status === 'completed')
+  const successful = completed.filter(
+    ({ error, result }) => !error && result && !result.error && !result.denied && result.executed !== false,
+  )
+  return {
+    read: successful.some(
+      ({ name, result }) =>
+        ['read_file', 'read_ranges'].includes(name) &&
+        typeof result.path === 'string' &&
+        typeof result.hash === 'string' &&
+        /^[a-f0-9]{64}$/u.test(result.hash) &&
+        (typeof result.content === 'string' || Array.isArray(result.ranges)),
+    ),
+    edited: successful.some(
+      ({ name, result }) =>
+        ['write_file', 'apply_patch', 'delete_file', 'rename_file', 'merge_task'].includes(name) &&
+        Array.isArray(result.changedPaths) &&
+        result.changedPaths.length > 0,
+    ),
+    ranPlan: successful.some(
+      ({ name, input, result, id }) =>
+        (name === 'run_test_plan' || (name === 'run_command' && input?.planIndex === 0)) &&
+        result.id === root.id + ':' + id &&
+        ['running', 'passed', 'failed', 'timed_out', 'cancelled'].includes(result.status),
+    ),
+    proposed: completed.some(({ name }) => name === 'propose_changeset'),
+    revision: (root.revisions?.length ?? 0) > 0,
+    planRejected: authors.some((a) => a.pauseReason === 'independent_verification_plan_invalid'),
+    rootUnknown: (root.attempts ?? []).some((a) => a.status === 'unknown' && !a.acknowledgedBy),
+  }
+}
+
 export async function diagnostics(root, trial) {
   const id = trial.codingRun?.id
   const read = async (relative) => {
@@ -103,5 +139,5 @@ export async function diagnostics(root, trial) {
     }
     if (!authors.length && native.independentVerification?.drafts?.length) authors.push(native)
   }
-  return { policy, author: authorCounts(authors) }
+  return { policy, author: authorCounts(authors), ...(native && { progress: nativeProgress(native, authors) }) }
 }

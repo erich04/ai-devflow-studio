@@ -8,6 +8,7 @@ const count = (rows, match) => rows.filter(match).length
 const tally = (rows, measure) => rows.reduce((n, row) => n + measure(row), 0)
 const verified = (row) => row.claimedCompleted && row.delivery === 'managed' && row.independentPassed
 const digest = (value) => typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value)
+const progressFields = ['read', 'edited', 'ranPlan', 'proposed', 'revision', 'planRejected', 'rootUnknown']
 const nonnegative = (value) => Number.isFinite(value) && value >= 0
 
 // A success consumes the cost and time of failed attempts too, including aborted questions.
@@ -49,6 +50,13 @@ export function summarizeGroup(rows, planned) {
         changes: count(rows, (r) => r.initialReply === 'changes'),
         other: count(rows, (r) => r.initialReply === 'other'),
         missing: count(rows, (r) => r.engine === 'native-v2' && r.initialReply == null),
+      },
+    }),
+    ...(rows.some((r) => r.progress) && {
+      progress: {
+        observed: count(rows, (r) => r.progress),
+        ...Object.fromEntries(progressFields.map((key) => [key, count(rows, (r) => r.progress?.[key])])),
+        rejectedAndUnknown: count(rows, (r) => r.progress?.planRejected && r.progress?.rootUnknown),
       },
     }),
     policyObserved: count(rows, (r) => r.policy),
@@ -113,7 +121,12 @@ function validCandidateScope({ seal, engine, diagnostic, delivery, patchDigest }
   )
 }
 
-function validDiagnostics({ policy: p, author: a, initialReply, engine }) {
+function validDiagnostics({ policy: p, author: a, initialReply, progress, engine }) {
+  if (progress !== undefined && (
+    engine !== 'native-v3' || !progress || typeof progress !== 'object' ||
+    Object.keys(progress).length !== progressFields.length ||
+    progressFields.some((key) => typeof progress[key] !== 'boolean')
+  )) return false
   if (initialReply != null && (engine !== 'native-v2' || !['changes', 'analysis', 'other'].includes(initialReply)))
     return false
   if (

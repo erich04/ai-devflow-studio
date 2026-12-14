@@ -84,6 +84,15 @@
         "preflightFailed": 0,
         "truncated": 0
       },
+      "progress": {
+        "read": true,
+        "edited": true,
+        "ranPlan": true,
+        "proposed": false,
+        "revision": false,
+        "planRejected": false,
+        "rootUnknown": false
+      },
       "charge": {
         "tier": "off_peak",
         "knownCostCny": 0.28392172,
@@ -238,6 +247,15 @@
         "preflightPassed": 1,
         "preflightFailed": 0,
         "truncated": 0
+      },
+      "progress": {
+        "read": true,
+        "edited": true,
+        "ranPlan": true,
+        "proposed": true,
+        "revision": true,
+        "planRejected": false,
+        "rootUnknown": false
       },
       "charge": {
         "tier": "off_peak",

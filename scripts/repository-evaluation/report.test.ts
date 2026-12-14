@@ -91,7 +91,27 @@ describe('blind study accounting', () => {
       preflightPassed: 1,
       preflightFailed: 0,
     }
+    const progress = {
+      read: true,
+      edited: false,
+      ranPlan: false,
+      proposed: false,
+      revision: false,
+      planRejected: true,
+      rootUnknown: true,
+    }
     const row = { ...fixture('old'), author }
+    expect(summarizeGroup([{ ...row, progress }, row], 2).progress).toEqual({
+      observed: 1,
+      read: 1,
+      edited: 0,
+      ranPlan: 0,
+      proposed: 0,
+      revision: 0,
+      planRejected: 1,
+      rootUnknown: 1,
+      rejectedAndUnknown: 1,
+    })
     const view = { privateOmissions: 2, visibleChanges: 3, patchDigest: row.patchDigest, matchesDelivery: true }
     const withView = (candidateView: object) =>
       buildReport(plan, [
@@ -108,6 +128,9 @@ describe('blind study accounting', () => {
       { ledgerDigest: '' },
       { initialReply: 'analysis' },
       { policy },
+      { progress: { ...progress, secret: 'PRIVATE' } },
+      { progress: { ...progress, read: 1 } },
+      { progress: { read: true } },
       { author: { ...author, drafts: 0 } },
       { author: { ...author, coverageGaps: 0 } },
       { author: { ...author, truncated: -1 } },
@@ -118,6 +141,7 @@ describe('blind study accounting', () => {
     const external = { ...row, ...agent, author: null, policy }
     const third = { ...plan, schedule: [agent] }
     expect(() => buildReport(third, [external])).not.toThrow()
+    expect(() => buildReport(third, [{ ...external, progress }])).toThrow()
     for (const edit of [{ shell: 1 }, { approved: -1 }, { other: 0.5 }])
       expect(() => buildReport(third, [{ ...external, policy: { ...policy, ...edit } }])).toThrow()
   })
