@@ -1,0 +1,165 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { DatabaseSync } from 'node:sqlite'
+import { assertClosed } from './closure.mjs'
+import { readJson, fileSha } from './study.mjs'
+import { safeJson, contained } from './workspace.mjs'
+import { screenRequest } from './outbound.mjs'
+
+// A request to write can be rejected. Native receipts are durable but lack a
+// per-tool timestamp. Bound the actual event by messages on either side.
+export function nativeWindow(receipts, models, start) {
+  const edit = receipts.find(
+    (r) =>
+      r.effect === 'write' &&
+      r.status === 'completed' &&
+      !r.error &&
+      !r.result?.error &&
+      r.result?.executed !== false &&
+      !r.result?.denied &&
+      ['write_file', 'apply_patch', 'delete_file', 'rename_file'].includes(r.name) &&
+      r.result?.changedPaths?.some((p) => typeof p === 'string' && p),
+  )
+  if (!edit) return null
+  const main = models.filter((m) => m.request?.nativeOperation?.purpose === 'coding')
+  const replies = main.filter((m) =>
+    m.result?.toolCalls?.some((t) => t.id === edit.id && t.function?.name === edit.name),
+  )
+  if (replies.length !== 1) return null
+  const lowerMs = Date.parse(replies[0].completedAt) - start
+  const next = main.find((m) => m.request.messages?.some((t) => t.role === 'tool' && t.tool_call_id === edit.id))
+  const upperMs = next ? Date.parse(next.startedAt) - start : null
+  if (
+    !Number.isSafeInteger(lowerMs) ||
+    lowerMs < 0 ||
+    (upperMs !== null && (!Number.isSafeInteger(upperMs) || upperMs < lowerMs))
+  )
+    return null
+  return { lowerMs, upperMs }
+}
+// Request wall time includes network and server time. It omits local setup.
+// A proposal may be blocked before the host creates a reviewable revision.
+export function activityTimes(models, start) {
+  const author = 'coding-acceptance-plan'
+  const calls = models.map((m) => ({
+    purpose: m.request?.nativeOperation?.purpose,
+    from: Date.parse(m.startedAt) - start,
+    to: Date.parse(m.completedAt) - start,
+    submit: m.result?.toolCalls?.some((t) => t.function?.name === 'propose_changeset'),
+  }))
+  const intervals = calls.filter(
+    (c) => Number.isSafeInteger(c.from) && Number.isSafeInteger(c.to) && c.from >= 0 && c.to >= c.from,
+  )
+  const offer = intervals.filter((c) => c.purpose === 'coding' && c.submit).map((c) => c.to)
+  const firstOfferMs = offer.length ? Math.min(...offer) : null
+  const times = [
+    ...new Set([...intervals.flatMap((c) => [c.from, c.to]), ...(firstOfferMs === null ? [] : [firstOfferMs])]),
+  ].sort((a, b) => a - b)
+  let authorRequestMs = 0,
+    overlappingCodingMs = 0,
+    afterFirstOfferMs = firstOfferMs === null ? null : 0
+  for (let i = 0; i < times.length - 1; i++) {
+    const current = times[i],
+      delta = times[i + 1] - current
+    const includes = (purpose) =>
+      intervals.some((c) => c.from <= current && c.to > current && c.purpose === purpose)
+    if (!includes(author)) continue
+    authorRequestMs += delta
+    if (includes('coding')) overlappingCodingMs += delta
+    if (firstOfferMs !== null && current >= firstOfferMs) afterFirstOfferMs += delta
+  }
+  return {
+    firstOfferMs,
+    authorCalls: calls.filter((c) => c.purpose === author).length,
+    completeAuthorCalls: intervals.filter((c) => c.purpose === author).length,
+    authorRequestMs,
+    overlappingCodingMs,
+    afterFirstOfferMs,
+  }
+}
+export function openCodeWindow(events, start) {
+  const times = events
+    .filter(
+      (r) =>
+        ['write', 'edit'].includes(r.tool) &&
+        r.status === 'completed' &&
+        r.diff > 0 &&
+        Number.isSafeInteger(r.end) &&
+        r.end >= start,
+    )
+    .map((e) => e.end - start)
+  if (!times.length) return null
+  return { lowerMs: Math.min(...times), upperMs: Math.min(...times) }
+}
+export function transmissionTotals(sent, replayed) {
+  const sort = (rows) =>
+    [...rows].sort((a, b) => a.digest.localeCompare(b.digest) || a.masked - b.masked || a.withheld - b.withheld)
+  if (!isDeepStrictEqual(sort(sent), sort(replayed))) throw Error('Sanitized transport records differ')
+  const total = (k) => sent.reduce((sum, r) => sum + r[k], 0)
+  return { checked: sent.length, bytes: total('bytes'), masked: total('masked'), withheld: total('withheld') }
+}
+async function activity(root, trial, screened) {
+  const start = Date.parse(trial.codingRun?.startedAt)
+  const names = readdirSync(root)
+  const read = async (name) => readJson(await safeJson(root, join(root, name)))
+  const load = async (prefix) =>
+    Promise.all(names.filter((n) => new RegExp('^' + prefix + '-[0-9]+\\.json$').test(n)).map(read))
+  let firstWrite = null,
+    timing = null
+  if (trial.engine === 'opencode') {
+    const path = await safeJson(root, join(root, 'opencode-profile/data/opencode/opencode.db'))
+    const db = new DatabaseSync(path, { readOnly: true, allowExtension: false })
+    try {
+      db.exec('PRAGMA query_only=ON;PRAGMA trusted_schema=OFF;')
+      firstWrite = openCodeWindow(
+        db
+          .prepare(
+            "SELECT json_extract(data,'$.tool') tool,json_extract(data,'$.state.status') status,length(json_extract(data,'$.state.metadata.diff')) diff,json_extract(data,'$.state.time.end') end FROM part WHERE json_extract(data,'$.type')='tool'",
+          )
+          .all(),
+        start,
+      )
+    } finally {
+      db.close()
+    }
+  } else if (trial.engine === 'native-v3') {
+    const session = await read('session.json')
+    const models = (await load('model')).sort((a, b) => a.index - b.index)
+    firstWrite = nativeWindow(session.toolReceipts, models, start)
+    timing = activityTimes(models, start)
+  }
+  if (!screened) return { firstWrite, timing }
+  const sent = await load('outbound'),
+    values = []
+  for (const wire of names.filter((n) => /^wire-\d+\.json$/u.test(n))) {
+    const text = readFileSync(await safeJson(root, join(root, wire)), 'utf8')
+    values.push(screenRequest(text, 'audit-without-provider-credentials', join(root, '..')).metadata)
+  }
+  return { firstWrite, timing, transport: transmissionTotals(sent, values) }
+}
+export async function trialActivity(study, digest) {
+  const file = join(study, 'study.json')
+  if (fileSha(file) !== digest) throw Error('Mismatched plan digest')
+  const plan = readJson(file),
+    screened = plan.runner['outbound.mjs'],
+    rows = []
+  if (screened && fileSha(new URL('./outbound.mjs', import.meta.url)) !== screened)
+    throw Error('Different screening policy')
+  const dirs = readdirSync(join(study, 'observations'))
+  for (const { scopeId } of plan.schedule) {
+    if (!/^repo-\d+\/(?:old|new|opencode)$/u.test(scopeId)) continue
+    const name = scopeId.replace('/', '-')
+    if (!dirs.includes(name)) continue
+    const base = await contained(study, join(study, 'observations', name))
+    if (!readdirSync(base).includes('receipt.json')) continue
+    const receipt = readJson(await safeJson(base, join(base, 'receipt.json')))
+    if (receipt.digest !== digest || receipt.scopeId !== scopeId) throw Error('Unbound receipt')
+    await assertClosed(base, receipt)
+    const root = await contained(base, join(base, 'worker/run'))
+    const trial = readJson(await safeJson(root, join(root, 'trial.json')))
+    const observation = await activity(root, trial, !!screened)
+    rows.push({ scopeId, trialDigest: receipt.result, ...observation })
+  }
+  return { plan: digest, rows }
+}

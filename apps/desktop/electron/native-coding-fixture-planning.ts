@@ -33,7 +33,7 @@ import {
   type NamedFixtureSubject,
 } from './native-coding-fixture-cases'
 import { relatedPublicFixtures } from './native-coding-related-fixtures'
-import { fixtureInputContracts, type FixtureInputContract } from './harness/fixture-inputs'
+import { fixtureInputContracts, inputShapeAdvice, type FixtureInputContract } from './harness/fixture-inputs'
 import { ownedFixtureContracts, type OwnedFixtureContract } from './native-coding-owned-fixtures'
 import type { IndependentCheckSource, IndependentVerificationState } from './native-coding-independent-verification'
 
@@ -544,6 +544,7 @@ export async function fixturePlanning(
   const properties = schema.properties.cases.items.properties
   const { amendments, fresh } = variationRecovery(source, scenarios, history)
   const inputContracts = await fixtureInputContracts(products, base.files, hash => workspace.blob(hash))
+  const baselineRecords = inputShapeAdvice(inputContracts,source.criteria.map(c=>c.text).join('\n'))
   const corrections = fieldRepair(inputContracts, pendingScenarios.map(s => s.id), amendments, history?.drafts?.at(-1)?.feedback ?? '')
   const witness = witnessProgress(partial?.cases ?? [], allPending.length - pendingScenarios.length)
   if (amendments.size) properties.amend = amendmentSchema
@@ -602,6 +603,7 @@ export async function fixturePlanning(
           content: JSON.stringify({
             ...input,
             requiredOperationSubjects: pendingSubjects,
+            ...(baselineRecords && {baselineRecords}),
             ownedReadModelFixtures: ownedContracts.filter((c) => selectedFixtures.some((f) => f.path === c.file)),
             scenarios,
             ...(amendments.size ? { amendableScenarios: [...amendments.keys()] } : {}),

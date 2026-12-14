@@ -6,7 +6,13 @@ import type { CodingFileEntry } from '../coding-candidate-workspace'
 import { InvalidFixtureDraft } from '../native-coding-fixture-cases'
 
 type Source = { path: string; source: string }
-export type FixtureInputContract = { property: string; required: string[]; keys: string[]; shared: string[] }
+export type FixtureInputContract = {
+  property: string
+  required: string[]
+  keys: string[]
+  shared: string[]
+  nested?: InputRecord[]
+}
 const parse = (file: Source) => ts.createSourceFile(file.path, file.source, ts.ScriptTarget.Latest, true)
 function safeName(name: ts.PropertyName | undefined) {
   if (!name || !ts.isIdentifier(name) || !/^[a-zA-Z_]\w{0,63}$/u.test(name.text)) return
@@ -35,6 +41,121 @@ function readFields(fields: ts.NodeArray<ts.TypeElement>) {
   if (required.length && keys.length >= 3 && keys.length <= 40)
     return { keys: keys.sort(), required: required.sort() }
 }
+type InputRecord = { path: string; required: string[]; optional: string[] }
+function publicField(key: string) {
+  return !/(?:token|password|secret|cookie|credential|privatekey|apikey|authorization)/iu.test(
+    key.replaceAll('_', ''),
+  )
+}
+function fieldNames(required: string[], shared: string[]) {
+  return {
+    required: required.filter(publicField),
+    optional: shared.filter((k) => publicField(k) && !required.includes(k)),
+  }
+}
+// A collection element may carry a child record which in turn owns another
+// collection. Follow only literal or locally declared types. No paths, comments,
+// initializer data or inferred runtime values are part of these hints.
+function nestedRecords(root: ts.NodeArray<ts.TypeElement>, types: Map<string, ts.NodeArray<ts.TypeElement>>) {
+  const rows: InputRecord[] = []
+  const visit = (fields: ts.NodeArray<ts.TypeElement>, prefix: string, depth: number) => {
+    for (const field of fields) {
+      if (rows.length >= 40) break
+      const key = safeName(field.name)
+      if (!key || !publicField(key) || !ts.isPropertySignature(field) || !field.type) continue
+      const entry = arrayEntry(field.type),
+        type = entry ?? field.type
+      const children = ts.isTypeLiteralNode(type)
+        ? type.members
+        : ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName)
+          ? types.get(type.typeName.text)
+          : undefined
+      if (!children || children === root) continue
+      const shape = readFields(children)
+      if (!shape) continue
+      const path = prefix + key + (entry ? '[]' : '')
+      rows.push({ path, ...fieldNames(shape.required, shape.keys) })
+      if (depth < 2 && !entry) visit(children, path + '.', depth + 1)
+    }
+  }
+  visit(root, '', 1)
+  return rows
+}
+
+// Only the independent author sees a possible correspondence. Suffix matches
+// never authorize substitutions, reject a case, or change the baseline.
+export function inputShapeAdvice(contracts: FixtureInputContract[], approved: string) {
+  const records: Array<{
+    requested: string
+    baseline: string
+    relation: 'exact' | 'similar'
+    required: string[]
+    optional: string[]
+    nested: InputRecord[]
+  }> = []
+  const note = {
+    guidance:
+      'Field names observed in public baseline types. Check the actual caller. Similar collection names are hints only. The outer operation and each nested item can use different identifiers and timestamps. Build representative inputs, preserving intentional edge cases. These records do not define the requested change.',
+    records,
+  }
+  const terms = new Set(approved.match(/[A-Za-z_][A-Za-z0-9_]*/gu))
+  const possible = new Map<string, FixtureInputContract[]>()
+  for (const c of contracts) {
+    if (!publicField(c.property)) continue
+    for (const part of c.property.matchAll(/[A-Z][a-z]{3,}s$/gu)) {
+      const name = part[0]!.toLowerCase()
+      if (terms.has(name)) possible.set(name, [...(possible.get(name) ?? []), c])
+    }
+  }
+  const exact = contracts.filter((c) => publicField(c.property) && terms.has(c.property))
+  const included = new Map<string, FixtureInputContract>()
+  function add(c: FixtureInputContract, requested: string) {
+    if (included.has(c.property) || records.length >= 3) return
+    const row = {
+      requested,
+      baseline: c.property,
+      relation: requested === c.property ? ('exact' as const) : ('similar' as const),
+      ...fieldNames(c.required, c.shared),
+      nested: [] as InputRecord[],
+    }
+    if (!row.required.length) return
+    records.push(row)
+    if (JSON.stringify(note).length > 2000) {
+      records.pop()
+      return
+    }
+    included.set(c.property, c)
+  }
+  for (const c of exact) add(c, c.property)
+  for (const [name, group] of possible)
+    if (group.length === 1 && !exact.some((c) => c.property === name)) add(group[0]!, name)
+  // Fit the outer records first. Keep children with their parents. Favor
+  // names from the task, then nested records that clarify multiple levels.
+  for (const row of records) {
+    const groups = new Map<string, InputRecord[]>()
+    for (const child of included.get(row.baseline)?.nested ?? []) {
+      const parent = child.path.split('.')[0]!
+      const group = groups.get(parent) ?? []
+      group.push(child)
+      groups.set(parent, group)
+    }
+    const rank = (group: InputRecord[]) =>
+      Number(group.length > 1) +
+      2 * Number(group.some((item) => item.path.split('.').some((name) => terms.has(name.replace(/\[\]$/u, '')))))
+    for (const group of [...groups.values()].sort((a, b) => rank(b) - rank(a))) {
+      for (const item of group) {
+        if (row.nested.length === 8) break
+        row.nested.push(item)
+        if (JSON.stringify(note).length > 2000) {
+          row.nested.pop()
+          if (item === group[0]) break
+        }
+      }
+    }
+  }
+  return records.length ? note : undefined
+}
+
 // Direct public imports from immutable B only. Do not load a TypeScript project,
 // resolve packages, execute plugins or follow arbitrary host paths.
 export async function fixtureInputContracts(
@@ -89,7 +210,7 @@ export async function fixtureInputContracts(
         if (!shape || existing === null) {
           found.set(property, null)
         } else if (!existing) {
-          found.set(property, { property, ...shape, shared: shape.keys })
+          found.set(property, { property, ...shape, shared: shape.keys, nested: nestedRecords(fields!, types) })
         } else {
           // Summaries and full records can expose different projections. Only
           // reject a missing field required by every shape, corroborated by

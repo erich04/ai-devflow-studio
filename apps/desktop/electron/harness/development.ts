@@ -84,7 +84,7 @@ export function developmentState(session: NativeCodingSession, remaining: number
     ...(checked && { publicRun: 'passed, pending independent verification' }),
     ...(Object.keys(requested).length && {deliveryRequirements: {
        ...(requested.run && {run:'Run the saved plan after the final edit. Verify the result before submission.'}),
-       ...(requested.fresh && {fresh:'Create a separate new test file. Use observable assertions.'}),
+       ...(requested.fresh && {fresh:'Create a separate new test file. Exercise an existing public caller on both versions. Show the wrong result with an assertion on the original and the correct result after the fix. Avoid import or missing-function errors when adding an API.'}),
        preserve:Object.keys(requested).filter(k=>!['run','fresh'].includes(k)),
      }}),
     ...(needsRegression(session) && { regression: 'Add an executable test that distinguishes the behavior.' }),

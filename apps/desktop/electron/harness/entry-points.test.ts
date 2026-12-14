@@ -2,6 +2,7 @@
 import { it, expect } from 'vitest'
 import { codingDigest } from '../coding-candidate-workspace'
 import { publicEntryPoints } from './entry-points'
+import { baselineCallWarning } from './baseline-calls'
 
 function workspace(files: Record<string, string>) {
   const entries = Object.entries(files).map(([path, body]) => ({
@@ -90,3 +91,102 @@ it('skips nonliteral commands, invalid imports and blocked suites, never running
   })
   expect(await publicEntryPoints(missing, allow, command, 'ghost', signal)).toBeUndefined()
 })
+
+function warning(source: string, imports: string, denied = '', target = 'test/new.test.ts') {
+  const b = workspace({ 'lib/index.ts': "export * from './order'", 'lib/order.ts': source })
+  const after = workspace({
+    'lib/index.ts': "export * from './order'",
+    'lib/order.ts': source + '\nexport const cancel=()=>true',
+    [target]: imports,
+  })
+  const reads: string[] = []
+  const check = async () =>
+    baselineCallWarning(
+      b,
+      after.files,
+      async (path) => {
+        reads.push(path)
+        const current = after.files.find((f) => f.path === path)!
+        return { hash: current.hash, bytes: await after.blob(current.hash) }
+      },
+      (path) => {
+        if (path === denied) throw Error('Denied')
+      },
+      [target],
+    )
+  return { check, reads, base: b }
+}
+it('warns about calling a newly introduced export in new tests, including one barrel and aliases', async () => {
+  for (const path of ['../lib/order', '../lib/index']) {
+    const r = warning(
+      'export function existing(){} // NEVER_EMIT',
+      "import {cancel as execute} from '" + path + "'; it('works',()=>expect(execute()).toBe(true))",
+    )
+    const hint = await r.check()
+    expect(hint).toMatchObject({ symbols: ['cancel'] })
+    expect(hint?.action).toMatch(/original implementation/)
+    expect(JSON.stringify(hint)).not.toMatch(/NEVER_EMIT|test\/|lib\//)
+  }
+})
+it('leaves established imports, type references, shadows, non-tests, and restricted files alone', async () => {
+  const uses = "import {cancel} from '../lib/order';cancel()"
+  const base = 'export const saved=true'
+  for (const item of [
+    warning('export const cancel=1', uses),
+    warning("export {cancel} from './legacy'", uses),
+    warning("export * from './legacy'", uses),
+    warning(base, "import type {cancel} from '../lib/order'; type T=cancel"),
+    warning(base, "import {cancel} from '../lib/order'; const fn=()=>cancel"),
+    warning(base, "import {cancel} from '../lib/order'; function f(cancel:()=>void){cancel()}"),
+    warning(base, uses, '', 'src/actual.ts'),
+  ]) {
+    expect(await item.check()).toBeUndefined()
+  }
+  const hidden = warning(base, uses, 'lib/order.ts')
+  expect(await hidden.check()).toBeUndefined()
+  expect(hidden.reads).not.toContain('lib/order.ts')
+  expect(hidden.base.reads).not.toContain('lib/order.ts')
+})
+
+it('puts the baseline warning on the actual write receipt without executing commands or blocking the edit', async () => {
+  const { codingHarnessFixture, codingToolReply } = await import('../native-coding-test-fixture')
+  const { rm } = await import('node:fs/promises')
+  const actions = [
+    codingToolReply('add', 'write_file', {
+      path: 'new-helper.ts',
+      content: 'export function newer(){return true}',
+      expectedHash: '',
+    }),
+    codingToolReply('assert', 'write_file', {
+      path: 'new-helper.test.ts',
+      content: "import {newer} from './new-helper'; it('returns true',()=>expect(newer()).toBe(true))",
+      expectedHash: '',
+    }),
+    codingToolReply('stop', 'report_blocked', { reason: 'Inspect two write receipts.' }),
+  ]
+  let index = 0
+  const fixture = await codingHarnessFixture(
+    async () => actions[index++] ?? codingToolReply('stop2', 'report_blocked', { reason: 'Unexpected request.' }),
+    undefined,
+    {},
+    undefined,
+    { mode: 'agent', userInstruction: 'Add a new implementation and a separate regression test file.' },
+  )
+  try {
+    await fixture.authorize()
+    await fixture.executor.settled('coding')
+    const saved = await fixture.store.getNativeCodingSession('native-coding')
+    const writes = saved?.toolReceipts.filter((r) => r.name === 'write_file')
+    expect(writes).toHaveLength(2)
+    expect(writes?.[0]?.result).not.toHaveProperty('baselineCalls')
+    expect(writes?.[1]?.result).toMatchObject({
+      changedPaths: ['new-helper.test.ts'],
+      baselineCalls: { symbols: ['newer'] },
+    })
+    expect(saved?.toolReceipts.some((r) => r.effect === 'command')).toBe(false)
+  } finally {
+    await fixture.executor.shutdown()
+    await fixture.store.close()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 30000)

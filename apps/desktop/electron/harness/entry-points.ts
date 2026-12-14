@@ -5,13 +5,13 @@ import { isCodingTestInput } from '../coding-test-inputs'
 import { resolveFile } from './impact'
 import { testSelection } from './extra-tests'
 
-type Baseline = { files: readonly CodingFileEntry[]; blob(hash: string): Promise<Buffer> }
+export type Baseline = { files: readonly CodingFileEntry[]; blob(hash: string): Promise<Buffer> }
 type Location = { test: string; importLine: number; path: string; symbol: string; line: number }
 type Import = Omit<Location, 'line'>
 const line = (tree: ts.SourceFile, node: ts.Node) =>
   tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1
 
-function exportsOf(tree: ts.SourceFile) {
+export function exportsOf(tree: ts.SourceFile) {
   const locations = new Map<string, number>()
   for (const statement of tree.statements) {
     if (

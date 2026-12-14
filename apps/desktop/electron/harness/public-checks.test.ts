@@ -140,3 +140,15 @@ it('does not let a generic submission rejection hide two identical public failur
  }
  expect(developmentState(session,4)).toMatchObject({next:'replan',repeats:2})
 })
+
+
+it('guides fresh regression tests to compare existing behavior before the first edit', () => {
+  const { session } = scenario()
+  session.objective = 'Fix cart total. Add a regression test in a new test file.'
+  const state = developmentState(session, 12)
+  expect(state.deliveryRequirements?.fresh).toMatch(/existing public/i)
+  expect(state.deliveryRequirements?.fresh).toMatch(/assertion/i)
+  expect(state.deliveryRequirements?.fresh).toMatch(/import/i)
+  session.objective = 'Fix cart total. Do not add tests.'
+  expect(developmentState(session, 12).deliveryRequirements?.fresh).toBeUndefined()
+})

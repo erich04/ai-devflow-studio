@@ -29,6 +29,7 @@ import { prepareComparison, verifiedComparison, type PreparedComparison } from '
 import { checkProtectedEdits, inspectProposal, ProposalRepair } from './harness/proposal'
 import { nearbyLines } from './harness/nearby-lines'
 import { editReference, expectedFileDigest } from './harness/edit-reference'
+import { baselineCallWarning } from './harness/baseline-calls'
 import { publicEntryPoints } from './harness/entry-points'
 import { suggestReadingRanges } from './harness/reading-ranges'
 import { initialImpact, traceImpact } from './harness/impact'
@@ -219,7 +220,14 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       const diagnostic = codingSourceDiagnostics(edit.path, bytes, edit.afterHash)
       return diagnostic ? [diagnostic] : []
     })
-    effect.result = { changedPaths: effect.edits.map(edit => edit.path), revision: (await workspace.inspect()).digest, ...(sourceDiagnostics.length ? { sourceDiagnostics } : {}) }
+    const changedPaths = effect.edits.map(edit => edit.path)
+    const current = await workspace.inspect()
+    // A missing or stale advisory source must not make an already persisted edit ambiguous.
+    const baselineCalls = host.child ? undefined : await baselineCallWarning(
+      { files: workspace.identity.base.files, blob: hash => workspace.blob(hash) },
+      current.files, file => workspace.read(file), readable, changedPaths,
+    ).catch(() => undefined)
+    effect.result = { changedPaths, revision: current.digest, ...(sourceDiagnostics.length ? { sourceDiagnostics } : {}), ...(baselineCalls && { baselineCalls }) }
     await saveEffect(effect); return effect.result
   }
   // Reads of one group run at the same time, so each handler finds its own call by the action id.

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
 import { codingDigest } from '../coding-candidate-workspace'
-import { fixtureInputContracts, checkFixtureInputs } from './fixture-inputs'
+import { fixtureInputContracts, checkFixtureInputs, inputShapeAdvice } from './fixture-inputs'
 import { InvalidFixtureDraft } from '../native-coding-fixture-cases'
 
 const contract = `export interface Dispatch {
@@ -88,4 +88,64 @@ it('uses only fields shared by a public summary and a detailed array when detect
     const ambiguous = await contracts('export type Summary = { shipments: {' + fields + '}[] }')
     expect(() => checkFixtureInputs(ambiguous, valid, invalid, '')).not.toThrow()
   }
+})
+
+const orderSchema = `
+export type ParcelDetail = { references: Array<{ id:string; status:string; updatedAt:string }>; state:string; owner:string }
+export type Parcel = {id: string; routeId:string; createdAt:string; report?:ParcelDetail; accessToken?:string }
+export type Route = { activeParcels: readonly Parcel[] }`
+it('projects named public record fields from the same baseline, including nested collections', async () => {
+  const known = await contracts(orderSchema)
+  const note = inputShapeAdvice(known, 'Implement latest({routeId,parcels}) and preserve behavior.')
+  expect(note?.records).toHaveLength(1)
+  expect(note?.records[0]).toMatchObject({
+    requested: 'parcels',
+    baseline: 'activeParcels',
+    relation: 'similar',
+    required: ['createdAt', 'id', 'routeId'],
+    optional: ['report'],
+    nested: expect.arrayContaining([
+      expect.objectContaining({ path: 'report.references[]', required: ['id', 'status', 'updatedAt'] }),
+    ]),
+  })
+  expect(JSON.stringify(note)).not.toMatch(/accessToken|private|import type|\/schema/)
+  // Similar collection names are a clue, never proof that two interfaces are identical.
+  expect(() =>
+    checkFixtureInputs(known, valid, 'send({parcels:[{parcelId:row.id,routeId:r,createdAt:t}]})', 'parcels'),
+  ).not.toThrow()
+})
+it('prefers the exact collection name and ignores ambiguous suffixes, partial matches, and unrelated tasks', async () => {
+  const known = await contracts(orderSchema + '\nexport type Customer = {otherParcels: Parcel[]}')
+  expect(inputShapeAdvice(known, 'parcels')).toBeUndefined()
+  expect(inputShapeAdvice(known, '按 activeParcels 分组')?.records[0]?.relation).toBe('exact')
+  expect(inputShapeAdvice(known, 'routeId or moreactiveParcels')).toBeUndefined()
+  const repeated = await contracts(orderSchema + '\nexport type Other = {activeParcels: string[]}')
+  expect(inputShapeAdvice(repeated, 'activeParcels')).toBeUndefined()
+})
+it('bounds private schema advice even with nested or recursive imports and many parameters', async () => {
+  const fields = Array.from({ length: 14 }, (_, i) => 'shipments' + i)
+  const extras =
+    'export interface Node {id:string; at:string; body:string; child:Node; children:Node[]}\nexport type Records = {' +
+    fields.map((f) => f + ':Node[]').join(';') +
+    '}'
+  const known = await contracts(extras)
+  const note = inputShapeAdvice(known, fields.join(','))
+  expect(note?.records.length).toBeGreaterThan(0)
+  expect(note!.records.length).toBeLessThanOrEqual(3)
+  expect(JSON.stringify(note).length).toBeLessThanOrEqual(2000)
+})
+
+it('places directly relevant nested input records and their parents before unrelated fields', async () => {
+  const fields = Array.from(
+    { length: 11 },
+    (_, i) => 'other' + i + '?: { id:string; source:string; label:string }',
+  )
+  const known = await contracts(
+    orderSchema.replace('report?:ParcelDetail', fields.join(';') + '; report?:ParcelDetail'),
+  )
+  const outer = inputShapeAdvice(known, 'latest({parcels}) checks the references in the report.')
+  const paths = outer?.records.find((r) => r.requested === 'parcels')?.nested.map((n) => n.path)
+  expect(paths?.slice(0, 2)).toEqual(['report', 'report.references[]'])
+  expect(paths!.length).toBeLessThanOrEqual(8)
+  expect(JSON.stringify(outer).length).toBeLessThanOrEqual(2000)
 })
