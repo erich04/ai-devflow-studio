@@ -1,3 +1,4 @@
+import { fileEdits } from './file-edits'
 import { redactSensitiveText } from '@ai-devflow/shared'
 import { toolMessageIndexes } from './tool-messages'
 import { privateCodingInput } from './input-policy'
@@ -11,7 +12,6 @@ import { mentions, requestedSymbol } from './related-incident'
 import { matchingExperiences, scenarios } from './experience-catalog'
 export { experienceIntent, matchingExperiences } from './experience-catalog'
 type Advice = NonNullable<CodingHarnessSnapshot['experience']>
-const changes = new Set(['apply_patch', 'write_file', 'delete_file', 'rename_file', 'merge_task'])
 const testPath = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)test_[^/]+\.(?:py|rb)|_(?:test|spec)\.(?:py|rb|go))$/u
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value)
 
@@ -110,7 +110,7 @@ function trackReads(receipts: CodingToolReceipt[], probes: ReturnType<typeof mat
       if (symbol && mentions(source.content, symbol)) risks.add('symbol_regression')
       if (risks.size) reads.set(source.path, { id: r.id, risks })
     }
-    if (r.effect !== 'write' || !changes.has(r.name) || data.conflicts || data.alreadyMerged) continue
+    if (r.effect !== 'write' || !fileEdits.has(r.name) || data.conflicts || data.alreadyMerged) continue
     edit = index
     if (!Array.isArray(data.changedPaths)) {
       reads.clear()

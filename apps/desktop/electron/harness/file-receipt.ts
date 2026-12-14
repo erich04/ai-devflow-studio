@@ -1,3 +1,4 @@
+import { textEdits } from './file-edits'
 import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
 import { row } from './public-checks'
 
@@ -27,6 +28,6 @@ export function textRead(session: Objective, receipt: CodingToolReceipt, path: s
 }
 
 export function textWrite(session: Objective, receipt: CodingToolReceipt, path: string) {
-  if ((receipt.name === 'apply_patch' || receipt.name === 'write_file') && receipt.input.encoding !== 'base64')
+  if (textEdits.has(receipt.name) && receipt.input.encoding !== 'base64')
     return confirmed(session, receipt, path, 'write')
 }

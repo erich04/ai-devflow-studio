@@ -92,6 +92,10 @@ it('keeps private plan errors apart from a lost root request without disclosing 
     planRejected: true,
     rootUnknown: true,
   })
+  const retried = (result: object) =>
+    nativeProgress({ ...root, toolReceipts: [done('retry', 'retry_last_write', result)] }, [])?.edited
+  expect(retried({ changedPaths: ['PRIVATE'] })).toBe(true)
+  expect(retried({ error: 'stale' })).toBe(false)
   root.toolReceipts.push(
     done('5', 'write_file', { changedPaths: ['PRIVATE'] }),
     done('6', 'run_test_plan', { id: 'x:6', status: 'failed' }),

@@ -1,3 +1,4 @@
+import { textEdits } from './file-edits'
 import { experienceEvidence } from './experience'
 import type { NativeToolMessage } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
@@ -57,7 +58,7 @@ export function preserveCodingResults(session: NativeCodingSession, messages: Na
   })
   if (failed) selected.add(failed.id)
   const edit = recent.find(
-    (r) => r.effect === 'write' && ['write_file', 'apply_patch'].includes(r.name) && !r.error,
+    (r) => r.effect === 'write' && textEdits.has(r.name) && !r.error,
   )
   if (edit) {
     selected.add(edit.id)

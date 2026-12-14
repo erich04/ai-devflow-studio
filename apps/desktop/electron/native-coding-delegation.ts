@@ -1,3 +1,4 @@
+import { directEdits, fileEdits } from './harness/file-edits'
 import { codingDelegateRoles, redactSensitiveText, type CodingChildRole } from '@ai-devflow/shared'
 import { codingDigest, codingRelativePath, type CodingManifest } from './coding-candidate-workspace'
 import { textRead } from './harness/file-receipt'
@@ -270,7 +271,7 @@ export function focusDelegatedEdit(
   if (!refused) return turn
   return {
     tools: turn.tools.filter(
-      (t) => !['write_file', 'apply_patch', 'delete_file', 'rename_file'].includes(t.function.name),
+      (t) => !directEdits.has(t.function.name),
     ),
     systemPrompt:
       turn.systemPrompt +
@@ -322,7 +323,7 @@ export function delegatedTestGuidance(session: NativeCodingSession) {
       reportedPass = false
     }
     if (!paths.size) continue
-    if (['write_file', 'apply_patch', 'rename_file', 'delete_file', 'merge_task'].includes(r.name)) {
+    if (fileEdits.has(r.name)) {
       latest = undefined
       reportedPass = false
     }

@@ -1,3 +1,4 @@
+import { fileEdits, textEdits } from './file-edits'
 import { deliveryAdvice } from './delivery-repair'
 import { SyntaxHistory } from './syntax-history'
 import { experienceAdvice } from './experience'
@@ -7,8 +8,6 @@ import { testDelivery, needsRegression, relevantProbes } from './instructions'
 import { nextCheck } from './next-check'
 import { newTestFailure } from './new-test-failure'
 import { checks, completed, isPlan, observedPass, row } from './public-checks'
-
-const edits = new Set(['apply_patch', 'write_file', 'rename_file', 'delete_file', 'merge_task'])
 
 function errorKind(value: string): DevelopmentFailure | undefined {
   if (/^(?:File hash mismatch|Patch context|source_changed)/u.test(value)) return 'stale'
@@ -50,7 +49,7 @@ export function developmentState(session: NativeCodingSession, remaining: number
     // A user-authorized extra command may have changed files. Its output
     // cannot attest to the tree. Wait for an edit receipt or a saved run.
     if (r.name === 'run_command' && !isPlan(r) && data?.id === session.id + ':' + r.id) latestEdit = index
-    if (r.effect === 'write' && edits.has(r.name) && !r.error && data && !data.error && data.executed !== false && !data.denied && !data.conflicts && !data.alreadyMerged) {
+    if (r.effect === 'write' && fileEdits.has(r.name) && !r.error && data && !data.error && data.executed !== false && !data.denied && !data.conflicts && !data.alreadyMerged) {
       if (Array.isArray(data.changedPaths) && !data.changedPaths.length) {
         // A no-op cannot fix a failed check or prove another syntax error.
         // An intervening out-of-band change can still invalidate a pass.
@@ -120,7 +119,7 @@ export function focusDevelopment(session: NativeCodingSession, turn: Turn, state
   const tail = session.transcript.at(-1)
   if (tail?.role !== 'tool' || tail.tool_call_id !== last.id) return turn
   const pause = isPlan(last) || last.name === 'read_command' ? ['run_command', 'run_test_plan'] :
-    last.name === 'propose_changeset' ? ['propose_changeset'] : edits.has(last.name) ? ['apply_patch', 'write_file'] : []
+    last.name === 'propose_changeset' ? ['propose_changeset'] : fileEdits.has(last.name) ? [...textEdits] : []
   if (!pause.length) return turn
   return { ...turn, tools: turn.tools.filter(t => !pause.includes(t.function.name)),
     systemPrompt: turn.systemPrompt + '\n仅本轮暂停重复动作，先换一个证据源核对假设或更新计划。' }

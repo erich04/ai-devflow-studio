@@ -91,7 +91,7 @@ export function nativeProgress(root, authors) {
     ),
     edited: successful.some(
       ({ name, result }) =>
-        ['write_file', 'apply_patch', 'delete_file', 'rename_file', 'merge_task'].includes(name) &&
+        ['write_file', 'apply_patch', 'retry_last_write', 'delete_file', 'rename_file', 'merge_task'].includes(name) &&
         Array.isArray(result.changedPaths) &&
         result.changedPaths.length > 0,
     ),

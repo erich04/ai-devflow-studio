@@ -1,3 +1,4 @@
+import { textEdits } from './file-edits'
 import { codingDigest } from '../coding-candidate-workspace'
 import type { NativeCodingSession } from '../native-coding-session'
 import type { CodingLoopTools } from '../native-coding-loop'
@@ -15,7 +16,7 @@ export function isObservation(calls: NativeToolCall[], effects: CodingLoopTools[
 // This does not change how the tools are ordered or authorized.
 export function fileEditGroup(calls: NativeToolCall[], effects: CodingLoopTools['effects']) {
   return calls.length > 0 && calls.every(({function: {name}}) =>
-    (name === 'apply_patch' || name === 'write_file') && effects[name] === 'write')
+    textEdits.has(name) && effects[name] === 'write')
 }
 
 export function editOutcome(call: NativeToolCall, result: unknown) {

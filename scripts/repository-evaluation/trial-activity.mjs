@@ -20,7 +20,7 @@ export function nativeWindow(receipts, models, start) {
       !r.result?.error &&
       r.result?.executed !== false &&
       !r.result?.denied &&
-      ['write_file', 'apply_patch', 'delete_file', 'rename_file'].includes(r.name) &&
+      ['write_file', 'apply_patch', 'retry_last_write', 'delete_file', 'rename_file'].includes(r.name) &&
       r.result?.changedPaths?.some((p) => typeof p === 'string' && p),
   )
   if (!edit) return null

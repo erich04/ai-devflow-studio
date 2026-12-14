@@ -18,13 +18,19 @@ export const patchFields = {
 
 // Only host-authored messages, hashes, confirmed read references and fragment indices may cross this boundary.
 const reasons = {
+  retry_unavailable: 'has no matching rejected write. Read the file again and submit a fresh edit.',
   missing_context: 'was not found. Re-read the affected lines and use their exact text.',
   ambiguous_context: 'matched more than once. Use a longer unique before fragment.',
   empty: 'requires a nonempty before fragment and an existing file.',
   overlap: 'must not overlap another edit in the same file.',
   size: 'exceeds the limit of 8 fragments or 60000 characters per side.',
 }
-type HashMismatch = { currentHash: string | null; retryRef: string | undefined; newPath?: boolean }
+type HashMismatch = {
+  currentHash: string | null
+  retryRef: string | undefined
+  newPath?: boolean
+  contentRef?: string | undefined
+}
 
 function retryAdvice(mismatch: HashMismatch) {
   if (mismatch.currentHash === null)
@@ -38,12 +44,20 @@ function retryAdvice(mismatch: HashMismatch) {
   return 'Read the file again. Set expectedHash to its current hash.'
 }
 
+function reuseAdvice(mismatch: HashMismatch) {
+  const { retryRef, contentRef } = mismatch
+  if (!retryRef || !/^r:[a-f0-9]{12}$/u.test(retryRef) || !contentRef || !/^w:[a-f0-9]{16}$/u.test(contentRef))
+    return ''
+  return ` If the rejected text was intentional, use retry_last_write with the same path and expectedHash="${retryRef}" to resubmit exactly that text. Include contentRef="${contentRef}".`
+}
+
 export class CodingEditPreconditionError extends Error {
   constructor(kind: HashMismatch | keyof typeof reasons, index?: number) {
     super(
       typeof kind === 'object'
         ? `File hash mismatch; current file hash is ${kind.currentHash ?? 'missing'}. No edit was applied. ` +
-            retryAdvice(kind)
+            retryAdvice(kind) +
+            reuseAdvice(kind)
         : `Patch context ${reasons[kind]}${index === undefined ? '' : ' Fragment ' + (index + 1) + '.'} No edit was applied.`,
     )
   }

@@ -1,5 +1,7 @@
+import { retryWrite } from './file-edits'
 import type { NativeCodingPolicy, NativeToolCall, ReadOnlyFunctionDefinition } from '@ai-devflow/shared'
 import { offeredTools } from './tool-menu'
+import { canRetryWrite } from './rejected-write'
 import { countsAsRepair, inconclusiveVerification } from './verification-outcome'
 import { needsRegression, relevantProbes } from './instructions'
 import { codingDigest } from '../coding-candidate-workspace'
@@ -106,7 +108,14 @@ export function codingTurn(session: NativeCodingSession, tools: ReadOnlyFunction
     return { tools: tools.filter(t => controls.has(t.function.name) || inspect.has(t.function.name)),
       systemPrompt: systemPrompt + '\n发现字面互斥的要求。先查明是否有明确例外，向用户确认适用规则后再继续修改。' }
   }
-  if (policy.strategy === 'agent') return { tools: offeredTools(session, tools), systemPrompt }
+  if (policy.strategy === 'agent') {
+    const available = offeredTools(session, tools)
+    const retry = available.find(t => t.function.name === retryWrite)
+    if (!retry) return { tools: available, systemPrompt }
+    const visible = available.filter(t => t !== retry)
+    if (visible.some(t => t.function.name === 'write_file') && canRetryWrite(session)) visible.push(retry)
+    return { tools: visible, systemPrompt }
+  }
   const edits = new Set<string>(readSources(session).values())
   const allowed = tools.filter(({ function: { name } }) => controls.has(name) || inspect.has(name) || edits.has(name))
   if (policy.mode === 'auto') allowed.push(requestAgent)

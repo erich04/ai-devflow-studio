@@ -1,7 +1,9 @@
+import { retryWrite, directEdits } from './harness/file-edits'
 import { requireContributions } from './harness/squad'
 import { codingToolOutput, sourceDiff, sourceLines, sourceSearchPage } from './harness/source-redaction'
 import { reviewRewrite } from './harness/rewrite-review'
 import { applyExactPatch, CodingEditPreconditionError, patchFields, type Patch } from './harness/exact-patch'
+import { retryWriteDescription, retryContentHint, resolveRetryWrite } from './harness/rejected-write'
 import { directoryPageSize, menuTool, toolMenu } from './harness/tool-menu'
 import { inspectFrozenChange, reviewFinding, type ReviewSource } from './native-coding-peer-review'
 import { codingReviewVerdicts } from '@ai-devflow/shared'
@@ -155,6 +157,11 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     if (delegationNames.includes(item.id)) return Boolean(host.delegation)
     return item.id !== 'report_findings'
   })
+  if (!host.child && host.authority.allowCandidateEdits && definitions.some(item => item.id === 'write_file')) {
+    definitions.push(definition(retryWrite, retryWriteDescription, {
+      path: string(1000), expectedHash: string(64), contentRef: string(18),
+    }, ['path', 'expectedHash', 'contentRef'], 'write'))
+  }
   const preferPlan = !host.child && host.includeNewTests === true
   if (preferPlan) {
     const index = definitions.findIndex(item => item.id === 'run_test_plan')
@@ -381,22 +388,30 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       return { path: relative, editRef, hash: file.hash, mode: file.mode, startLine: start, content, ...(impact && { impact }),
         ...(suggestedRanges.length && { suggestedRanges }), ...(initialMemoryCheck && { initialMemoryCheck }), nextLine: start - 1 + count < lines.length ? start + count : null, revision: (await workspace.inspectCached()).digest }
     }
-    if (['write_file', 'apply_patch', 'delete_file', 'rename_file'].includes(name)) {
+    if (directEdits.has(name)) {
       const relative = String(input.path); readable(relative)
       if (host.child && !childWriteAllowed(host.child, relative, workspace.identity.base)) {
         context.safeFailure = new Error(outsideDelegation)
         throw context.safeFailure
       }
-      const beforeHash = expectedFileDigest(ctx.session, name, relative, String(input.expectedHash)) || null
+      const isBaselinePath = () => workspace.identity.base.files.some(file => file.path === relative)
+      if (name === retryWrite && isBaselinePath()) throw new CodingEditPreconditionError('retry_unavailable')
+      const retry = name === retryWrite ? resolveRetryWrite(ctx.session, ctx.operationId, input) : undefined
+      const beforeHash = retry?.hash ?? (expectedFileDigest(ctx.session, name, relative, String(input.expectedHash)) || null)
       const currentHash = await fileHash(relative)
-      const mismatch = (hash: string | null) => new CodingEditPreconditionError({
-        currentHash: hash, retryRef: retryEditReference(ctx.session, name, input, hash),
-        newPath: hash === null && name === 'write_file' && !workspace.identity.base.files.some(file => file.path === relative),
-      })
+      const mismatch = (hash: string | null) => {
+        const retryRef = retryEditReference(ctx.session, name, input, hash)
+        const newFile = name === 'write_file' && !isBaselinePath()
+        return new CodingEditPreconditionError({
+          currentHash: hash, retryRef,
+          contentRef: newFile ? retryContentHint(ctx.session, ctx.operationId, hash, retryRef) : undefined,
+          newPath: hash === null && newFile,
+        })
+      }
       if (currentHash !== beforeHash) throw mismatch(currentHash)
       const existing = beforeHash ? await workspace.read(relative) : null
       if (existing && existing.hash !== beforeHash) throw mismatch(existing.hash)
-      let content = String(input.content ?? '')
+      let content = retry?.content ?? String(input.content ?? '')
       if (name === 'apply_patch') {
         if (!existing) throw new CodingEditPreconditionError('empty')
         content = applyExactPatch(existing.bytes, input as Patch)
@@ -428,7 +443,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       }
       await mkdir(path.join(workspace.root, 'effects'), { recursive: true, mode: 0o700 })
       const effect: Effect = { id: ctx.operationId, objectiveVersion: ctx.session.objectiveVersion, inputDigest: codingDigest(JSON.stringify(input)), edits }
-      if (name === 'write_file' && existing && input.encoding !== 'base64') effect.reviewRewrite = reviewRewrite(existing.bytes, bytes)
+      if ((name === 'write_file' || name === retryWrite) && existing && input.encoding !== 'base64') effect.reviewRewrite = reviewRewrite(existing.bytes, bytes)
       await saveEffect(effect); return finishEffect(effect, signal)
     }
     if (name === 'run_command' || name === 'run_test_plan') {

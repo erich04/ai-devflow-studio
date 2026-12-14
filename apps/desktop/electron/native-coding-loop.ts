@@ -1,3 +1,4 @@
+import { retryWrite } from './harness/file-edits'
 import { testScope } from './harness/extra-tests'
 import { canRepairDraft } from './harness/case-amendment'
 import { focusReviewTurn } from './native-coding-peer-review'
@@ -845,7 +846,7 @@ export class NativeCodingLoop {
   }
   private async executeBatch(session: NativeCodingSession, pending: NativeToolCall[], signal: AbortSignal, hostSubmission = false): Promise<NativeCodingSession> {
     let editRetry: {callId:string;ref:string} | undefined
-    const controls = ['request_agent', 'request_user_input', 'report_blocked', 'update_plan', 'propose_changeset', 'report_findings', 'await_task']
+    const controls = ['request_agent', 'request_user_input', 'report_blocked', 'update_plan', 'propose_changeset', 'report_findings', 'await_task', retryWrite]
     try {
       const definitions = [...this.host.tools.definitions, ...sessionControlTools(session)]
       const allowed = hostSubmission ? definitions : codingTurn(session, definitions, systemPrompt).tools
