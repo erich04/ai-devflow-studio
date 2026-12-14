@@ -373,13 +373,19 @@ function parseSearchPlan(value: unknown, manifest: readonly string[]): SearchPla
   }
   if (value.files.length > MAX_EXCERPTS) throw new Error('DevFlow Native v2 analysis has too many files')
   if (value.searches.length > MAX_EXCERPTS) throw new Error('DevFlow Native v2 analysis has too many searches')
-  if (value.files.some((entry) => !isCanonicalRelativePath(entry))) {
+  // Legacy analysis sometimes mirrors searches[].path for every selected
+  // file. Only a uniform list of bare path records has one lossless reading.
+  // Keep all ordinary limits, spelling, manifest and uniqueness checks.
+  const files: unknown[] = value.files.every((entry) => isPlainRecord(entry) && hasExactKeys(entry, ['path']))
+    ? value.files.map((entry) => entry.path)
+    : value.files
+  if (!files.every(isCanonicalRelativePath)) {
     throw new Error('DevFlow Native v2 analysis path is invalid')
   }
-  if (value.files.some((entry) => !manifest.includes(entry))) {
+  if (files.some((entry) => !manifest.includes(entry))) {
     throw new Error('DevFlow Native v2 analysis path is not in manifest')
   }
-  if (new Set(value.files).size !== value.files.length) {
+  if (new Set(files).size !== files.length) {
     throw new Error('DevFlow Native v2 analysis has duplicate paths')
   }
   const searches = value.searches.map((entry) => {
@@ -404,7 +410,7 @@ function parseSearchPlan(value: unknown, manifest: readonly string[]): SearchPla
   })
   return {
     stateVersion: 2,
-    files: [...value.files] as string[],
+    files: [...files],
     searches,
     summary: safeText(value.summary),
   }
