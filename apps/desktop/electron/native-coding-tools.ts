@@ -114,7 +114,7 @@ const builtinDefinitions = [
   definition('await_task', '等待子任务至多 5 秒，返回实际状态与有来源的结果；必须单独调用。问题必须交给人回答。', { codingRunId: string(200) }, ['codingRunId']),
   definition('cancel_task', '取消未收取的子任务，保留历史。已合并的修改需在父候选中显式撤回。', { codingRunId: string(200) }, ['codingRunId'], 'command'),
   definition('merge_task', '将指定子修订三方合入当前父候选；绑定当前父摘要，冲突不写入。', { codingRunId: string(200), childChangeSetId: string(200), expectedParentRevision: string(64) }, ['codingRunId', 'childChangeSetId', 'expectedParentRevision'], 'write'),
-  definition('report_findings', '报告发现与已用 read_file 或 read_ranges 查阅的文件来源。不自行宣称测试通过，必须单独调用。', { summary: string(12000), sources: { type: 'array', items: string(1000), maxItems: 100 } }, ['summary', 'sources']),
+  definition('report_findings', '报告发现，并引用至少一个已用 read_file 或 read_ranges 查阅的文件。不自行宣称测试通过，必须单独调用。', { summary: string(12000), sources: { type: 'array', items: string(1000), maxItems: 100 } }, ['summary', 'sources']),
   definition('list_skills', '列出项目 .agents/skills 与 .devflow/skills 中的说明；Skill 不授予权限。', {}, []),
   definition('read_skill', '分页读取已列出的项目 Skill，保留摘要与来源。', { path: string(1000), offset: integer(10000000), limit: integer(16000) }, ['path']),
   definition('list_mcp', '列出已安装且启用的本地 MCP，不启动程序。', {}, []),
@@ -261,6 +261,12 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           if (error instanceof Error) context.safeFailure = error
           throw error
         }
+      }
+      if (!Array.isArray(input.sources) || !input.sources.length || typeof input.summary !== 'string' || !input.summary.trim()) {
+        context.safeFailure = new Error(
+          'Cite at least one file you inspected using read_file or read_ranges and give a concrete summary.',
+        )
+        throw context.safeFailure
       }
       const sources = []
       for (const relative of new Set(input.sources as string[])) {

@@ -2,7 +2,7 @@ import { comparisonRunner } from './harness/regression-scope'
 import { testSelection } from './harness/extra-tests'
 import { cleanComparison, compareFrozenTests } from './native-coding-regression-runner'
 import { finishComparison, settleComparison, visibleComparison } from './native-coding-regression-history'
-import { activeDelegation, childWriteAllowed } from './native-coding-delegation'
+import { activeDelegation, childWriteAllowed, verifiedChildReport } from './native-coding-delegation'
 import { childRunId, prepareChild } from './native-coding-child-session'
 import { currentReviewAuthority, openReviewSource, peerReview, reviewOffer, settleReview } from './native-coding-peer-review'
 import { locateCodingIdentifiers, rankCodingPaths } from './coding-repository-focus'
@@ -525,18 +525,7 @@ function createHarnessService(host: HarnessHost): Harness {
         await new Promise((resolve) => setTimeout(resolve, 100))
         child = await read(child.codingRunId)
       }
-      const findings =
-        child.status === 'review'
-          ? child.toolReceipts
-              .filter(
-                (receipt) =>
-                  receipt.name === 'report_findings' &&
-                  receipt.status === 'completed' &&
-                  receipt.objectiveVersion === child.objectiveVersion &&
-                  !receipt.error,
-              )
-              .at(-1)?.result
-          : undefined
+      const findings = verifiedChildReport(child)
       if (findings) {
         const currentDigest = (await workspace.inspect()).digest
         const stale = currentDigest !== child.parent!.baseDigest

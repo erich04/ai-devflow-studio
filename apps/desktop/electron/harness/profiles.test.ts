@@ -5,6 +5,7 @@ import type { NativeConversationRequest } from '@ai-devflow/shared'
 import { codingHarnessFixture, codingToolReply } from '../native-coding-test-fixture'
 import { mutateNativeCodingSession } from '../native-coding-session'
 import { assignment } from './profiles'
+import { requireContributions } from './squad'
 
 const paths = ['value.test.ts']
 const group = assignment({
@@ -52,8 +53,10 @@ it('enforces the selected roster, isolates role advice and waits for merged code
         return reply('propose_changeset', { summary: 'Test value' })
       }
       if (role === 'verifier') {
-        if (!results.length) return reply('read_file', { path: 'value.ts' })
-        return reply('report_findings', { summary: 'Value is 1', sources: ['value.ts'] })
+        if (!results.length) return reply('report_findings', { summary: 'Nothing read yet', sources: [] })
+        if (results.length === 1) return reply('read_file', { path: 'value.ts' })
+        if (results.length === 2) return reply('read_file', { path: paths[0] })
+        return reply('report_findings', { summary: 'Verified the new check of value 1', sources: [paths[0]] })
       }
       switch (results.length) {
         case 0:
@@ -99,6 +102,41 @@ it('enforces the selected roster, isolates role advice and waits for merged code
     expect(seen.test_author!.join()).toContain('CLOCK-ONLY')
     expect(seen.test_author!.join()).not.toContain('LEAD-ONLY')
     expect(seen.verifier!.join()).toContain('VERIFY-ONLY')
+    expect(seen.verifier!.join()).toContain('Cite at least one')
+    const revision = root.revisions[0]!
+    const original = (await f.store.getNativeCodingSession(root.children[1]!.sessionId))!
+    const report = original.toolReceipts.filter((r) => r.name === 'report_findings').at(-1)!
+    const read = original.toolReceipts.find((r) => r.name === 'read_file' && r.input.path === 'value.ts')!
+    const source = { path: 'value.ts', hash: (read.result as { hash: string }).hash }
+    const check = async (sources: unknown, reads: 'before' | 'after' | 'missing' = 'before', extra = {}) => {
+      const worker = structuredClone(original)
+      const receipt = worker.toolReceipts.find((r) => r.id === report.id)!
+      receipt.result = { ...(report.result as object), sources, ...extra }
+      if (reads === 'after')
+        worker.toolReceipts = [receipt, ...worker.toolReceipts.filter((r) => r.name !== 'report_findings')]
+      if (reads === 'missing') worker.toolReceipts = worker.toolReceipts.filter((r) => r.name !== 'read_file')
+      return requireContributions(
+        { getNativeCodingSession: async (id) => (id === worker.id ? worker : f.store.getNativeCodingSession(id)) },
+        root,
+        revision.operations,
+        revision.target.digest,
+      )
+    }
+    const linked = [{ path: paths[0], hash: revision.operations.find((op) => op.path === paths[0])!.after!.hash }]
+    await expect(check(linked)).resolves.toBeUndefined()
+    for (const citations of [
+      [],
+      [source],
+      [{ ...source, path: paths[0] }],
+      [{ path: paths[0], hash: '0'.repeat(64) }],
+    ]) {
+      await expect(check(citations)).rejects.toThrow(/verifier/)
+    }
+    await expect(check(linked, 'missing')).rejects.toThrow(/verifier/)
+    await expect(check(linked, 'after')).rejects.toThrow(/verifier/)
+    for (const extra of [{ summary: ' ' }, { baseDigest: 'stale' }, { role: 'explorer' }, { denied: true }]) {
+      await expect(check(linked, 'before', extra)).rejects.toThrow(/verifier/)
+    }
     expect(seen.verifier!.join()).not.toContain('CLOCK-ONLY')
     await expect(
       mutateNativeCodingSession(f.store, 'native-coding', (draft) => {

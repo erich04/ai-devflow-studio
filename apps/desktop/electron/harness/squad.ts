@@ -1,6 +1,7 @@
 import type { NativeCodingSession } from '../native-coding-session'
 import type { CodingFileOperation } from '../coding-candidate-workspace'
 import { ProposalRepair } from './proposal'
+import { verifiedChildReport } from '../native-coding-delegation'
 import { assignmentForChild } from './profiles'
 
 type Store = { getNativeCodingSession(id: string): Promise<NativeCodingSession | undefined> }
@@ -40,13 +41,19 @@ export async function requireContributions(
     const expected = assignmentForChild(selection, role, relation.paths)
     if (!expected || expected.digest !== session.binding?.assignment?.digest) continue
     if (relation.mode === 'read_only') {
-      if (role === 'verifier' && relation.baseDigest !== target) continue
-      if (
-        !session.toolReceipts.some(
-          (item) => item.name === 'report_findings' && item.status === 'completed' && !item.error,
+      const report = verifiedChildReport(session)
+      if (!report) continue
+      if (role === 'verifier') {
+        if (relation.baseDigest !== target) continue
+        const affected = changes.filter((change) => change.after)
+        if (
+          affected.length &&
+          !affected.some((change) =>
+            report.sources.some((source) => source.path === change.path && source.hash === change.after?.hash),
+          )
         )
-      )
-        continue
+          continue
+      }
     } else {
       const revision = session.revisions.find((item) => item.id === entry.mergedChangeSetId)
       if (
@@ -68,6 +75,6 @@ export async function requireContributions(
     throw new ProposalRepair(
       'Required squad contributions missing or stale: ' +
         [...pending].join(', ') +
-        '. Delegate and collect or merge these contributions for the current objective before submission.',
+        '. Collect or merge the current contributions. A verifier must read and cite a changed file from the final snapshot when available.',
     )
 }
