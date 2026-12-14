@@ -1,0 +1,480 @@
+{
+  "conditions": {
+    "base": "bb8f927d41d020ae80c45393582624cdc3647586",
+    "tree": "5e9d15e875cda2f14bf054748d804e9caa251fe9",
+    "trackedFiles": 2890,
+    "cli": "9f813d26a6cd8d3247c24be840edbe2e41d5fa6661f733c60c70a7ca06e80a36",
+    "model": "qwen3.5-4b-local",
+    "weights": {
+      "version": "e87f176479d0855a907a41277aca2f8ee7a09523",
+      "name": "Qwen3.5-4B-Q4_K_M.gguf",
+      "sha": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+      "bytes": 2740937888
+    },
+    "network": "loopback",
+    "maxCalls": 32,
+    "requestTimeoutMs": 180000,
+    "noInstall": true,
+    "verifyRegression": true,
+    "includeNewTests": true,
+    "public": "node --test apps/desktop/electron/harness/syntax-history.test.mjs apps/desktop/electron/harness/syntax-shift.test.mjs",
+    "hashes": {
+      "target": "9a2f71149207d85be3cfc1a49a391a3fb220573836caeccbccb909cd40be7912",
+      "caller": "4bef88c70f683051eb451a2dd3c91e2bac421c7a0b7e1091f8189806dce8f040",
+      "originalTests": [
+        "e31a4e4130722bcc288250144440ad6e82ff5610c88c8141b2bcc9fb9401cd2c",
+        "5f33f2f510c062c3219b8fab6bdc49c3f16f0e3e47bfd23be41ff9a1d12d5208"
+      ],
+      "oracle": "6f6d3da01c70560c3704c00358c0647c31e14a02e23aa77a7f51eea5fafe8df4",
+      "integration": "d1674c7634741343cdc72f63acec23bb318c1065d82c1ab8a2e4754893054540",
+      "task": "50665f4ae2d2348510c07db7a0627ffc258272ba48431a5cf5e958af08b17d1d"
+    }
+  },
+  "qualification": {
+    "controls": {
+      "code": 0,
+      "total": 6,
+      "red": 0,
+      "passed": 6,
+      "clean": true,
+      "assertionFailure": false,
+      "ok": true,
+      "signature": "c98211d92bd5bf95f531183fabfc4be22652c2949c5e76ec7807c2c2f41a5981"
+    },
+    "original": {
+      "code": 1,
+      "total": 13,
+      "red": 5,
+      "passed": 8,
+      "clean": true,
+      "assertionFailure": true,
+      "ok": false,
+      "signature": "d2c093330e451638718f6ad0e72c09890c9d2c2be014e3c28c2c20abec122413"
+    },
+    "reference": {
+      "code": 0,
+      "total": 13,
+      "red": 0,
+      "passed": 13,
+      "clean": true,
+      "assertionFailure": false,
+      "ok": true,
+      "signature": "d2c093330e451638718f6ad0e72c09890c9d2c2be014e3c28c2c20abec122413"
+    }
+  },
+  "calls": 29,
+  "costUsd": 0,
+  "atStop": "reconciling",
+  "reason": "model_delivery_unknown",
+  "operatorRestarts": 1,
+  "candidate": {
+    "checked": {
+      "impl": "16257b84dd0421ae0983e5072d546547bd5eec282a86b6654b7a4b2d95a9a06f",
+      "caller": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+      "generated": "83410ce657650b349c11f1ca03ceb0b642469bd4d83fd6e7d958f94298498f18"
+    },
+    "changes": {
+      "src": true,
+      "caller": true,
+      "test": true
+    },
+    "scores": {
+      "external": {
+        "code": 1,
+        "total": 13,
+        "red": 6,
+        "passed": 7,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "d2c093330e451638718f6ad0e72c09890c9d2c2be014e3c28c2c20abec122413"
+      },
+      "before": {
+        "code": 1,
+        "total": 7,
+        "red": 6,
+        "passed": 1,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "d45a2b4e7d4e6e58702b49be261c690813d3b55530677b0dee68490335e2a92c"
+      },
+      "candidate": {
+        "code": 1,
+        "total": 7,
+        "red": 4,
+        "passed": 3,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "d45a2b4e7d4e6e58702b49be261c690813d3b55530677b0dee68490335e2a92c"
+      },
+      "recheck": {
+        "code": 1,
+        "total": 7,
+        "red": 4,
+        "passed": 3,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "d45a2b4e7d4e6e58702b49be261c690813d3b55530677b0dee68490335e2a92c"
+      },
+      "original": {
+        "code": 1,
+        "total": 7,
+        "red": 6,
+        "passed": 1,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "d45a2b4e7d4e6e58702b49be261c690813d3b55530677b0dee68490335e2a92c"
+      }
+    },
+    "effective": false,
+    "callerIntegration": true
+  },
+  "delivered": false,
+  "activity": {
+    "firstChange": {
+      "begin": 136025,
+      "end": 136751
+    },
+    "changes": 6,
+    "callCount": 29,
+    "commands": 2,
+    "preflight": [
+      "valid"
+    ],
+    "hostFlow": [
+      [
+        "read_file",
+        "ok"
+      ],
+      [
+        "read_file",
+        "ok"
+      ],
+      [
+        "glob_files",
+        "ok"
+      ],
+      [
+        "read_file",
+        "ok"
+      ],
+      [
+        "apply_patch",
+        "changed"
+      ],
+      [
+        "read_ranges",
+        "ok"
+      ],
+      [
+        "search_text",
+        "ok"
+      ],
+      [
+        "read_file",
+        "ok"
+      ],
+      [
+        "apply_patch",
+        "changed"
+      ],
+      [
+        "write_file",
+        "changed"
+      ],
+      [
+        "read_file",
+        "ok"
+      ],
+      [
+        "read_file",
+        "ok"
+      ],
+      [
+        "write_file",
+        "error"
+      ],
+      [
+        "apply_patch",
+        "error"
+      ],
+      [
+        "read_file",
+        "ok"
+      ],
+      [
+        "read_file",
+        "ok"
+      ],
+      [
+        "write_file",
+        "error"
+      ],
+      [
+        "read_file",
+        "ok"
+      ],
+      [
+        "read_file",
+        "ok"
+      ],
+      [
+        "apply_patch",
+        "changed"
+      ],
+      [
+        "read_file",
+        "ok"
+      ],
+      [
+        "apply_patch",
+        "changed"
+      ],
+      [
+        "read_file",
+        "ok"
+      ],
+      [
+        "apply_patch",
+        "changed"
+      ],
+      [
+        "run_test_plan",
+        "failed"
+      ],
+      [
+        "read_file",
+        "ok"
+      ]
+    ],
+    "changedAfterError": true,
+    "activeThroughStatusMs": 1531621,
+    "firstRequestMs": 24306,
+    "lastCheckpointMs": 1565179,
+    "finalVerification": null
+  },
+  "integrated": {
+    "commit": "f69b6763fc09e76f5e4e1cf5d92cc44e1a259d33",
+    "checked": {
+      "impl": "1f55f33d16a9edd3db2d918f6b532950950ecea8d94e7e3a62f398c421b20756",
+      "caller": "aa7f3c5215debc1f4e126be32fa550f329d798c0a4ad51b8ad3b7bf790b2976e",
+      "generated": "83d7b58761abf97be1a94bdba45dd951b8f0dd3174dda807a8f17a1d4b401f67"
+    },
+    "changes": {
+      "src": true,
+      "caller": true,
+      "test": true
+    },
+    "scores": {
+      "external": {
+        "code": 0,
+        "total": 13,
+        "red": 0,
+        "passed": 13,
+        "clean": true,
+        "assertionFailure": false,
+        "ok": true,
+        "signature": "d2c093330e451638718f6ad0e72c09890c9d2c2be014e3c28c2c20abec122413"
+      },
+      "before": {
+        "code": 1,
+        "total": 3,
+        "red": 2,
+        "passed": 1,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "a6f9e87ab5e3c6f924ad06cd340de509a868adcad7625db303eebcd2092ee1db"
+      },
+      "candidate": {
+        "code": 0,
+        "total": 3,
+        "red": 0,
+        "passed": 3,
+        "clean": true,
+        "assertionFailure": false,
+        "ok": true,
+        "signature": "a6f9e87ab5e3c6f924ad06cd340de509a868adcad7625db303eebcd2092ee1db"
+      },
+      "recheck": {
+        "code": 0,
+        "total": 3,
+        "red": 0,
+        "passed": 3,
+        "clean": true,
+        "assertionFailure": false,
+        "ok": true,
+        "signature": "a6f9e87ab5e3c6f924ad06cd340de509a868adcad7625db303eebcd2092ee1db"
+      },
+      "original": {
+        "code": 1,
+        "total": 3,
+        "red": 2,
+        "passed": 1,
+        "clean": true,
+        "assertionFailure": true,
+        "ok": false,
+        "signature": "a6f9e87ab5e3c6f924ad06cd340de509a868adcad7625db303eebcd2092ee1db"
+      }
+    },
+    "effective": true,
+    "callerIntegration": true
+  },
+  "criteria": {
+    "unit": "passed, total",
+    "check": "tsc --strict --noEmit --skipLibCheck --module esnext --target esnext --lib esnext with an empty typeRoots on syntax-history.ts",
+    "testScope": "Six original and seven withheld cases. The caller test and the generated suite are scored separately."
+  },
+  "comparison": {
+    "original": {
+      "controls": [
+        6,
+        6
+      ],
+      "heldOut": [
+        2,
+        7
+      ],
+      "callerPassed": false,
+      "isolatedTypeErrors": [],
+      "unmodifiedModelTests": [
+        1,
+        7
+      ]
+    },
+    "draft": {
+      "controls": [
+        6,
+        6
+      ],
+      "heldOut": [
+        1,
+        7
+      ],
+      "callerPassed": true,
+      "isolatedTypeErrors": [
+        {
+          "line": 58,
+          "column": 3,
+          "code": 2393
+        },
+        {
+          "line": 61,
+          "column": 3,
+          "code": 2393
+        }
+      ],
+      "unmodifiedModelTests": [
+        3,
+        7
+      ]
+    },
+    "integrated": {
+      "controls": [
+        6,
+        6
+      ],
+      "heldOut": [
+        7,
+        7
+      ],
+      "callerPassed": true,
+      "isolatedTypeErrors": [],
+      "unmodifiedModelTests": [
+        1,
+        7
+      ]
+    }
+  },
+  "scope": {
+    "visibleFiles": 2888,
+    "excludedEnvironmentExamples": 2,
+    "changedFiles": 3,
+    "unexpectedChanges": 0
+  },
+  "diagnosticCopies": {
+    "creditedToModel": false,
+    "changeOrder": [
+      "removeFirst",
+      "restoreResult",
+      "fixTies"
+    ],
+    "sourceSteps": {
+      "removeFirst": {
+        "source": "08f5c36af041f4ad8918c8e4f25ec59226a0a3ab5ce3918df39f3c2d6aba68a3",
+        "heldOut": [
+          1,
+          7
+        ],
+        "originalTests": [
+          3,
+          7
+        ],
+        "testsWithPathFixed": [
+          6,
+          7
+        ]
+      },
+      "restoreResult": {
+        "source": "65230947b35bc8c125d4f0f14d8164f583785d43fda52fd8ec418489cd19e9ce",
+        "heldOut": [
+          6,
+          7
+        ],
+        "originalTests": [
+          1,
+          7
+        ],
+        "testsWithPathFixed": [
+          6,
+          7
+        ]
+      },
+      "fixTies": {
+        "source": "c658e20312696bda90e9dde4d054787ecc15897db67d4cddb3628f3e62cfa8ae",
+        "heldOut": [
+          7,
+          7
+        ],
+        "originalTests": [
+          1,
+          7
+        ],
+        "testsWithPathFixed": [
+          6,
+          7
+        ]
+      }
+    },
+    "testsWithPathFixed": "799601035457d8e06dcb6af5e6ba1e4f4ca40a3c8e330c1f3b591b5a095560f3",
+    "testsWithPathAndExpectationFixed": {
+      "hash": "cf25c5b1b7b2993ed977c6d20d9014cb37a007a0102fdd944b4dad461a58f511",
+      "results": {
+        "base": [
+          6,
+          7
+        ],
+        "generated": [
+          7,
+          7
+        ],
+        "wrongOrder": [
+          7,
+          7
+        ],
+        "integrated": [
+          7,
+          7
+        ]
+      }
+    },
+    "finalTestsWithIncorrectTieBreaker": [
+      2,
+      3
+    ]
+  }
+}
