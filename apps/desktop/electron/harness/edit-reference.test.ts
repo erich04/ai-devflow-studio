@@ -2,7 +2,7 @@
 import { rm } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 import { codingHarnessFixture, codingToolReply as call } from '../native-coding-test-fixture'
-import { editReference, expectedFileDigest, retryEditReference } from './edit-reference'
+import { editReference, expectedFileDigest, patchReference, retryEditReference } from './edit-reference'
 import type { CodingToolReceipt } from '../native-coding-session'
 import { codingDigest } from '../coding-candidate-workspace'
 
@@ -182,3 +182,127 @@ it.each(['overlong', 'wrong-digest'] as const)(
   },
   20000,
 )
+
+
+it('chains exact replacements through the confirmed write, refusing stale and cross-file references', async () => {
+  const path = 'order.txt',
+    other = 'other.txt'
+  const patch = (id: string, path: string, before: string, after: string, expectedHash: string) =>
+    call(id, 'apply_patch', { path, before, after, expectedHash })
+  let i = 0,
+    first = '',
+    second = ''
+  const fixture = await codingHarnessFixture(
+    async (turn) => {
+      const output = turn.messages.filter((m) => m.role === 'tool').at(-1)
+      const next = output?.content ? JSON.parse(output.content).nextPatch?.expectedHash : undefined
+      switch (i++) {
+        case 0:
+          return patch('one', path, 'old', 'new', codingDigest('old'))
+        case 1:
+          first = next ?? 'missing'
+          return patch('other', other, 'new', 'bad', first)
+        case 2:
+          return patch('two', path, 'new', 'fixed', first)
+        case 3:
+          second = next ?? 'missing'
+          return patch('stale', path, 'fixed', 'bad', first)
+        case 4:
+          return patch('noop', path, 'fixed', 'fixed', second)
+        case 5:
+          return call('overwrite', 'write_file', { path, content: 'bad', expectedHash: second })
+        case 6:
+          return call('check', 'read_file', { path })
+        case 7:
+          return call('twin', 'read_file', { path: other })
+        default:
+          return call('stop', 'report_blocked', { reason: 'End of the patch sequence.' })
+      }
+    },
+    'npm test',
+    {},
+    undefined,
+    {
+      userInstruction: 'Edit order.txt, checking other.txt.',
+      mode: 'agent',
+      baselineFiles: { [path]: 'old', [other]: 'new' },
+    },
+  )
+  try {
+    await fixture.authorize()
+    await fixture.executor.settled('coding')
+    const session = await fixture.store.getNativeCodingSession('native-coding')
+    const result = (id: string) => session?.toolReceipts.find((r) => r.id === id)?.result
+    expect(first).toMatch(/^p:[0-9a-f]{12}$/u)
+    expect(second).toMatch(/^p:[0-9a-f]{12}$/u)
+    expect(first).not.toBe(second)
+    expect(result('two')).toMatchObject({
+      changedPaths: [path],
+      nextPatch: { hash: codingDigest('fixed'), expectedHash: second },
+    })
+    expect(result('stale')).toMatchObject({ error: expect.stringContaining('expectedHash="' + second + '"') })
+    expect(result('noop')).toMatchObject({ changedPaths: [] })
+    expect(result('noop')).not.toHaveProperty('nextPatch')
+    for (const id of ['other', 'overwrite'])
+      expect(result(id)).toMatchObject({ error: expect.stringContaining('hash mismatch') })
+    expect(result('check')).toMatchObject({ content: 'fixed' })
+    expect(result('twin')).toMatchObject({ content: 'new' })
+  } finally {
+    await fixture.executor.shutdown()
+    await fixture.store.close()
+    await rm(fixture.root, { recursive: true, force: true, maxRetries: 3 })
+  }
+}, 20000)
+
+
+it('does not bind new patch references to commands, a different objective, or unconfirmed effects', () => {
+  const path = 'config.ts',
+    scope = { id: 'a', objectiveVersion: 2 },
+    hash = codingDigest('first\n')
+  const ref = patchReference(scope, path, hash)
+  const result = { changedPaths: [path], nextPatch: { hash, expectedHash: ref } }
+  const input = { path }
+  const write: CodingToolReceipt = {
+    id: 'patch',
+    name: 'apply_patch',
+    effect: 'write',
+    status: 'completed',
+    objectiveVersion: 2,
+    input,
+    inputDigest: codingDigest(JSON.stringify(input)),
+    result,
+  }
+  const state = { ...scope, toolReceipts: [write] }
+  expect(expectedFileDigest(state, 'apply_patch', path, ref)).toBe(hash)
+  expect(expectedFileDigest({ ...state, id: 'b' }, 'apply_patch', path, ref)).toBe(ref)
+  expect(expectedFileDigest({ ...state, objectiveVersion: 3 }, 'apply_patch', path, ref)).toBe(ref)
+  expect(retryEditReference(state, 'apply_patch', input, hash)).toBe(ref)
+  expect(retryEditReference(state, 'apply_patch', input)).toBeUndefined()
+  expect(retryEditReference(state, 'apply_patch', input, codingDigest('other'))).toBeUndefined()
+  for (const tool of ['write_file', 'delete_file', 'rename_file'])
+    expect(expectedFileDigest(state, tool, path, ref)).toBe(ref)
+  const invalid: Partial<CodingToolReceipt>[] = [
+    { name: 'run_command' },
+    { name: 'rename_file' },
+    { objectiveVersion: 1 },
+    { effect: 'read' },
+    { status: 'unknown' },
+    { error: 'stopped' },
+    { input: { path: 'other.ts' } },
+    { input: { path, encoding: 'base64' } },
+    ...[
+      { changedPaths: [] },
+      { changedPaths: [path, 'other.ts'] },
+      { changedPaths: ['other.ts'] },
+      { denied: true },
+      { error: 'aborted' },
+      { executed: false },
+      { nextPatch: { hash: codingDigest('other'), expectedHash: ref } },
+    ].map((patch) => ({ result: { ...result, ...patch } })),
+  ]
+  for (const patch of invalid) {
+    const session = { ...scope, toolReceipts: [{ ...write, ...patch }] }
+    expect(expectedFileDigest(session, 'apply_patch', path, ref)).toBe(ref)
+    expect(retryEditReference(session, 'apply_patch', input, hash)).toBeUndefined()
+  }
+})

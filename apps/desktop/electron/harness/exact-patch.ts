@@ -31,6 +31,8 @@ function retryAdvice(mismatch: HashMismatch) {
     return mismatch.newPath
       ? 'Check the path. If you intend to create a new file, call write_file with expectedHash="".'
       : 'Check the path and recent changes. The target does not exist.'
+  if (mismatch.retryRef && /^p:[a-f0-9]{12}$/u.test(mismatch.retryRef))
+    return `Retry this patch with expectedHash="${mismatch.retryRef}" from the confirmed write.`
   if (mismatch.retryRef && /^r:[a-f0-9]{12}$/u.test(mismatch.retryRef))
     return `Retry this edit with expectedHash="${mismatch.retryRef}" from the confirmed read.`
   return 'Read the file again. Set expectedHash to its current hash.'

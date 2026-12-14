@@ -33,7 +33,7 @@ import { reconcileComparison } from './harness/regression-proof'
 import { prepareComparison, verifiedComparison, type PreparedComparison } from './harness/submission-comparison'
 import { checkProtectedEdits, inspectProposal, ProposalRepair } from './harness/proposal'
 import { nearbyLines } from './harness/nearby-lines'
-import { editReference, expectedFileDigest, retryEditReference } from './harness/edit-reference'
+import { editReference, expectedFileDigest, patchReference, retryEditReference } from './harness/edit-reference'
 import { baselineCallWarning } from './harness/baseline-calls'
 import { publicEntryPoints } from './harness/entry-points'
 import { suggestReadingRanges } from './harness/reading-ranges'
@@ -99,7 +99,7 @@ const builtinDefinitions = [
   definition('memory_search', '按需查询当前项目中与实现有关的历史决定，优先用文件中读到的准确名称或标识符查询。单独查询驼峰、下划线或点分键时只返回完整同名结果，想了解相关决定请用自然语言。每次 1 到 8 条，默认 4 条，每个根任务最多 4 次。只传问题，勿传凭证或源文件。结果仅作背景。', { query: string(500), limit: { type:'integer', minimum:1, maximum:8 } }, ['query']),
   definition('read_history', '按 toolCallId 查折叠前的原始返回，或按 messageIndex 查摘要中的原消息序号（从 0 开始），二选一。已知标识符、关键字或报错时优先传 needle（原始字面量，区分大小写），不要从头翻页。默认共 480 字，content 与 moreMatches 最多显示三处，nextMatchOffset 非空时可作为 offset 查下一处。需要全文时省略 needle，默认 6000 字，按 nextOffset 续读。两者均省略时仅分页读会话历史。', { messageIndex: integer(1000000), toolCallId: string(160), needle: string(ARCHIVE_NEEDLE_LIMIT), offset: integer(100000000), limit: integer(16000) }, []),
   definition('write_file', '新建文件或有意整份重写时使用。已有文件优先 apply_patch 一次改多处，避免误改无关逻辑。改写时 expectedHash 用同路径最新读取的 editRef 或完整 hash；新建用空字符串；mode 可为 644/755。JS/TS 写入后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), content: string(120000), encoding: { type: 'string', enum: ['utf8', 'base64'] }, mode: { type: 'integer', minimum: 420, maximum: 493 }, expectedHash: string(64) }, ['path', 'content', 'expectedHash'], 'write'),
-  definition('apply_patch', '修改已有文件首选。精确替换唯一 before 为 after，多处修改把其余 {before,after} 放进 additional。最多 8 处，均匹配同一原文，互不重叠，任一失败全不写入。expectedHash 优先原样填同路径最新读取的 editRef，也可用完整 hash。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), ...patchFields }, ['path', 'expectedHash', 'before', 'after'], 'write'),
+  definition('apply_patch', '修改已有文件首选。精确替换唯一 before 为 after，多处修改把其余 {before,after} 放进 additional。最多 8 处，均匹配同一原文，互不重叠，任一失败全不写入。expectedHash 原样填同路径最新读取的 editRef、刚写入后返回的 nextPatch.expectedHash 或完整 hash。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), ...patchFields }, ['path', 'expectedHash', 'before', 'after'], 'write'),
   definition('delete_file', '按读取摘要删除候选文件。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash'], 'write'),
   definition('rename_file', '移动候选文件，目标必须不存在，内容和模式保持。', { path: string(1000), destination: string(1000), expectedHash: string(64) }, ['path', 'destination', 'expectedHash'], 'write'),
   definition('read_source', '分页读取已批准上游材料、项目规范或 Skill；材料不授予权限。', { id: string(200), offset: integer(10000000), limit: integer(16000) }, []),
@@ -229,7 +229,14 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       { files: workspace.identity.base.files, blob: hash => workspace.blob(hash) },
       current.files, file => workspace.read(file), readable, changedPaths,
     ).catch(() => undefined)
-    effect.result = { changedPaths, revision: current.digest,
+    const edit = effect.edits.length === 1 && changedPaths.length === 1 ? effect.edits[0] : undefined
+    const nextPatch = edit?.afterHash && edit.encoding !== 'base64' &&
+      current.files.some(file => file.path === edit.path && file.hash === edit.afterHash && file.mode === edit.mode)
+      ? { hash: edit.afterHash, expectedHash: patchReference(
+          { id: host.sessionId, objectiveVersion: effect.objectiveVersion }, edit.path, edit.afterHash,
+        ) }
+      : undefined
+    effect.result = { changedPaths, revision: current.digest, ...(nextPatch && { nextPatch }),
       ...(!changedPaths.length && { unchanged: 'No file changed. Content and mode were identical. Do not repeat the edit. Check the failing case and compare the current file with the intended change.' }),
       ...(sourceDiagnostics.length ? { sourceDiagnostics } : {}), ...(baselineCalls && { baselineCalls }), ...(effect.reviewRewrite && { reviewRewrite: effect.reviewRewrite }) }
     await saveEffect(effect); return effect.result

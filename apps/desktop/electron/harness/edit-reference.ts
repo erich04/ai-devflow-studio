@@ -12,10 +12,10 @@ export function editReference(scope: Scope, path: string, hash: string) {
   )
 }
 
-type ReadSession = Scope & Pick<NativeCodingSession, 'toolReceipts'>
+type EditSession = Scope & Pick<NativeCodingSession, 'toolReceipts'>
 function readDigest(
-  session: ReadSession,
-  read: ReadSession['toolReceipts'][number],
+  session: EditSession,
+  read: EditSession['toolReceipts'][number],
   path: string,
   expected: string,
 ) {
@@ -45,11 +45,58 @@ function readDigest(
   return result.hash
 }
 
-export function expectedFileDigest(session: ReadSession, tool: string, path: string, expected: string) {
-  if (!/^(?:apply_patch|write_file)$/u.test(tool) || !/^r:[a-f0-9]{12}$/u.test(expected)) return expected
+// A patch may build on bytes this task actually wrote. Keep the namespace
+// separate from reads: a write receipt can never authorize a full rewrite.
+export function patchReference(scope: Scope, path: string, hash: string) {
+  return (
+    'p:' + codingDigest(JSON.stringify(['patch/v1', scope.id, scope.objectiveVersion, path, hash])).slice(0, 12)
+  )
+}
+
+function writtenDigest(
+  session: EditSession,
+  write: EditSession['toolReceipts'][number],
+  path: string,
+  expected: string,
+) {
+  if (
+    write.objectiveVersion !== session.objectiveVersion ||
+    write.status !== 'completed' ||
+    write.effect !== 'write' ||
+    write.error ||
+    (write.name !== 'apply_patch' && write.name !== 'write_file') ||
+    write.input.path !== path ||
+    write.input.encoding === 'base64'
+  )
+    return
+  const result = row(write.result)
+  const patch = row(result?.nextPatch)
+  const hash = patch?.hash
+  if (
+    !result ||
+    result.error ||
+    result.denied ||
+    result.executed === false ||
+    !Array.isArray(result.changedPaths) ||
+    result.changedPaths.length !== 1 ||
+    result.changedPaths[0] !== path ||
+    patch?.expectedHash !== expected ||
+    typeof hash !== 'string' ||
+    !/^[0-9a-f]{64}$/u.test(hash) ||
+    patchReference(session, path, hash) !== expected
+  )
+    return
+  return hash
+}
+
+export function expectedFileDigest(session: EditSession, tool: string, path: string, expected: string) {
+  if (!/^[rp]:[a-f0-9]{12}$/u.test(expected)) return expected
+  const written = expected.startsWith('p:')
+  if (tool !== 'apply_patch' && !(tool === 'write_file' && !written)) return expected
+  const resolve = written ? writtenDigest : readDigest
   const matches = new Set<string>()
-  for (const read of session.toolReceipts) {
-    const hash = readDigest(session, read, path, expected)
+  for (const receipt of session.toolReceipts) {
+    const hash = resolve(session, receipt, path, expected)
     if (hash) matches.add(hash)
   }
   // Unresolved and ambiguous references can never compare equal to a SHA-256
@@ -61,7 +108,7 @@ export function expectedFileDigest(session: ReadSession, tool: string, path: str
 // Schema rejection has no filesystem observation, so a possible intervening
 // edit invalidates the hint. A precondition failure can compare actual bytes.
 export function retryEditReference(
-  session: ReadSession,
+  session: EditSession,
   tool: string,
   input: unknown,
   currentHash?: string | null,
@@ -74,6 +121,10 @@ export function retryEditReference(
     currentHash === null
   )
     return
+  if (tool === 'apply_patch' && currentHash) {
+    const ref = patchReference(session, path, currentHash)
+    if (expectedFileDigest(session, tool, path, ref) === currentHash) return ref
+  }
   for (let i = session.toolReceipts.length - 1; i >= 0; i--) {
     const receipt = session.toolReceipts[i]!
     if (currentHash === undefined && receipt.effect !== 'read') return
