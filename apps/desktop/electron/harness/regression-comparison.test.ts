@@ -73,3 +73,20 @@ it('rejects a flaky old failure even if the same number of tests failed on each 
   expect(() => compareFour(options, [b, c, b, b])).toThrow(/unstable/i)
   expect(() => compareFour(options, [b, c, c])).toThrow()
 })
+
+it('gives bounded setup guidance only for an identified failure in a new file', () => {
+  const hint = { file: added[0], kind: 'import', message: 'private content' }
+  const report = { ...base, setupIssue: hint }
+  expect(() => check(report)).toThrow(/original code before an assertion due to an invalid import\./)
+  expect(() => check(base, report, 1, 1)).toThrow(/invalid import in the candidate/)
+  expect(() => check(report)).not.toThrow(/private content/)
+  for (const bad of [
+    { ...report, marker: 'other' },
+    { ...report, setupIssue: { ...hint, file: controls[0] } },
+    { ...report, setupIssue: { ...hint, kind: { toString: false } } },
+    { ...report, setupIssue: { ...hint, kind: 'unexpected' } },
+  ]) {
+    expect(() => check(bad)).toThrow(/Unexpected regression setup failure/)
+  }
+  expect(() => check(base, { ...candidate, setupIssue: hint })).toThrow(/Unexpected regression setup failure/)
+})

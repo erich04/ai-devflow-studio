@@ -1,4 +1,5 @@
 import { testScope } from './harness/extra-tests'
+import { canRepairDraft } from './harness/case-amendment'
 import { focusReviewTurn } from './native-coding-peer-review'
 import { childPrompt, childRole, focusDelegatedEdit } from './native-coding-delegation'
 import { nextHarnessTurn, requestInputTokenBound } from '@ai-devflow/shared'
@@ -639,8 +640,7 @@ export class NativeCodingLoop {
               if (preflight && preflight.status !== 'valid') {
                 draft.independentVerification.drafts ??= []
                 draft.independentVerification.drafts.push({ attemptId, ...(receivedTurn ? {authorTurn:receivedTurn} : {}), objectiveVersion: plan.objectiveVersion, sourceDigest: plan.sourceDigest, feedback: preflight.feedback, preflightStatus: preflight.status, ...(preflight.correctCases ? {correctCases: true, ...(preflight.retainedCaseIds?.length ? {retainedCaseIds:preflight.retainedCaseIds} : {})} : {}), plan })
-                const failures = draft.independentVerification.drafts.filter(item => item.objectiveVersion === plan.objectiveVersion && item.sourceDigest === plan.sourceDigest && !item.selection && !item.progress).length
-                if (preflight.status === 'unavailable' || failures >= 3) { draft.status = 'paused'; draft.pauseReason = preflight.status === 'unavailable' ? 'independent_verification_preflight_unavailable' : 'independent_verification_plan_invalid' }
+                if (preflight.status === 'unavailable' || !canRepairDraft(draft.independentVerification.drafts, plan)) { draft.status = 'paused'; draft.pauseReason = preflight.status === 'unavailable' ? 'independent_verification_preflight_unavailable' : 'independent_verification_plan_invalid' }
                 return
               }
               if ((plan.adapter || plan.nodeBaseline) && preflight) {
@@ -740,8 +740,7 @@ export class NativeCodingLoop {
                 ...(error instanceof FixtureCaseCorrection ? {partial:error.partial} : {}),
                 ...(error instanceof NoFixtureChangeWitness ? {reselect:true} : {}),
                 feedback: `${invalidEnvelope ? `Invalid tool call envelope: ${invalidEnvelope}. ` : ''}${outputTruncated ? `The prior reply reached its ${request.maxOutputTokens} token output limit before completing a tool call. Keep the analysis concise and emit the requested structured result within that limit. ` : ''}` + (planning.phase ? `${error instanceof InvalidFixtureDraft ? error.message + '. ' : ''}Return one valid ${planning.request.tools[0]!.function.name} call. Use the exact listed IDs and return a single well-formed JSON object. ${planning.phase === 'cases' ? 'Return only the displayed pending batch. Other valid cases stay retained, and the host checks full coverage before freezing.' : 'Cover every approved source unit in the selection.'} No private checks have run in this attempt.` : error instanceof IndependentCoverageMismatch ? error.feedback : 'The last response did not contain one valid submit_independent_checks call with exactly the approved criteria. Return concise executable checks using valid JSON string escaping. Ordinary text, truncated output, empty checks and invalid JSON are not acceptance plans.') })
-              const failures = draft.independentVerification.drafts.filter(item => item.objectiveVersion === planning.source.objectiveVersion && item.sourceDigest === planning.source.sourceDigest && !item.selection && !item.progress).length
-              if (failures < 3) return
+              if (canRepairDraft(draft.independentVerification.drafts, planning.source)) return
             }
             if (writing && retry) { attempt.retry = retry; return }
             if (writing && failure.kind === 'invalid_batch') {

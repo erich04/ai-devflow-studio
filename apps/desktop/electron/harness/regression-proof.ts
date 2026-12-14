@@ -18,7 +18,7 @@ import type { NativeCodingSession } from '../native-coding-session'
 import { testSelection, extendedTestPlan } from './extra-tests'
 import { regressionPolicy } from './instructions'
 import { regressionObserver } from './regression-observer'
-import { compareFour, RegressionRejection } from './regression-comparison'
+import { compareFour, RegressionRejection, rejectSetup } from './regression-comparison'
 import { comparisonRunner } from './regression-scope'
 
 type ProofInput = {
@@ -195,6 +195,7 @@ export async function proveRegression(input: ProofInput): Promise<CodingRegressi
   const observer = regressionObserver(engine, extended.args[1]!, marker)
   const command = { ...extended, args: ['-c', observer.command], timeoutMs: Math.min(120000, extended.timeoutMs) }
   const augmented = withNewTests(base, target, added)
+  const comparison = { marker, controls: selected.files, added }
   const results = []
   await input.authorize(binding.testPlan)
   await input.authorize(extended)
@@ -208,9 +209,11 @@ export async function proveRegression(input: ProofInput): Promise<CodingRegressi
   await mkdir(attempt, { mode: 0o700 })
   for (const [index, tree] of [augmented, target, target, augmented].entries()) {
     signal.throwIfAborted()
-    results.push(await observe(input, attempt, tree, index, command, binding.dependencyPlan, observer))
+    const result = await observe(input, attempt, tree, index, command, binding.dependencyPlan, observer)
+    rejectSetup(result, comparison, index === 0 || index === 3)
+    results.push(result)
   }
-  const summary = compareFour({ marker, controls: selected.files, added }, results)
+  const summary = compareFour(comparison, results)
   await input.current()
   signal.throwIfAborted()
   if ((await workspace.inspect()).digest !== target.digest)

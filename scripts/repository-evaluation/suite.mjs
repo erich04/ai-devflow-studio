@@ -89,7 +89,7 @@ export async function suite(context, name, options) {
     const invoke = (suffix, args) => run({ args, root, env, policy, log: join(directory, name + suffix + '.log') })
     const install = await invoke('-install', ['install', '--frozen-lockfile', '--ignore-scripts', '--offline'])
     if (install.code !== 0 || install.timedOut) return { passed: false, error: 'install', install }
-    if (options.typecheck) return invoke('', ['typecheck'])
+    if (options.typecheck) return await invoke('', ['typecheck'])
     if (!options.files?.length || !options.files.every(testPath))
       return { passed: false, error: 'invalid_test_path' }
     const nonce = 'report-' + randomUUID() + '.json',

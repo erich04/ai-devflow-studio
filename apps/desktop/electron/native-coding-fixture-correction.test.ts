@@ -116,7 +116,7 @@ it('retains a valid private variation while correcting its sibling and freezes o
   expect(broken.feedback).toMatch(/case-1.*declared fail.*observed pass/i)
 })
 
-it.each(['resubmit', 'amend', 'restart', 'field'])('corrects cases through the governed plan-authoring loop (%s)', async (mode) => {
+it.each(['resubmit', 'amend', 'restart', 'field', 'last-case', 'still-broken'])('corrects cases through the governed plan-authoring loop (%s)', async (mode) => {
   const deps = await import('./coding-dependency-preparation')
   const { symlink, rm } = await import('node:fs/promises')
   const path = await import('node:path')
@@ -175,6 +175,26 @@ it.each(['resubmit', 'amend', 'restart', 'field'])('corrects cases through the g
         })
         return codingToolReply('key', 'submit_fixture_cases', {
           cases: [{ scenario: 's2', baseline: 'fail', amend: { before: 'orderId', after: 'id' } }],
+        })
+      }
+      if (mode === 'last-case' || mode === 'still-broken') {
+        // Two malformed batches, then a real preflight with one remaining
+        // disagreement. Do not replay the other, already verified case.
+        if (cases < 3)
+          return codingToolReply('invalid-' + cases, 'submit_fixture_cases', {
+            cases: [{ scenario: 's1', baseline: 'fail', edits: [{ line: 61, deleteCount: 1, insert: 'bad' }] }],
+          })
+        const mismatch = {
+          scenario: 's2',
+          baseline: 'fail',
+          edits: [{ line: 2, deleteCount: 1, insert: " const value=['original'][0]" }],
+        }
+        if (cases === 3)
+          return codingToolReply('first-preflight', 'submit_fixture_cases', { cases: [changed, mismatch] })
+        expect(form.scenarios.map((s: { id: string }) => s.id)).toEqual(['s2'])
+        expect(form.retainedScenarios).toEqual(['s1'])
+        return codingToolReply('final-check-' + cases, 'submit_fixture_cases', {
+          cases: [mode === 'last-case' ? { ...changed, scenario: 's2' } : mismatch],
         })
       }
       if (mode === 'restart') {
@@ -243,12 +263,27 @@ it.each(['resubmit', 'amend', 'restart', 'field'])('corrects cases through the g
     await fixture.authorize()
     await fixture.executor.settled('coding')
     const state = (await fixture.store.getNativeCodingSession('native-coding'))!.independentVerification!
-    expect(cases).toBe(mode === 'restart' ? 3 : 2)
+    if (mode === 'last-case' || mode === 'still-broken') {
+      expect(cases).toBe(4)
+      expect(state.drafts?.filter((d) => d.preflightStatus).map((d) => d.preflightStatus)).toEqual([
+        'invalid',
+        mode === 'last-case' ? 'valid' : 'invalid',
+      ])
+      expect(state.drafts?.find((d) => d.correctCases)?.retainedCaseIds).toEqual(['case-1'])
+      if (mode === 'still-broken') {
+        expect(state.plans).toHaveLength(0)
+        expect((await fixture.store.getNativeCodingSession('native-coding'))?.pauseReason).toBe(
+          'independent_verification_plan_invalid',
+        )
+        return
+      }
+    } else expect(cases).toBe(mode === 'restart' ? 3 : 2)
     expect(state.plans[0]?.checks[0]?.body).toContain("const value='changed'")
     expect(state.plans[0]?.checks[1]?.body).toContain(
       mode === 'field' ? 'readOrder({orders:[{id:target.id' : "const value='changed'",
     )
-    if (mode === 'restart') expect(state.drafts?.filter(d => d.feedback.includes('out of bounds'))).toHaveLength(2)
+    if (['restart', 'last-case', 'still-broken'].includes(mode))
+      expect(state.drafts?.filter((d) => d.feedback.includes('out of bounds'))).toHaveLength(2)
     else expect(state.drafts?.find((d) => d.partial)?.partial?.cases.map((c) => c.scenario)).toEqual(['s1'])
     expect(state.plans[0]?.checks.map((c) => c.criterionId)).toEqual(['case-1', 'case-2'])
     validateIndependentVerification(JSON.parse(JSON.stringify(state)))

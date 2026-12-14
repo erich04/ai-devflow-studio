@@ -1,0 +1,287 @@
+{
+  "schemaVersion": 1,
+  "releaseReady": false,
+  "holdout": {
+    "oldToNew": {
+      "verified": {
+        "both": 1,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 3,
+        "missing": 6,
+        "delta": null
+      },
+      "independent": {
+        "both": 1,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 3,
+        "missing": 6,
+        "delta": null
+      },
+      "crossFile": {
+        "both": 1,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 3,
+        "missing": 6,
+        "delta": null
+      },
+      "effectiveTest": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 2,
+        "neither": 2,
+        "missing": 6,
+        "delta": null
+      },
+      "prReady": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 1,
+        "neither": 3,
+        "missing": 6,
+        "delta": null
+      },
+      "privateOnly": {
+        "both": 1,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 3,
+        "missing": 6,
+        "delta": null
+      }
+    },
+    "opencodeToNew": {
+      "verified": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 1,
+        "neither": 3,
+        "missing": 6,
+        "delta": null
+      },
+      "independent": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 1,
+        "neither": 3,
+        "missing": 6,
+        "delta": null
+      },
+      "crossFile": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 1,
+        "neither": 3,
+        "missing": 6,
+        "delta": null
+      },
+      "effectiveTest": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 2,
+        "neither": 2,
+        "missing": 6,
+        "delta": null
+      },
+      "prReady": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 1,
+        "neither": 3,
+        "missing": 6,
+        "delta": null
+      },
+      "privateOnly": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 1,
+        "neither": 3,
+        "missing": 6,
+        "delta": null
+      }
+    }
+  },
+  "historical": {
+    "v2ToV3": {
+      "verified": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 31,
+        "delta": null
+      },
+      "independent": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 31,
+        "delta": null
+      },
+      "crossFile": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 31,
+        "delta": null
+      },
+      "effectiveTest": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 31,
+        "delta": null
+      },
+      "prReady": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 31,
+        "delta": null
+      },
+      "privateOnly": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 31,
+        "delta": null
+      }
+    },
+    "opencodeToV3": {
+      "verified": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 31,
+        "delta": null
+      },
+      "independent": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 31,
+        "delta": null
+      },
+      "crossFile": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 31,
+        "delta": null
+      },
+      "effectiveTest": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 31,
+        "delta": null
+      },
+      "prReady": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 31,
+        "delta": null
+      },
+      "privateOnly": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 31,
+        "delta": null
+      }
+    },
+    "complexTasks": 17,
+    "complex": {
+      "verified": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 17,
+        "delta": null
+      },
+      "independent": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 17,
+        "delta": null
+      },
+      "crossFile": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 17,
+        "delta": null
+      },
+      "effectiveTest": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 17,
+        "delta": null
+      },
+      "prReady": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 17,
+        "delta": null
+      },
+      "privateOnly": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 0,
+        "missing": 17,
+        "delta": null
+      }
+    },
+    "meanCostUsd": null,
+    "medianDurationMs": null,
+    "gates": {
+      "qualification": true,
+      "falseSuccess": null,
+      "complexGain": null,
+      "medianDuration": null,
+      "knownUnitCost": null
+    }
+  },
+  "stops": {
+    "holdout": {
+      "old": {
+        "needs_input": 2,
+        "reported_complete": 1,
+        "stopped": 1
+      },
+      "new": {
+        "independent_verification_repair_limit": 1,
+        "reported_complete": 2,
+        "stopped": 1
+      },
+      "opencode": {
+        "reported_complete": 1,
+        "tool_limit": 3
+      }
+    },
+    "historical": {}
+  }
+}

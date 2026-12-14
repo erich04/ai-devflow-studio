@@ -10,13 +10,22 @@ import {resolve} from 'node:path'
 const root = process.cwd()
 const cases = []
 let complete = true
+let setupIssue
+function noticeSetup(path, error) {
+ if(setupIssue || !path || !error)return
+ const message=typeof error.message==='string'?error.message.slice(0,400):''
+ const kind=error.name==='TypeError' && /is not a function\b/u.test(message)?'missing_call':
+   ['MODULE_NOT_FOUND','ERR_MODULE_NOT_FOUND'].includes(error.code) ||
+   /^(?:Failed to (?:resolve import|load url)|Cannot find (?:package|module)|The requested module .* does not provide an export)/u.test(message)?'import':undefined
+ if(kind)setupIssue={file:relative(root,path),kind}
+}
 function record(path, identity, status) {
  if (cases.length >= 4096 || typeof path !== 'string') { complete = false; return }
  const id = createHash('sha256').update(JSON.stringify(identity)).digest('hex')
  cases.push({file:relative(root, path),id,status})
 }
 function save(valid=complete) {
- writeFileSync(resolve(root, report), JSON.stringify({marker,complete:valid,cases}), {flag:'wx',mode:0o600})
+ writeFileSync(resolve(root, report), JSON.stringify({marker,complete:valid,cases,setupIssue}), {flag:'wx',mode:0o600})
 }
 `
 const vitest = String.raw`
@@ -28,6 +37,7 @@ export default class RegressionReporter {
   if(unhandled.length)complete=false
   function visit(file,task,parents) {
    const errors=task.result?.errors??[]
+   for(const error of errors)noticeSetup(file,error)
    if(['skip','todo'].includes(task.mode))complete=false
    if(task.type!=='test'){
     if(errors.length||!task.tasks?.length)complete=false

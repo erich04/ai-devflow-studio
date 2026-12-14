@@ -153,9 +153,35 @@ export async function captureCodingDependencySeed(input: SeedInput & { preparati
 export async function restoreCodingDependencySeed(input: SeedInput) {
   input.signal?.throwIfAborted()
   if (!input.plan.frozen || input.plan.storeDirectory !== codingDependencyStoreDirectory) return { status: 'unavailable' as const }
+  return restoreComponents(input, input.plan.plan?.corepackHome === codingCorepackHome, () => readSeed(input))
+}
+
+/** A trusted host can supply a lock-bound offline store for the first install.
+ * Each copy is re-hashed. No path or package can be chosen by the model. */
+export async function prepareOfflinePackages(root: string, lockDigest: string) {
+  if (!/^[0-9a-f]{64}$/u.test(lockDigest)) throw Error('Invalid offline lockfile digest')
+  const manifest = await storeManifest(path.join(root, 'store'))
+  const corepack = await storeManifest(path.join(root, 'corepack'))
+  const digest = codingDigest(JSON.stringify({ lockDigest, store: manifest.digest, corepack: corepack.digest }))
+  return {
+    digest,
+    async stage(directory: string, signal?: AbortSignal) {
+      signal?.throwIfAborted()
+      const lock = await codingFilePath(directory, 'pnpm-lock.yaml')
+      if (codingDigest(await readFile(lock)) !== lockDigest) throw Error('Changed offline lockfile')
+      await restoreComponents({ directory, ...(signal && { signal }) }, true, async () => ({ root, manifest, corepack }))
+    },
+  }
+}
+
+async function restoreComponents(
+  input: Pick<SeedInput, 'directory' | 'signal'>,
+  includeManager: boolean,
+  loadSeed: () => ReturnType<typeof readSeed>,
+) {
   const components = [
     { name: 'store', relative: codingDependencyStoreDirectory },
-    ...(input.plan.plan?.corepackHome === codingCorepackHome ? [{ name: 'corepack', relative: codingCorepackHome }] : []),
+    ...(includeManager ? [{ name: 'corepack', relative: codingCorepackHome }] : []),
   ]
   const missingComponents = []
   for (const component of components) {
@@ -166,7 +192,7 @@ export async function restoreCodingDependencySeed(input: SeedInput) {
     } catch (error) { if (!missing(error)) throw error; missingComponents.push({ ...component, destination }) }
   }
   if (!missingComponents.length) return { status: 'already_present' as const }
-  const seed = await readSeed(input)
+  const seed = await loadSeed()
   if (!seed) return { status: 'unavailable' as const }
   await codingFilePath(input.directory, '.cache/.path-check', true)
   const created: string[] = []

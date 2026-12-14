@@ -122,3 +122,43 @@ it('preserves the v1 digest and removes a cancelled partial restore before retry
   expect(existsSync(path.join(input.directory,cache))).toBe(false)
   expect(await restoreCodingDependencySeed(input)).toEqual({status:'restored',manifestDigest})
 })
+
+
+it('seeds only this locked project from a host package kit and rejects a changed source or destination', async () => {
+  const { prepareOfflinePackages } = await import('./coding-dependency-seed')
+  const { codingDigest } = await import('./coding-candidate-workspace')
+  const root = await mkdtemp(path.join(os.tmpdir(), 'df-kit-'))
+  roots.push(root)
+  const setup = async (name: string, lock = 'allowed') => {
+    const cwd = path.join(root, name)
+    await mkdir(cwd)
+    await writeFile(path.join(cwd, 'pnpm-lock.yaml'), lock)
+    return cwd
+  }
+  const seed = path.join(root, 'kit')
+  for (const name of ['store', 'corepack']) {
+    await mkdir(path.join(seed, name), { recursive: true })
+    await writeFile(path.join(seed, name, 'p'), name)
+  }
+  const kit = await prepareOfflinePackages(seed, codingDigest('allowed'))
+  const first = await setup('B')
+  const second = await setup('V')
+  const store = '.cache/devflow-pnpm-store/p'
+  const manager = '.cache/devflow-corepack/p'
+  await kit.stage(first)
+  await writeFile(path.join(first, store), 'candidate')
+  await kit.stage(first)
+  expect(await readFile(path.join(first, store), 'utf8')).toBe('candidate')
+  await kit.stage(second)
+  expect(await readFile(path.join(second, store), 'utf8')).toBe('store')
+  expect(await readFile(path.join(second, manager), 'utf8')).toBe('corepack')
+  await expect(kit.stage(await setup('other', 'changed'))).rejects.toThrow(/lockfile/)
+  const linked = await setup('link')
+  await symlink(second, path.join(linked, '.cache'), 'dir')
+  await expect(kit.stage(linked)).rejects.toThrow()
+  await writeFile(path.join(seed, 'corepack', 'p'), 'changed')
+  const failed = await setup('fail')
+  await expect(kit.stage(failed)).rejects.toThrow(/mismatch/)
+  await expect(readFile(path.join(failed, store))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await prepareOfflinePackages(seed, codingDigest('allowed'))).digest).not.toBe(kit.digest)
+})

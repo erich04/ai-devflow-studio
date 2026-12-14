@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
+import { assessFiles } from './judge.mjs'
 import { assertClosed } from './closure.mjs'
 import { readJson, fileSha } from './study.mjs'
 import { safeJson, contained } from './workspace.mjs'
@@ -99,6 +100,92 @@ export function transmissionTotals(sent, replayed) {
   const total = (k) => sent.reduce((sum, r) => sum + r[k], 0)
   return { checked: sent.length, bytes: total('bytes'), masked: total('masked'), withheld: total('withheld') }
 }
+const hash = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)
+function unchangedControls(a, b) {
+  const files = (before) => new Map(before.target.files.map((f) => [f.path, f]))
+  const before = files(a),
+    after = files(b)
+  if (before.size !== a.target.files.length || after.size !== b.target.files.length) return false
+  const edits = []
+  for (const path of new Set([...before.keys(), ...after.keys()])) {
+    const left = before.get(path),
+      right = after.get(path)
+    if (isDeepStrictEqual(left, right)) continue
+    if ((left && !hash(left.hash)) || (right && !hash(right.hash)) || left?.hash === right?.hash) return false
+    edits.push({ path, kind: !left ? 'added' : !right ? 'deleted' : 'modified' })
+  }
+  return edits.length > 0 && assessFiles(edits).production === edits.length
+}
+// Separate this from command recovery. A private rejection can arrive long
+// after the public test plan passed. Count adjacent transitions only, matched
+// to the same immutable contract, public plan, environment, base and objective.
+export function verificationTransitions(session) {
+  const versions = new Map(session.revisions.map((r) => [r.digest, r]))
+  const summary = { failures: 0, repairs: 0 }
+  let previous
+  for (const e of session.deliveryEvidence) {
+    const r = versions.get(e.revisionDigest),
+      check = e.result?.independentVerification
+    const prior = previous
+    previous = undefined
+    if (
+      !r ||
+      !check ||
+      e.result?.publicVerification?.status !== 'passed' ||
+      ![
+        e.revisionDigest,
+        e.targetDigest,
+        e.testPlanDigest,
+        e.environmentDigest,
+        check.planDigest,
+        r.base?.digest,
+      ].every(hash) ||
+      r.target?.digest !== e.targetDigest ||
+      r.testPlanDigest !== e.testPlanDigest ||
+      !(
+        Date.parse(r.createdAt) <= Date.parse(e.startedAt) && Date.parse(e.startedAt) <= Date.parse(e.completedAt)
+      ) ||
+      !Array.isArray(check.checkedCriteria) ||
+      !check.checkedCriteria.length ||
+      !Array.isArray(check.invalidCriteria) ||
+      check.invalidCriteria.length ||
+      !Array.isArray(check.failedCriteria)
+    )
+      continue
+    if (
+      e.status === 'test_failed' &&
+      e.result.status === 'failed' &&
+      check.status === 'failed' &&
+      check.failedCriteria.length &&
+      check.failedCriteria.every((id) => check.checkedCriteria.includes(id))
+    ) {
+      summary.failures++
+      previous = { r, e, check }
+      continue
+    }
+    if (
+      !prior ||
+      e.status !== 'technical_completed' ||
+      e.result.status !== 'passed' ||
+      check.status !== 'passed' ||
+      check.failedCriteria.length
+    )
+      continue
+    if (
+      prior.r.objectiveVersion === r.objectiveVersion &&
+      prior.r.base.digest === r.base.digest &&
+      prior.e.environmentDigest === e.environmentDigest &&
+      prior.e.testPlanDigest === e.testPlanDigest &&
+      prior.check.planDigest === check.planDigest &&
+      isDeepStrictEqual(prior.check.checkedCriteria, check.checkedCriteria) &&
+      Date.parse(prior.e.completedAt) <= Date.parse(r.createdAt) &&
+      unchangedControls(prior.r, r)
+    )
+      summary.repairs++
+  }
+  return summary
+}
+
 async function activity(root, trial, screened) {
   const start = Date.parse(trial.codingRun?.startedAt)
   const names = readdirSync(root)
@@ -106,7 +193,8 @@ async function activity(root, trial, screened) {
   const load = async (prefix) =>
     Promise.all(names.filter((n) => new RegExp('^' + prefix + '-[0-9]+\\.json$').test(n)).map(read))
   let firstWrite = null,
-    timing = null
+    timing = null,
+    verification = null
   if (trial.engine === 'opencode') {
     const path = await safeJson(root, join(root, 'opencode-profile/data/opencode/opencode.db'))
     const db = new DatabaseSync(path, { readOnly: true, allowExtension: false })
@@ -128,6 +216,7 @@ async function activity(root, trial, screened) {
     const models = (await load('model')).sort((a, b) => a.index - b.index)
     firstWrite = nativeWindow(session.toolReceipts, models, start)
     timing = activityTimes(models, start)
+    verification = verificationTransitions(session)
   }
   if (!screened) return { firstWrite, timing }
   const sent = await load('outbound'),
@@ -136,7 +225,7 @@ async function activity(root, trial, screened) {
     const text = readFileSync(await safeJson(root, join(root, wire)), 'utf8')
     values.push(screenRequest(text, 'audit-without-provider-credentials', join(root, '..')).metadata)
   }
-  return { firstWrite, timing, transport: transmissionTotals(sent, values) }
+  return { firstWrite, timing, verification, transport: transmissionTotals(sent, values) }
 }
 export async function trialActivity(study, digest) {
   const file = join(study, 'study.json')

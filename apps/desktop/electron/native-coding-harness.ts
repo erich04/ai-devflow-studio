@@ -66,7 +66,7 @@ function shellPlan(command: string, profile: CodingExecutionProfile): CodingComm
   return codingShellPlan(command, profile)
 }
 
-type HarnessHost = { mode?: import('@ai-devflow/shared').NativeCodingMode; store: LocalStore; provider: AgentProvider; root: string; configVersion: number; approvedTests?: ApprovedCodingTests; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; network?: NativeCodingProfile['network']; commandRules?: NativeCodingProfile['commandRules']; changed?: (codingRunId: string) => void; costRecords?(projectId: string): Promise<ModelCostRecord[]> }
+type HarnessHost = { stageOfflinePackages?: import('./coding-offline-install').StageOfflinePackages; mode?: import('@ai-devflow/shared').NativeCodingMode; store: LocalStore; provider: AgentProvider; root: string; configVersion: number; approvedTests?: ApprovedCodingTests; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; network?: NativeCodingProfile['network']; commandRules?: NativeCodingProfile['commandRules']; changed?: (codingRunId: string) => void; costRecords?(projectId: string): Promise<ModelCostRecord[]> }
 type Harness = CodingExecutor & { settled(codingRunId: string): Promise<void>; shutdown(): Promise<void> }
 const services = new WeakMap<LocalStore, Map<string, Harness>>()
 export async function shutdownNativeCodingHarnesses(store: LocalStore): Promise<void> {
@@ -204,7 +204,7 @@ function createHarnessService(host: HarnessHost): Harness {
     const commandRoot = session.privateAcceptanceFor
       ? path.join(binding.workspaceRoot, 'private-acceptance', session.codingRunId, 'commands')
       : path.join(binding.workspaceRoot, 'commands')
-    const commands = new CodingCommandRunner(commandRoot, (id, active) => activity(`command:${id}`, active))
+    const commands = new CodingCommandRunner(commandRoot, (id, active) => activity(`command:${id}`, active), host.stageOfflinePackages)
     const { context, request } = binding
     const sources = [{ id: 'coding-brief', title: '已批准任务与约束', version: request.contextDigest, content: context.brief.prompt },
       ...context.upstreamArtifacts.map(artifact => ({ id: artifact.id, title: artifact.title, version: codingDigest(artifact.content), content: artifact.content }))]

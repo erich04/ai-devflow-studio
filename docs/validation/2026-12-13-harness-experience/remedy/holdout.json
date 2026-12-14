@@ -1,0 +1,229 @@
+{
+  "rows": [
+    {
+      "scopeId": "repo-01/new",
+      "taskId": "repo-01",
+      "variant": "new",
+      "engine": "native-v3",
+      "trial": 1,
+      "attempt": "typecheck-lifetime",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "mode": "agent",
+      "status": "completed",
+      "claimedCompleted": true,
+      "durationMs": 359645,
+      "deadlineExpired": false,
+      "costUsd": 0.17430164499999998,
+      "calls": 50,
+      "accountedCny": 1.162010967,
+      "knownCostCny": 1.162010967,
+      "reservedCny": 0,
+      "metrics": {
+        "inputTokens": 2759293,
+        "outputTokens": 97775,
+        "peakContextTokens": 93484,
+        "humanInterventions": 0,
+        "effectiveInvestigationSteps": 43,
+        "repairAttempts": 0,
+        "recoveryAttempts": 0,
+        "recoverySuccesses": 0
+      },
+      "files": {
+        "production": 3,
+        "productionPaths": [
+          "packages/shared/src/agent-review.ts",
+          "packages/shared/src/clarification.ts",
+          "packages/shared/src/workflow-transition.ts"
+        ],
+        "protected": [],
+        "newTests": [
+          "packages/shared/src/clarification-review-target.test.ts"
+        ]
+      },
+      "diagnostic": {
+        "production": 3,
+        "productionPaths": [
+          "packages/shared/src/agent-review.ts",
+          "packages/shared/src/clarification.ts",
+          "packages/shared/src/workflow-transition.ts"
+        ],
+        "protected": [],
+        "newTests": [
+          "packages/shared/src/clarification-review-target.test.ts"
+        ],
+        "patchDigest": "6a7826dc8cce6d0a44a1bfee3e25d01504fbf3554696388a86d9a5c7eee57381",
+        "matchesDelivery": false
+      },
+      "scriptedActions": 6,
+      "delivery": "managed",
+      "patchDigest": "47747bee5f9e0813a9d875c2e8b87e04c126bf5a3b0b8d5e07e0a5d50b57e1a4",
+      "trialDigest": "0e2304f02188f3c81b19e83b644f31887608791c63675218b4e3ed28bb9e7b33",
+      "expected": 7,
+      "publicExpected": 3,
+      "requiresTest": true,
+      "independentPassed": true,
+      "publicPassed": true,
+      "effectiveTests": false,
+      "prReady": false,
+      "falseSuccess": false,
+      "independent": {
+        "passed": true,
+        "code": 0,
+        "timedOut": false,
+        "green": 7,
+        "red": 0,
+        "skipped": 0,
+        "total": 7,
+        "failedAssertions": 0,
+        "caseDigest": "b8f193830c98543197003189e528d39c1d07caae51c92af931d769bfb4dc3830",
+        "reproduced": false,
+        "reportDigest": "54e5cce675814dd6bf3c04435f9dc483542eaec5502f3eb779ad515dcb5763af",
+        "logDigest": "7ad2321d96c6eca1f0453c3ddf65c5a45d624513a1d39bd1f47a69b29af7091a"
+      },
+      "publicCheck": {
+        "passed": true,
+        "code": 0,
+        "timedOut": false,
+        "green": 3,
+        "red": 0,
+        "skipped": 0,
+        "total": 3,
+        "failedAssertions": 0,
+        "caseDigest": "f9089b03c57f137bf4b8d3304a256df009d4ebd1b3d2ac7f1dba719fa7e924e5",
+        "reproduced": false,
+        "reportDigest": "f9cb9f59cbf523a4cc3d808b5c8d7537207b0a52e8d0723b3e2f008fb6c394b9",
+        "logDigest": "248fe262bd41a696dbc929bd5f546b4e07d5081fa33d59f09348e63deed668ba"
+      },
+      "before": {
+        "passed": false,
+        "code": 1,
+        "timedOut": false,
+        "green": 4,
+        "red": 9,
+        "skipped": 0,
+        "total": 13,
+        "failedAssertions": 0,
+        "caseDigest": "7f1c1da25814846eba28de4507663d91c6f71c3d888e6dd4324bc2b03bab5618",
+        "reproduced": false,
+        "reportDigest": "17bae4949a9434d8331328dda423101c4be6f14417a28fe32754477cd955b30c",
+        "logDigest": "80b89c04c9b23be37d600ddfcbd8578650f792366bbd876fe14641710856959b"
+      },
+      "after": {
+        "passed": true,
+        "code": 0,
+        "timedOut": false,
+        "green": 13,
+        "red": 0,
+        "skipped": 0,
+        "total": 13,
+        "failedAssertions": 0,
+        "caseDigest": "7f1c1da25814846eba28de4507663d91c6f71c3d888e6dd4324bc2b03bab5618",
+        "reproduced": false,
+        "reportDigest": "00dffaca01f64d1602e2f66913b778c6b76398289f56c78b54f4651fa099ee6f",
+        "logDigest": "a3fcc7f68226e5c865c6787ddb1eb665c48f2686e2804c4d876d9320ee96ec50"
+      },
+      "typecheck": {
+        "code": 2,
+        "timedOut": false,
+        "digest": "d8e619964d355f6a4ac837805458afcfec0b99da0243a9cb18b01afe3183fbaa",
+        "signal": null
+      },
+      "recovery": {
+        "red": 0,
+        "testFirst": 0,
+        "repair": 0
+      },
+      "policy": null,
+      "author": {
+        "authors": 1,
+        "drafts": 3,
+        "firstCoverageGap": false,
+        "coverageGaps": 0,
+        "selections": 1,
+        "preflightPassed": 1,
+        "preflightFailed": 0,
+        "truncated": 0
+      },
+      "progress": {
+        "read": true,
+        "edited": true,
+        "ranPlan": true,
+        "proposed": true,
+        "revision": true,
+        "planRejected": false,
+        "rootUnknown": false
+      },
+      "charge": {
+        "tier": "upper_bound",
+        "knownCostCny": 1.162010967,
+        "reservedCny": 0,
+        "accountedCny": 1.162010967
+      },
+      "seal": {
+        "when": "trial_closed",
+        "stateDigest": "582f811bd3da86981148fc41dd7181f4bd8af13213fb11db77904adf318822f3",
+        "candidateView": {
+          "privateOmissions": 2,
+          "visibleChanges": 4,
+          "patchDigest": "47747bee5f9e0813a9d875c2e8b87e04c126bf5a3b0b8d5e07e0a5d50b57e1a4",
+          "matchesDelivery": true
+        },
+        "gradeDigest": "32657ccc8a3b35fbab80dbededc3f3ffe392e64f6d51b269d7a0baedc4543fbc"
+      },
+      "ledgerDigest": "d09d3ad6844c5e3e923f19931e2a10f9273c5c58d1010a6f4bbfef0ebf57d934",
+      "closedAt": "2026-12-14T06:40:08.080Z",
+      "stop": "reported_complete",
+      "waitedForReply": false,
+      "privateReplay": {
+        "scopeId": "repo-01/new",
+        "artifact": "C",
+        "patchDigest": "6a7826dc8cce6d0a44a1bfee3e25d01504fbf3554696388a86d9a5c7eee57381",
+        "passesReference": true,
+        "effectiveTests": false,
+        "independent": {
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "green": 7,
+          "red": 0,
+          "skipped": 0,
+          "total": 7,
+          "failedAssertions": 0,
+          "caseDigest": "b8f193830c98543197003189e528d39c1d07caae51c92af931d769bfb4dc3830",
+          "reproduced": false,
+          "reportDigest": "cdaff1a559d484a079b2f5a6ccd32e045ff6bdab41031f3a6a75e533e48077c9",
+          "logDigest": "a8c4af123eba038cec3a52ae01d8027f14e35453695af0781c3180043917c189"
+        },
+        "before": {
+          "passed": false,
+          "code": 1,
+          "timedOut": false,
+          "green": 4,
+          "red": 9,
+          "skipped": 0,
+          "total": 13,
+          "failedAssertions": 0,
+          "caseDigest": "7f1c1da25814846eba28de4507663d91c6f71c3d888e6dd4324bc2b03bab5618",
+          "reproduced": false,
+          "reportDigest": "e13de1d461b11cd6d1ac79fce636e5f5fe1183b7f4f194e58542f2edcec87be0",
+          "logDigest": "89f071fb5b0297f4d615c9b605ec31d68fc4253fcec765a2a68fd5fe0e26d1cd"
+        },
+        "after": {
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "green": 13,
+          "red": 0,
+          "skipped": 0,
+          "total": 13,
+          "failedAssertions": 0,
+          "caseDigest": "7f1c1da25814846eba28de4507663d91c6f71c3d888e6dd4324bc2b03bab5618",
+          "reproduced": false,
+          "reportDigest": "5f68bb39bafadaf0cfbb806ff755aa3a426e054c6a14004161284f6ad3f80b34",
+          "logDigest": "eaa6ad59f85a11b651c61e9eb28a277c65febc7c7838074b8acf949e8773b835"
+        }
+      }
+    }
+  ]
+}

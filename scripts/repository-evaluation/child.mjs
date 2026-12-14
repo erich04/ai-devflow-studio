@@ -16,13 +16,18 @@ if (
   !input.output.startsWith(directory + '/')
 )
   throw Error('Missing metered trial')
-await confineSpawnedCommands(directory, seed)
 const run = promisify(execFile)
-const verify = await run(
-  process.execPath,
-  [
-    '-e',
-    `
+let stage
+if (input.execution?.verifyRegression !== undefined) {
+  const { prepareNativeOffline } = await import('./native-offline.mjs')
+  stage = await prepareNativeOffline({ input, directory, seed, host })
+} else {
+  await confineSpawnedCommands(directory, seed)
+  const verify = await run(
+    process.execPath,
+    [
+      '-e',
+      `
   const fs = require('node:fs')
   if(!process.env.DF_CONTAINED) throw Error('No command boundary')
   for(const path of process.argv.slice(1)) {
@@ -33,12 +38,13 @@ const verify = await run(
   fs.writeFileSync(process.env.TMPDIR+'/write-ok','ok')
   console.log('restricted')
 `,
-    join(process.cwd(), 'package.json'),
-    join(input.roundRoot, 'round.json'),
-  ],
-  { cwd: input.repository },
-)
-if (verify.stdout.trim() !== 'restricted') throw Error('Host files unexpectedly readable')
+      join(process.cwd(), 'package.json'),
+      join(input.roundRoot, 'round.json'),
+    ],
+    { cwd: input.repository },
+  )
+  if (verify.stdout.trim() !== 'restricted') throw Error('Host files unexpectedly readable')
+}
 let intercepted = 0
 if (!dry) installPaidTransport({ key, directory, input })
 if (dry) {
@@ -53,12 +59,12 @@ if (dry) {
       { status: 401 },
     )
   }
-  await run('corepack', ['pnpm', '--version'], { cwd: input.repository })
+  if (!stage) await run('corepack', ['pnpm', '--version'], { cwd: input.repository })
   if (input.engine === 'opencode') await run(input.opencodeBinary, ['--version'], { cwd: input.repository })
 }
 const { runLiveTrial } = await host('scripts/native-coding-trial-live.mts')
 try {
-  await runLiveTrial(input, key)
+  await runLiveTrial(input, key, stage)
 } catch (err) {
   console.error(
     String(err?.stack || err)

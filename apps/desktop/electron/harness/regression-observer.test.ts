@@ -64,6 +64,20 @@ it.each(['node', 'vitest'] as const)(
       const broken = await run(test('throw Error("assertion failed")'))
       expect(broken.exitCode).toEqual(1)
       expect(() => compareReports({ controls, added, marker, before: broken, after })).toThrow()
+      const absent = await run(test('const before={}; before.missing_private_method()'))
+      expect(absent.exitCode).toBe(1)
+      expect(JSON.stringify(absent.data)).not.toContain('missing_private_method')
+      expect(() => compareReports({ controls, added, marker, before: absent, after })).toThrow(
+        /ineffective_regression: .*original.*missing function.*existing public/i,
+      )
+      expect(() => compareReports({ controls, added, marker, before, after: absent })).toThrow(/candidate/i)
+      if (runner === 'vitest') {
+        const badImport = await run("import { missing } from './missing_private_module'\n" + test('missing()'))
+        expect(JSON.stringify(badImport.data)).not.toContain('missing_private_module')
+        expect(() => compareReports({ controls, added, marker, before: badImport, after })).toThrow(
+          /ineffective_regression: .*original.*import.*existing public/i,
+        )
+      }
       const skipped = await run("test.skip('secret-name',()=>assert.fail())")
       expect(() => compareReports({ controls, added, marker, before, after: skipped })).toThrow()
     } finally {

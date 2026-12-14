@@ -234,3 +234,46 @@ it('redacts before public paging, including an assignment that straddles a failu
   expect(output).toBe('start\n[REDACTED:env_secret_assignment]\nAC2 failed 顾客🚢\n')
   expect(page.visibleBytes).toBe(Buffer.byteLength(output))
 })
+
+
+it.runIf(process.platform === 'darwin')(
+  'stages a host-supplied offline kit only for a new frozen install in the networkless sandbox',
+  async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'df-kit-'))
+    directories.push(root)
+    const cwd = path.join(root, 'repo')
+    await mkdir(cwd)
+    const seen: string[] = []
+    const runner = new CodingCommandRunner(path.join(root, 'runs'), undefined, async (directory) => {
+      seen.push(directory)
+      throw Error('No kit for this lock')
+    })
+    const profile = { kind: 'os_sandbox', network: 'none' } as const
+    const install = codingShellPlan(
+      'corepack pnpm install --frozen-lockfile --store-dir .cache/devflow-pnpm-store --verify-store-integrity',
+      profile,
+    )
+    const run = { ...codingShellPlan('true', profile), corepackHome: '.cache/devflow-corepack' as const }
+    for (const [id, plan] of Object.entries({
+      test: run,
+      trusted: { ...run, profile: { kind: 'trusted_local' } as const },
+      other: { ...run, preparation: codingShellPlan('true', profile) },
+    })) {
+      await runner.start(id, plan, cwd)
+      expect((await runner.wait(id)).status).toBe('passed')
+    }
+    expect(seen).toEqual([])
+    const blocked = { ...install, corepackHome: run.corepackHome }
+    const sentinel = new AbortController()
+    const noInstall = new CodingCommandRunner(path.join(root, 'blocked'), undefined, async (directory) => {
+      seen.push(directory)
+      sentinel.abort()
+    })
+    const guarded = { ...run, preparation: { ...install, executable: '/bin/sh' } }
+    await expect(noInstall.start('preparation', guarded, cwd, sentinel.signal)).rejects.toThrow()
+    await expect(runner.start('install', blocked, cwd)).rejects.toThrow(/No kit for this lock/)
+    expect(seen).toEqual([cwd, cwd])
+    expect(await runner.get('install')).toBeUndefined()
+  },
+  20000,
+)

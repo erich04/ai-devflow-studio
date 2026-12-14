@@ -1,10 +1,24 @@
-import type { CodingHarnessCommand, CodingHarnessSnapshot } from '../packages/shared/src/index.ts'
+import type { CodingHarnessCommand, CodingHarnessSnapshot, CodingPermissionMode } from '../packages/shared/src/index.ts'
 import type { NativeCodingSession } from '../apps/desktop/electron/native-coding-session.ts'
 
 type PermissionDecision = Pick<Extract<CodingHarnessCommand, { type: 'permission' }>, 'type' | 'permissionId' | 'decision'>
 type ChildView = Pick<CodingHarnessSnapshot, 'status' | 'permission' | 'question'>
 
 export type EvaluationTestInputPolicy = 'approve_exact_content'
+
+/** Only an explicit offline trial can expand a saved test plan and request
+ * the same four-run proof as the desktop. Do not change existing studies. */
+export function evaluationAuthorization(
+  engine: string,
+  execution?: { profile: 'os_sandbox'; network: 'none' | 'enabled'; permissionMode: CodingPermissionMode; verifyRegression?: true },
+) {
+  if (!execution) return { profile: 'trusted_local' as const }
+  const { profile, network, permissionMode, verifyRegression } = execution
+  if (verifyRegression === undefined) return { profile, network, permissionMode }
+  if (engine !== 'native-v3' || verifyRegression !== true || profile !== 'os_sandbox' || network !== 'none')
+    throw Error('Regression comparison requires an offline Native V3 trial')
+  return { profile, network, permissionMode, includeNewTests: true as const, verifyRegression }
+}
 
 /** Opt-in authorization for isolated evaluations whose external scorer restores
  * its own frozen tests. Product permissions still bind the exact content digest. */

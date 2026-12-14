@@ -164,7 +164,13 @@ type GrantRecord = {
 
 type ActiveExecution = {
   controller: AbortController
-  abortCode: NativeToolExecutionErrorCode
+  abortCode: 'cancelled' | 'deadline_exceeded'
+}
+
+function stopExecution(active: ActiveExecution, code: ActiveExecution['abortCode']) {
+  if (active.controller.signal.aborted) return
+  active.abortCode = code
+  active.controller.abort()
 }
 
 export type NativeToolRegistry = {
@@ -723,22 +729,15 @@ export function createNativeToolRegistry(input: {
       const activeSet = activeByRuntime.get(runtime.id) ?? new Set<ActiveExecution>()
       activeSet.add(active)
       activeByRuntime.set(runtime.id, activeSet)
-      const forwardAbort = () => {
-        active.abortCode = 'cancelled'
-        active.controller.abort()
-      }
+      const forwardAbort = () => stopExecution(active, 'cancelled')
       signal?.addEventListener('abort', forwardAbort, { once: true })
       if (signal?.aborted) forwardAbort()
-      const timeout = setTimeout(() => {
-        active.abortCode = 'deadline_exceeded'
-        active.controller.abort()
-      }, tool.definition.defaultDeadlineMs)
-
-      const aborted = new Promise<never>((_resolve, reject) => {
-        const rejectAbort = () => reject(new NativeToolExecutionError(active.abortCode))
-        if (active.controller.signal.aborted) rejectAbort()
-        else active.controller.signal.addEventListener('abort', rejectAbort, { once: true })
-      })
+      const timeout = setTimeout(
+        () => stopExecution(active, 'deadline_exceeded'),
+        tool.definition.defaultDeadlineMs,
+      )
+      const toolSignal = active.controller.signal
+      let rejectAbort: (() => void) | undefined
       try {
         await appendAudit(
           record,
@@ -752,14 +751,22 @@ export function createNativeToolRegistry(input: {
           'begin',
         )
         record.remainingCalls -= 1
-        const handled = Promise.resolve().then(() =>
-          tool.handler({
+        // Grant consumption can span multiple event-loop turns. Never leave a
+        // rejecting promise unobserved while the start audit is being written.
+        if (toolSignal.aborted) fail(active.abortCode)
+        const aborted = new Promise<never>((_resolve, reject) => {
+          rejectAbort = () => reject(new NativeToolExecutionError(active.abortCode))
+          toolSignal.addEventListener('abort', rejectAbort, { once: true })
+        })
+        const handled = Promise.resolve().then(() => {
+          if (toolSignal.aborted) fail(active.abortCode)
+          return tool.handler({
             runtime: clone(runtime),
             resourceScope: clone(record.resourceScope),
-            signal: active.controller.signal,
+            signal: toolSignal,
             input: clone(toolInput),
-          }),
-        )
+          })
+        })
         const rawValue = await Promise.race([handled, aborted])
         if (!validateNativeToolValue(tool.definition.outputSchema, rawValue)) {
           await appendAudit(record, runtime.id, actionId, inputDigest, 'failed', 'invalid_output')
@@ -835,6 +842,7 @@ export function createNativeToolRegistry(input: {
         throw new NativeToolExecutionError('handler_failed')
       } finally {
         clearTimeout(timeout)
+        if (rejectAbort) toolSignal.removeEventListener('abort', rejectAbort)
         signal?.removeEventListener('abort', forwardAbort)
         activeSet.delete(active)
         if (activeSet.size === 0) activeByRuntime.delete(runtime.id)
@@ -844,10 +852,7 @@ export function createNativeToolRegistry(input: {
     cancelRuntime(runtimeId) {
       const active = activeByRuntime.get(runtimeId)
       if (!active) return 0
-      for (const execution of active) {
-        execution.abortCode = 'cancelled'
-        execution.controller.abort()
-      }
+      for (const execution of active) stopExecution(execution, 'cancelled')
       return active.size
     },
 

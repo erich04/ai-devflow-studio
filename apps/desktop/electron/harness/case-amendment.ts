@@ -196,3 +196,33 @@ export function witnessProgress(
         ' Use baseline=fail only if that assertion should fail on unchanged B. Never relabel a preservation case or break the setup.',
   }
 }
+
+// A malformed answer and a partial edit can use two attempts before any
+// checks run. Allow one focused correction after the first actual preflight
+// if only one case remains and a real B failure has already been observed.
+// The new draft must still pass the entire preflight and shared task limits.
+export function canRepairDraft(
+  drafts: NonNullable<IndependentVerificationState['drafts']>,
+  source: Pick<IndependentCheckSource, 'objectiveVersion' | 'sourceDigest'>,
+) {
+  const failures = drafts.filter(
+    (d) =>
+      d.objectiveVersion === source.objectiveVersion &&
+      d.sourceDigest === source.sourceDigest &&
+      !d.selection &&
+      !d.progress,
+  )
+  if (failures.length !== 3) return failures.length < 3
+  const last = failures[2]!
+  if (
+    !last.correctCases ||
+    last.preflightStatus !== 'invalid' ||
+    !last.plan?.coverage ||
+    !last.retainedCaseIds?.length ||
+    last.plan.checks.length !== last.retainedCaseIds.length + 1 ||
+    failures.slice(0, 2).some((d) => d.preflightStatus)
+  )
+    return false
+  const retained = new Set(last.retainedCaseIds)
+  return last.plan.checks.some((c) => retained.has(c.criterionId) && c.baselineExpectation === 'fail')
+}

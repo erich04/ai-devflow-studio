@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { activityTimes, nativeWindow, openCodeWindow, transmissionTotals } from './trial-activity.mjs'
+import {
+  verificationTransitions,
+  activityTimes,
+  nativeWindow,
+  openCodeWindow,
+  transmissionTotals,
+} from './trial-activity.mjs'
 const start = Date.parse('2026-12-01T10:00:00Z')
 const at = (ms: number) => new Date(start + ms).toISOString()
 const receipt = {
@@ -88,4 +94,104 @@ it('counts active request intervals only once and distinguishes a proposal from 
     completeAuthorCalls: 0,
     afterFirstOfferMs: null,
   })
+})
+
+const hash = (n: number) => n.toString(16).padStart(64, '0')
+const version = (v: number, implementation: number, test: number) => {
+  const target = {
+    digest: hash(30 + v),
+    files: [
+      { path: 'packages/core/src/math.ts', hash: hash(implementation), mode: 420, size: 21 },
+      { path: 'packages/core/src/math.test.ts', hash: hash(test), mode: 420, size: 27 },
+    ],
+  }
+  return {
+    id: 'v' + v,
+    digest: hash(v),
+    base: { digest: hash(15) },
+    target,
+    testPlanDigest: hash(20),
+    createdAt: at(v * 200),
+    objectiveVersion: 1,
+  }
+}
+const revision = (v: number, ok: boolean) => ({
+  revisionDigest: hash(v),
+  targetDigest: hash(30 + v),
+  testPlanDigest: hash(20),
+  environmentDigest: hash(21),
+  status: ok ? 'technical_completed' : 'test_failed',
+  startedAt: at(v * 200 + 10),
+  completedAt: at(v * 200 + 80),
+  result: {
+    status: ok ? 'passed' : 'failed',
+    publicVerification: { status: 'passed' },
+    independentVerification: {
+      status: ok ? 'passed' : 'failed',
+      planDigest: hash(40),
+      checkedCriteria: ['a', 'b'],
+      failedCriteria: ok ? [] : ['b'],
+      invalidCriteria: [],
+    },
+  },
+})
+it('tracks a private failure followed by the same checks on a code-only repair', () => {
+  const attempts = [revision(1, false), revision(2, true)]
+  const revisions = [version(1, 9, 11), version(2, 10, 11)]
+  expect(verificationTransitions({ revisions, deliveryEvidence: attempts })).toEqual({ failures: 1, repairs: 1 })
+  for (const mutation of [
+    (r: typeof revisions) => {
+      r[1]!.target.files[1]!.hash = hash(12)
+    },
+    (r: typeof revisions) => {
+      r[1]!.target.files[0]!.hash = hash(9)
+    },
+    (r: typeof revisions) => {
+      r[1]!.objectiveVersion = 2
+    },
+    (r: typeof revisions) => {
+      r[1]!.base.digest = hash(46)
+    },
+    (r: typeof revisions) => {
+      r[1]!.createdAt = at(220)
+    },
+    (r: typeof revisions) => {
+      r[1]!.target.files[1]!.mode = 493
+    },
+    (r: typeof revisions) => {
+      r[1]!.target.files.pop()
+    },
+  ]) {
+    const values = structuredClone(revisions)
+    mutation(values)
+    expect(verificationTransitions({ revisions: values, deliveryEvidence: attempts }).repairs).toBe(0)
+  }
+  for (const edit of [
+    (r: typeof attempts) => {
+      r[1]!.result.independentVerification.checkedCriteria.pop()
+    },
+    (r: typeof attempts) => {
+      r[1]!.result.independentVerification.planDigest = hash(77)
+    },
+    (r: typeof attempts) => {
+      r[1]!.environmentDigest = hash(67)
+    },
+    (r: typeof attempts) => {
+      r[0]!.result.publicVerification.status = 'failed'
+    },
+    (r: typeof attempts) => {
+      r[0]!.result.independentVerification.status = 'invalid'
+    },
+    (r: typeof attempts) => {
+      r[1]!.targetDigest = hash(51)
+    },
+    (r: typeof attempts) => {
+      r[1]!.testPlanDigest = hash(35)
+    },
+  ]) {
+    const values = structuredClone(attempts)
+    edit(values)
+    expect(verificationTransitions({ revisions, deliveryEvidence: values }).repairs).toBe(0)
+  }
+  expect(verificationTransitions({ revisions, deliveryEvidence: attempts.slice().reverse() }).repairs).toBe(0)
 })

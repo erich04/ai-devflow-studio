@@ -9,6 +9,7 @@ import { atomicCodingFile, codingDigest, codingFilePath } from './coding-candida
 import { terminateProcessGroup, terminateProcessTree } from './opencode-process'
 import { publicCommandPage, testOutputTail } from './command-log'
 import { isCodingSandboxNetwork, type CodingSandboxNetwork } from '@ai-devflow/shared'
+import { runsIsolatedInstall, type StageOfflinePackages } from './coding-offline-install'
 import { prepareCodingSandbox } from './coding-os-sandbox'
 import { createNpmMirror } from './harness/npm-mirror'
 
@@ -173,7 +174,11 @@ export class CodingCommandRunner {
   private readonly active = new Map<string, { child: ChildProcess; done: Promise<CodingCommandReceipt>; stop(reason: 'cancelled' | 'timed_out'): Promise<void> }>()
   private readonly starting = new Map<string, Promise<CodingCommandReceipt>>()
   private readonly writes = new Map<string, Promise<void>>()
-  constructor(readonly root: string, private readonly activity?: (id: string, active: boolean) => Promise<void>) {}
+  constructor(
+    readonly root: string,
+    private readonly activity?: (id: string, active: boolean) => Promise<void>,
+    private readonly stageOfflinePackages?: StageOfflinePackages,
+  ) {}
   private file(id: string, suffix: string) { return path.join(this.root, `${codingDigest(id)}.${suffix}`) }
   private save(receipt: CodingCommandReceipt) {
     const bytes = Buffer.from(JSON.stringify(receipt)), previous = this.writes.get(receipt.id) ?? Promise.resolve()
@@ -244,6 +249,11 @@ export class CodingCommandRunner {
     const emptyConfig = path.join(this.root, 'empty-gitconfig'); await writeFile(emptyConfig, '', { mode: 0o600 })
     if (plan.preparation && (!plan.preparation.executable || plan.preparation.executable.includes('\0') || plan.preparation.args.some(arg => typeof arg !== 'string' || arg.includes('\0')) || !Number.isSafeInteger(plan.preparation.timeoutMs) || plan.preparation.timeoutMs < 1 || plan.preparation.timeoutMs > 30 * 60_000)) throw new Error('Invalid dependency command')
     let commands = [...(plan.preparation ? [plan.preparation] : []), { executable: plan.executable, args: plan.args }].map(({ executable, args }) => ({ executable, args }))
+    if (this.stageOfflinePackages && !transport && plan.profile.kind === 'os_sandbox' &&
+        plan.profile.network === 'none' && corepackDirectory && runsIsolatedInstall(commands[0]!)) {
+      await this.stageOfflinePackages(cwd, signal)
+      signal?.throwIfAborted()
+    }
     const containerName = `devflow-${codingDigest(id).slice(0, 24)}`
     if (plan.profile.kind === 'container') {
       if (cwd.includes(',')) throw new Error('Unsupported container bind path or image')

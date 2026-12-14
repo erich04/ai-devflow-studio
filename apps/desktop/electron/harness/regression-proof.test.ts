@@ -194,3 +194,57 @@ it.runIf(process.platform === 'darwin')(
   },
   90000,
 )
+
+it.runIf(process.platform === 'darwin')(
+  'returns a setup error on the first original run and requires all four runs after repairing a missing call',
+  async () => {
+    const path = 'new.test.mjs'
+    const direct = "import * as calc from './cart.mjs'\n" + test('[2,3]', 5).replace('total([', 'calc.newTotal([')
+    const body = updated + 'export const newTotal=total\n'
+    const turns = [
+      call('read', 'read_file', { path: 'cart.mjs' }),
+      call('fix', 'write_file', { path: 'cart.mjs', expectedHash: codingDigest(old), content: body }),
+      call('add', 'write_file', { path, expectedHash: '', content: direct }),
+      call('pass', 'run_test_plan', { waitMs: 9500 }),
+      call('premature', 'propose_changeset', { summary: 'Direct call to newTotal' }),
+      call('review', 'read_file', { path }),
+      call('repair', 'write_file', { path, expectedHash: codingDigest(direct), content: test('[2,3]', 5) }),
+      call('rerun', 'run_test_plan', { waitMs: 9500 }),
+      call('ready', 'propose_changeset', { summary: 'Exercise the original API' }),
+    ]
+    const replies: string[] = []
+    const fixture = await codingHarnessFixture(
+      async (request) => {
+        replies.push(JSON.stringify(request.messages))
+        return turns.shift() ?? call('stop', 'report_blocked', { reason: 'unexpected' })
+      },
+      'node --test saved.test.mjs',
+      {},
+      undefined,
+      {
+        mode: 'agent',
+        userInstruction: 'Fix cart totals. Add a regression test in a new test file. Run the saved test command.',
+        baselineFiles: { 'cart.mjs': old, 'saved.test.mjs': test('[2]', 2) },
+      },
+    )
+    try {
+      await fixture.authorize(authorize)
+      await fixture.executor.settled('coding')
+      const state = (await fixture.store.getNativeCodingSession('native-coding'))!
+      expect(replies[5]).toMatch(/original.*missing function/i)
+      expect(replies[5]).toContain('add_regression')
+      expect(state.status).toBe('review')
+      expect(state.revisions).toHaveLength(1)
+      expect(state.revisions[0]!.regression).toMatchObject({ runs: 4, failedBefore: 1 })
+      const runner = new CodingCommandRunner(join(state.binding!.workspaceRoot, 'commands'))
+      const earlier = state.id + ':independent:regression:' + codingDigest('premature') + ':'
+      expect((await runner.get(earlier + '0'))?.status).toBe('failed')
+      expect(await runner.get(earlier + '1')).toBeFalsy()
+    } finally {
+      await fixture.executor.shutdown()
+      await fixture.store.close()
+      await rm(fixture.root, { recursive: true, force: true })
+    }
+  },
+  90000,
+)

@@ -4,7 +4,9 @@ import { readProjectFileSnapshot } from './test-runner'
 import { codingDigest, snapshotCodingTree } from './coding-candidate-workspace'
 import { CodingCommandRunner, codingCorepackHome, type CodingCommandPlan, type CodingExecutionProfile } from './coding-command-runner'
 
-export const codingDependencyStoreDirectory = '.cache/devflow-pnpm-store'
+import { frozenPnpmInstall, isolatedPnpmInstall, packageStore } from './coding-offline-install'
+
+export const codingDependencyStoreDirectory = packageStore
 export type CodingDependencyPlan = { digest: string; inputDigest: string; command: string; frozen: boolean; plan: CodingCommandPlan | null; storeDirectory?: typeof codingDependencyStoreDirectory }
 export function codingDependencyCacheOptions(version?: 1 | 2) {
   return { isolatedStore: version !== undefined, corepackCache: version === 2 }
@@ -25,8 +27,8 @@ export async function codingDependencyPlan(directory: string, profile: CodingExe
   const frozen = decision?.status !== 'needs_approval'
   // Non-frozen preparation is candidate-only and must create a lock for final verification.
   let command = !decision || decision.status === 'skipped' ? '' : decision.status === 'needs_approval' ? decision.command.replace(' --package-lock=false', '') : decision.command
-  const storeDirectory = options.isolatedStore && excludedPaths.includes('.cache') && command === 'corepack pnpm install --frozen-lockfile' ? codingDependencyStoreDirectory : undefined
-  if (storeDirectory) command += ` --store-dir ${storeDirectory} --verify-store-integrity`
+  const storeDirectory = options.isolatedStore && excludedPaths.includes('.cache') && command === frozenPnpmInstall ? codingDependencyStoreDirectory : undefined
+  if (storeDirectory) command = isolatedPnpmInstall
   const plan = command ? codingShellPlan(command, profile) : null
   if (plan && storeDirectory && options.corepackCache) {
     let manager: unknown

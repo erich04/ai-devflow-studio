@@ -4,6 +4,32 @@ import { row } from './public-checks'
 export class RegressionRejection extends Error {}
 type Outcome = { exitCode: number | null; data: unknown }
 type Comparison = { marker: string; controls: string[]; added: string[] }
+// Only report a category for a newly added file. The runner cannot supply
+// instructions or lower the bar for a passing comparison.
+export function rejectSetup(outcome: Outcome, input: Comparison, original: boolean) {
+  const data = row(outcome.data)
+  if (!data?.setupIssue) return
+  const problem = row(data.setupIssue)
+  if (
+    outcome.exitCode !== 1 ||
+    data.marker !== input.marker ||
+    typeof problem?.file !== 'string' ||
+    !input.added.includes(problem.file) ||
+    (problem.kind !== 'missing_call' && problem.kind !== 'import')
+  ) {
+    throw new RegressionRejection('Unexpected regression setup failure. Check the saved command and test setup.')
+  }
+  const reason = problem.kind === 'missing_call' ? 'a missing function' : 'an invalid import'
+  if (!original)
+    throw new RegressionRejection(
+      'A new test hit ' + reason + ' in the candidate. Fix the test setup and implementation before resubmitting.',
+    )
+  throw new RegressionRejection(
+    'ineffective_regression: A new test stopped on the original code before an assertion due to ' +
+      reason +
+      '. Use an existing public caller on both versions. Assert its incorrect result on the original. Do not skip the call, catch setup errors or branch on API availability.',
+  )
+}
 function read(outcome: Outcome, input: Comparison) {
   const data = row(outcome.data)
   const invalid = () =>
@@ -63,7 +89,10 @@ function read(outcome: Outcome, input: Comparison) {
 // replace independent acceptance. Require complete, comparable reports.
 export function compareFour(input: Comparison, observations: Outcome[]) {
   if (observations.length !== 4) throw new RegressionRejection('Need all four isolated runs')
-  const snapshots = observations.map((item) => read(item, input))
+  const snapshots = observations.map((item, i) => {
+    rejectSetup(item, input, i === 0 || i === 3)
+    return read(item, input)
+  })
   const outcome = comparisonResult(
     snapshots.map((row) => ({
       state: row.failed ? 'assertions' : 'passed',

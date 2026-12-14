@@ -1,0 +1,31 @@
+{
+  "plan": "81373b05536d621705f3a1df2d3b4b6d9c687a91d779ee49a19bd0aecdd6d092",
+  "rows": [
+    {
+      "scopeId": "repo-01/new",
+      "trialDigest": "0e2304f02188f3c81b19e83b644f31887608791c63675218b4e3ed28bb9e7b33",
+      "firstWrite": {
+        "lowerMs": 194281,
+        "upperMs": 195515
+      },
+      "timing": {
+        "firstOfferMs": 322817,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 245911,
+        "overlappingCodingMs": 182097,
+        "afterFirstOfferMs": 0
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      },
+      "transport": {
+        "checked": 50,
+        "bytes": 10740513,
+        "masked": 0,
+        "withheld": 1563
+      }
+    }
+  ]
+}

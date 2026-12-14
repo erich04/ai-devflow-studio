@@ -35,6 +35,7 @@ export default async function* observe(events){
    if(event.type!=='test:pass'&&event.type!=='test:fail')continue
    const error=d.details?.error
    const rejected=event.type==='test:fail'
+   ${detailed ? 'if(rejected)noticeSetup(d.file,error?.cause)' : ''}
    if(d.skip||d.todo||!expected.has(file))invalid=true
    if(d.details?.type==='suite'){
      if(rejected&&error?.failureType!=='subtestsFailed')invalid=true
