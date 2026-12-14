@@ -39,12 +39,15 @@ describe.skipIf(process.platform !== 'darwin')('independent memory controls', ()
   }, 30000)
   it('separates an out-of-plan test request from a failed approved run without logging arguments or granting it', async () => {
     const c = experienceCases[0]!
-    let discovered = false
+    let discovered = false,
+      drafts = 0
     const result = await exerciseMemory(c, 'guided', async (req) => {
-      if (req.nativeOperation?.purpose === 'coding-acceptance-plan')
-        return reply('author', 'submit_independent_checks', {
-          checks: [{ criterionId: 'objective', body: c.acceptance }],
+      if (req.nativeOperation?.purpose === 'coding-acceptance-plan') {
+        const body = ++drafts === 1 ? "await import('./private-marker.mjs');check(false)" : c.acceptance
+        return reply('author-' + drafts, 'submit_independent_checks', {
+          checks: [{ criterionId: 'objective', body, baselineExpectation: 'fail' }],
         })
+      }
       if (!discovered) {
         discovered = true
         return reply('extra', 'load_tools', { group: 'commands' })
@@ -59,6 +62,9 @@ describe.skipIf(process.platform !== 'darwin')('independent memory controls', ()
       status: 'waiting_permission',
       delivered: false,
       actions: ['inspect', 'other_test_request'],
+      preflights: ['invalid', 'valid'],
+      firstWriteStep: null,
+      preflightProblems: ['MissingImport'],
       lastCheck: null,
       lastDelivery: null,
       permission: 'command',
@@ -85,7 +91,7 @@ describe.skipIf(process.platform !== 'darwin')('independent memory controls', ()
         if (req.nativeOperation?.purpose === 'coding-acceptance-plan') {
           expect(JSON.stringify(req.messages)).not.toContain(c.incident)
           return reply('author', 'submit_independent_checks', {
-            checks: [{ criterionId: 'objective', body: c.acceptance }],
+            checks: [{ criterionId: 'objective', body: c.acceptance, baselineExpectation: 'fail' }],
           })
         }
         if (step === 0) {
@@ -103,6 +109,8 @@ describe.skipIf(process.platform !== 'darwin')('independent memory controls', ()
         distinguishes: true,
         verified: true,
         reviewed: 1,
+        firstWriteStep: 2,
+        preflights: ['valid'],
         actions: ['read_source', 'edit_test', 'run_failed', 'edit_source', 'run_passed', 'submitted'],
         permission: null,
       })

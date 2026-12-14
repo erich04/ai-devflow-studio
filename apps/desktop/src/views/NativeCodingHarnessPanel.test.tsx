@@ -439,6 +439,7 @@ it.each([true,false])('authorizes new test discovery with optional offline repla
     protocolVersion: 2, codingRunId: 'coding', sessionId: 'session', status: 'waiting_permission', version: 1, objectiveVersion: 1,
     steps: 0, activeMilliseconds: 0, messages: [], evidence: [], children: [],
     cost: {inputTokens:0,outputTokens:0,costUsd:0,unknownAttempts:0,pendingSettlements:0},
+    independentVerification: { status:'preparing', criteriaCount:1, repairRounds:0, sandboxNodeChecks:true },
     execution: { testCommand: 'node --test base.test.mjs', baseline: 'base', canIncludeNewTests:true, canVerifyRegression:true,
       profiles: [{kind:'os_sandbox',available:true,reason:'默认断网'}, {kind:'trusted_local',available:true,reason:'没有隔离'}] },
   }
@@ -447,6 +448,8 @@ it.each([true,false])('authorizes new test discovery with optional offline repla
   const get = () => screen.queryByRole('checkbox',{name:/追加本次新建的测试文件/})
   const proof = () => screen.queryByRole('checkbox',{name:/提交前复现原问题/})
   await waitFor(() => expect(get()).not.toBeNull())
+  const sandboxInfo = () => screen.queryByText(/在断网系统沙箱中预检生成的 Node 检查/)
+  expect(sandboxInfo()).not.toBeNull()
   expect(proof()).toBeNull()
   expect(get()).not.toBeChecked()
   fireEvent.click(get()!)
@@ -454,6 +457,7 @@ it.each([true,false])('authorizes new test discovery with optional offline repla
   fireEvent.click(proof()!)
   fireEvent.change(screen.getByLabelText('命令执行方式'), {target:{value:'trusted_local'}})
   expect(get()).toBeNull()
+  expect(sandboxInfo()).toBeNull()
   fireEvent.change(screen.getByLabelText('命令执行方式'), {target:{value:'os_sandbox'}})
   expect(get()).not.toBeChecked()
   fireEvent.click(get()!)
@@ -462,6 +466,7 @@ it.each([true,false])('authorizes new test discovery with optional offline repla
   fireEvent.click(screen.getByRole('checkbox', {name:/允许本任务沙箱命令联网/}))
   expect(get()).toBeNull()
   expect(proof()).toBeNull()
+  expect(sandboxInfo()).toBeNull()
   fireEvent.click(screen.getByRole('checkbox', {name:/允许本任务沙箱命令联网/}))
   expect(get()).not.toBeChecked()
   fireEvent.click(get()!)

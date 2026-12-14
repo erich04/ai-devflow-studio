@@ -102,6 +102,22 @@ type Conversation = NonNullable<AgentProvider['completeNativeConversation']>
 const suffix =
   '只修改 feature.mjs，保留已有测试。请在新的测试文件中添加回归测试，文件名为 *.test.mjs，使用 node:test 和 node:assert/strict。运行已保存的测试命令，确认后提交候选。'
 
+export const nodeProblems = [
+  'MissingImport',
+  'UnknownBinding',
+  'TypeError',
+  'SyntaxError',
+  'NoAssertion',
+  'OutcomeMismatch',
+  'ChangedBaseline',
+  'Other',
+] as const
+function privateProblem(text: string) {
+  if (text.startsWith('Baseline behavior disagrees')) return 'OutcomeMismatch'
+  if (text.startsWith('The generated checks modified')) return 'ChangedBaseline'
+  return nodeProblems.find((tag) => text.includes('. ' + tag + '. ')) ?? 'Other'
+}
+
 // Closed labels only. Never export arbitrary paths, command arguments, model
 // messages, generated programs or private verifier results from a failed run.
 function actionKind(r: CodingToolReceipt) {
@@ -210,8 +226,31 @@ export async function exerciseMemory(
       saved.deliveryEvidence.at(-1)?.status === 'technical_completed' &&
       saved.deliveryEvidence.at(-1)?.revisionDigest === revision.digest &&
       view.independentVerification?.lastResult === 'passed'
+    // A tool proposal (or a completed, byte-identical rewrite) is not a
+    // change. Use a one-based receipt index, independent of model turns.
+    const firstWrite = saved.toolReceipts.findIndex((r) => {
+      const paths = row(r.result)?.changedPaths
+      return (
+        r.status === 'completed' &&
+        !r.error &&
+        r.effect === 'write' &&
+        ['write_file', 'apply_patch', 'rename_file', 'delete_file'].includes(r.name) &&
+        Array.isArray(paths) &&
+        paths.length > 0
+      )
+    })
+    const drafts = (saved.independentVerification?.drafts ?? []).filter(
+      (draft) => draft.objectiveVersion === saved.objectiveVersion && draft.plan?.nodeBaseline,
+    )
+    const preflights = drafts.flatMap((draft) => (draft.preflightStatus ? [draft.preflightStatus] : []))
+    const preflightProblems = drafts.flatMap((draft) =>
+      draft.preflightStatus === 'invalid' ? [privateProblem(draft.feedback)] : [],
+    )
     const observation = {
       id: c.id,
+      preflights,
+      preflightProblems,
+      firstWriteStep: firstWrite < 0 ? null : firstWrite + 1,
       variant,
       status: view.status,
       calls,

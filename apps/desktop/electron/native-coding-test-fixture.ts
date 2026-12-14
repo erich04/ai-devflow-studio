@@ -72,7 +72,7 @@ export function withFixtureAcceptance(model: NonNullable<AgentProvider['complete
   return async request => {
     if (request.nativeOperation?.purpose !== 'coding-acceptance-plan') return model(request)
     if (author) return author(request)
-    const input = JSON.parse(request.messages[0]!.content ?? '{}') as { source: { criteria: Array<{ id: string }> } }
-    return codingToolReply('fixture-acceptance', 'submit_independent_checks', { checks: input.source.criteria.map(item => ({ criterionId: item.id, body: "const fs = await import('node:fs/promises'); check((await fs.readFile('value.ts', 'utf8')).includes('export const value'));" })) })
+    const input = JSON.parse(request.messages[0]!.content ?? '{}') as { source: { nodeBaseline?: true; criteria: Array<{ id: string }> } }
+    return codingToolReply('fixture-acceptance', 'submit_independent_checks', { checks: input.source.criteria.map(item => ({ criterionId: item.id, ...(input.source.nodeBaseline && { baselineExpectation: 'pass' }), body: "const fs = await import('node:fs/promises'); check((await fs.readFile('value.ts', 'utf8')).includes('export const value'));" })) })
   }
 }

@@ -193,7 +193,7 @@ export type CodingHarnessSnapshot = CodingHarnessSummary & {
   testComparison?: CodingTestComparison
   manualValidationPlan?: string
   permissionPolicy?: { mode: CodingPermissionMode; rules: CodingCommandRule[]; humanPrompts: number; automaticDecisions: number }
-  independentVerification?: { offlineNodeChecks?: true; baseline?: { passed: number; failed: number }; status: 'preparing' | 'frozen'; criteriaCount: number; repairRounds: number; repairLimit?: 1 | 2; lastResult?: 'passed' | 'failed' | 'invalid' | 'timed_out' | 'cancelled' }
+  independentVerification?: { offlineNodeChecks?: true; sandboxNodeChecks?: true; baseline?: { passed: number; failed: number }; status: 'preparing' | 'frozen'; criteriaCount: number; repairRounds: number; repairLimit?: 1 | 2; lastResult?: 'passed' | 'failed' | 'invalid' | 'timed_out' | 'cancelled' }
 }
 
 export function parseCodingHarnessCommand(value: unknown): CodingHarnessCommand {

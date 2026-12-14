@@ -18,7 +18,7 @@ import { pendingCodingPermission } from './harness/permissions'
 import type { CodingExecutionProfile } from './coding-command-runner'
 import { codingRetentionPolicy } from './native-coding-retention'
 import { codingSandboxAvailability } from './coding-os-sandbox'
-import { currentApprovedVerification, currentIndependentChecks } from './native-coding-independent-verification'
+import { currentApprovedVerification, currentIndependentChecks, nodePreflightOffer } from './native-coding-independent-verification'
 import { codingAcceptanceWorkers } from './native-coding-acceptance-worker'
 
 export function markCodingDeliveryConflict(view: CodingHarnessSnapshot): void {
@@ -55,6 +55,7 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
   costRecords?(projectId: string): Promise<ModelCostRecord[]>
 }, page?: CodingHarnessPage): Promise<CodingHarnessSnapshot> {
     const binding = session.binding!
+    const nodeChecks = nodePreflightOffer(binding.independentVerificationVersion, binding.context.project.testCommand)
     const independentPlan = currentIndependentChecks(session)
     const approved = currentApprovedVerification(session)
     const preflight = independentPlan && session.independentVerification?.drafts?.some(
@@ -108,7 +109,8 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       ...(binding.permissionPolicy ? { permissionPolicy: { mode: binding.permissionPolicy.mode, rules: binding.permissionPolicy.rules, humanPrompts: [session, ...childSessions].reduce((sum, s) => sum + s.permissions.filter(p => p.source !== 'rule').length, 0), automaticDecisions: [session, ...childSessions].reduce((sum, s) => sum + s.permissions.filter(p => p.source === 'rule').length, 0) } } : {}),
       ...(binding.independentVerificationRequired && !binding.manualValidationPlan && !session.parent ? { independentVerification: {
         ...(baseline && {baseline}),
-        ...(!approved && binding.independentVerificationVersion === 5 && host.containerProfile?.network === 'none' && {offlineNodeChecks:true as const}),
+        ...(!approved && nodeChecks.container && host.containerProfile?.network === 'none' && {offlineNodeChecks:true as const}),
+        ...(!approved && nodeChecks.sandbox && {sandboxNodeChecks:true as const}),
         status: independentPlan || approved ? 'frozen' as const : 'preparing' as const, criteriaCount: approved?.tests.expectedTests ?? independentPlan?.criteria.length ?? session.acceptance.length,
         repairLimit, repairRounds: Math.min(repairLimit, objectiveEvidence.filter(item => item.status === 'test_failed' && item.result?.status !== 'cancelled' && item.result?.independentVerification?.status !== 'invalid').length),
         ...(objectiveEvidence.at(-1)?.result?.independentVerification ? { lastResult: objectiveEvidence.at(-1)!.result!.independentVerification!.status } : {}),

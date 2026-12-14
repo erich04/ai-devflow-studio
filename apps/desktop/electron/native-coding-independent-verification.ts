@@ -5,6 +5,7 @@ import { assembleSelection } from './harness/coverage-repair'
 import { validPrivateAuthorTurn, type PrivateAuthorTurn } from './native-coding-author-continuation'
 import { requestsTimeBoundary, hasClockStimulus } from './native-coding-clock-fixtures'
 import { hasCommitThenLostReply, lostReplyHelper, requestsLostAcknowledgement } from './harness/lost-reply'
+import { testSelection } from './harness/extra-tests'
 import { checkFieldRepair } from './harness/field-repair'
 import { checkFixtureInputs } from './harness/fixture-inputs'
 import { checkObservedResultFields } from './native-coding-output-assertions'
@@ -117,6 +118,26 @@ export function currentApprovedVerification(session: NativeCodingSession) {
 export function needsIndependentChecks(session: NativeCodingSession): boolean {
   return Boolean(session.binding?.independentVerificationRequired && !session.binding.approvedVerification && !session.binding.manualValidationPlan && !session.parent && !currentIndependentChecks(session))
 }
+type VerificationBinding = NonNullable<NativeCodingSession['binding']>
+
+// Version 5 stored the consent for offline containers only. A pending or
+// resumed v5 session cannot gain an extra execution on the system sandbox.
+export function nodePreflightOffer(version: VerificationBinding['independentVerificationVersion'], command: string) {
+  return {
+    container: version === 5 || version === 6,
+    sandbox: version === 6 && testSelection(command)?.runner === 'node',
+  }
+}
+export function authorizedNodePreflight(binding: VerificationBinding) {
+  const { profile, testPlan } = binding
+  if (!binding.executionGranted || binding.manualValidationPlan || profile.kind === 'trusted_local' || profile.network !== 'none') return false
+  const command = binding.context.project.testCommand
+  const offer = nodePreflightOffer(binding.independentVerificationVersion, command)
+  if (profile.kind === 'container') return offer.container
+  return offer.sandbox && testPlan.profile.kind === 'os_sandbox' &&
+    testPlan.profile.network === 'none' && testPlan.args[1] === command
+}
+
 // An invalid plan can waste implementation and repair budgets. Keep the
 // generator's examples independent of both candidate files and host checks.
 export const NODE_CHECK_CONTRACT = [
@@ -162,8 +183,7 @@ export async function independentCheckRequest(session: NativeCodingSession, work
     const target = mentioned.find(file => /\.(?:test|spec)\.tsx?$/u.test(file))
     if (target && (manifest.dependencies?.vitest || manifest.devDependencies?.vitest)) source.adapter = { kind: 'vitest', directory: path.posix.dirname(target), extension: mentioned.some(file => file.endsWith('.test.tsx') || file.endsWith('.spec.tsx')) ? 'tsx' : 'ts' }
   }
-  if (!source.adapter && binding.independentVerificationVersion === 5 &&
-      binding.executionGranted && binding.profile.kind === 'container' && binding.profile.network === 'none') {
+  if (!source.adapter && authorizedNodePreflight(binding)) {
     source.nodeBaseline = true
   }
   checkedSource(source)
@@ -516,16 +536,26 @@ export function independentChecksFromResponse(source: IndependentCheckSource, re
 }
 
 const marker = (nonce: string) => `DEVFLOW_INDEPENDENT_${nonce}:`
-export function independentCheckResult(plan: FrozenIndependentChecks, nonce: string, receipt: { status: string; exitCode: number | null; output: string }): IndependentCheckResult {
+export function independentCheckResult(plan: FrozenIndependentChecks, nonce: string, receipt: { status: string; exitCode: number | null; output: string }, report?: (category: string) => void): IndependentCheckResult {
   const fallback: IndependentCheckResult = { planDigest: plan.digest, status: receipt.status === 'cancelled' ? 'cancelled' : receipt.status === 'timed_out' ? 'timed_out' : 'invalid', checkedCriteria: [], failedCriteria: [], invalidCriteria: plan.criteria.map(item => item.id) }
   const lines = receipt.output.split(/\r?\n/u).filter(line => line.startsWith(marker(nonce)))
-  if (lines.length !== 1) return fallback
+  if (lines.length !== 1) {
+    if (/^SyntaxError:/mu.test(receipt.output)) report?.('SyntaxError')
+    return fallback
+  }
   try {
-    const rows = JSON.parse(lines[0]!.slice(marker(nonce).length)) as Array<{ id: string; passed: boolean; assertions: number; invalid?: boolean }>
+    const rows = JSON.parse(lines[0]!.slice(marker(nonce).length)) as Array<{ id: string; passed: boolean; assertions: number; invalid?: boolean; reason?:unknown }>
     if (!Array.isArray(rows) || rows.length !== plan.criteria.length || new Set(rows.map(row => row.id)).size !== rows.length || rows.some(row => !plan.criteria.some(item => item.id === row.id) || typeof row.passed !== 'boolean' || !Number.isSafeInteger(row.assertions) || row.assertions < 0 || row.invalid !== undefined && typeof row.invalid !== 'boolean')) return fallback
     if (['cancelled', 'timed_out'].includes(receipt.status)) return fallback
     const invalid = rows.filter(row => row.invalid || row.assertions === 0).map(row => row.id)
-    const passed = rows.filter(row => row.passed && row.assertions > 0).map(row => row.id)
+    // The generated program runs in an untrusted workspace. Only a fixed
+    // category can reach the private author. Never forward the stack or log.
+    const problem = rows.find(row => row.invalid || row.assertions === 0)
+    if (problem && report) {
+      const reason = problem.reason
+      report(!problem.invalid ? 'NoAssertion' : typeof reason==='string' &&
+        ['MissingImport','UnknownBinding','TypeError','SyntaxError'].includes(reason) ? reason : 'RuntimeError')
+    }
     const failed = rows.filter(row => !row.passed && !invalid.includes(row.id)).map(row => row.id)
     return { planDigest: plan.digest, status: invalid.length || !failed.length && (receipt.status !== 'passed' || receipt.exitCode !== 0) ? 'invalid' : failed.length ? 'failed' : 'passed',
       checkedCriteria: rows.filter(row => row.assertions > 0 && !row.invalid).map(row => row.id), failedCriteria: failed, invalidCriteria: invalid }
@@ -536,7 +566,27 @@ export async function runIndependentChecks(input: { plan: FrozenIndependentCheck
   if (plan.adapter) return (await import('./native-coding-vitest-checks')).runVitestIndependentChecks({ ...input, plan })
   const fileName = `.devflow-independent-${codingDigest(input.operationId)}.mjs`, file = path.join(input.directory, fileName)
   const functions = plan.checks.map(item => `[${JSON.stringify(item.criterionId)}, async function(check) {\n${item.body}\n}]`).join(',\n')
-  const program = `const outcomes = [];\nfor (const [id, execute] of [${functions}]) {\n let assertions = 0; let passed = true; let invalid = false; const assertionFailure = new Error('Acceptance assertion failed');\n try { await execute(value => { assertions++; if (value !== true) { passed = false; throw assertionFailure; } }); } catch (error) { passed = false; invalid = error !== assertionFailure; }\n outcomes.push({ id, passed: passed && assertions > 0, assertions, invalid });\n}\nprocess.stdout.write('\\n' + ${JSON.stringify(marker(nonce))} + JSON.stringify(outcomes) + '\\n');\nif (outcomes.some(item => !item.passed)) process.exitCode = 1;\n`
+  const program = `const outcomes = [];
+for (const [id, execute] of [${functions}]) {
+  let assertions = 0, passed = true, invalid = false, reason;
+  const assertionFailure = new Error('Acceptance assertion failed');
+  try {
+    await execute(value => { assertions++; if (value !== true) { passed = false; throw assertionFailure; } });
+  } catch (error) {
+    passed = false;
+    invalid = error !== assertionFailure;
+    if (invalid) {
+      reason = error?.code === 'ERR_MODULE_NOT_FOUND' ? 'MissingImport'
+        : error instanceof ReferenceError ? 'UnknownBinding'
+        : error instanceof TypeError ? 'TypeError'
+        : error instanceof SyntaxError ? 'SyntaxError' : 'RuntimeError';
+    }
+  }
+  outcomes.push({ id, passed: passed && assertions > 0, assertions, invalid, reason });
+}
+process.stdout.write('\\n' + ${JSON.stringify(marker(nonce))} + JSON.stringify(outcomes) + '\\n');
+if (outcomes.some(item => !item.passed)) process.exitCode = 1;
+`
   // wx protects a candidate-owned path. Never overwrite or remove a pre-existing product file.
   await writeFile(file, program, { flag: 'wx', mode: 0o400 })
   try {
@@ -545,6 +595,7 @@ export async function runIndependentChecks(input: { plan: FrozenIndependentCheck
     const observed = await readFile(file, 'utf8')
     if (observed !== program) throw new Error('Independent check file changed during execution')
     const log = await input.runner.read(input.operationId, Math.max(0, receipt.outputBytes - 64000), 64000)
-    return independentCheckResult(plan, nonce, { ...receipt, output: log.output })
+    return independentCheckResult(plan, nonce, { ...receipt, output: log.output },
+      input.baselinePreflight && plan.nodeBaseline ? input.onDiagnostics : undefined)
   } finally { await rm(file, { force: true }) }
 }

@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { createOpenAiCompatibleAgentProvider } from '../../packages/shared/src/index.ts'
 import { experienceCases, schedule } from './experience-controls.ts'
 import { pairedResults } from './experience-pairs.ts'
-import { exerciseMemory } from './experience-experiment.mts'
+import { exerciseMemory, nodeProblems } from './experience-experiment.mts'
 import { fileSha, sha, readJson } from '../repository-evaluation/study.mjs'
 import { withLoopback, settings, weights } from '../repository-evaluation/local-server.mjs'
 import { model, transportBody, localEndpoint } from '../repository-evaluation/local-driver.mjs'
@@ -39,7 +39,7 @@ function implementation() {
 }
 function protocol() {
   return {
-    version: 1,
+    version: 2,
     node: process.version,
     model,
     settings,
@@ -58,6 +58,7 @@ function protocol() {
 export function verifyPairArchive(archive) {
   const { plan, digest, rows, summary } = archive
   if (
+    ![1, 2].includes(plan.version) ||
     sha(encode(plan)) !== digest ||
     !isDeepStrictEqual(plan.order, schedule()) ||
     plan.fixtures !== sha(encode(experienceCases)) ||
@@ -65,6 +66,21 @@ export function verifyPairArchive(archive) {
   )
     throw Error('Changed paired data')
   for (const row of rows) {
+    if (
+      plan.version === 2 &&
+      (!Array.isArray(row.preflights) ||
+        row.preflights.length > row.authors ||
+        !Array.isArray(row.preflightProblems) ||
+        row.preflightProblems.length !== row.preflights.filter((s) => s === 'invalid').length ||
+        row.preflightProblems.some((p) => !nodeProblems.includes(p)) ||
+        row.preflights.some((s) => !['valid', 'invalid', 'unavailable'].includes(s)) ||
+        (row.delivered && row.preflights.at(-1) !== 'valid') ||
+        (row.firstWriteStep !== null &&
+          (!Number.isSafeInteger(row.firstWriteStep) ||
+            row.firstWriteStep < 1 ||
+            row.firstWriteStep > row.actions.length)))
+    )
+      throw Error('Mismatched verification or first change')
     if (
       row.plan !== digest ||
       row.wireCalls < 1 ||

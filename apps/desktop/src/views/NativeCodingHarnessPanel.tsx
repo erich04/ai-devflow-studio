@@ -193,6 +193,9 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
         {profile === 'container' && snapshot.independentVerification.offlineNodeChecks
           ? '本次授权包括先用原始代码的独立副本，在断网容器内预检生成的 Node 检查。'
           : null}
+        {profile === 'os_sandbox' && network === 'none' && snapshot.independentVerification.sandboxNodeChecks
+          ? '本次授权包括先用原始代码的独立副本，在断网系统沙箱中预检生成的 Node 检查。'
+          : null}
       </p>}
       <p>输入快照包含当前目录中的源文件与新增文件。新任务排除 .env、.env.*、.aws、.ssh、credentials、依赖和缓存目录，其他文件仍可能包含敏感信息。摘要：{snapshot.execution?.inputDigest}</p>
       {snapshot.execution?.dirtyPaths?.length ? <details open><summary>这次一并纳入的现有改动（授权即确认此输入）</summary><pre>{snapshot.execution.dirtyPaths.join('\n')}</pre></details> : null}

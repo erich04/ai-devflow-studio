@@ -37,13 +37,17 @@ const commands = {
     /(?:自定义|额外|其他|指定|单独|手动|调试|终端|另一条)(?:执行|运行|的)?命令|\b(?:run_command|(?:custom|extra|other|additional|shell|specific|separate|manual) (?:\w+ )?command|terminal|shell|lint|typecheck)\b/iu,
 }
 
+function deferredGroups(fileCount: number, separateCommands: boolean) {
+  if (fileCount <= directoryPageSize) return separateCommands ? [commands] : []
+  return separateCommands ? [...groups, commands] : groups
+}
+
 // Registration happens after capability and role filtering. No family can
 // introduce a new tool. When the host already has a plan that includes
 // matching new tests, keep custom commands discoverable on small repos too.
 export function toolMenu(names: string[], fileCount: number, preferPlan = false) {
   const separate = preferPlan && names.includes('run_command') && names.includes('run_test_plan')
-  if (!separate && fileCount <= directoryPageSize) return
-  const rows = (separate ? [...groups, commands] : groups)
+  const rows = deferredGroups(fileCount, separate)
     .map((g) => ({ key: g.key, tools: g.names.filter((name) => names.includes(name)) }))
     .filter((g) => g.tools.length)
   if (!separate && rows.length < 3) return
@@ -70,10 +74,12 @@ export function offeredTools(session: NativeCodingSession, tools: ReadOnlyFuncti
   const request = activeRequest(session)
   // Append families in discovery order. Loading the next group should not
   // reorder earlier definitions in a provider's cached prefix.
-  const available =
-    session.binding?.includeNewTests && tools.some((t) => t.function.name === 'run_test_plan')
-      ? [...groups, commands]
-      : groups
+  const available = deferredGroups(
+    session.binding?.input?.fileCount ?? Infinity,
+    session.binding?.includeNewTests === true &&
+      tools.some((t) => t.function.name === 'run_test_plan') &&
+      tools.some((t) => t.function.name === 'run_command'),
+  )
   const families = new Map(available.flatMap((g) => g.names.map((n) => [n, g.key] as const)))
   const loaded = new Set<string>()
   function include(key: string) {

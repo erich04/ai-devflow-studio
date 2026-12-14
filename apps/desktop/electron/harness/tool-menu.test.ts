@@ -93,6 +93,11 @@ const opened = {
 
 it('never registers capabilities missing from the host, or enables a small catalog', () => {
   expect(toolMenu(names, 200)).toBeUndefined()
+  const withTests = [...names, 'run_command', 'run_test_plan']
+  expect(toolMenu(withTests, 200, true)?.selector.enum).toEqual(['commands', 'all'])
+  expect(toolMenu(withTests, 201, true)?.selector.enum).toEqual(
+    expect.arrayContaining(['history', 'team', 'commands']),
+  )
   expect(toolMenu(['read_file', 'delegate_task', 'list_skills'], 3000)).toBeUndefined()
   const menu = toolMenu(names, 201)!
   expect(menu.description).not.toMatch(/call_mcp|web_search|merge_task/)
@@ -185,6 +190,9 @@ it.each([
       await f.authorize({ profile: 'os_sandbox', network: 'none', includeNewTests: true })
       await f.executor.settled('coding')
       expect(offered(seen[0]!)).toContain('run_test_plan')
+      // A small repository already exposes these actions. Opting in to the
+      // host test plan should only move custom commands behind discovery.
+      expect(offered(seen[0]!)).toEqual(expect.arrayContaining(['rename_file', 'delete_file', 'delegate_task']))
       expect(offered(seen[0]!).includes('run_command')).toBe(explicit)
       expect(offered(seen[0]!)).toContain('load_tools')
       const plan = seen[0]!.tools.find((t) => t.function.name === 'run_test_plan')!
