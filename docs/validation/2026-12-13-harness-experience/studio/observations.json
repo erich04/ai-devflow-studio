@@ -1,0 +1,900 @@
+{
+  "id": "identifier-search",
+  "commit": "1283359b82c081144fad14380079a5aaf9cf67fe",
+  "tree": "2fc58d7e874e17af295cbe78623f422bb18a944d",
+  "files": 2772,
+  "task": "74ebd324b73e05e480941aa8ee37477813db59690c899c5936a3886a07d23520",
+  "contract": "4176c5fe90fcbfefb51f6c2b2f5d7c5268208421c0fcb451ac1515f9ba0a6bdb",
+  "withheld": "15d6f885f3be4494bc52fbbc477f3d9519233f7b605212b12eb36ae546510460",
+  "tests": [
+    "022a3d2bb926eebeac74f94ee06a111849f0f13e6b3a447c302c26cc2ce3c7d2",
+    "420bf6a4bd977019a57798e779c080295fa31709ddd443ee24e966d3f2658884"
+  ],
+  "maxCalls": 48,
+  "maxSteps": 48,
+  "limitMs": 1500000,
+  "ceilingCny": 4.5,
+  "base": {
+    "code": 1,
+    "timedOut": false,
+    "caseDigest": "514918ad0b2e374c255c83f85308754635d8e0447cc4cbe4f6755cc9ca47059c",
+    "total": 27,
+    "green": 20,
+    "red": 7,
+    "skipped": 0,
+    "passed": false,
+    "failedAssertions": 7,
+    "reproduced": true,
+    "reportDigest": "edf84277a5488d59af5f074983419093f45b580a7b359ab7a7eb9f1fcd45dcb2",
+    "logDigest": "7c2a343f158667c0319cbf81d6786d1bf75be71d6d20dadff5a1759ddb2a3366"
+  },
+  "review": {
+    "cases": "86d8f472932e17a722487d350017a97a2f080fff0d81d0330388719d49354f4f",
+    "baseline": {
+      "report": "1a815ea93fe9159fa3573bf2a48987da8b5dbb4b0ab5ef39509c252aaa87676c",
+      "green": 4,
+      "total": 4
+    }
+  },
+  "rows": [
+    {
+      "label": "liveIdGiven",
+      "plan": "c95ccf79db54c3bb2575eff5ff84d3f5e7cbabbfb62246b712adf581a60ce0ae",
+      "runtime": "1283359b82c081144fad14380079a5aaf9cf67fe",
+      "receipt": "297abe45fc5f16c5c6d10ba4b4e00d27d08519b64712bf70d17294c5cb2e33c3",
+      "mode": "given",
+      "status": "completed",
+      "charge": {
+        "tier": "upper_bound",
+        "knownCostCny": 0.5669464,
+        "reservedCny": 0,
+        "accountedCny": 0.5669464
+      },
+      "calls": 17,
+      "elapsedMs": 342227,
+      "activity": {
+        "firstWrite": {
+          "lowerMs": 231413,
+          "upperMs": 232360
+        },
+        "timing": {
+          "firstOfferMs": 299481,
+          "authorCalls": 0,
+          "completeAuthorCalls": 0,
+          "authorRequestMs": 0,
+          "overlappingCodingMs": 0,
+          "afterFirstOfferMs": 0
+        },
+        "transport": {
+          "checked": 17,
+          "bytes": 2451252,
+          "masked": 11,
+          "withheld": 0
+        }
+      },
+      "scripted": 6,
+      "human": 0,
+      "permissionPrompts": 2,
+      "strict": false,
+      "testRuns": [
+        0
+      ],
+      "sourceWrites": {
+        "full": 2,
+        "patch": 0,
+        "extra": 0,
+        "isolated": 0
+      },
+      "submissions": 1,
+      "originalMissingCall": false,
+      "correctedTest": false,
+      "host": null,
+      "independent": [
+        {
+          "status": "passed",
+          "criteria": 1
+        }
+      ],
+      "claimed": true,
+      "technicalCompletion": false,
+      "grade": {
+        "seal": "168c2ab69a241f7aa790f09b9bd029956762a2f57276241cdf8aa659d0192e8b",
+        "tested": "delivery",
+        "same": true,
+        "delivered": true,
+        "changes": [
+          {
+            "path": "apps/desktop/electron/harness/identifier-query.test.ts",
+            "kind": "added",
+            "before": null,
+            "after": "55cfab7b57f741bc6f5cfbb0e5b1f1fc56ed43a5fc5df63bbb10f7f9f9eee110"
+          },
+          {
+            "path": "apps/desktop/electron/harness/nearby-lines.ts",
+            "kind": "modified",
+            "before": "6d8743ae09a2f1fcc9397faf82742944297220596f657e4e003cd49fa25c2299",
+            "after": "9013b9c0f5e9ef2a4ac9600b0096c831f7b405d8ad698b820283c5c66c5d1ea0"
+          },
+          {
+            "path": "packages/shared/src/memory-relevance.ts",
+            "kind": "modified",
+            "before": "27cb5bf9469564676c6bcd387b06273d148bafc9e3b217461f6bd92559f42073",
+            "after": "f9d4cc1a680c5de05f4c9b729c7f534eb1001d0950bb07067c07a0e085a60913"
+          }
+        ],
+        "checks": {
+          "before": {
+            "code": 1,
+            "timedOut": false,
+            "caseDigest": "060a79fc42ec79f4ecc8dcf61f81f3fd499b4c5d6d05df1da37879ebb7271fc3",
+            "total": 7,
+            "green": 2,
+            "red": 5,
+            "failedAssertions": 4,
+            "reportDigest": "6d2517b44554113dfa73d7b355b7fa4f810ff5444cecf74dc7570c964113082d",
+            "passed": false,
+            "skipped": 0,
+            "reproduced": false
+          },
+          "after": {
+            "code": 1,
+            "timedOut": false,
+            "caseDigest": "060a79fc42ec79f4ecc8dcf61f81f3fd499b4c5d6d05df1da37879ebb7271fc3",
+            "total": 7,
+            "green": 6,
+            "red": 1,
+            "failedAssertions": 1,
+            "reportDigest": "44afb92a2bb475ab848e78a6ad052633678186fc321117206b59b0d501b107ce",
+            "passed": false,
+            "skipped": 0,
+            "reproduced": true
+          },
+          "effective": false,
+          "public": {
+            "code": 0,
+            "timedOut": false,
+            "caseDigest": "4f2330050773081ff1b32826a98ba51b4301a417261f051414cb4564e9dea557",
+            "total": 15,
+            "green": 15,
+            "red": 0,
+            "failedAssertions": 0,
+            "reportDigest": "1e1cc87e0b5e7f722512591f5f30b5b2f5a641fa5caa4f7dacff07190468144a",
+            "passed": true,
+            "skipped": 0,
+            "reproduced": false
+          },
+          "types": null,
+          "independent": {
+            "code": 1,
+            "timedOut": false,
+            "caseDigest": "514918ad0b2e374c255c83f85308754635d8e0447cc4cbe4f6755cc9ca47059c",
+            "total": 27,
+            "green": 26,
+            "red": 1,
+            "failedAssertions": 1,
+            "reportDigest": "a99724f3bde8894188b43d084dc124348fb660aa0e45744f1078246ca0e16d4a",
+            "passed": false,
+            "skipped": 0,
+            "reproduced": true
+          },
+          "sameTests": true,
+          "counts": {
+            "memory-relevance.test.ts": [
+              11,
+              11
+            ],
+            "identifier-contract.test.ts": [
+              4,
+              4
+            ],
+            "identifier-withheld.test.ts": [
+              7,
+              8
+            ],
+            "nearby-lines.test.ts": [
+              4,
+              4
+            ]
+          }
+        }
+      },
+      "review": null
+    },
+    {
+      "label": "liveIdAuto",
+      "plan": "ab8d15e8dfc1d59f09b62b10b73ce971379ca60de1457f23b2ffdb7e17ebbd35",
+      "runtime": "1283359b82c081144fad14380079a5aaf9cf67fe",
+      "receipt": "2b7e02aa42f92f317a4ce415437d8071d007302b0cdcc0172710c313d399cfb6",
+      "mode": "automatic",
+      "status": "interrupted",
+      "charge": {
+        "tier": "upper_bound",
+        "knownCostCny": 0.64072688,
+        "reservedCny": 0,
+        "accountedCny": 0.64072688
+      },
+      "calls": 17,
+      "reason": "independent_verification_plan_invalid",
+      "exception": "native_tool_cancelled",
+      "elapsedMs": 183841,
+      "activity": {
+        "firstWrite": {
+          "lowerMs": 173679,
+          "upperMs": 175424
+        },
+        "timing": {
+          "firstOfferMs": null,
+          "authorCalls": 4,
+          "completeAuthorCalls": 4,
+          "authorRequestMs": 138616,
+          "overlappingCodingMs": 132337,
+          "afterFirstOfferMs": null
+        },
+        "transport": {
+          "checked": 17,
+          "bytes": 1418327,
+          "masked": 0,
+          "withheld": 103
+        }
+      },
+      "preflight": {
+        "attempts": 4,
+        "retained": 3,
+        "total": 4
+      },
+      "scripted": 2,
+      "human": 0,
+      "technicalCompletion": false,
+      "grade": null
+    },
+    {
+      "label": "liveIdStrictGiven",
+      "plan": "a1cd4ba53b8ffc0bf88ef2ed19b060b0b9dd52090fe158b96c710d14b2ed51f8",
+      "runtime": "662813fa67e7f105e759393f9c62592c1485368c",
+      "receipt": "7cbe248df62598cd372d7066a0b505347291ee104772bb5193f55a37d2244c36",
+      "mode": "given",
+      "status": "completed",
+      "charge": {
+        "tier": "upper_bound",
+        "knownCostCny": 0.47861392,
+        "reservedCny": 0,
+        "accountedCny": 0.47861392
+      },
+      "calls": 15,
+      "elapsedMs": 359092,
+      "activity": {
+        "firstWrite": {
+          "lowerMs": 174807,
+          "upperMs": 175664
+        },
+        "timing": {
+          "firstOfferMs": 232368,
+          "authorCalls": 0,
+          "completeAuthorCalls": 0,
+          "authorRequestMs": 0,
+          "overlappingCodingMs": 0,
+          "afterFirstOfferMs": 0
+        },
+        "transport": {
+          "checked": 15,
+          "bytes": 1721225,
+          "masked": 9,
+          "withheld": 0
+        }
+      },
+      "scripted": 4,
+      "human": 0,
+      "permissionPrompts": 1,
+      "strict": true,
+      "testRuns": [
+        0
+      ],
+      "sourceWrites": {
+        "full": 2,
+        "patch": 0,
+        "extra": 0,
+        "isolated": 0
+      },
+      "submissions": 1,
+      "originalMissingCall": false,
+      "correctedTest": false,
+      "host": {
+        "controls": 15,
+        "newTests": 8,
+        "failedBefore": 5,
+        "runs": 4,
+        "caseDigest": "fef772c8962a561cf54144ed3c0b8738f334726388f83b7cf975cc190108f44f"
+      },
+      "independent": [
+        {
+          "status": "passed",
+          "criteria": 1
+        }
+      ],
+      "claimed": true,
+      "technicalCompletion": true,
+      "grade": {
+        "seal": "90d952aacd05a5769828ea97d9aaefe4e12d7ec0c329ecbf7022b80b3f1c8803",
+        "tested": "delivery",
+        "same": true,
+        "delivered": true,
+        "changes": [
+          {
+            "path": "apps/desktop/electron/harness/identifier-query.test.ts",
+            "kind": "added",
+            "before": null,
+            "after": "4fc6c815dc1c41bd63c32da6b6959383ea577d2b2ffd0fe1af36c64e98c61c89"
+          },
+          {
+            "path": "apps/desktop/electron/harness/nearby-lines.ts",
+            "kind": "modified",
+            "before": "6d8743ae09a2f1fcc9397faf82742944297220596f657e4e003cd49fa25c2299",
+            "after": "73250ce0e94863de1372934c3397b25bbd9575b0736fa1268f84ab2f208aa366"
+          },
+          {
+            "path": "packages/shared/src/memory-relevance.ts",
+            "kind": "modified",
+            "before": "27cb5bf9469564676c6bcd387b06273d148bafc9e3b217461f6bd92559f42073",
+            "after": "7fe9472a5d14e52cbdc2f0e3f63d9a3c7b9bbd1a0a8c52387e20fc09517deadb"
+          }
+        ],
+        "checks": {
+          "before": {
+            "code": 1,
+            "timedOut": false,
+            "caseDigest": "2137e0822bfdc850f5b371210755b4555894f58becb63951ffa038529fe3f4c9",
+            "total": 8,
+            "green": 3,
+            "red": 5,
+            "failedAssertions": 5,
+            "reportDigest": "4ac7eef845d55606230ded2d1cb05b8553357ebe83f4773aa3b44b266c598fee",
+            "passed": false,
+            "skipped": 0,
+            "reproduced": true
+          },
+          "after": {
+            "code": 0,
+            "timedOut": false,
+            "caseDigest": "2137e0822bfdc850f5b371210755b4555894f58becb63951ffa038529fe3f4c9",
+            "total": 8,
+            "green": 8,
+            "red": 0,
+            "failedAssertions": 0,
+            "reportDigest": "81cf50eda2945db6237080e7ac023771ac6ef25c219456e400a399a3742e91f9",
+            "passed": true,
+            "skipped": 0,
+            "reproduced": false
+          },
+          "effective": true,
+          "public": {
+            "code": 0,
+            "timedOut": false,
+            "caseDigest": "4f2330050773081ff1b32826a98ba51b4301a417261f051414cb4564e9dea557",
+            "total": 15,
+            "green": 15,
+            "red": 0,
+            "failedAssertions": 0,
+            "reportDigest": "a4e74415c29d323f2f8b3bb7a5d725bfb6125fd4a1caad1b26a0b51975fde370",
+            "passed": true,
+            "skipped": 0,
+            "reproduced": false
+          },
+          "types": {
+            "code": 0,
+            "signal": null,
+            "timedOut": false,
+            "digest": "1e837da553ae7e8f89c84eb24d0f4ae57ece951fb814fdb730542b35215471e7"
+          },
+          "independent": {
+            "code": 0,
+            "timedOut": false,
+            "caseDigest": "514918ad0b2e374c255c83f85308754635d8e0447cc4cbe4f6755cc9ca47059c",
+            "total": 27,
+            "green": 27,
+            "red": 0,
+            "failedAssertions": 0,
+            "reportDigest": "d358ef18ce086d7fecd778d7f9d552d498f28fcea902621c2da9aad165b40e06",
+            "passed": true,
+            "skipped": 0,
+            "reproduced": false
+          },
+          "sameTests": true,
+          "counts": {
+            "memory-relevance.test.ts": [
+              11,
+              11
+            ],
+            "identifier-contract.test.ts": [
+              4,
+              4
+            ],
+            "identifier-withheld.test.ts": [
+              8,
+              8
+            ],
+            "nearby-lines.test.ts": [
+              4,
+              4
+            ]
+          }
+        }
+      },
+      "review": {
+        "report": "65c1f24fc3f98b9b772e1879af82d1586460f13492cb07da1b59eb0a2f255223",
+        "green": 0,
+        "total": 4
+      }
+    },
+    {
+      "label": "liveIdStrictAuto",
+      "plan": "40555d141a0c30e7a8a75ae94bf37cf29bf6311cdf3cf18ea1ab2abfbfbf0dc2",
+      "runtime": "662813fa67e7f105e759393f9c62592c1485368c",
+      "receipt": "3cf1c269e0f39ac28a005daf1da3e1637a213cfc2721560514f12bd80b024ece",
+      "mode": "automatic",
+      "status": "completed",
+      "charge": {
+        "tier": "upper_bound",
+        "knownCostCny": 0.958289527,
+        "reservedCny": 0,
+        "accountedCny": 0.958289527
+      },
+      "calls": 28,
+      "elapsedMs": 372263,
+      "activity": {
+        "firstWrite": {
+          "lowerMs": 70896,
+          "upperMs": 71745
+        },
+        "timing": {
+          "firstOfferMs": 209051,
+          "authorCalls": 4,
+          "completeAuthorCalls": 4,
+          "authorRequestMs": 177456,
+          "overlappingCodingMs": 143495,
+          "afterFirstOfferMs": 0
+        },
+        "transport": {
+          "checked": 28,
+          "bytes": 3528481,
+          "masked": 21,
+          "withheld": 158
+        }
+      },
+      "scripted": 2,
+      "human": 0,
+      "permissionPrompts": 0,
+      "strict": true,
+      "testRuns": [
+        1,
+        0,
+        0
+      ],
+      "sourceWrites": {
+        "full": 0,
+        "patch": 3,
+        "extra": 0,
+        "isolated": 0
+      },
+      "submissions": 2,
+      "originalMissingCall": true,
+      "correctedTest": true,
+      "host": {
+        "controls": 15,
+        "newTests": 9,
+        "failedBefore": 4,
+        "runs": 4,
+        "caseDigest": "b9c30c68de02cb439ad683d5e7e7a16aa945d45759fbae7443b996deb9dc9f91"
+      },
+      "independent": [
+        {
+          "status": "passed",
+          "criteria": 4
+        }
+      ],
+      "claimed": true,
+      "technicalCompletion": true,
+      "grade": {
+        "seal": "6b17401ec1689f83924ee6f7cd5a9853d4e13820bd67555ff0922bbd6e838100",
+        "tested": "delivery",
+        "same": true,
+        "delivered": true,
+        "changes": [
+          {
+            "path": "apps/desktop/electron/harness/identifier-query.test.ts",
+            "kind": "added",
+            "before": null,
+            "after": "2cc71e5691b4aea0a3bbb885dcc55b210ad7fba00b5a028e8f3808a248c0d9bd"
+          },
+          {
+            "path": "apps/desktop/electron/harness/nearby-lines.ts",
+            "kind": "modified",
+            "before": "6d8743ae09a2f1fcc9397faf82742944297220596f657e4e003cd49fa25c2299",
+            "after": "0477ec032f2ca1a2693a12e6dcd2016a4485de553afab880504702c0bbd4139e"
+          },
+          {
+            "path": "packages/shared/src/memory-relevance.ts",
+            "kind": "modified",
+            "before": "27cb5bf9469564676c6bcd387b06273d148bafc9e3b217461f6bd92559f42073",
+            "after": "f069b510c85f9391ed0e3738bce1c6a5dd0c65d874ca677a2508d7ca9612109d"
+          }
+        ],
+        "checks": {
+          "before": {
+            "code": 1,
+            "timedOut": false,
+            "caseDigest": "31efe2ce2c3d86dd92452489689b4ea53ee2c0943eacf24f061b3b08eca0c134",
+            "total": 9,
+            "green": 5,
+            "red": 4,
+            "failedAssertions": 4,
+            "reportDigest": "ae439b53642cbd8eada20dde55408cf72cbb43d5cb63cf6fab2507bb7ad97496",
+            "passed": false,
+            "skipped": 0,
+            "reproduced": true
+          },
+          "after": {
+            "code": 0,
+            "timedOut": false,
+            "caseDigest": "31efe2ce2c3d86dd92452489689b4ea53ee2c0943eacf24f061b3b08eca0c134",
+            "total": 9,
+            "green": 9,
+            "red": 0,
+            "failedAssertions": 0,
+            "reportDigest": "1a52a9cf24cca0a928567f7b3e867d2d14d6170ee88d32f36d7788149965072a",
+            "passed": true,
+            "skipped": 0,
+            "reproduced": false
+          },
+          "effective": true,
+          "public": {
+            "code": 0,
+            "timedOut": false,
+            "caseDigest": "4f2330050773081ff1b32826a98ba51b4301a417261f051414cb4564e9dea557",
+            "total": 15,
+            "green": 15,
+            "red": 0,
+            "failedAssertions": 0,
+            "reportDigest": "ee02f660d753235fc4732f31d8a947b3fb732ed9a8d6f8ca76000475d3c3913a",
+            "passed": true,
+            "skipped": 0,
+            "reproduced": false
+          },
+          "types": {
+            "code": 0,
+            "signal": null,
+            "timedOut": false,
+            "digest": "357fa46690922c3e31a8fd2cb580e73803b0fa1803f1f0bd87d7a347e732f4cb"
+          },
+          "independent": {
+            "code": 0,
+            "timedOut": false,
+            "caseDigest": "514918ad0b2e374c255c83f85308754635d8e0447cc4cbe4f6755cc9ca47059c",
+            "total": 27,
+            "green": 27,
+            "red": 0,
+            "failedAssertions": 0,
+            "reportDigest": "b26663b6b98a63f459a48f559cefe6f782b93d883c4526c12b9bfa26f5ee7ae1",
+            "passed": true,
+            "skipped": 0,
+            "reproduced": false
+          },
+          "sameTests": true,
+          "counts": {
+            "memory-relevance.test.ts": [
+              11,
+              11
+            ],
+            "identifier-contract.test.ts": [
+              4,
+              4
+            ],
+            "identifier-withheld.test.ts": [
+              8,
+              8
+            ],
+            "nearby-lines.test.ts": [
+              4,
+              4
+            ]
+          }
+        }
+      },
+      "review": {
+        "report": "7ccc2ff1467d8402a82445f6500a983f6567223c8299e2a4a75a2e21ee618eab",
+        "green": 4,
+        "total": 4
+      }
+    },
+    {
+      "label": "liveIdStrictPatch",
+      "plan": "5bd175d3e94f0f3fd046f81968720240be932e90bb705fd69df2dc006ccbcb5a",
+      "runtime": "b31af9bdb571bf26926303b053b0693b844c7d23",
+      "receipt": "a7c314f31fce21a730cc7b6b54828bfe2c92bfeecfb37ab6c374196a5796db8e",
+      "mode": "given",
+      "status": "completed",
+      "charge": {
+        "tier": "upper_bound",
+        "knownCostCny": 0.62747328,
+        "reservedCny": 0,
+        "accountedCny": 0.62747328
+      },
+      "calls": 21,
+      "elapsedMs": 418220,
+      "activity": {
+        "firstWrite": {
+          "lowerMs": 167877,
+          "upperMs": 168784
+        },
+        "timing": {
+          "firstOfferMs": 250921,
+          "authorCalls": 0,
+          "completeAuthorCalls": 0,
+          "authorRequestMs": 0,
+          "overlappingCodingMs": 0,
+          "afterFirstOfferMs": 0
+        },
+        "transport": {
+          "checked": 21,
+          "bytes": 3527482,
+          "masked": 4,
+          "withheld": 84
+        }
+      },
+      "scripted": 2,
+      "human": 0,
+      "permissionPrompts": 0,
+      "strict": true,
+      "testRuns": [
+        1,
+        0,
+        0
+      ],
+      "sourceWrites": {
+        "full": 2,
+        "patch": 1,
+        "extra": 0,
+        "isolated": 3
+      },
+      "submissions": 2,
+      "originalMissingCall": true,
+      "correctedTest": true,
+      "host": {
+        "controls": 15,
+        "newTests": 4,
+        "failedBefore": 3,
+        "runs": 4,
+        "caseDigest": "f0724866dda1b62d13f0037ee5a58c953f5f40a26580583e19bf72089551d9fe"
+      },
+      "independent": [
+        {
+          "status": "passed",
+          "criteria": 1
+        }
+      ],
+      "claimed": true,
+      "technicalCompletion": true,
+      "grade": {
+        "seal": "239f13133253acac034e9958e910e39b9afe0e1a20b1af9cb240c88f704e4791",
+        "tested": "delivery",
+        "same": true,
+        "delivered": true,
+        "changes": [
+          {
+            "path": "apps/desktop/electron/harness/identifier-query.test.ts",
+            "kind": "added",
+            "before": null,
+            "after": "a51f067003781da6aac4064881846fe8601de6912feee9e80ee5055aaace785e"
+          },
+          {
+            "path": "apps/desktop/electron/harness/nearby-lines.ts",
+            "kind": "modified",
+            "before": "6d8743ae09a2f1fcc9397faf82742944297220596f657e4e003cd49fa25c2299",
+            "after": "6c607bf162d9362d81f702c1bdab021f3cf27c98056606a7772d5730f49174fe"
+          },
+          {
+            "path": "packages/shared/src/memory-relevance.ts",
+            "kind": "modified",
+            "before": "27cb5bf9469564676c6bcd387b06273d148bafc9e3b217461f6bd92559f42073",
+            "after": "fdc3229f5682837ce1d25f1580564d43b4d838ca2fc26cc932711fb104b54e70"
+          }
+        ],
+        "checks": {
+          "before": {
+            "code": 1,
+            "timedOut": false,
+            "caseDigest": "42fee17948fc3aa9a44a29e6ef5c497e3fcff8cb6b4b7e1be65bd57eff90b6b9",
+            "total": 4,
+            "green": 1,
+            "red": 3,
+            "failedAssertions": 3,
+            "reportDigest": "ed56d35e5b7af54d1763fddcde230aa27cebac639828e6fa47f1e8f8b6066d64",
+            "passed": false,
+            "skipped": 0,
+            "reproduced": true
+          },
+          "after": {
+            "code": 0,
+            "timedOut": false,
+            "caseDigest": "42fee17948fc3aa9a44a29e6ef5c497e3fcff8cb6b4b7e1be65bd57eff90b6b9",
+            "total": 4,
+            "green": 4,
+            "red": 0,
+            "failedAssertions": 0,
+            "reportDigest": "0db4102f7dc6e006deb2556713b594f19eb15e521790d0809d0d60490659c14a",
+            "passed": true,
+            "skipped": 0,
+            "reproduced": false
+          },
+          "effective": true,
+          "public": {
+            "code": 0,
+            "timedOut": false,
+            "caseDigest": "4f2330050773081ff1b32826a98ba51b4301a417261f051414cb4564e9dea557",
+            "total": 15,
+            "green": 15,
+            "red": 0,
+            "failedAssertions": 0,
+            "reportDigest": "e2a670a0bc32f28c210d1559adb92313009ac41ac068d0452f6bd7325d023328",
+            "passed": true,
+            "skipped": 0,
+            "reproduced": false
+          },
+          "types": {
+            "code": 0,
+            "signal": null,
+            "timedOut": false,
+            "digest": "14f80471726cf90c83d81cd0f5d9665ff1da58c0100a269ec59544e4eeb32271"
+          },
+          "independent": {
+            "code": 0,
+            "timedOut": false,
+            "caseDigest": "514918ad0b2e374c255c83f85308754635d8e0447cc4cbe4f6755cc9ca47059c",
+            "total": 27,
+            "green": 27,
+            "red": 0,
+            "failedAssertions": 0,
+            "reportDigest": "dcf8ba024c8adbb58ee7e06bde6c0fd9eb5d10464d1a69cf0198beb22d4d6745",
+            "passed": true,
+            "skipped": 0,
+            "reproduced": false
+          },
+          "sameTests": true,
+          "counts": {
+            "memory-relevance.test.ts": [
+              11,
+              11
+            ],
+            "identifier-contract.test.ts": [
+              4,
+              4
+            ],
+            "identifier-withheld.test.ts": [
+              8,
+              8
+            ],
+            "nearby-lines.test.ts": [
+              4,
+              4
+            ]
+          }
+        }
+      },
+      "review": {
+        "report": "22ca945a54a0221fcc40c17a3b59afaf9b93a93a235595fa5db3d8aeb80db6f7",
+        "green": 3,
+        "total": 4
+      }
+    }
+  ],
+  "totals": {
+    "requests": 98,
+    "cny": 3.272050007,
+    "reservedCny": 0
+  },
+  "integrated": {
+    "from": "liveIdStrictAuto",
+    "delivered": "6c0aaba217fb5bcd394ca17c884adf49e795b034",
+    "reviewed": "29632560f4f936c315a5337e0946dc117b79d8eb",
+    "changes": [
+      {
+        "path": "apps/desktop/electron/harness/identifier-query.test.ts",
+        "kind": "added",
+        "before": null,
+        "after": "87979ac838e948fb6b655e1abdda5db48a632609c3aa41212b3c8ad2721f69f3"
+      },
+      {
+        "path": "apps/desktop/electron/harness/nearby-lines.ts",
+        "kind": "modified",
+        "before": "6d8743ae09a2f1fcc9397faf82742944297220596f657e4e003cd49fa25c2299",
+        "after": "0477ec032f2ca1a2693a12e6dcd2016a4485de553afab880504702c0bbd4139e"
+      },
+      {
+        "path": "packages/shared/src/memory-relevance.ts",
+        "kind": "modified",
+        "before": "27cb5bf9469564676c6bcd387b06273d148bafc9e3b217461f6bd92559f42073",
+        "after": "5481f42296cc75cf2ad3ca1f8e0a0354ebaeae103553ef1a9990fad2d0b15c2b"
+      }
+    ],
+    "checks": {
+      "before": {
+        "code": 1,
+        "timedOut": false,
+        "caseDigest": "db2c7e0ccf8b6cfc200151e86a24f3e92f91635c9bcac47486b9180428521d6c",
+        "total": 13,
+        "green": 9,
+        "red": 4,
+        "failedAssertions": 4,
+        "reportDigest": "d71e126f631000a07076a6b95e5d9911e376417d5cb7f89eee9ecb6e84a462a9",
+        "passed": false,
+        "skipped": 0,
+        "reproduced": true
+      },
+      "after": {
+        "code": 0,
+        "timedOut": false,
+        "caseDigest": "db2c7e0ccf8b6cfc200151e86a24f3e92f91635c9bcac47486b9180428521d6c",
+        "total": 13,
+        "green": 13,
+        "red": 0,
+        "failedAssertions": 0,
+        "reportDigest": "3962ad7a795c26b642b3825cdfb5739c63efd6a5fa17c1de4b2e58e9ee488bef",
+        "passed": true,
+        "skipped": 0,
+        "reproduced": false
+      },
+      "effective": true,
+      "public": {
+        "code": 0,
+        "timedOut": false,
+        "caseDigest": "4f2330050773081ff1b32826a98ba51b4301a417261f051414cb4564e9dea557",
+        "total": 15,
+        "green": 15,
+        "red": 0,
+        "failedAssertions": 0,
+        "reportDigest": "76dea4b8fdb0a9e947681631aa4dd56f249cfe5ac9113236ca92661b611f54d4",
+        "passed": true,
+        "skipped": 0,
+        "reproduced": false
+      },
+      "types": {
+        "code": 0,
+        "signal": null,
+        "timedOut": false,
+        "digest": "a8dc5fead5b3b73109ae7871fe6f83f86c698a5566c8a2b63f4d615d01f055c7"
+      },
+      "independent": {
+        "code": 0,
+        "timedOut": false,
+        "caseDigest": "514918ad0b2e374c255c83f85308754635d8e0447cc4cbe4f6755cc9ca47059c",
+        "total": 27,
+        "green": 27,
+        "red": 0,
+        "failedAssertions": 0,
+        "reportDigest": "5e16fe132ab39459f16fd936b06cb8f9e8fbd2d7c966decf04039d8b69c5f2a2",
+        "passed": true,
+        "skipped": 0,
+        "reproduced": false
+      },
+      "sameTests": true,
+      "counts": {
+        "memory-relevance.test.ts": [
+          11,
+          11
+        ],
+        "identifier-contract.test.ts": [
+          4,
+          4
+        ],
+        "identifier-withheld.test.ts": [
+          8,
+          8
+        ],
+        "nearby-lines.test.ts": [
+          4,
+          4
+        ]
+      }
+    },
+    "seal": "d91783c0842b1c99bf1e7a169b932dcc2b4a3d4b6a98fab4bf0834b8ad495844"
+  }
+}

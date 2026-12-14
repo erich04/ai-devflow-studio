@@ -3,6 +3,9 @@ import { rankMemoryByRelevance, tokenizeMemoryText, type DiscussionSearchStats, 
 import { HindsightError, type HindsightClient, type HindsightMemory } from './hindsight-client'
 import { RECALL_DEADLINE_MS, rerankMemoryLanes, type RerankStrategy } from './project-memory-rerank'
 import type { LocalStore } from './local-store'
+import { withinRecallQuery } from './harness/related-incident'
+import { experienceIntent } from './harness/experience-catalog'
+import { passingCitation } from './project-memory-feedback'
 import { activeProjectMemoryConfiguration } from './project-memory-capture'
 import { essentialsReview } from './project-memory-review'
 import { expiredDuringRead, governRecalledMemories, validateMemorySources, resolveAssignments, memoryFingerprint, projectMemoryBindingDigest as bindingDigest } from './project-memory-governance'
@@ -42,7 +45,7 @@ const SEARCH_MAX_TOKENS = 4_096
  */
 const recallTokens = (budget: MemoryRecallBudget) => Math.min(8_192, Math.max(1_024, budget.maxBytes))
 
-export type ProjectMemoryRecallItem = { id: string; statement: string; contentDigest: string; statementDigest?: string }
+export type ProjectMemoryRecallItem = { id: string; statement: string; contentDigest: string; statementDigest?: string; citedOnPass?: true; regressionOnPass?: true }
 export type ProjectMemoryRecall = { items: ProjectMemoryRecallItem[]; degraded: boolean }
 /** Registered by Main for the coding brief, stage Agents, Gate review and the discussion bar. */
 export type ProjectMemoryRecallPort = {
@@ -55,7 +58,7 @@ export type ProjectMemoryRecallPort = {
    * `intents` are the separate asks of the request (`splitRecallIntents`): each is recalled beside
    * the whole query. Keep distinct first hits before ranking the remaining evidence.
    */
-  recall(input: { projectId: string; userId: string; query: string; intents?: readonly string[]; budget: MemoryRecallBudget; signal?: AbortSignal; expectedScopeDigest?: string; receipt?: boolean }): Promise<ProjectMemoryRecall | null>
+  recall(input: { projectId: string; userId: string; query: string; intents?: readonly string[]; experience?: string; budget: MemoryRecallBudget; signal?: AbortSignal; expectedScopeDigest?: string; receipt?: boolean }): Promise<ProjectMemoryRecall | null>
   /**
    * Throws when memory recalled at `recalledAt` should no longer be used: the project's memory
    * was turned off, changed owner or was cleared, or one of these memories was edited or deleted.
@@ -91,7 +94,7 @@ function recallRequest(query: string, maxTokens: number) {
   return { query, maxTokens, ...(!preferObservationsFor(query) && { preferObservations: false }) }
 }
 
-export function planMemoryRecall(query: string, intents: readonly string[], budget: MemoryRecallBudget) {
+export function planMemoryRecall(query: string, intents: readonly string[], budget: MemoryRecallBudget, experience?: string) {
   const original = clipQuery(query)
   if (!original) return []
   const asks = new Set<string>()
@@ -107,9 +110,25 @@ export function planMemoryRecall(query: string, intents: readonly string[], budg
       line.length >= 6 && Buffer.byteLength(line) <= 384 && /^[^?？]+[?？]$/u.test(line))
     if (questions.length === 1 && questions[0] !== original) asks.add(questions[0]!)
   }
+  // The primary and every user topic stay in the plan. If all slots are
+  // occupied, only a matching coding directive may carry a regression hint.
+  // Do not expand direct questions, source lookups, or an already clipped brief.
+  const probe = experience && Buffer.byteLength(query.trim()) <= QUERY_MAX_BYTES && clipQuery(experience)
+  const topics = [...asks]
+  if (probe && withinRecallQuery(probe, original) && probe !== original && !asks.has(probe)) {
+    if (topics.length < RECALL_INTENTS_MAX) topics.push(probe)
+    else {
+      const task = topics.findIndex(topic =>
+        /^(?:请|请先|需要|please\s+)?(?:修复|修正|调整|实现|添加|改进|新增|支持|优化|fix\b|repair\b|update\b|implement\b|add\b|improve\b)/iu.test(topic) &&
+        !/[?？]/u.test(topic) && !original.includes(topic + '？') && !original.includes(topic + '?') &&
+        preferObservationsFor(topic) && experienceIntent(topic) === probe &&
+        Buffer.byteLength(topic + '\n' + probe) <= QUERY_MAX_BYTES)
+      if (task !== -1) topics[task] += '\n' + probe
+    }
+  }
   const tokens = recallTokens(budget)
-  return [recallRequest(original, tokens), ...[...asks].map((text, index) =>
-    recallRequest(text, Math.floor(tokens / asks.size) + (index < tokens % asks.size ? 1 : 0)))]
+  return [recallRequest(original, tokens), ...topics.map((text, index) =>
+    recallRequest(text, Math.floor(tokens / topics.length) + (index < tokens % topics.length ? 1 : 0)))]
 }
 const DAY_MS = 86_400_000
 /** How long ago a recorded day was, in whole days by UTC calendar: "今天" or "N 天前". */
@@ -368,7 +387,7 @@ export function createProjectMemoryRecall(deps: {
       const configuration = await active(input.projectId, input.userId)
       if (!configuration || !input.query.trim()) return configuration ? { items: [], degraded: false } : null
       if (input.expectedScopeDigest !== undefined && input.expectedScopeDigest !== bindingDigest(configuration)) return null
-      const plan = planMemoryRecall(input.query, input.intents ?? [], input.budget)
+      const plan = planMemoryRecall(input.query, input.intents ?? [], input.budget, input.experience)
       if (!plan.length) return { degraded: false, items: [] }
       input.signal?.throwIfAborted()
       const readAt = Date.now()
@@ -386,6 +405,7 @@ export function createProjectMemoryRecall(deps: {
       }), primaryFailed ? undefined : deps.reranker, start, input.signal)
       const { memories, conflictingIds } = fuseRecalledMemories(reranked.lists)
       const items = primaryFailed ? [] : memories.map(memory => ({ ...projectMemoryIdentity(memory, projectMemoryStatement(memory)),
+        ...(input.experience && passingCitation(configuration, memory.id, memoryFingerprint(memory.text))),
         ...(input.receipt ? {statementDigest:memoryFingerprint(memory.text)} : {}) }))
       if (!await stillCurrent(configuration, all.map(memory => memory.id)) || expiredDuringRead(configuration,readAt)) return { degraded: true, items: [] }
       input.signal?.throwIfAborted()

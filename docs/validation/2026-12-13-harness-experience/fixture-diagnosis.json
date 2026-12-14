@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "source": "061bbe34b56bf6484ff58d19ab40261a271b0cc7ad23968249c97cccdd432dae",
+  "scope": "repo-01/new",
+  "trial": "4f0195014a2002a17cbdbfc78281276b1743dfb42ea9b58c1263811fefcab09f",
+  "original": "1fd7f67ec2fb4c8ab0dfa2c009c61e68fcbf9163d0954c62d9ded89eafbc9bb1",
+  "originalRejected": true,
+  "corrected": "85aed7b8f1eef8475506acbdef77b89872a10f096161604f08d70f9bf00954c7",
+  "manualCorrectionCount": 2,
+  "paidCalls": 0,
+  "results": {
+    "original-baseline": {
+      "passed": false,
+      "total": 4,
+      "skipped": 0,
+      "reportDigest": "e686a63722a47b3b87b12bd245c2c238d63e0614a07bca4adf0596a7afaef745",
+      "green": 2,
+      "red": 2,
+      "failedAssertions": 2
+    },
+    "original-reference": {
+      "passed": false,
+      "total": 4,
+      "skipped": 0,
+      "reportDigest": "39031860419372a518cd21118771d72daf061c8d306594e949a90b6b80ad18d5",
+      "green": 2,
+      "red": 2,
+      "failedAssertions": 2
+    },
+    "original-candidate": {
+      "passed": false,
+      "total": 4,
+      "skipped": 0,
+      "reportDigest": "7b460a5ab61a90c133757c7e84254237d9375a9f761b17c454d64fec59c2f833",
+      "green": 2,
+      "red": 2,
+      "failedAssertions": 2
+    },
+    "corrected-baseline": {
+      "passed": false,
+      "total": 4,
+      "skipped": 0,
+      "reportDigest": "04941940f48c2d7ac1e93b2a95b873b64c58dbbc59c1d6ae71384c3fafd270ae",
+      "green": 2,
+      "red": 2,
+      "failedAssertions": 2
+    },
+    "corrected-reference": {
+      "passed": true,
+      "total": 4,
+      "skipped": 0,
+      "reportDigest": "108a96c26dbeeec2112103891c847ca732ceaf94937ba3eea18fda25514f4ceb",
+      "green": 4,
+      "red": 0,
+      "failedAssertions": 0
+    },
+    "corrected-candidate": {
+      "passed": true,
+      "total": 4,
+      "skipped": 0,
+      "reportDigest": "c0112d6ca6d718a2c283c4a562998d4e931b17d5b24672a5a1c97485e6320dd9",
+      "green": 4,
+      "red": 0,
+      "failedAssertions": 0
+    }
+  },
+  "normalizedTestNames": "badf666cce7cb4bc822e91611ca172494ebe6cf03de7f2b9c861eda809c90a70"
+}

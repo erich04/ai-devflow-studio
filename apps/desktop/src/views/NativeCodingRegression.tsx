@@ -1,4 +1,4 @@
-import type { CodingComparisonOffer, CodingTestComparison } from '@ai-devflow/shared'
+import type { CodingComparisonOffer, CodingTestComparison, CodingRegressionProof } from '@ai-devflow/shared'
 
 const titles = {
   running: '正在对照运行新增测试',
@@ -115,4 +115,19 @@ export function RegressionOffer({
       </button>
     </section>
   )
+}
+
+export function RegressionProof({ proof, review }: { proof: CodingRegressionProof; review: boolean }) {
+  return <section aria-label="提交前回归对照" className="proposal-comparison">
+    <strong>原版复现，候选版通过</strong>
+    <p>两版各运行两次。{proof.controls} 项原有测试始终通过。新增 {proof.newTests} 项，其中 {proof.failedBefore} 项在原版两次出现断言失败，在候选版全部通过。</p>
+    <p className="meta">这是项目测试的结果。{review ? '仍需审批和独立验收。' : '交付状态以独立验收记录为准。'}</p>
+    <details>
+      <summary>查看 {proof.runner === 'vitest' ? 'Vitest' : 'Node'} 对照摘要</summary>
+      <small>测试用例</small><p className="revision-digest">{proof.caseDigest}</p>
+      <small>原版失败用例</small><p className="revision-digest">{proof.failuresDigest}</p>
+      <small>新增测试文件</small><p className="revision-digest">{proof.selectionDigest}</p>
+      <small>执行计划和报告器</small><p className="revision-digest">{proof.commandDigest}</p>
+    </details>
+  </section>
 }

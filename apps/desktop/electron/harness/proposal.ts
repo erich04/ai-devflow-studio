@@ -3,8 +3,10 @@ import type { CodingCommandRunner } from '../coding-command-runner'
 import type { CodingCandidateWorkspace, CodingFileOperation } from '../coding-candidate-workspace'
 import { codingSourceDiagnostics } from '../coding-source-diagnostics'
 import type { NativeCodingSession } from '../native-coding-session'
-import { needsRegression } from './instructions'
-import { failedCurrentCheck } from './public-checks'
+import {protectedDeliveryPath} from './deliverables'
+import { testDelivery,needsRegression,requiresImplementation } from './instructions'
+import { unverifiedNewTests, eligibleNewTest } from './extra-tests'
+import { currentPublicCheck } from './public-checks'
 import { redactSensitiveText } from '@ai-devflow/shared'
 
 export class ProposalRepair extends Error {}
@@ -64,18 +66,29 @@ function testSignals(file: string, bytes: Buffer) {
 const js = /\.(?:[cm]?[jt]s|[jt]sx)$/iu
 const testPath = /(?:\.(?:spec|test)\.[\w]+$|(?:^|\/)(?:tests?|__tests__|spec)\/|(?:^|\/)test_.+\.py$|_test\.(?:go|py|rs)$)/iu
 
+export function checkProtectedEdits(delivery:ReturnType<typeof testDelivery>, changes:CodingFileOperation[]){
+  const forbidden=changes.find(c=>protectedDeliveryPath(delivery,c.path,Boolean(c.before)))
+  if(forbidden) throw new ProposalRepair('preserve_requested_inputs: Restore the protected file '+redactSensitiveText(forbidden.path).value+' to baseline. Ask for clarification if the requested change requires it.')
+}
+
 /** Inspect the immutable blobs about to be published. This includes files
  * changed by commands and merged children, regardless of transcript collapse. */
 export async function inspectProposal(workspace: CodingCandidateWorkspace, session: NativeCodingSession,
   changes: CodingFileOperation[], digest: string, runner: CodingCommandRunner, signal: AbortSignal, regressionPaths: string[] = []) {
+  const delivery=testDelivery(session)
+  checkProtectedEdits(delivery,changes)
   const requireTest = needsRegression(session)
-  const isTest = (file: string) => requireTest && (testPath.test(file) || regressionPaths.includes(file))
+  if (!changes.length && !requireTest && requiresImplementation(session))
+    throw new ProposalRepair('implementation_missing: The requested implementation has no worktree changes. Inspect the actual target, implement and test it before proposing. If the behavior already exists, show the evidence and ask whether inspection alone is sufficient. Do not make a cosmetic edit.')
+  const requestedPath = (file:string) => requireTest && (testPath.test(file) || regressionPaths.includes(file))
+  const scoped = delivery.fresh && !session.parent && session.binding?.includeNewTests
+  const isTest = (file: string) => requestedPath(file) && (!scoped || eligibleNewTest(session.binding!.context.project.testCommand,file))
   const ordered = requireTest ? [...changes].sort((a, b) => Number(isTest(b.path)) - Number(isTest(a.path))) : changes
   let parsed = 0, testCount = 0, possibleTest = false, newTautology = false, unexaminedTest = false
   for (const { path, before, after } of ordered) {
     signal.throwIfAborted()
     if (!after || after.hash === before?.hash) continue
-    const test = isTest(path)
+    const test = isTest(path) && (!delivery.fresh || !before)
     if (test) testCount++
     if (after.size > 1024 * 1024 || parsed >= 32) {
       // Unknown is not a confirmed omission. Defer to independent execution.
@@ -107,7 +120,13 @@ export async function inspectProposal(workspace: CodingCandidateWorkspace, sessi
       if (next.executable && next.text !== old?.text) possibleTest = true
     }
   }
-  if (await failedCurrentCheck(session, digest, runner)) throw new ProposalRepair('failed_current_check: The configured test command failed on these exact bytes. Inspect its log, fix and rerun. A successful fresh run can resolve transient failures.')
+  const check=await currentPublicCheck(session,digest,runner)
+  if (check==='failed') throw new ProposalRepair('failed_current_check: The configured test command failed on these exact bytes. Inspect its log, fix and rerun. A successful fresh run can resolve transient failures.')
+  if (await unverifiedNewTests(session, changes,digest,runner)) throw new ProposalRepair('unverified_new_tests: Run the authorized run_test_plan on this exact revision and observe completion before submission. If the test files cannot run, explain the coverage gap.')
+  if (scoped && !testCount && changes.some(c=>c.kind==='create'&&requestedPath(c.path)))
+    throw new ProposalRepair('unselected_regression: The requested new test is outside the authorized test file patterns. Choose a runnable filename for the saved runner and run_test_plan again. A regressionPaths label alone cannot select a test.')
+  if (delivery.fresh && !testCount)throw new ProposalRepair('missing_regression: Supply the requested standalone test in a new file, using live behavior and assertions.')
+  if (delivery.run && check!=='passed')throw new ProposalRepair('unverified_test_plan: Run the authorized run_test_plan and verify success on the current bytes. An earlier revision does not count.')
   if (!requireTest) return
   if (!testCount) throw new ProposalRepair('missing_regression: Add the requested test in a test file. For custom locations provide changed regressionPaths. Exercise the public behavior, including a case that fails before the fix.')
   if (newTautology || (!possibleTest && !unexaminedTest)) throw new ProposalRepair('ineffective_regression: Use an active test with observable assertions. Remove empty, skipped and constant checks. Assert an observed result from the changed public route under a counterexample.')

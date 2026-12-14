@@ -27,7 +27,9 @@ async function explore(mode: 'empty' | 'same' | 'different' | 'no-read') {
       userInstruction: 'Follow the repository instructions.',
       baselineFiles: {
         'entry.txt': mode === 'same' ? terms.join(' ') : 'source BODY_PRIVATE',
-        ...(mode === 'different' ? Object.fromEntries(terms.map((query, i) => ['src/file' + i + '.txt', query])) : {}),
+        ...(mode === 'different'
+          ? Object.fromEntries(terms.map((query, i) => ['src/file' + i + '.txt', query]))
+          : {}),
       },
     },
   )
@@ -69,3 +71,46 @@ it.each(['different', 'no-read'] as const)(
   },
   25000,
 )
+
+it('redirects repeated complete directory listings for one turn, never pagination or a new directory', async () => {
+  const menus: string[][] = [],
+    prompts: string[] = []
+  const sequence = [
+    codingToolReply('page', 'list_directory', { path: '.', limit: 1 }),
+    codingToolReply('full', 'list_directory', { path: '.', limit: 50 }),
+    codingToolReply('again', 'list_directory', { path: './', limit: 100 }),
+    codingToolReply('actual-read', 'read_file', { path: 'src/actual.js' }),
+    codingToolReply('another', 'list_directory', { path: 'src' }),
+    codingToolReply('different', 'list_directory', { path: 'other' }),
+    codingToolReply('end', 'report_blocked', { reason: 'Test finished' }),
+  ]
+  const f = await codingHarnessFixture(
+    async (input) => {
+      menus.push(input.tools.map((t) => t.function.name))
+      prompts.push(input.systemPrompt)
+      return sequence.shift() ?? codingToolReply('stop', 'report_blocked', { reason: 'unexpected' })
+    },
+    'npm test',
+    {},
+    undefined,
+    {
+      mode: 'agent',
+      baselineFiles: {
+        'src/actual.js': 'export const active = true',
+        'other/actual.js': 'export const active = false',
+      },
+    },
+  )
+  try {
+    await f.authorize()
+    await f.executor.settled('coding')
+    expect(menus.map((m) => m.includes('list_directory'))).toEqual([true, true, true, false, true, true, true])
+    expect(menus[3]).toEqual(expect.arrayContaining(['glob_files', 'read_file', 'search_text', 'report_blocked']))
+    expect(prompts[3]).not.toContain('actual.js')
+    expect(prompts[3]).toContain('相同目录')
+  } finally {
+    await f.executor.shutdown()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true })
+  }
+}, 25000)

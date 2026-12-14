@@ -1,3 +1,7 @@
+import { codingToolOutput, sourceDiff, sourceLines, sourceSearchPage } from './harness/source-redaction'
+import { reviewRewrite } from './harness/rewrite-review'
+import { applyExactPatch, CodingEditPreconditionError, patchFields, type Patch } from './harness/exact-patch'
+import { directoryPageSize, menuTool, toolMenu } from './harness/tool-menu'
 import { inspectFrozenChange, reviewFinding, type ReviewSource } from './native-coding-peer-review'
 import { codingReviewVerdicts } from '@ai-devflow/shared'
 import { childRole, childToolAllowed, childWriteAllowed, observedSource, outsideDelegation, type ChildScope } from './native-coding-delegation'
@@ -8,10 +12,11 @@ import { validateMemoryCitations } from './project-memory-feedback'
 import { unfinishedPlanWork } from './harness/plan'
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
+import { extendedTestPlan } from './harness/extra-tests'
 import { privateCodingInput, excludedCodingInput } from './harness/input-policy'
 import { createAgentRuntime, resumeAgentRuntime, requestAgentAction, validateNativeToolValue, redactSensitiveValue, type AgentRuntimeScope, type NativeToolDefinition, type NativeToolJsonSchema } from '@ai-devflow/shared'
 import { createNativeToolRegistry, digestNativeToolValue, NativeToolExecutionError, type NativeToolRegistration } from './native-tool-registry'
-import { CodingCandidateWorkspace, atomicCodingFile, codingDigest, codingFilePath, codingRelativePath, snapshotCodingTree } from './coding-candidate-workspace'
+import { CodingCandidateWorkspace, atomicCodingFile, codingDigest, codingFilePath, codingRelativePath, codingManifestChanges, snapshotCodingTree } from './coding-candidate-workspace'
 import { CodingCommandRunner, type CodingCommandPlan, type CodingCommandReceipt } from './coding-command-runner'
 import type { LocalStore } from './local-store'
 import { mutateNativeCodingSession, type CodingToolReceipt } from './native-coding-session'
@@ -21,7 +26,15 @@ import { restoreCodingDependencySeed } from './coding-dependency-seed'
 import { codingTestInputUpdate, codingTestInputPermissionDetails, visibleTestScope } from './coding-test-inputs'
 import { requireCodingPermission } from './harness/permissions'
 import { codingMatchingLines, queryCodingSymbols } from './coding-repository-query'
-import { inspectProposal, ProposalRepair } from './harness/proposal'
+import { testDelivery } from './harness/instructions'
+import { reconcileComparison } from './harness/regression-proof'
+import { prepareComparison, verifiedComparison, type PreparedComparison } from './harness/submission-comparison'
+import { checkProtectedEdits, inspectProposal, ProposalRepair } from './harness/proposal'
+import { nearbyLines } from './harness/nearby-lines'
+import { editReference, expectedFileDigest } from './harness/edit-reference'
+import { baselineCallWarning } from './harness/baseline-calls'
+import { publicEntryPoints } from './harness/entry-points'
+import { suggestReadingRanges } from './harness/reading-ranges'
 import { initialImpact, traceImpact } from './harness/impact'
 import { codingSourceDiagnostics } from './coding-source-diagnostics'
 import { codingExtensionNames, type createCodingExtensions } from './native-coding-extensions'
@@ -31,24 +44,37 @@ import { codingExtensionNames, type createCodingExtensions } from './native-codi
 function commandResult(receipt: CodingCommandReceipt) {
   const { id, status, exitCode, startedAt, completedAt, planDigest, outputBytes, phase, preparationExitCode, temporaryCleanupStatus, sandbox } = receipt
   return { id, status, exitCode, startedAt, completedAt, planDigest, outputBytes, phase, preparationExitCode, temporaryCleanupStatus, sandbox,
-    ...(receipt.plan.startRevision && { startRevision: receipt.plan.startRevision }) }
+    ...(receipt.plan.startRevision && { startRevision: receipt.plan.startRevision }),
+    ...(receipt.plan.candidateTests && {
+      candidateTests: receipt.plan.candidateTests, selectionDigest: receipt.plan.selectionDigest,
+      onlyNewTests: receipt.plan.onlyNewTests, implementationChanged: receipt.plan.implementationChanged,
+      controlsPreserved: receipt.plan.controlsPreserved,
+    }) }
 }
 
 export type CodingTaskAuthority = { scope: AgentRuntimeScope; runVersion: number; policyVersion: number; expiresAt: string; allowCandidateEdits: boolean; commands: CodingCommandPlan[] }
 export type CodingSource = { id: string; version: string; title: string; content: string }
 type Edit = { path: string; beforeHash: string | null; afterHash: string | null; content?: string; encoding?: 'base64'; beforeMode: number | null; mode: number }
-type Effect = { id: string; objectiveVersion: number; inputDigest: string; edits: Edit[]; result?: unknown }
-// Only these pre-write conditions may cross the registry's generic error
-// boundary. Their messages contain no file contents or arbitrary exception text.
-class CodingEditPreconditionError extends Error {
-  constructor(kind: 'hash' | 'missing_context' | 'ambiguous_context', currentHash?: string | null) {
-    super(kind === 'hash'
-      ? `File hash mismatch; current file hash is ${currentHash ?? 'missing'}. Re-read the file and use its complete hash, not the workspace revision. No edit was applied.`
-      : kind === 'missing_context'
-        ? 'Patch context was not found. Re-read the affected lines and use their exact text. No edit was applied.'
-        : 'Patch context matched more than once. Use a longer unique before fragment. No edit was applied.')
-  }
+type Effect = { id: string; objectiveVersion: number; inputDigest: string; edits: Edit[]; reviewRewrite?: ReturnType<typeof reviewRewrite>; result?: unknown }
+// Resolve common directory spellings only for the read-only manifest view.
+// File reads and every mutation still require an exact canonical path.
+function directoryPrefix(value: unknown) {
+  if (value === undefined || value === '' || value === '.' || value === './') return ''
+  const relative = String(value).replace(/^\.\//u, '').replace(/\/$/u, '')
+  return codingRelativePath(relative) + '/'
 }
+
+function emptySelection(pattern: unknown, readableFiles: readonly { path: string }[]) {
+  const counts = new Map<string, number>()
+  for (const file of readableFiles) {
+    const extension = path.posix.extname(file.path).toLowerCase()
+    if (/^\.[a-z][a-z0-9]{0,9}$/u.test(extension)) counts.set(extension, (counts.get(extension) ?? 0) + 1)
+  }
+  const availableExtensions = [...counts].map(([extension, count]) => ({ extension, count }))
+    .sort((a,b) => b.count - a.count || a.extension.localeCompare(b.extension)).slice(0, 8)
+  return { ...visibleTestScope(pattern, readableFiles), availableExtensions }
+}
+
 const string = (maxLength = 16000): NativeToolJsonSchema => ({ type: 'string', maxLength })
 const integer = (maximum: number): NativeToolJsonSchema => ({ type: 'integer', minimum: 0, maximum })
 function definition(name: string, description: string, properties: Record<string, NativeToolJsonSchema>, required: string[], effect: CodingToolReceipt['effect'] = 'read'): NativeToolDefinition {
@@ -59,19 +85,19 @@ function definition(name: string, description: string, properties: Record<string
     defaultDeadlineMs: 120000, maxResultBytes: 256000, idempotency: effect === 'read' ? 'idempotent' : 'reconcilable', auditPolicy: 'redacted_metadata_only' }
 }
 const builtinDefinitions = [
-  definition('list_directory', '分页发现目录及文件；根目录省略 path。默认 100 项，nextOffset 为下一页；不受初始文件清单限制。', { path: string(1000), offset: integer(200000), limit: integer(200) }, []),
-  definition('glob_files', '按仓库相对路径 glob 查找文件。*.ts 仅匹配根目录，**/*.ts 包括子目录。返回总数及下一页；空文件范围不等于文字没有命中。', { pattern: string(1000), offset: integer(200000), limit: integer(200) }, ['pattern']),
-  definition('read_file', '从仓库根目录读取相对路径，如 README.md 或 src/index.ts，不加 ./、绝对路径或工作区前缀。按行读取文本，默认 100 行，最多 400 行；用 nextLine 续读。返回文件摘要供编辑校验；二进制不冒充文本。persisted-output 的 path 可直接读取，用 nextOffset 续读超长行。', { path: string(1000), startLine: integer(10000000), limit: integer(400), offset: integer(100000000) }, ['path']),
-  definition('read_ranges', '使用仓库相对路径（无 ./ 或工作区前缀），一次读取同一文件的多组行范围，返回当前内容身份。', { path: string(1000), ranges: { type: 'array', maxItems: 16, items: { type: 'object', properties: { startLine: integer(10000000), limit: integer(400) }, required: ['startLine', 'limit'], additionalProperties: false } } }, ['path', 'ranges']),
-  definition('search_text', '检索文字（默认）或 regex=true 的正则。glob 按仓库相对路径匹配，**/*.ts 包含子目录；单页最多 30 个命中，每行展示最多 500 字，返回总数、扫描范围及 nextOffset。完整内容用 read_file 读取。', { query: string(2000), regex: { type: 'boolean' }, contextLines: integer(5), glob: string(1000), offset: integer(200000), limit: integer(200) }, ['query']),
+  definition('list_directory', '分页发现目录及文件；根目录可省略 path 或传 .。默认 100 项，nextOffset 为下一页；不受初始文件清单限制。', { path: string(1000), offset: integer(200000), limit: integer(directoryPageSize) }, []),
+  definition('glob_files', '按仓库相对路径 glob 查找文件。*.ts 仅匹配根目录，**/*.ts 包括子目录。返回总数及下一页；空文件范围不等于文字没有命中。', { pattern: string(1000), offset: integer(200000), limit: integer(directoryPageSize) }, ['pattern']),
+  definition('read_file', '从仓库根目录读取相对路径，如 README.md 或 src/index.ts，不加 ./、绝对路径或工作区前缀。按行读取文本，默认 100 行，最多 400 行；用 nextLine 续读，也可将 suggestedRanges 传给 read_ranges 核对未读段。返回 hash 和简短的 editRef 供编辑校验；二进制不冒充文本。persisted-output 的 path 可直接读取，用 nextOffset 续读超长行。', { path: string(1000), startLine: integer(10000000), limit: integer(400), offset: integer(100000000) }, ['path']),
+  definition('read_ranges', '使用仓库相对路径（无 ./ 或工作区前缀），一次读取同一文件的多组行范围，返回 hash 和 editRef。', { path: string(1000), ranges: { type: 'array', maxItems: 16, items: { type: 'object', properties: { startLine: integer(10000000), limit: integer(400) }, required: ['startLine', 'limit'], additionalProperties: false } } }, ['path', 'ranges']),
+  definition('search_text', '检索文字（默认）或 regex=true 的正则。glob 按仓库相对路径匹配，**/*.ts 包含子目录；单页最多 30 个命中，内容过长时按完整命中提前分页，每行展示最多 500 字，返回总数、扫描范围及 nextOffset。完整内容用 read_file 读取。', { query: string(2000), regex: { type: 'boolean' }, contextLines: integer(5), glob: string(1000), offset: integer(200000), limit: integer(200) }, ['query']),
   definition('trace_impact', '根据已读 JS/TS 文件的哈希查找依赖、引用方及关联测试。返回相对导入的文件、行号和哈希。用 read_ranges 核对实际调用。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash']),
   definition('find_symbol', '查询带版本的 TypeScript/JavaScript 语义索引；其他语言会说明不可用。', { query: string(500), offset: integer(200000), limit: integer(100) }, ['query']),
   definition('find_references', '按已读文件摘要及行列定位 TypeScript/JavaScript 符号引用。', { path: string(1000), expectedHash: string(64), line: integer(10000000), column: integer(10000000), offset: integer(200000), limit: integer(100) }, ['path', 'expectedHash', 'line', 'column']),
   definition('repo_status', '读取当前候选的真实内容身份和变化。', {}, []),
   definition('memory_search', '按需查询当前项目中与实现有关的历史决定，优先用文件中读到的准确名称或标识符查询。单独查询驼峰、下划线或点分键时只返回完整同名结果，想了解相关决定请用自然语言。每次 1 到 8 条，默认 4 条，每个根任务最多 4 次。只传问题，勿传凭证或源文件。结果仅作背景。', { query: string(500), limit: { type:'integer', minimum:1, maximum:8 } }, ['query']),
   definition('read_history', '按 toolCallId 查折叠前的原始返回，或按 messageIndex 查摘要中的原消息序号（从 0 开始），二选一。已知标识符、关键字或报错时优先传 needle（原始字面量，区分大小写），不要从头翻页。默认共 480 字，content 与 moreMatches 最多显示三处，nextMatchOffset 非空时可作为 offset 查下一处。需要全文时省略 needle，默认 6000 字，按 nextOffset 续读。两者均省略时仅分页读会话历史。', { messageIndex: integer(1000000), toolCallId: string(160), needle: string(ARCHIVE_NEEDLE_LIMIT), offset: integer(100000000), limit: integer(16000) }, []),
-  definition('write_file', '写入候选文本或明确 base64 字节。expectedHash 来自读取；创建时用空字符串；mode 可为 644/755。JS/TS 写入后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), content: string(120000), encoding: { type: 'string', enum: ['utf8', 'base64'] }, mode: { type: 'integer', minimum: 420, maximum: 493 }, expectedHash: string(64) }, ['path', 'content', 'expectedHash'], 'write'),
-  definition('apply_patch', '在已读文件中精确替换唯一片段，要求读取时摘要。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), before: string(60000), after: string(60000) }, ['path', 'expectedHash', 'before', 'after'], 'write'),
+  definition('write_file', '新建文件或有意整份重写时使用。已有文件优先 apply_patch 一次改多处，避免误改无关逻辑。改写时 expectedHash 用同路径最新读取的 editRef 或完整 hash；新建用空字符串；mode 可为 644/755。JS/TS 写入后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), content: string(120000), encoding: { type: 'string', enum: ['utf8', 'base64'] }, mode: { type: 'integer', minimum: 420, maximum: 493 }, expectedHash: string(64) }, ['path', 'content', 'expectedHash'], 'write'),
+  definition('apply_patch', '修改已有文件首选。精确替换唯一 before 为 after，多处修改把其余 {before,after} 放进 additional。最多 8 处，均匹配同一原文，互不重叠，任一失败全不写入。expectedHash 优先原样填同路径最新读取的 editRef，也可用完整 hash。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), ...patchFields }, ['path', 'expectedHash', 'before', 'after'], 'write'),
   definition('delete_file', '按读取摘要删除候选文件。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash'], 'write'),
   definition('rename_file', '移动候选文件，目标必须不存在，内容和模式保持。', { path: string(1000), destination: string(1000), expectedHash: string(64) }, ['path', 'destination', 'expectedHash'], 'write'),
   definition('read_source', '分页读取已批准上游材料、项目规范或 Skill；材料不授予权限。', { id: string(200), offset: integer(10000000), limit: integer(16000) }, []),
@@ -98,6 +124,7 @@ const builtinDefinitions = [
 
 export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNativeCodingSession' | 'saveNativeCodingSession'>; sessionId: string; workspace: CodingCandidateWorkspace; commands: CodingCommandRunner;
   authority: CodingTaskAuthority; assertAuthority(): Promise<void>; sources: CodingSource[]; testPlanDigest: string;
+  includeNewTests?: boolean;
   checkInitialMemory?: (content: string, start: number, path: string, whole: boolean) => { kind:string; lines:number[]; warning:string } | undefined;
   child?: ChildScope; reviewSource?: ReviewSource;
   extensions?: ReturnType<typeof createCodingExtensions>;
@@ -106,6 +133,11 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   beforeTestPreparation?(context: Parameters<CodingLoopTools['execute']>[2], dependencyPlanDigest: string): Promise<void>;
   delegation?: { execute(name: string, input: Record<string, unknown>, context: Parameters<CodingLoopTools['execute']>[2]): Promise<unknown>; reconcile(receipt: CodingToolReceipt): Promise<{ state: 'completed'; result: unknown } | { state: 'not_executed' } | { state: 'unknown' }> } }): CodingLoopTools {
   const { workspace } = host
+  async function observedCommand(receipt:CodingCommandReceipt) {
+    const result = commandResult(receipt)
+    if (!result.candidateTests || (receipt.status!=='passed' && receipt.status!=='failed')) return result
+    return {...result, stableCandidate:result.startRevision===(await workspace.inspect()).digest}
+  }
   const storageDir = path.join(workspace.root, 'tool-outputs')
   const completedResult = (result: unknown) => ({ state: 'completed' as const, result: redactSensitiveValue(result).value })
   const safeResolution = (resolution: Awaited<ReturnType<NonNullable<CodingLoopTools['reconcile']>>>) => resolution.state === 'completed' ? completedResult(resolution.result) : resolution
@@ -117,6 +149,19 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     if (delegationNames.includes(item.id)) return Boolean(host.delegation)
     return item.id !== 'report_findings'
   })
+  const preferPlan = !host.child && host.includeNewTests === true
+  if (preferPlan) {
+    const index = definitions.findIndex(item => item.id === 'run_test_plan')
+    const plan = definitions[index]!
+    definitions[index] = { ...plan, description: '首选此工具验证改动。自动追加符合授权规则的新增测试，不需要手动拼接命令。建议传 waitMs=10000。' + plan.description }
+  }
+  const menu = host.child ? undefined : toolMenu(definitions.map(item => item.id),workspace.identity.base.files.length,preferPlan)
+  if (menu) definitions.push(definition(menuTool,menu.description,{ group: menu.selector },['group']))
+  if (host.child) {
+    const proposal = definitions.findIndex(item => item.id === 'propose_changeset')
+    if (proposal >= 0) definitions[proposal] = definition('propose_changeset',
+      '仅提交授权范围内的改动供父任务检查。必须单独调用。', { summary: string(4000) }, ['summary'], 'write')
+  }
   if (host.reviewSource) {
     const report = definitions.findIndex((item) => item.id === 'report_findings')
     if (report < 0 || host.child?.role !== 'reviewer') throw new Error('Invalid reviewer tools')
@@ -167,16 +212,38 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       const diagnostic = codingSourceDiagnostics(edit.path, bytes, edit.afterHash)
       return diagnostic ? [diagnostic] : []
     })
-    effect.result = { changedPaths: effect.edits.map(edit => edit.path), revision: (await workspace.inspect()).digest, ...(sourceDiagnostics.length ? { sourceDiagnostics } : {}) }
+    // Compare durable before/after values. During crash recovery a real edit
+    // may already be on disk, while an identical rewrite never changed it.
+    const changedPaths = effect.edits.filter(edit =>
+      edit.beforeHash !== edit.afterHash || (edit.afterHash !== null && edit.beforeMode !== edit.mode),
+    ).map(edit => edit.path)
+    const current = await workspace.inspect()
+    // A missing or stale advisory source must not make an already persisted edit ambiguous.
+    const baselineCalls = host.child ? undefined : await baselineCallWarning(
+      { files: workspace.identity.base.files, blob: hash => workspace.blob(hash) },
+      current.files, file => workspace.read(file), readable, changedPaths,
+    ).catch(() => undefined)
+    effect.result = { changedPaths, revision: current.digest, ...(sourceDiagnostics.length ? { sourceDiagnostics } : {}), ...(baselineCalls && { baselineCalls }), ...(effect.reviewRewrite && { reviewRewrite: effect.reviewRewrite }) }
     await saveEffect(effect); return effect.result
   }
   // Reads of one group run at the same time, so each handler finds its own call by the action id.
-  type ExecutionContext = Parameters<CodingLoopTools['execute']>[2] & { safeFailure?: Error }
+  type ExecutionContext = Parameters<CodingLoopTools['execute']>[2] & { safeFailure?: Error; comparison?: PreparedComparison }
+  const submissionState = async (ctx: ExecutionContext, input: Record<string, unknown>) => {
+      const current = await host.store.getNativeCodingSession(host.sessionId)
+      if (!current || current.status !== 'running' || current.objectiveVersion !== ctx.session.objectiveVersion || current.pendingInput.length)
+        throw new ProposalRepair('Submission authority changed while preparing acceptance')
+      validateMemoryCitations(current,input.memoryRefs)
+      const unfinished = unfinishedPlanWork(current)
+      if (unfinished) throw new ProposalRepair(unfinished)
+      if (host.commands.hasActiveCommands) throw new ProposalRepair('Commands are still running; wait before freezing')
+      return current
+  }
   const contexts = new Map<string, ExecutionContext>()
   const run = async (name: string, input: Record<string, unknown>, signal: AbortSignal, operationId: string | undefined): Promise<unknown> => {
     const context = operationId === undefined ? undefined : contexts.get(operationId)
     if (!context) throw new Error('Coding tool call has no active context')
     const ctx = { ...context, signal }
+    if (menu && name===menuTool) return menu.open(input.group)
     if (codingExtensionNames.includes(name)) return host.extensions!.execute(name, input, ctx)
     if (delegationNames.includes(name)) return host.delegation!.execute(name, input, ctx)
     if (name === 'inspect_diff' && host.reviewSource) return inspectFrozenChange(host.reviewSource, input, readable)
@@ -209,7 +276,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       }
     }
     // Most tools page by item or line. A command page uses UTF-8 bytes.
-    const defaultPageSize = name === 'read_command' ? 4096 : 100
+    const defaultPageSize = name === 'read_command' ? 4096 : name === 'inspect_diff' && input.path ? 16000 : 100
     const offset = Number(input.offset ?? 0),
       limit = Math.max(1, Number(input.limit ?? defaultPageSize))
     if (name === 'trace_impact') return traceImpact(workspace, readable, String(input.path), String(input.expectedHash), ctx.signal)
@@ -226,8 +293,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       try { after = await workspace.read(relative) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
       const beforeBytes = before ? await workspace.blob(before.hash) : Buffer.alloc(0), afterBytes = after?.bytes ?? Buffer.alloc(0)
       if (beforeBytes.includes(0) || afterBytes.includes(0)) return { path: relative, binary: true, beforeHash: before?.hash, afterHash: after?.hash, beforeBytes: beforeBytes.length, afterBytes: afterBytes.length }
-      const content = JSON.stringify({ before: beforeBytes.toString('utf8'), after: afterBytes.toString('utf8'), beforeMode: before?.mode, afterMode: after?.mode })
-      return { path: relative, beforeHash: before?.hash, afterHash: after?.hash, content: content.slice(offset, offset + Math.min(limit, 16000)), nextOffset: offset + limit < content.length ? offset + limit : null }
+      return sourceDiff(relative, before, after, beforeBytes.toString('utf8'), afterBytes.toString('utf8'), offset, Math.min(limit, 16000))
     }
     if (name === 'memory_search' && host.memorySearch && !host.child) return host.memorySearch(input, ctx)
     if (name === 'read_history') {
@@ -273,19 +339,24 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         throw error
       })
       if (file.bytes.includes(0)) return { path: relative, hash: file.hash, binary: true, bytes: file.bytes.length }
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes), lines = text.split('\n'), start = Math.max(1, Number(input.startLine ?? 1))
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes), lines = sourceLines(text), start = Math.max(1, Number(input.startLine ?? 1))
       const count = Math.min(limit, 400)
+      const editRef = editReference(ctx.session, relative, file.hash)
       const impact = await initialImpact(workspace, readable, ctx, relative, file.hash)
       if (name === 'read_ranges') {
         const ranges = (input.ranges as Array<{ startLine: number; limit: number }>).map(range => ({ startLine: Math.max(1, range.startLine), content: lines.slice(Math.max(0, range.startLine - 1), Math.max(0, range.startLine - 1) + range.limit).join('\n') }))
         if (Buffer.byteLength(JSON.stringify(ranges)) > 120000) throw new Error('Read ranges exceed one page; request smaller ranges')
-        return { path: relative, hash: file.hash, mode: file.mode, ranges, ...(impact && { impact }), revision: (await workspace.inspectCached()).digest }
+        return { path: relative, editRef, hash: file.hash, mode: file.mode, ranges, ...(impact && { impact }), revision: (await workspace.inspectCached()).digest }
       }
       const content = lines.slice(start - 1, start - 1 + count).join('\n')
       if (Buffer.byteLength(content) > 120000) throw new Error('Read page too large; request fewer lines')
+      const suggestedRanges = !host.child && !ctx.session.parent && file.bytes.length <= 512 * 1024 &&
+        lines.length > 120 && !observedSource(ctx.session, relative, file.hash)
+        ? suggestReadingRanges(lines, { startLine: start, limit: count }, ctx.session.objective)
+        : []
       const initialMemoryCheck = host.checkInitialMemory?.(content, start, relative, start === 1 && count >= lines.length)
-      return { path: relative, hash: file.hash, mode: file.mode, startLine: start, content, ...(impact && { impact }),
-        ...(initialMemoryCheck && { initialMemoryCheck }), nextLine: start - 1 + count < lines.length ? start + count : null, revision: (await workspace.inspectCached()).digest }
+      return { path: relative, editRef, hash: file.hash, mode: file.mode, startLine: start, content, ...(impact && { impact }),
+        ...(suggestedRanges.length && { suggestedRanges }), ...(initialMemoryCheck && { initialMemoryCheck }), nextLine: start - 1 + count < lines.length ? start + count : null, revision: (await workspace.inspectCached()).digest }
     }
     if (['write_file', 'apply_patch', 'delete_file', 'rename_file'].includes(name)) {
       const relative = String(input.path); readable(relative)
@@ -293,17 +364,15 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         context.safeFailure = new Error(outsideDelegation)
         throw context.safeFailure
       }
-      const beforeHash = String(input.expectedHash) || null
+      const beforeHash = expectedFileDigest(ctx.session, name, relative, String(input.expectedHash)) || null
       const currentHash = await fileHash(relative)
       if (currentHash !== beforeHash) throw new CodingEditPreconditionError('hash', currentHash)
       const existing = beforeHash ? await workspace.read(relative) : null
+      if (existing && existing.hash !== beforeHash) throw new CodingEditPreconditionError('hash', existing.hash)
       let content = String(input.content ?? '')
       if (name === 'apply_patch') {
-        if (!existing || !input.before) throw new Error('Patch requires an existing file and nonempty context')
-        const text = new TextDecoder('utf-8', { fatal: true }).decode(existing.bytes), needle = String(input.before), first = text.indexOf(needle)
-        if (first < 0) throw new CodingEditPreconditionError('missing_context')
-        if (text.indexOf(needle, first + needle.length) >= 0) throw new CodingEditPreconditionError('ambiguous_context')
-        content = text.slice(0, first) + String(input.after) + text.slice(first + needle.length)
+        if (!existing) throw new CodingEditPreconditionError('empty')
+        content = applyExactPatch(existing.bytes, input as Patch)
       }
       if (input.encoding === 'base64' && Buffer.from(content, 'base64').toString('base64') !== content) throw new Error('Non-canonical base64 content')
       const bytes = input.encoding === 'base64' ? Buffer.from(content, 'base64') : Buffer.from(content)
@@ -322,6 +391,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       }
       await mkdir(path.join(workspace.root, 'effects'), { recursive: true, mode: 0o700 })
       const effect: Effect = { id: ctx.operationId, objectiveVersion: ctx.session.objectiveVersion, inputDigest: codingDigest(JSON.stringify(input)), edits }
+      if (name === 'write_file' && existing && input.encoding !== 'base64') effect.reviewRewrite = reviewRewrite(existing.bytes, bytes)
       await saveEffect(effect); return finishEffect(effect, signal)
     }
     if (name === 'run_command' || name === 'run_test_plan') {
@@ -334,14 +404,27 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         if (dependencies.plan) plan = { ...plan, preparation: { executable: dependencies.plan.executable, args: dependencies.plan.args, timeoutMs: dependencies.plan.timeoutMs } }
       }
       // The durable command owns the start identity, including after recovery.
-      if (name === 'run_test_plan' || input.planIndex === 0) plan = { ...plan, startRevision: (await workspace.inspect()).digest }
+      if (name === 'run_test_plan' || input.planIndex === 0) {
+        const revision = await workspace.inspect()
+        if (ctx.session.binding?.includeNewTests && !host.child && !ctx.session.privateAcceptanceFor) {
+          plan = extendedTestPlan(plan,workspace.identity.base.files,revision.files)
+          if (plan.candidateTests) {
+            // Check deny rules against the concrete argv as well as the original saved command.
+            await requireCodingPermission(host.store, host.sessionId, { id:ctx.operationId,kind:'command',value:plan,
+              preapproved:true,details:'运行已授权的候选测试和新增测试' })
+            await host.assertAuthority()
+            if ((await workspace.inspect()).digest !== revision.digest) throw Error('Test selection changed before launch')
+          }
+        }
+        plan = { ...plan, startRevision: revision.digest }
+      }
       const started = await host.commands.start(
         `${host.sessionId}:${ctx.operationId}`,
         plan,
         workspace.candidatePath,
         ctx.signal,
       )
-      if (name !== 'run_test_plan' || !input.waitMs) return commandResult(started)
+      if (name !== 'run_test_plan' || !input.waitMs) return observedCommand(started)
       // One launch, same public stream and byte offsets as read_command. Never
       // treat a pending process as a pass, or use an id chosen by the caller.
       const page = await host.commands.read(started.id, 0, 4096, {
@@ -350,7 +433,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         publicLog: true,
       })
       return {
-        ...commandResult(page.receipt),
+        ...await observedCommand(page.receipt),
         ...(page.receipt.status === 'failed' && { output: page.output, nextOffset: page.nextOffset }),
       }
     }
@@ -358,7 +441,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       if (!String(input.id).startsWith(`${host.sessionId}:`)) throw new Error('Command is outside this task')
       if (String(input.id).startsWith(`${host.sessionId}:independent:`)) throw new Error('Independent acceptance logs are private to the host')
       const page = await host.commands.read(String(input.id), offset, Math.min(limit, 16000), { waitMs: Number(input.waitMs ?? 10000), signal: ctx.signal, publicLog: true })
-      return { ...page, receipt: commandResult(page.receipt) }
+      return { ...page, receipt: await observedCommand(page.receipt) }
     }
     if (name === 'cancel_command') {
       if (!String(input.id).startsWith(`${host.sessionId}:`)) throw new Error('Command is outside this task')
@@ -366,13 +449,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       return commandResult(await host.commands.cancel(String(input.id)))
     }
     if (name === 'propose_changeset') {
-      const current = await host.store.getNativeCodingSession(host.sessionId)
-      if (!current || current.status !== 'running' || current.objectiveVersion !== ctx.session.objectiveVersion || current.pendingInput.length)
-        throw new Error('Submission authority changed while preparing acceptance')
-      validateMemoryCitations(current,input.memoryRefs)
-      const unfinished = unfinishedPlanWork(current)
-      if (unfinished) throw new Error(unfinished)
-      if (host.commands.hasActiveCommands) throw new Error('Commands are still running; wait before freezing')
+      const current = await submissionState(ctx, input)
       if (host.child) {
         const observed = await workspace.inspect(), baseline = new Map(workspace.identity.base.files.map(file => [file.path, file]))
         const changed = [...observed.files.filter(file => baseline.get(file.path)?.hash !== file.hash || baseline.get(file.path)?.mode !== file.mode), ...workspace.identity.base.files.filter(file => !observed.files.some(current => current.path === file.path))]
@@ -381,7 +458,14 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       }
       const dependencies = await codingDependencyPlan(workspace.candidatePath, current.binding?.profile ?? { kind: 'trusted_local' }, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(current.binding?.dependencyCacheVersion))
       const revision = await workspace.freeze({ id: `changeset-${codingDigest(`${host.sessionId}:${ctx.operationId}`)}`, sessionId: host.sessionId, codingRunId: current.codingRunId, objectiveVersion: current.objectiveVersion, policyVersion: host.authority.policyVersion, testPlanDigest: codingDigest(JSON.stringify({ testPlan: current.binding?.testPlanDigest ?? host.testPlanDigest, dependencies: dependencies.digest })), summary: String(input.summary), now: new Date().toISOString() },
-        (changes, target) => inspectProposal(workspace, current, changes, target.digest, host.commands, ctx.signal, input.regressionPaths as string[] | undefined))
+        async (changes, target) => {
+          if (current.binding?.verifyRegression) {
+            const proof = await verifiedComparison(ctx.comparison, target.digest, dependencies.digest)
+            ctx.signal.throwIfAborted()
+            return proof
+          }
+          await inspectProposal(workspace, current, changes, target.digest, host.commands, ctx.signal, input.regressionPaths as string[] | undefined)
+        })
       await change(draft => { if (!draft.revisions.some(item => item.id === revision.id)) draft.revisions.push(revision) })
       return { revisionId: revision.id, digest: revision.digest, summary: revision.summary, fileCount: revision.operations.length }
     }
@@ -391,20 +475,20 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       const selected = files.filter(file => path.matchesGlob(file.path, String(input.pattern)))
       const page = selected.slice(offset, offset + limit)
       return { files: page, pattern: input.pattern, totalFiles: selected.length, returned: page.length, offset, pageSize: limit,
-        ...(!selected.length ? visibleTestScope(input.pattern, files) : {}),
+        ...(!selected.length ? emptySelection(input.pattern, files) : {}),
         emptyReason: selected.length === 0 ? 'no_matching_files' : page.length === 0 ? 'page_exhausted' : null,
         nextOffset: offset + limit < selected.length ? offset + limit : null, revision: manifest.digest }
     }
     if (name === 'list_directory') {
-      const directory = input.path ? `${codingRelativePath(String(input.path))}/` : ''
+      const directory = directoryPrefix(input.path)
       const entries = [...new Set(files.filter(file => file.path.startsWith(directory)).map(file => file.path.slice(directory.length).split('/')[0]!))].sort()
       return { entries: entries.slice(offset, offset + limit), nextOffset: offset + limit < entries.length ? offset + limit : null, revision: manifest.digest }
     }
     if (name === 'search_text') {
       if (!input.query) throw new Error('Search query is empty')
-      const matches: Array<{ path: string; line: number; text: string; hash: string; contextStart: number; context: string[] }> = []
+      const page = sourceSearchPage()
+      const alternatives = !offset && !input.regex ? nearbyLines(String(input.query)) : undefined
       let total = 0, matchedFiles = 0, scannedTextFiles = 0, binaryFilesSkipped = 0
-      let displayedLinesTruncated = false
       const pageSize = Math.min(limit, 30)
       for (const file of files) {
         if (input.glob && !path.matchesGlob(file.path, String(input.glob))) continue
@@ -413,21 +497,19 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         const value = await workspace.read(file.path)
         if (value.bytes.includes(0)) { binaryFilesSkipped++; continue }
         scannedTextFiles++
-        const text = value.bytes.toString('utf8'), lines = text.split('\n'), contextLines = Number(input.contextLines ?? 0)
+        const text = value.bytes.toString('utf8'), lines = sourceLines(text), contextLines = Number(input.contextLines ?? 0)
         for (const line of await codingMatchingLines(text, String(input.query), Boolean(input.regex), signal)) {
-          if (total++ >= offset && matches.length < pageSize) {
-            const context = lines.slice(Math.max(0, line - contextLines), line + 1 + contextLines)
-            displayedLinesTruncated ||= lines[line]!.length > 500 || context.some(value => value.length > 500)
-            matches.push({ path: file.path, line: line + 1, text: lines[line]!.slice(0, 500), hash: value.hash, contextStart: Math.max(1, line + 1 - contextLines), context: context.map(value => value.slice(0, 500)) })
-          }
+          if (total++ >= offset && page.size < pageSize) page.add(file.path, value.hash, lines, line, contextLines)
         }
+        if(!total) alternatives?.visit(file.path,lines)
       }
-      return { matches, totalMatches: total, returned: matches.length, offset, pageSize, matchedFiles, scannedTextFiles, binaryFilesSkipped,
-        glob: input.glob ?? '**', regex: Boolean(input.regex), displayedLinesTruncated,
+      const nearby = total ? undefined : alternatives?.result()
+      return page.finish({ ...(nearby && { nearby }), totalMatches: total, offset, pageSize, matchedFiles, scannedTextFiles, binaryFilesSkipped,
+        glob: input.glob ?? '**', regex: Boolean(input.regex),
         ...(!total && scannedTextFiles && !input.regex && /[|^$*+?()[\]{}]/u.test(String(input.query)) ? { hint: '本次按字面文本检索。若 query 中的 |、括号或量词用于正则，请显式传 regex=true 再检索。' } : {}),
-        ...(!matchedFiles ? visibleTestScope(input.glob, files) : {}),
-        emptyReason: !matchedFiles ? 'no_matching_files' : !scannedTextFiles ? 'no_text_files' : !total ? 'no_text_matches' : !matches.length ? 'page_exhausted' : null,
-        nextOffset: offset + matches.length < total ? offset + matches.length : null, revision: manifest.digest }
+        ...(!matchedFiles ? emptySelection(input.glob, files) : {}),
+        emptyReason: !matchedFiles ? 'no_matching_files' : !scannedTextFiles ? 'no_text_files' : !total ? 'no_text_matches' : !page.size ? 'page_exhausted' : null,
+        revision: manifest.digest })
     }
     const base = new Map(workspace.identity.base.files.map(file => [file.path, file]))
     const changed = manifest.files.filter(file => base.get(file.path)?.hash !== file.hash || base.get(file.path)?.mode !== file.mode)
@@ -435,9 +517,10 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     return { revision: manifest.digest, changed: changed.slice(offset, offset + limit), removed: removed.slice(offset, offset + limit), nextOffset: offset + limit < Math.max(changed.length, removed.length) ? offset + limit : null }
   }
   const handlers = new Set<Promise<unknown>>()
+  const output = codingToolOutput()
   const registrations: NativeToolRegistration[] = definitions.map(item => ({ definition: item, resourceKinds: ['managed_workspace'], handler: async ({ input, signal, runtime }) => {
     const invocation = run(item.id, input as Record<string, unknown>, signal, runtime.activeAction?.id); handlers.add(invocation)
-    try { return { data: JSON.stringify(await invocation) } }
+    try { return output.encode(item.id, await invocation) }
     catch (error) {
       const context = runtime.activeAction && contexts.get(runtime.activeAction.id)
       if (context && (error instanceof CodingEditPreconditionError || error instanceof ProposalRepair)) context.safeFailure = error
@@ -445,12 +528,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     } finally { handlers.delete(invocation) }
   } }))
   const registry = createNativeToolRegistry({ tools: registrations,
-    // Redact leaf values before serializing the transport envelope. Treating
-    // encoded JSON as prose can consume an escape before a quote and corrupt it.
-    redactResult: raw => {
-      const result = redactSensitiveValue(JSON.parse((raw as { data: string }).data))
-      return { value: { data: JSON.stringify(result.value) }, redacted: result.redacted }
-    }, persistence: {
+    redactResult: output.redactResult, persistence: {
     reserveGrant: async grant => {
       await change(draft => {
         const record = draft.toolAuthorities.find(item => item.runtime.id === grant.runtimeId)
@@ -482,16 +560,23 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           const plan = commandPlan(name === 'run_test_plan' ? { planIndex: 0 } : input)
           await requireCodingPermission(host.store, host.sessionId, { id: context.operationId, kind: 'command', value: plan, preapproved: name === 'run_test_plan' || input.planIndex !== undefined, details: `命令：${plan.executable}\n参数：${JSON.stringify(plan.args)}\n目录：本次私有候选目录\n超时：${plan.timeoutMs / 1000} 秒\n执行方式：${plan.profile.kind}` })
         }
+        let dependencyDigest: string | undefined
+        let comparison: PreparedComparison | undefined
         if (name === 'run_test_plan' || (name === 'run_command' && input.planIndex === 0) || name === 'propose_changeset') {
           const session = await host.store.getNativeCodingSession(host.sessionId)
           if (name === 'propose_changeset' && session?.children.some(child => child.state === 'active')) throw new Error('Collect, merge or explicitly cancel every child before freezing')
           if (name === 'propose_changeset' && session?.binding?.testInputPolicyVersion === 1) {
-            const update = codingTestInputUpdate(workspace.identity.base, await snapshotCodingTree(workspace.candidatePath, workspace.identity.base.excludedPaths))
+            const target=await snapshotCodingTree(workspace.candidatePath,workspace.identity.base.excludedPaths)
+            const delivery=testDelivery(session)
+            if(delivery.existing || delivery.config || delivery.locks || delivery.manifests)
+              checkProtectedEdits(delivery,codingManifestChanges(workspace.identity.base,target))
+            const update = codingTestInputUpdate(workspace.identity.base, target)
             if (update) await requireCodingPermission(host.store, host.sessionId, { id: context.operationId, kind: 'test_inputs', value: update, details: codingTestInputPermissionDetails(update) })
           }
           const profile = session?.binding?.profile ?? host.authority.commands[0]?.profile ?? { kind: 'trusted_local' as const }
           const dependencies = await codingDependencyPlan(workspace.candidatePath, profile, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(session?.binding?.dependencyCacheVersion))
           if (dependencies.command && session?.binding?.dependencyPlan?.digest !== dependencies.digest) await requireCodingPermission(host.store, host.sessionId, { id: context.operationId, kind: 'dependencies', value: dependencies, details: `为当前依赖输入准备候选及独立验证目录：\n${dependencies.command}\n输入摘要：${dependencies.inputDigest}\n可能下载依赖并执行安装脚本，使用已选执行方式。` })
+          dependencyDigest = dependencies.digest
           if (name === 'propose_changeset' && !dependencies.frozen) throw new Error('Generate a lockfile in the candidate before freezing final verification')
           if (name !== 'propose_changeset') {
             await host.beforeTestPreparation?.(context, dependencies.digest)
@@ -503,6 +588,11 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           await host.beforeSubmission?.(context)
           context.signal.throwIfAborted()
           await host.assertAuthority()
+          if (context.session.binding?.verifyRegression) {
+            const active = await submissionState(context, input)
+            comparison = await prepareComparison(host, active, context.operationId, context.signal,
+              dependencyDigest!, input.regressionPaths as string[] | undefined)
+          }
         }
         const current = await host.store.getNativeCodingSession(host.sessionId)
         // Long commands run in the durable worker; the registry only authorizes and starts them.
@@ -520,7 +610,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           await host.assertAuthority(); context.signal.throwIfAborted()
           const latest = await host.store.getNativeCodingSession(host.sessionId)
           if (latest?.objectiveVersion !== context.session.objectiveVersion || latest.status !== 'running' || latest.pendingInput.length) throw new Error('Coding tool authority was superseded before execution')
-          const executionContext: ExecutionContext = { ...context }
+          const executionContext: ExecutionContext = { ...context, ...(comparison && { comparison }) }
           contexts.set(context.operationId, executionContext)
           try {
             const output = await registry.execute({ grant, runtime: requested.runtime, actionId: context.operationId, input, signal: context.signal })
@@ -537,6 +627,9 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     queue = prepared.catch(() => undefined); return prepared
   }
   const tools: CodingLoopTools = {
+    entryPoints: (command, objective, signal) => publicEntryPoints({
+      files: workspace.identity.base.files, blob: hash => workspace.blob(hash),
+    }, readable, command, objective, signal),
     offload: { storageDir },
     definitions: definitions.map(item => ({ type: 'function', function: { name: item.id, description: item.description, parameters: structuredClone(item.inputSchema) } })),
     effects: Object.fromEntries(definitions.map(item => [item.id, item.permissionClass === 'read' ? 'read' : item.permissionClass === 'edit' ? 'write' : 'command'])),
@@ -559,11 +652,12 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         const revision = session.revisions.find(item => item.id === id) ?? await workspace.revision(id)
         if (revision && (revision.sessionId !== session.id || revision.objectiveVersion !== session.objectiveVersion || revision.policyVersion !== host.authority.policyVersion)) return { state: 'unknown', reason: 'Frozen revision authority changed before publication' }
         if (revision && !session.revisions.some(item => item.id === id)) await change(draft => { if (!draft.revisions.some(item => item.id === id)) draft.revisions.push(revision) })
-        return revision ? completedResult({ revisionId: revision.id, digest: revision.digest, summary: revision.summary, fileCount: revision.operations.length }) : { state: 'not_executed' }
+        if (!revision) return reconcileComparison(workspace, host.commands, host.sessionId, receipt.id)
+        return completedResult({ revisionId: revision.id, digest: revision.digest, summary: revision.summary, fileCount: revision.operations.length })
       }
       if (receipt.name === 'run_command' || receipt.name === 'run_test_plan') {
         const command = await host.commands.get(`${host.sessionId}:${receipt.id}`)
-        return command ? ['starting', 'running', 'unknown'].includes(command.status) && !host.commands.isActive(command.id) ? { state: 'unknown' } : completedResult(commandResult(command)) : { state: 'not_executed' }
+        return command ? ['starting', 'running', 'unknown'].includes(command.status) && !host.commands.isActive(command.id) ? { state: 'unknown' } : completedResult(await observedCommand(command)) : { state: 'not_executed' }
       }
       if (receipt.name === 'cancel_command') {
         const id = receipt.input.id

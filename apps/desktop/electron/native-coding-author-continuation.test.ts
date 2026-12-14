@@ -6,7 +6,10 @@ import {
   continuePrivateAuthor,
   validPrivateAuthorTurn,
 } from './native-coding-author-continuation'
-import type { IndependentCheckSource, IndependentVerificationState } from './native-coding-independent-verification'
+import type {
+  IndependentCheckSource,
+  IndependentVerificationState,
+} from './native-coding-independent-verification'
 import { codingToolReply } from './native-coding-test-fixture'
 
 it('keeps one exact private turn, including empty reasoning, within the same approved source', () => {
@@ -71,4 +74,63 @@ it('bounds the stored turn and rejects malformed or altered private history', ()
   const turn = capturePrivateAuthorTurn('b'.repeat(64), brief, reply.assistantMessage)!
   turn.assistant.content = 'changed after capture'
   expect(validPrivateAuthorTurn(turn)).toBe(false)
+})
+
+it('collapses repeated baseline only on the wire, preserving the first prefix and fresh correction', () => {
+  const source: IndependentCheckSource = {
+    objectiveVersion: 1,
+    sourceDigest: 'c'.repeat(64),
+    baselineDigest: 'e'.repeat(64),
+    criteria: [],
+  }
+  const big = 'baseline item '.repeat(2200)
+  const previous = {
+    fixtures: [{ path: 'queue.test.ts', body: big }],
+    approved: big,
+    baselineContractExcerpts: [big],
+    scenarios: ['s1', 's2'],
+  }
+  const message = (payload: object): NativeToolMessage => ({ role: 'user', content: JSON.stringify(payload) })
+  const reply = codingToolReply('request', 'submit_fixture_cases', { cases: [] })
+  const before = capturePrivateAuthorTurn(source.baselineDigest, [message(previous)], reply.assistantMessage)!
+  const state: IndependentVerificationState = {
+    plans: [],
+    humanInputs: [],
+    drafts: [
+      {
+        attemptId: 'one',
+        objectiveVersion: 1,
+        sourceDigest: source.sourceDigest,
+        feedback: 's1 failed',
+        authorTurn: before,
+      },
+    ],
+  }
+  const next = {
+    ...previous,
+    correction: 'recheck s1',
+    scenarios: ['s1'],
+    baselineContractExcerpts: [big + 'changed'],
+  }
+  const original = message(next)
+  const continued = continuePrivateAuthor(source, [original], state, 'submit_fixture_cases')
+  validateNativeHistory(continued)
+  expect(continued[0]).toEqual(before.messages[0])
+  expect(continued[1]).toEqual(before.assistant)
+  const brief = JSON.parse(String(continued.at(-1)?.content))
+  expect(brief.fixtures).toBeUndefined()
+  expect(brief.reusedEvidence.fixtures).toMatch(/^[a-f0-9]{64}$/)
+  expect(brief).toMatchObject({
+    approved: big,
+    baselineContractExcerpts: [big + 'changed'],
+    scenarios: ['s1'],
+    correction: 'recheck s1',
+  })
+  expect(original).toEqual(message(next))
+  expect(validPrivateAuthorTurn(before)).toBe(true)
+  const altered = structuredClone(before)
+  altered.messages = [message({ ...previous, approved: 'foreign' })]
+  state.drafts![0]!.authorTurn = altered
+  const current = [message(next)]
+  expect(continuePrivateAuthor(source, current, state, 'submit_fixture_cases')).toBe(current)
 })

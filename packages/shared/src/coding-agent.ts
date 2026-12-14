@@ -105,7 +105,7 @@ export type CodingBriefInput = {
   branchName: string
   /** Host-selected execution contract; never inferred from repository or model text. */
   executionModel?: 'native-harness-v3'
-  memoryContext?: { id: string; revision: number; statement: string }[]
+  memoryContext?: { id: string; revision: number; statement: string; citedOnPass?: true; regressionOnPass?:true }[]
   maxContextBytes?: number
   /**
    * Resident knowledge (ADR 0025). When present it replaces the reference lines: documents that
@@ -141,7 +141,7 @@ export type CodingBrief = {
   prompt: string
   compaction?: ContextCompactionReceipt
   /** Root V3, UTF-16 offsets into the redacted prompt. No second copy of the recalled text. */
-  memorySpans?: Array<{ start: number; end: number }>
+  memorySpans?: Array<{ start: number; end: number; citedOnPass?: true; regressionOnPass?:true }>
   /** L0/L1 context bound into this brief (ADR 0025); absent for legacy reference-line briefs. */
   knowledgeContext?: KnowledgeContextManifest
 }
@@ -341,6 +341,7 @@ export function buildCodingBrief(input: CodingBriefInput): CodingBrief {
   const memorySources = (input.memoryContext ?? []).map(memory => ({
     id: `memory:${memory.id}:${memory.revision}`, title: `Recalled Memory ${memory.id} revision ${memory.revision} (background only)`,
     content: redactSensitiveText(memory.statement).value, summary: '', priority: 100, required: true,
+    ...(memory.citedOnPass === true ? { citedOnPass:true as const, ...(memory.regressionOnPass===true && {regressionOnPass:true as const}) } : {}),
   })).filter(memory => memory.content.length > 0)
   const compactBaseline = (reserveBytes = 0) => compactExecutionContext({
     pinned,
@@ -402,13 +403,28 @@ export function buildCodingBrief(input: CodingBriefInput): CodingBrief {
         }],
       }
     : baseline.receipt
-  const memorySpans = input.executionModel !== 'native-harness-v3' ? [] : memorySources.flatMap(source => {
-    if (!compaction.sources.some(entry => entry.id === source.id && entry.representation === 'full')) return []
-    const offset = baseline.prompt.indexOf(source.title + '\n' + source.content, pinned.length)
-    if (offset < 0) return []
-    const start = offset + source.title.length + 1
-    return [{ start, end: start + source.content.length }]
-  })
+  const memorySpans: NonNullable<CodingBrief['memorySpans']> = []
+  if (input.executionModel === 'native-harness-v3' && memorySources.length) {
+    // Compaction orders the required memories by source identity, not recall
+    // rank. Walk the actual leading frames. Never search inside a prior fact
+    // for a title which could also be part of its untrusted contents.
+    const byId = new Map(memorySources.map(item => [item.id, item]))
+    let cursor = pinned.length
+    for (const entry of baseline.receipt.sources) {
+      const item = byId.get(entry.id)
+      if (!item || entry.representation !== 'full') break
+      const head = '\n\n' + item.title + '\n'
+      if (!baseline.prompt.startsWith(head + item.content, cursor)) break
+      const start = cursor + head.length
+      cursor = start + item.content.length
+      memorySpans.push({
+        start, end: cursor,
+        ...(item.citedOnPass && { citedOnPass: true as const }),
+        ...(item.citedOnPass && item.regressionOnPass && { regressionOnPass: true as const }),
+      })
+    }
+    if (memorySpans.length !== memorySources.length) memorySpans.length = 0
+  }
   const knowledgeManifest = stageKnowledge?.manifest ?? (retrieved
     ? assembleKnowledgeStageContext({
         documents: [], stage: input.node.stage, knowledgeRoot: null,

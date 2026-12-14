@@ -1,8 +1,15 @@
 import { boundedCodingPaths, codingIdentifiers, privateCodingPath, rankCodingPaths } from './coding-repository-focus'
 import { focusFixtureEvidence } from './native-coding-acceptance-context'
+import { resolveVariation, variationConflict, type Variation } from './harness/case-amendment'
+import { assembleSelection, validSelectionProblem, type SelectionProblem } from './harness/coverage-repair'
 import { validPrivateAuthorTurn, type PrivateAuthorTurn } from './native-coding-author-continuation'
 import { requestsTimeBoundary, hasClockStimulus } from './native-coding-clock-fixtures'
 import { hasCommitThenLostReply, lostReplyHelper, requestsLostAcknowledgement } from './harness/lost-reply'
+import { nodeTestFiles, testSelection } from './harness/extra-tests'
+import { rootImportExample } from './harness/entry-points'
+import { nodeProblem } from './harness/node-problems'
+import { checkFieldRepair } from './harness/field-repair'
+import { checkFixtureInputs } from './harness/fixture-inputs'
 import { checkObservedResultFields } from './native-coding-output-assertions'
 import { scopedPublicFixture } from './native-coding-fixture-cases'
 import { requestsDurableRoundTrip, requestsStoredRecovery, variantHasStoreRoundTrip } from './native-coding-storage-fixtures'
@@ -16,12 +23,12 @@ import type { CodingCommandRunner, CodingExecutionProfile } from './coding-comma
 import type { NativeCodingSession } from './native-coding-session'
 import { checkOwnedFixtureInputs } from './native-coding-owned-fixtures'
 import { fixturePlanning, type AcceptancePlanning } from './native-coding-fixture-planning'
-import { sourceUnits, NoFixtureChangeWitness, fixtureWitness, FixtureCaseCorrection, partialFixtureCases, validPartialFixtureCases, type PartialFixtureCases, InvalidFixtureDraft, bindFixtureCases, bindFixtureContrast, requireNamedFixtureSubjects, varyPublicFixture, readFixtureSelection, requireOperationalSelection, separateOperationUnits, canBindFixtureSubject, requireStoredSelection, requireReplySelection, validSelectionRecord, validateCoverageBinding, type FixtureBinding, type FixtureSelection, type CoverageRecord } from './native-coding-fixture-cases'
+import { checkedCallbackFile, sourceUnits, NoFixtureChangeWitness, fixtureWitness, FixtureCaseCorrection, partialFixtureCases, validPartialFixtureCases, type PartialFixtureCases, InvalidFixtureDraft, bindFixtureCases, bindFixtureContrast, requireNamedFixtureSubjects, varyPublicFixture, readFixtureSelection, requireOperationalSelection, separateOperationUnits, canBindFixtureSubject, requireStoredSelection, requireReplySelection, validSelectionRecord, validateCoverageBinding, type FixtureBinding, type FixtureSelection, type CoverageRecord } from './native-coding-fixture-cases'
 
 export type IndependentCheckSource = {
   objectiveVersion: number; baselineDigest: string; sourceDigest: string
   criteria: Array<{ id: string; text: string; sourceRef: string }>
-  /** Only new, already authorized offline-container sessions can opt into the Node baseline run. */
+  /** Only a versioned, authorized offline session can opt into the Node baseline run. */
   nodeBaseline?: true
   adapter?: { kind: 'vitest'; directory: string; extension?: 'ts' | 'tsx' }
 }
@@ -38,7 +45,7 @@ export type IndependentCheckResult = {
 export type IndependentVerificationState = {
   plans: FrozenIndependentChecks[]
   humanInputs: Array<{ id: string; text: string; objectiveVersion: number; answer?: string }>
-  drafts?: Array<{ attemptId: string; objectiveVersion: number; sourceDigest: string; feedback: string; truncated?: true; authorTurn?:PrivateAuthorTurn; preflightStatus?: 'valid' | 'invalid' | 'unavailable'; correctCases?: true; reselect?:true; progress?:true; retainedCaseIds?:string[]; partial?:PartialFixtureCases; plan?: FrozenIndependentChecks; selection?: FixtureSelection }>
+  drafts?: Array<{ attemptId: string; objectiveVersion: number; sourceDigest: string; feedback: string; selectionProblem?: SelectionProblem; truncated?: true; authorTurn?:PrivateAuthorTurn; preflightStatus?: 'valid' | 'invalid' | 'unavailable'; correctCases?: true; reselect?:true; progress?:true; retainedCaseIds?:string[]; partial?:PartialFixtureCases; plan?: FrozenIndependentChecks; selection?: FixtureSelection }>
 }
 const digestPattern = /^[a-f0-9]{64}$/u
 const identifier = /^[a-zA-Z0-9_.:-]{1,200}$/u
@@ -87,6 +94,10 @@ export function validateIndependentVerification(state: IndependentVerificationSt
   for (const draft of state.drafts ?? []) {
     if (draft.truncated !== undefined && (draft.truncated !== true || draft.plan || draft.partial || draft.selection || draft.preflightStatus)) throw new Error('Invalid output truncation receipt')
     if (draft.authorTurn !== undefined && !validPrivateAuthorTurn(draft.authorTurn)) throw new Error('Invalid private author continuation')
+    if (draft.selectionProblem !== undefined && (
+      !validSelectionProblem(draft.selectionProblem) || draft.authorTurn?.assistant.tool_calls?.[0]?.function.name !== 'select_behavior_contract' ||
+      draft.selection || draft.plan || draft.partial || draft.preflightStatus || draft.reselect || draft.truncated
+    )) throw new Error('Invalid selection repair receipt')
     if (draft.reselect !== undefined && (draft.reselect!==true || draft.plan || draft.partial || draft.preflightStatus || draft.selection)) throw new Error('Invalid fixture re-selection receipt')
     if (draft.partial && (draft.selection || draft.plan || draft.preflightStatus || !validPartialFixtureCases(draft.partial))) throw new Error('Invalid partial independent fixture draft')
     if (draft.progress !== undefined && (draft.progress !== true || !draft.partial || draft.reselect || draft.correctCases)) throw new Error('Invalid independent author progress')
@@ -113,6 +124,26 @@ export function currentApprovedVerification(session: NativeCodingSession) {
 export function needsIndependentChecks(session: NativeCodingSession): boolean {
   return Boolean(session.binding?.independentVerificationRequired && !session.binding.approvedVerification && !session.binding.manualValidationPlan && !session.parent && !currentIndependentChecks(session))
 }
+type VerificationBinding = NonNullable<NativeCodingSession['binding']>
+
+// Existing grants are immutable. v5 covered containers, v6 also covered
+// recognized test suites. v7 distinguishes explicit paths from test discovery.
+export function nodePreflightOffer(version: VerificationBinding['independentVerificationVersion'], command: string) {
+  return {
+    container: version === 5 || version === 6 || version === 7,
+    sandbox: version === 7 ? Boolean(nodeTestFiles(command)) : version === 6 && testSelection(command)?.runner === 'node',
+  }
+}
+export function authorizedNodePreflight(binding: VerificationBinding) {
+  const { profile, testPlan } = binding
+  if (!binding.executionGranted || binding.manualValidationPlan || profile.kind === 'trusted_local' || profile.network !== 'none') return false
+  const command = binding.context.project.testCommand
+  const offer = nodePreflightOffer(binding.independentVerificationVersion, command)
+  if (profile.kind === 'container') return offer.container
+  return offer.sandbox && testPlan.profile.kind === 'os_sandbox' &&
+    testPlan.profile.network === 'none' && testPlan.args[1] === command
+}
+
 // An invalid plan can waste implementation and repair budgets. Keep the
 // generator's examples independent of both candidate files and host checks.
 export const NODE_CHECK_CONTRACT = [
@@ -153,13 +184,15 @@ export async function independentCheckRequest(session: NativeCodingSession, work
   // budget with unrelated suites before the author ever sees the target code.
   const mentioned = [...binding.context.project.testCommand.matchAll(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?)/gu)].map(match => match[0].replace(/^(?:\.\/)+/u, '')).filter(file => available.has(file))
   const packageFile = eligible.find(file => file.path === 'package.json')
-  if (binding.independentVerificationVersion !== undefined && packageFile && /\bvitest\b/u.test(binding.context.project.testCommand)) {
+  // A directory named vitest in a Node suite does not select the Vitest runner.
+  const command = binding.context.project.testCommand
+  if (binding.independentVerificationVersion !== undefined && packageFile &&
+      !/^node\s+--test(?:\s|$)/u.test(command) && /\bvitest\b/u.test(command)) {
     const manifest = JSON.parse((await workspace.blob(packageFile.hash)).toString('utf8')) as { dependencies?: Record<string, unknown>; devDependencies?: Record<string, unknown> }
     const target = mentioned.find(file => /\.(?:test|spec)\.tsx?$/u.test(file))
     if (target && (manifest.dependencies?.vitest || manifest.devDependencies?.vitest)) source.adapter = { kind: 'vitest', directory: path.posix.dirname(target), extension: mentioned.some(file => file.endsWith('.test.tsx') || file.endsWith('.spec.tsx')) ? 'tsx' : 'ts' }
   }
-  if (!source.adapter && binding.independentVerificationVersion === 5 &&
-      binding.executionGranted && binding.profile.kind === 'container' && binding.profile.network === 'none') {
+  if (!source.adapter && authorizedNodePreflight(binding)) {
     source.nodeBaseline = true
   }
   checkedSource(source)
@@ -287,7 +320,13 @@ export async function independentCheckRequest(session: NativeCodingSession, work
       ...(probes.length && { counterexamplesToConsider: probes.map(p => p.example) }),
       ...(source.nodeBaseline && { executionContract: NODE_CHECK_CONTRACT }),
       ...(source.adapter ? { executionContract: `For this project each body MUST be a complete Vitest TypeScript test module, placed in ${source.adapter.directory}/devflow-acceptance-<id>.test.${source.adapter.extension ?? 'ts'}. Import test/expect/vi from vitest and use relative imports from that directory. The host creates files, runs Vitest and parses its report: do not spawn test commands, create test files, use placeholders, parse reports, call check(), or implement a test runner. Every test must make behavioral expect assertions; skipped or assertion-free tests are invalid. Give baselineExpectation per criterion: fail for changed behavior, pass for preserved behavior. If APIs are new, assert their existence before calling them so a missing API is an assertion failure rather than an import/type error. Inspect complete fixture setup before copying it; remove existing fixture data when testing absence. Assert actual state transitions, effects and counts at all required interruption boundaries; absence of an error/banner is not proof of success, and OR fallbacks must not bypass required behavior. Use concise checks that each cover the entire sourced criterion. Keep all other files unchanged.` } : {}),
-      ...(previous ? { previousDraft: previous.plan?.checks, correctionRequired: previous.feedback, instruction: 'Correct the draft using only this immutable baseline and approved requirements. This is a new, separately metered author attempt. The implementer has not started.' } : {}) }) }],
+      ...(previous ? { previousDraft: previous.plan?.checks, correctionRequired: previous.feedback, instruction: 'Correct the draft using only this immutable baseline and approved requirements. This is a new, separately metered author attempt. The implementer has not started.' } : {}),
+      ...(source.nodeBaseline && { functionBody: {
+        format: 'Supply only executable statements. The body runs once with check(boolean) already in scope. Start at the dynamic import line, call the real API, then call check immediately. Omit function wrappers, static imports, node:test, and assert. Use each actual expected value from the approved criteria.',
+        firstLine: rootImportExample(binding.context.project.testCommand, files),
+        assertion: 'check(actual === expected);',
+      } }),
+    }) }],
     tools: [tool],
   } }
 }
@@ -296,7 +335,7 @@ function planToolValue(response: NativeConversationResponse, tool: string): unkn
   return JSON.parse(response.toolCalls[0]!.function.arguments)
 }
 export function fixtureSelectionFromResponse(planning: AcceptancePlanning, response: NativeConversationResponse) {
-  const selection = readFixtureSelection(planning.source.criteria, planning.fixtures!, planToolValue(response, 'select_behavior_contract'))
+  const selection = readFixtureSelection(planning.source.criteria, planning.fixtures!, assembleSelection(planToolValue(response, 'select_behavior_contract'), planning.repair))
   requireOperationalSelection(planning.source.criteria, planning.fixtures!, planning.requiredSubjects ?? [], selection)
   requireStoredSelection(planning.source.criteria, planning.fixtures!, selection)
   requireReplySelection(planning.source.criteria, planning.fixtures!, selection)
@@ -312,7 +351,7 @@ export function fixtureChecksFromResponse(
   planning: AcceptancePlanning, response: NativeConversationResponse, now: string, collectProgress = false,
 ): FrozenIndependentChecks | PartialFixtureCases {
   const draft = planToolValue(response, 'submit_fixture_cases') as {
-    cases?: Array<{ scenario: string; edits: unknown; baseline: string; contrast?: unknown; throughLine?: number }>
+    cases?: Variation[]
   } | null
   const selection = planning.selection!
   const selectionDigest = codingDigest(JSON.stringify(selection))
@@ -359,8 +398,10 @@ export function fixtureChecksFromResponse(
       try {
         if (!scenario || !fixture || !anchor?.control) throw new InvalidFixtureDraft('Retained public fixture is unavailable')
         const control = scopedPublicFixture(fixture.path, anchor.control, item.throughLine)
+        checkedCallbackFile(fixture.path, item.body)
         validateReply(fixture.path, item.body, scenario.units, !!anchor?.replySeam, !!item.contrast)
         checkObservedResultFields(fixture.path,control,item.body,approvedFor(scenario.units))
+        checkFixtureInputs(planning.inputContracts,control,item.body,approvedFor(scenario.units))
         checkOwnedFixtureInputs(fixture.path, control, item.body, ownership, approvedFor(scenario.units))
         if (planning.requireWitness && item.baseline === 'fail' && !item.contrast) fixtureWitness(fixture.path,item.body,control)
       } catch (error) {
@@ -371,7 +412,9 @@ export function fixtureChecksFromResponse(
     }
   for (const id of collectProgress ? draft.cases.map((c) => c.scenario) : pending) {
     try {
-      const reply = draft.cases.find((c) => c.scenario === id)
+      const supplied = draft.cases.find((c) => c.scenario === id)
+      if (supplied) checkFieldRepair(planning.fieldRepairs, supplied)
+      const reply = supplied && resolveVariation(supplied, planning.amendments)
       if (!reply || (reply.baseline !== 'pass' && reply.baseline !== 'fail'))
         throw new InvalidFixtureDraft('Missing variation or baseline expectation')
       const selected = selection.scenarios[Number(id.slice(1)) - 1]!
@@ -379,9 +422,19 @@ export function fixtureChecksFromResponse(
       const anchor = fixture?.anchors.find((a) => a.id === selected.anchor)
       if (anchor?.control === undefined) throw new InvalidFixtureDraft('Missing public control')
       const control = scopedPublicFixture(fixture!.path, anchor.control, reply.throughLine)
-      const body = varyPublicFixture(control, reply.edits, fixture!.path)
+      const extension = Object.hasOwn(reply, 'append')
+      if (planning.appendOnly?.has(id) && !extension) throw new InvalidFixtureDraft('Provide a fresh append for this scenario')
+      if (extension && (Object.hasOwn(reply, 'edits') || typeof reply.append !== 'string' || !reply.append.trim()))
+        throw new InvalidFixtureDraft(variationConflict)
+      // Translate only an explicit append. Run all the normal variation, witness
+      // and preflight checks. Never infer an append from malformed coordinates.
+      const edits = extension
+        ? [{ line: control.split('\n').length + 1, deleteCount: 0, insert: reply.append }]
+        : reply.edits
+      const body = varyPublicFixture(control, edits, fixture!.path)
       validateReply(fixture!.path, body, selected.units, !!anchor?.replySeam, reply.contrast !== undefined)
       checkObservedResultFields(fixture!.path,control,body,approvedFor(selected.units))
+      checkFixtureInputs(planning.inputContracts,control,body,approvedFor(selected.units))
       checkOwnedFixtureInputs(fixture!.path, control, body, ownership, approvedFor(selected.units))
       const contrast = bindFixtureContrast(reply.contrast, body, planning.namedInputs ?? [], planning.inputExamples)
       if (planning.requireWitness && reply.baseline === 'fail' && !contrast) fixtureWitness(fixture!.path,body,control)
@@ -500,16 +553,24 @@ export function independentChecksFromResponse(source: IndependentCheckSource, re
 }
 
 const marker = (nonce: string) => `DEVFLOW_INDEPENDENT_${nonce}:`
-export function independentCheckResult(plan: FrozenIndependentChecks, nonce: string, receipt: { status: string; exitCode: number | null; output: string }): IndependentCheckResult {
+export function independentCheckResult(plan: FrozenIndependentChecks, nonce: string, receipt: { status: string; exitCode: number | null; output: string }, report?: (category: string) => void): IndependentCheckResult {
   const fallback: IndependentCheckResult = { planDigest: plan.digest, status: receipt.status === 'cancelled' ? 'cancelled' : receipt.status === 'timed_out' ? 'timed_out' : 'invalid', checkedCriteria: [], failedCriteria: [], invalidCriteria: plan.criteria.map(item => item.id) }
   const lines = receipt.output.split(/\r?\n/u).filter(line => line.startsWith(marker(nonce)))
-  if (lines.length !== 1) return fallback
+  if (lines.length !== 1) {
+    if (/^SyntaxError:/mu.test(receipt.output)) report?.('SyntaxError')
+    return fallback
+  }
   try {
-    const rows = JSON.parse(lines[0]!.slice(marker(nonce).length)) as Array<{ id: string; passed: boolean; assertions: number; invalid?: boolean }>
+    const rows = JSON.parse(lines[0]!.slice(marker(nonce).length)) as Array<{ id: string; passed: boolean; assertions: number; invalid?: boolean; reason?:unknown }>
     if (!Array.isArray(rows) || rows.length !== plan.criteria.length || new Set(rows.map(row => row.id)).size !== rows.length || rows.some(row => !plan.criteria.some(item => item.id === row.id) || typeof row.passed !== 'boolean' || !Number.isSafeInteger(row.assertions) || row.assertions < 0 || row.invalid !== undefined && typeof row.invalid !== 'boolean')) return fallback
     if (['cancelled', 'timed_out'].includes(receipt.status)) return fallback
     const invalid = rows.filter(row => row.invalid || row.assertions === 0).map(row => row.id)
-    const passed = rows.filter(row => row.passed && row.assertions > 0).map(row => row.id)
+    // The generated program runs in an untrusted workspace. Only a fixed
+    // category can reach the private author. Never forward the stack or log.
+    const problem = rows.find(row => row.invalid || row.assertions === 0)
+    if (problem && report) {
+      report(!problem.invalid ? 'NoAssertion' : nodeProblem(problem.reason))
+    }
     const failed = rows.filter(row => !row.passed && !invalid.includes(row.id)).map(row => row.id)
     return { planDigest: plan.digest, status: invalid.length || !failed.length && (receipt.status !== 'passed' || receipt.exitCode !== 0) ? 'invalid' : failed.length ? 'failed' : 'passed',
       checkedCriteria: rows.filter(row => row.assertions > 0 && !row.invalid).map(row => row.id), failedCriteria: failed, invalidCriteria: invalid }
@@ -520,7 +581,27 @@ export async function runIndependentChecks(input: { plan: FrozenIndependentCheck
   if (plan.adapter) return (await import('./native-coding-vitest-checks')).runVitestIndependentChecks({ ...input, plan })
   const fileName = `.devflow-independent-${codingDigest(input.operationId)}.mjs`, file = path.join(input.directory, fileName)
   const functions = plan.checks.map(item => `[${JSON.stringify(item.criterionId)}, async function(check) {\n${item.body}\n}]`).join(',\n')
-  const program = `const outcomes = [];\nfor (const [id, execute] of [${functions}]) {\n let assertions = 0; let passed = true; let invalid = false; const assertionFailure = new Error('Acceptance assertion failed');\n try { await execute(value => { assertions++; if (value !== true) { passed = false; throw assertionFailure; } }); } catch (error) { passed = false; invalid = error !== assertionFailure; }\n outcomes.push({ id, passed: passed && assertions > 0, assertions, invalid });\n}\nprocess.stdout.write('\\n' + ${JSON.stringify(marker(nonce))} + JSON.stringify(outcomes) + '\\n');\nif (outcomes.some(item => !item.passed)) process.exitCode = 1;\n`
+  const program = `const outcomes = [];
+for (const [id, execute] of [${functions}]) {
+  let assertions = 0, passed = true, invalid = false, reason;
+  const assertionFailure = new Error('Acceptance assertion failed');
+  try {
+    await execute(value => { assertions++; if (value !== true) { passed = false; throw assertionFailure; } });
+  } catch (error) {
+    passed = false;
+    invalid = error !== assertionFailure;
+    if (invalid) {
+      reason = error?.code === 'ERR_MODULE_NOT_FOUND' ? 'MissingImport'
+        : error instanceof ReferenceError ? 'UnknownBinding'
+        : error instanceof TypeError ? 'TypeError'
+        : error instanceof SyntaxError ? 'SyntaxError' : 'RuntimeError';
+    }
+  }
+  outcomes.push({ id, passed: passed && assertions > 0, assertions, invalid, reason });
+}
+process.stdout.write('\\n' + ${JSON.stringify(marker(nonce))} + JSON.stringify(outcomes) + '\\n');
+if (outcomes.some(item => !item.passed)) process.exitCode = 1;
+`
   // wx protects a candidate-owned path. Never overwrite or remove a pre-existing product file.
   await writeFile(file, program, { flag: 'wx', mode: 0o400 })
   try {
@@ -529,6 +610,7 @@ export async function runIndependentChecks(input: { plan: FrozenIndependentCheck
     const observed = await readFile(file, 'utf8')
     if (observed !== program) throw new Error('Independent check file changed during execution')
     const log = await input.runner.read(input.operationId, Math.max(0, receipt.outputBytes - 64000), 64000)
-    return independentCheckResult(plan, nonce, { ...receipt, output: log.output })
+    return independentCheckResult(plan, nonce, { ...receipt, output: log.output },
+      input.baselinePreflight && plan.nodeBaseline ? input.onDiagnostics : undefined)
   } finally { await rm(file, { force: true }) }
 }

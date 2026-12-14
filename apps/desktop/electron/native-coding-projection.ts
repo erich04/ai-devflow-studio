@@ -1,7 +1,11 @@
+import { experienceAdvice } from './harness/experience'
+import { comparisonRunner } from './harness/regression-scope'
+import { testSelection } from './harness/extra-tests'
 import { comparisonOffer, visibleComparison } from './native-coding-regression-history'
 import { reviewSource } from './coding-review-source'
 import { peerReview, reviewOffer } from './native-coding-peer-review'
 import { activeDelegation, childFindings, childRole } from './native-coding-delegation'
+import { countsAsRepair } from './harness/verification-outcome'
 import { developmentState } from './harness/development'
 import { currentCodingPlan } from './harness/plan'
 import { projectMemoryChecks } from './native-coding-memory-check'
@@ -15,7 +19,7 @@ import { pendingCodingPermission } from './harness/permissions'
 import type { CodingExecutionProfile } from './coding-command-runner'
 import { codingRetentionPolicy } from './native-coding-retention'
 import { codingSandboxAvailability } from './coding-os-sandbox'
-import { currentApprovedVerification, currentIndependentChecks } from './native-coding-independent-verification'
+import { currentApprovedVerification, currentIndependentChecks, nodePreflightOffer } from './native-coding-independent-verification'
 import { codingAcceptanceWorkers } from './native-coding-acceptance-worker'
 
 export function markCodingDeliveryConflict(view: CodingHarnessSnapshot): void {
@@ -52,6 +56,7 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
   costRecords?(projectId: string): Promise<ModelCostRecord[]>
 }, page?: CodingHarnessPage): Promise<CodingHarnessSnapshot> {
     const binding = session.binding!
+    const nodeChecks = nodePreflightOffer(binding.independentVerificationVersion, binding.context.project.testCommand)
     const independentPlan = currentIndependentChecks(session)
     const approved = currentApprovedVerification(session)
     const preflight = independentPlan && session.independentVerification?.drafts?.some(
@@ -85,8 +90,9 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     const memoryChecks = projectMemoryChecks(session)
     const requestBudget = latestCodingRequest(session)
     const advice = !session.parent && !session.privateAcceptanceFor && ['running', 'ready', 'waiting_input', 'paused'].includes(session.status)
-      ? developmentState(session, session.limits.maxSteps - (session.rootStepAttempts?.length ?? session.steps)) : undefined
-    const result: CodingHarnessSnapshot = { protocolVersion: 2, ...(requestBudget && { requestBudget }), ...(session.mode ? { policy: codingPolicy(session) } : {}), sessionId: session.id, codingRunId: session.codingRunId, status: session.status, version: session.version,
+      ? developmentState(session, session.limits.maxSteps - (session.rootStepAttempts?.length ?? session.steps),'desktop') : undefined
+    const experience = advice ? advice.experience : experienceAdvice(session,'desktop')
+    const result: CodingHarnessSnapshot = { protocolVersion: 2, ...(experience && { experience }), ...(requestBudget && { requestBudget }), ...(session.mode ? { policy: codingPolicy(session) } : {}), sessionId: session.id, codingRunId: session.codingRunId, status: session.status, version: session.version,
       ...(review && { peerReview: review }),
       ...(offer && { reviewOffer: offer }),
       ...(testComparison && { testComparison }),
@@ -104,14 +110,19 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       ...(binding.permissionPolicy ? { permissionPolicy: { mode: binding.permissionPolicy.mode, rules: binding.permissionPolicy.rules, humanPrompts: [session, ...childSessions].reduce((sum, s) => sum + s.permissions.filter(p => p.source !== 'rule').length, 0), automaticDecisions: [session, ...childSessions].reduce((sum, s) => sum + s.permissions.filter(p => p.source === 'rule').length, 0) } } : {}),
       ...(binding.independentVerificationRequired && !binding.manualValidationPlan && !session.parent ? { independentVerification: {
         ...(baseline && {baseline}),
-        ...(!approved && binding.independentVerificationVersion === 5 && host.containerProfile?.network === 'none' && {offlineNodeChecks:true as const}),
+        ...(!approved && nodeChecks.container && host.containerProfile?.network === 'none' && {offlineNodeChecks:true as const}),
+        ...(!approved && nodeChecks.sandbox && {sandboxNodeChecks:true as const}),
         status: independentPlan || approved ? 'frozen' as const : 'preparing' as const, criteriaCount: approved?.tests.expectedTests ?? independentPlan?.criteria.length ?? session.acceptance.length,
-        repairLimit, repairRounds: Math.min(repairLimit, objectiveEvidence.filter(item => item.status === 'test_failed' && item.result?.status !== 'cancelled' && item.result?.independentVerification?.status !== 'invalid').length),
+        repairLimit, repairRounds: Math.min(repairLimit, objectiveEvidence.filter(countsAsRepair).length),
         ...(objectiveEvidence.at(-1)?.result?.independentVerification ? { lastResult: objectiveEvidence.at(-1)!.result!.independentVerification!.status } : {}),
       } } : {}),
       ...(session.question ? { question: { id: session.question.id, text: session.question.text, options: session.question.options } } : {}),
       ...(pendingCodingPermission(session) ? { permission: { id: pendingCodingPermission(session)!.id, title: '需要额外执行授权', details: pendingCodingPermission(session)!.details } } : {}),
-      execution: { testCommand: binding.context.project.testCommand, dependencyCommand: binding.dependencyPlan?.command ?? '', baseline: binding.context.workspace.baseCommitSha ?? 'unknown', ...(binding.input ? { inputDigest: binding.input.digest, dirtyPaths: binding.input.dirtyPaths } : {}), ...(session.taskBudget ? { maxTokens: session.taskBudget.maxTokens, maxCostUsd: session.taskBudget.maxCostUsd } : {}), profiles: [
+      execution: { testCommand: binding.context.project.testCommand,
+        ...(!session.parent && !session.privateAcceptanceFor && testSelection(binding.context.project.testCommand) ? { canIncludeNewTests:true } : {}),
+        ...(!session.parent && !session.privateAcceptanceFor && comparisonRunner(binding.context.project.testCommand) ? { canVerifyRegression:true } : {}),
+        ...(binding.verifyRegression ? {verifyRegression:true as const} : {}),
+        ...(binding.includeNewTests ? {includeNewTests:true as const} : {}), dependencyCommand: binding.dependencyPlan?.command ?? '', baseline: binding.context.workspace.baseCommitSha ?? 'unknown', ...(binding.input ? { inputDigest: binding.input.digest, dirtyPaths: binding.input.dirtyPaths } : {}), ...(session.taskBudget ? { maxTokens: session.taskBudget.maxTokens, maxCostUsd: session.taskBudget.maxCostUsd } : {}), profiles: [
         { kind: 'os_sandbox', ...await codingSandboxAvailability() },
         { kind: 'trusted_local', available: true, reason: '在独立候选/验证目录中以当前用户权限执行，非操作系统沙箱。' },
         { kind: 'container', available: Boolean(host.containerProfile), reason: host.containerProfile ? '使用已配置且固定镜像摘要的容器，启动前检查镜像。' : '尚未配置受管容器镜像。' },
@@ -162,7 +173,7 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       const renames = revision.renames ?? [], operations = revision.operations.filter(operation => !renames.some(rename => rename.sourcePath === operation.path && operation.kind === 'delete'))
       const offset = Math.min(page?.revisionOffset ?? 0, Math.max(0, operations.length - 1))
       result.revisionPage = { offset, total: operations.length, previous: offset ? Math.max(0, offset - 30) : null, next: offset + 30 < operations.length ? offset + 30 : null }
-      result.revision = { id: revision.id, digest: revision.digest, summary: revision.summary, files: await Promise.all(operations.slice(offset, offset + 30).map(async operation => {
+      result.revision = { id: revision.id, digest: revision.digest, summary: revision.summary, ...(revision.regression ? {regression:revision.regression} : {}), files: await Promise.all(operations.slice(offset, offset + 30).map(async operation => {
         const rename = renames.find(rename => rename.path === operation.path), beforeHash = rename?.hash ?? operation.before?.hash
         const before = beforeHash ? await workspace.blob(beforeHash) : Buffer.alloc(0), after = operation.after ? await workspace.blob(operation.after.hash) : Buffer.alloc(0)
         const binary = before.includes(0) || after.includes(0)

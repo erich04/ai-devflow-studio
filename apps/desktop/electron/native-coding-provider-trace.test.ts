@@ -461,6 +461,41 @@ describe('DevFlow Native v2 persistent Provider call Trace', () => {
     expect((await store.getRun(fixture.run.id))?.currentNodeId).toBe(fixture.run.currentNodeId)
   })
 
+  it('uses a uniform path-only V2 reply to request the change and still waits for approval', async () => {
+    const analysis = { ...analysisValue, files: [{ path: 'src/message.ts' }] }
+    let calls = 0
+    const server = await startCompatibleServer((_request, response) => {
+      sendStructuredResponse(response, ++calls === 1 ? analysis : initialValue, calls)
+    })
+    const fixture = await createFixture(server)
+    const { store, runtime } = await fixture.openRuntime()
+    const { codingRun } = await runtime.runCodingAgent(runInput(fixture))
+    expect(calls).toBe(2)
+    expect(codingRun.status).toBe('waiting_permission')
+    expect(await store.listCodingPermissionRequests(codingRun.id)).toHaveLength(1)
+  })
+
+  it.each([
+    { reason: 'extra instructions', files: [{ path: 'src/message.ts', replacements: [] }] },
+    { reason: 'unknown paths', files: [{ path: 'src/unlisted.ts' }] },
+    { reason: 'traversal', files: [{ path: 'src/../src/message.ts' }] },
+    { reason: 'duplicate selections', files: [{ path: 'src/message.ts' }, { path: 'src/message.ts' }] },
+    { reason: 'mixed formats', files: [{ path: 'src/message.ts' }, 'package.json'] },
+    { reason: 'nested values', files: [{ path: { path: 'src/message.ts' } }] },
+  ])('rejects $reason in V2 path records before drafting a change', async ({ files }) => {
+    let calls = 0
+    const server = await startCompatibleServer((_request, response) => {
+      sendStructuredResponse(response, { ...analysisValue, files }, ++calls)
+    })
+    const fixture = await createFixture(server)
+    const { store, runtime } = await fixture.openRuntime()
+    await expect(runtime.runCodingAgent(runInput(fixture))).rejects.toMatchObject({ code: 'invalid_model_output' })
+    expect(calls).toBe(1)
+    const [attempt] = await store.listCodingAgentRuns(fixture.run.id)
+    expect(attempt?.status).toBe('failed')
+    expect(await store.listCodingPermissionRequests(attempt!.id)).toEqual([])
+  })
+
   it('keeps each governed call identity on its settlement so the Team counts it once (#199)', async () => {
     let requestNumber = 0
     const baseUrl = await startCompatibleServer((_request, response) => {

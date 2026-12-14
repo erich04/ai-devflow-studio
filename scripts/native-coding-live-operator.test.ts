@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest'
-import { handleEvaluationChildControls, evaluationPermissionDecision } from './native-coding-live-operator'
+import { handleEvaluationChildControls, evaluationPermissionDecision, evaluationAuthorization } from './native-coding-live-operator'
 import type { CodingOperationPermission } from '../apps/desktop/electron/harness/permissions'
 
 it('authorizes only an explicitly enabled, current, exact-content test-input request', () => {
@@ -50,4 +50,20 @@ it('rechecks live child state before responding and never approves a child revis
   expect(await handleEvaluationChildControls({ children: [{ id: 'child-a', title: 'A', status: 'waiting_permission' }, { id: 'child-b', title: 'B', status: 'review' }] }, { get, command })).toEqual({ handled: false })
   expect(get).toHaveBeenCalledTimes(1)
   expect(command).not.toHaveBeenCalled()
+})
+
+
+it('opts into the complete offline comparison only for an explicit Native V3 trial', () => {
+  const execution = { profile: 'os_sandbox', network: 'none', permissionMode: 'ask' } as const
+  expect(evaluationAuthorization('native-v3')).toEqual({ profile: 'trusted_local' })
+  expect(evaluationAuthorization('native-v3', execution)).toEqual(execution)
+  const strict = { ...execution, verifyRegression: true as const }
+  expect(evaluationAuthorization('native-v3', strict)).toEqual({ ...strict, includeNewTests: true })
+  for (const other of ['native-v2', 'opencode'])
+    expect(() => evaluationAuthorization(other, strict)).toThrow(/offline Native V3/)
+  expect(() => evaluationAuthorization('native-v3', { ...strict, network: 'enabled' })).toThrow(
+    /offline Native V3/,
+  )
+  expect(() => evaluationAuthorization('native-v3', { ...strict, verifyRegression: 'yes' as never })).toThrow()
+  expect(() => evaluationAuthorization('native-v3', { ...strict, profile: 'trusted_local' as never })).toThrow()
 })

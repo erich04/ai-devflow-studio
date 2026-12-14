@@ -99,6 +99,7 @@ import {
 import { providerCallTraceMessage } from './provider-call-trace-message.js'
 import { OpencodeHttpRequestError, OpencodeMessageResponseError } from './opencode-http-adapter.js'
 import { CODING_BRIEF_MAX_BYTES, estimateNativeCodingWorstCaseCost } from './coding-runtime-configuration.js'
+import { experienceIntent } from './harness/experience-catalog'
 import { assertCodingContextCurrent, buildCodingMemoryQuery, buildWithCodingMemory, codingPromptDigest, recallCodingMemory, type CodingMemoryStore } from './coding-context.js'
 import { evaluateCurrentWorkflowEvidence, type WorkflowEvidenceEvaluation } from './workflow-evaluation.js'
 import type {
@@ -3212,11 +3213,15 @@ export function createCodingRuntime(deps: CodingRuntimeDeps): CodingRuntime {
       const retrievedKnowledge = await deps.prepareRetrievedKnowledge?.({
         projectId: project.id, userId: input.requestedBy, stage: node.stage, query: recallQuery,
       })
+      const memoryRequest = [run.request, originalUserInstruction, retry?.userReason ?? ''].filter(text => text.trim()).join('\n')
+      const experience = executor.descriptor.kind === 'native' && executor.descriptor.version === 3
+        ? experienceIntent(memoryRequest) : undefined
       const recalled = await recallCodingMemory({
         store: deps.store, run, codingRunId, userId: input.requestedBy,
         query: recallQuery,
+        ...(experience && { experience }),
         // Only the user's own words are split; the node and approved titles stay in the whole query.
-        intents: splitRecallIntents([run.request, originalUserInstruction, retry?.userReason ?? ''].filter((text) => text.trim()).join('\n')),
+        intents: splitRecallIntents(memoryRequest),
         now: now(),
       })
       const model = executor.modelId ?? providerId

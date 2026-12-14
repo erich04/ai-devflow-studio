@@ -1,3 +1,4 @@
+import { sourceDelimiter } from './source-delimiter'
 import type { CodingAgentEvent } from './domain'
 
 export type RedactionResult = {
@@ -106,7 +107,7 @@ const forwardSlashUncOrWebUrlPattern =
   /(?<!:)\/\/[^/\s<>"')\]},;!?]+\/[^/\s<>"')\]},;!?]+(?:\/[^/\s<>"')\]},;!?]+)*/g
 
 const posixAbsolutePathPattern =
-  /(^|[\s("'=\[:,])(\/[^\s/<>"')\]},;!?。；，！？：]+(?:\/[^\s/<>"')\]},;!?。；，！？：]+)*)/g
+  /(^|[\s("'=\[:,])(\/[^\s/<>"')\]},;!?。；，！？：]+(?:\]?\/[^\s/<>"')\]},;!?。；，！？：]+)*)/g
 
 function isSafeApiRoute(value: string, context: string): boolean {
   const routeCandidate = value.replace(/[.,;:!?。；，！？：]+$/, '')
@@ -180,6 +181,10 @@ function isHighEntropySecretAssignment(value: string): boolean {
 }
 
 export function redactLocalAbsolutePaths(input: string): RedactionResult {
+  return redactPaths(input, false)
+}
+
+function redactPaths(input: string, sourceCode: boolean): RedactionResult {
   let value = input
   const matches: string[] = []
   let replacementCount = 0
@@ -213,6 +218,7 @@ export function redactLocalAbsolutePaths(input: string): RedactionResult {
     if (pathValue === '/*' || pathValue === '/**') return match
     const pathOffset = offset + prefix.length
     const context = source.slice(Math.max(0, pathOffset - 48), pathOffset)
+    if (sourceCode && sourceDelimiter(source, pathOffset)) return match
     if (isSafeApiRoute(pathValue, context)) {
       return match
     }
@@ -230,7 +236,11 @@ export function redactLocalAbsolutePaths(input: string): RedactionResult {
 }
 
 export function redactSensitiveText(input: string): RedactionResult {
-  const pathResult = redactLocalAbsolutePaths(input)
+  return redactText(input, false)
+}
+
+function redactText(input: string, sourceCode: boolean): RedactionResult {
+  const pathResult = redactPaths(input, sourceCode)
   const secretResult = redactSecrets(pathResult.value)
   return {
     value: secretResult.value,
@@ -272,13 +282,24 @@ function structuredSecretLabel(key: string): string | null {
 }
 
 export function redactSensitiveValue(value: unknown): RecursiveRedactionResult {
+  return redactStructured(value)
+}
+
+// Only workspace source tools opt in. Logs, prompts, identifiers and any
+// unrecognized fields continue to use the ordinary path policy.
+export function redactSourceRead(value: unknown): RecursiveRedactionResult {
+  return redactStructured(value, 'read')
+}
+
+type SourceField = 'read' | 'ranges' | 'snippet'
+function redactStructured(value: unknown, scope?: SourceField): RecursiveRedactionResult {
   if (typeof value === 'string') {
-    return redactSensitiveText(value)
+    return redactText(value, scope === 'snippet')
   }
   if (Array.isArray(value)) {
     let redacted = false
     const items = value.map((item) => {
-      const result = redactSensitiveValue(item)
+      const result = redactStructured(item, scope)
       redacted ||= result.redacted
       return result.value
     })
@@ -295,6 +316,14 @@ export function redactSensitiveValue(value: unknown): RecursiveRedactionResult {
 
   let redacted = false
   const record: Record<string, unknown> = {}
+  const source =
+    scope === 'read' &&
+    'path' in value &&
+    typeof value.path === 'string' &&
+    /\.(?:[cm]?[jt]s|[jt]sx)$/iu.test(value.path) &&
+    'hash' in value &&
+    typeof value.hash === 'string' &&
+    /^[a-f0-9]{64}$/u.test(value.hash)
   for (const [key, item] of Object.entries(value)) {
     const safeKey = redactSensitiveText(key)
     const secretLabel = structuredSecretLabel(key)
@@ -303,7 +332,12 @@ export function redactSensitiveValue(value: unknown): RecursiveRedactionResult {
       record[safeKey.value] = `[REDACTED:${secretLabel}]`
       continue
     }
-    const safeItem = redactSensitiveValue(item)
+    let nested: SourceField | undefined
+    if (scope === 'read' && key === 'matches') nested = 'read'
+    if (source && key === 'ranges') nested = 'ranges'
+    if ((source && ['text', 'context', 'content'].includes(key)) || (scope === 'ranges' && key === 'content'))
+      nested = 'snippet'
+    const safeItem = redactStructured(item, nested)
     redacted ||= safeKey.redacted || safeItem.redacted
     record[safeKey.value] = safeItem.value
   }

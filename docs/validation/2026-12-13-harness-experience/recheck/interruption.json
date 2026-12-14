@@ -1,0 +1,15 @@
+{
+  "plan": "3a3d74e565af3e07d3c05d511838cf4584c4fa99516100c8d12ffd4762e96320",
+  "index": 40,
+  "scopeId": "devflow-history-05/opencode",
+  "status": "environment_startup_timeout",
+  "durationMs": 40165,
+  "reportedCalls": 0,
+  "ledgerPresent": false,
+  "closed": false,
+  "unstarted": 4,
+  "startedDigest": "13aa7f7e074124f94661279a67b7cff49ea05153bbf48d3d0398e8417a7a7d6e",
+  "trialDigest": "1568b478d023a869880191163523427f68c8fc47cc4c64374f6658ea064b9be2",
+  "eventsDigest": "dc5276855e2daa7cb2d6b38f79385dcb24250529b64261abc2e54df0119fc182",
+  "operatorDigest": "17fc10a9d0d7d36d9d10edab1eb8b25947d72a044062cebc57459a7fe6f37940"
+}

@@ -4,6 +4,7 @@
 
 - [完整 Studio 仓库的开发对照](../validation/2026-12-13-repository-evaluation/README.md)分开报告 10 个新题和原 31 题。在固定的本机模型和时间限制下，123 个计划位置均已运行，两个分组均无通过独立验收的交付。原发布门槛没有通过。使用 `corepack pnpm eval:repository-report` 离线复算，外部模型小样本另加 `paid`。
 
+- [已知题复测与检索代码交付](../validation/2026-12-13-harness-experience/README.md)区分模型写过的草稿、独立验收通过的交付和经过代码审阅的提交。用 `node --import tsx scripts/repository-evaluation/followup.mjs` 复核归档，完整提交关系检查需要本地 Git 历史。
 - [当前源码的实测索引](../validation/README.md)连接 [30 题四路对照](../validation/2026-12-12-runtime-evidence/README.md)、[12 个真实问题](../validation/2026-12-12-studio-cases/README.md)、[独立审查](../validation/2026-12-13-collaboration/README.md)和[生成测试](../validation/2026-12-13-test-comparison/README.md)。这些数据集的分母、可见信息和收尾条件不同。
 - [2026-12-12 任务交付和执行器对照](../validation/2026-12-12-lifecycle/README.md)覆盖公开问题重建、真实模型、独立容器判分、长输入召回和后端负载。用 `corepack pnpm report:lifecycle` 离线复算。新题与同题复测分开报告。
 - [上下文与交付试验](../validation/2026-12-12-devflow/README.md)保留长窗口、压缩和受控任务的早期对照。用 `corepack pnpm report:delivery` 复算。

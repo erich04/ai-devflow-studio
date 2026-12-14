@@ -110,3 +110,43 @@ export function remainingAllowance(maxCny, settled) {
   // Full-context worst case (including 65,536 output tokens) must fit before starting.
   return available < 2_622_000_000 ? 0 : Math.min(10, Math.floor(available / 1e6) / 1000)
 }
+
+// Apply the same frozen window before any reservation and during offline
+// grading. Keep the original objects and indices, including for a single arm.
+export function diagnosticSchedule({ schedule, followup }) {
+  if (followup === undefined) return schedule
+  const invalid = () => {
+    throw Error('Invalid diagnostic window')
+  }
+  if (!followup) invalid()
+  const { taskIds, ceiling, reservedCny, singleScope } = followup
+  const restricted = Object.hasOwn(followup, 'singleScope')
+  if (
+    !Array.isArray(taskIds) ||
+    taskIds.length === 0 ||
+    new Set(taskIds).size !== taskIds.length ||
+    taskIds.some((id) => typeof id !== 'string' || !/^repo-(?:0[1-9]|10)$/u.test(id)) ||
+    !Number.isFinite(ceiling) ||
+    ceiling < 2.622 ||
+    ceiling > 10 ||
+    !Number.isFinite(reservedCny) ||
+    reservedCny < 0 ||
+    (restricted && (taskIds.length !== 1 || typeof singleScope !== 'string'))
+  )
+    invalid()
+  const selected = schedule.filter((s) => (restricted ? s.scopeId === singleScope : taskIds.includes(s.taskId)))
+  const variants = ['old', 'new', 'opencode']
+  if (
+    selected.length !== (restricted ? 1 : taskIds.length * variants.length) ||
+    new Set(selected.map((s) => s.scopeId)).size !== selected.length ||
+    selected.some(
+      ({ taskId, variant, engine, scopeId }) =>
+        !taskIds.includes(taskId) ||
+        !variants.includes(variant) ||
+        scopeId !== taskId + '/' + variant ||
+        engine !== (variant === 'opencode' ? 'opencode' : 'native-v3'),
+    )
+  )
+    invalid()
+  return selected
+}

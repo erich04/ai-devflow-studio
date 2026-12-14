@@ -2,7 +2,11 @@
 import { describe, it, expect } from 'vitest'
 import type { ProjectMemoryConfiguration } from '@ai-devflow/shared'
 import type { NativeCodingSession } from './native-coding-session'
-import { memoryFeedback, validateMemoryCitations } from './project-memory-feedback'
+import {
+  passingCitation,
+  memoryFeedback,
+  validateMemoryCitations,
+} from './project-memory-feedback'
 import { projectMemoryBindingDigest } from './project-memory-governance'
 
 const config: ProjectMemoryConfiguration = {
@@ -25,7 +29,10 @@ const session = (verdict = 'failed', memoryRefs: unknown = ['pm-source']) =>
     codingRunId: 'run',
     objectiveVersion: 2,
     status: 'completed',
-    binding: { context: { requestedBy: 'user' }, request: { scope: { localProjectId: 'project', userId: 'user' } } },
+    binding: {
+      context: { requestedBy: 'user' },
+      request: { scope: { localProjectId: 'project', userId: 'user' } },
+    },
     memoryReads: [
       {
         toolCallId: 'search',
@@ -89,6 +96,48 @@ describe('bounded memory feedback', () => {
     expect(approved.reviews).toBeUndefined()
     expect(memoryFeedback(approved, session('passed'), now)).toEqual(approved)
     expect(JSON.stringify(approved.feedback)).not.toMatch(/criterion|private|proposal|prompt|user/)
+  })
+  it('remembers an association only for unchanged, independently checked citations in this scope', () => {
+    const result = memoryFeedback(config, session('passed'), now)
+    const match = (c: ProjectMemoryConfiguration) => Boolean(passingCitation(c, 'source', reference.statementDigest))
+    expect(match(result)).toBe(true)
+    expect(passingCitation(result, 'another', reference.statementDigest)).toBeUndefined()
+    expect(passingCitation(result, 'source', 'f'.repeat(64))).toBeUndefined()
+    expect(match({ ...result, enabled: false })).toBe(false)
+    expect(match({ ...result, evidenceRevision: 'revoked' })).toBe(false)
+    expect(match({ ...result, changedMemories: { source: now } })).toBe(false)
+    expect(match({ ...result, bankId: 'other' })).toBe(false)
+    expect(match({ ...result, ownerUserId: 'different' })).toBe(false)
+    expect(match({ ...result, feedback: result.feedback!.map((f) => ({ ...f, outcome: 'failed' })) })).toBe(false)
+    expect(match({ ...result, feedback: [{ usage: 'older', recordedAt: now, outcome: 'passed' }] })).toBe(false)
+    expect(JSON.stringify(result.feedback)).not.toMatch(/source|project|private|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/u)
+  })
+  it('adds a local reminder only for an explicitly cited, reproduced and independently verified revision', () => {
+    const check = (c: ProjectMemoryConfiguration) => passingCitation(c, 'source', reference.statementDigest)
+    const run = session('passed')
+    run.binding!.verifyRegression = true
+    run.revisions[0]!.regression = {
+      runner: 'node',
+      runs: 4,
+      controls: 2,
+      newTests: 1,
+      failedBefore: 1,
+      caseDigest: '1'.repeat(64),
+      failuresDigest: '2'.repeat(64),
+      selectionDigest: '3'.repeat(64),
+      commandDigest: '4'.repeat(64),
+    }
+    const result = memoryFeedback(config, run, now)
+    expect(check(result)).toEqual({ citedOnPass: true, regressionOnPass: true })
+    expect(JSON.stringify(result.feedback)).not.toContain('1'.repeat(64))
+    expect(check({ ...result, changedMemories: { source: now } })).toBeUndefined()
+    expect(check(memoryFeedback(config, session('passed'), now))).toEqual({ citedOnPass: true })
+    expect(
+      check(memoryFeedback(config, { ...run, deliveryEvidence: session('failed').deliveryEvidence }, now)),
+    ).toBeUndefined()
+    expect(
+      check(memoryFeedback(config, { ...run, toolReceipts: session('passed', []).toolReceipts }, now)),
+    ).toBeUndefined()
   })
   it('isolates on a failed independent check after the repair loop ends, never during repair or on a broken verifier', () => {
     const s = session()

@@ -3,6 +3,26 @@ import type { ProjectMemoryConfiguration, ProjectMemoryReview } from '@ai-devflo
 import type { NativeCodingSession } from './native-coding-session'
 import { expiredDuringRead, projectMemoryBindingDigest } from './project-memory-governance'
 
+// A past citation is a clue for a replay, never a new fact, a score or an authority.
+const citationDigest = (scope: string, id: string, fingerprint: string) =>
+  createHash('sha256')
+    .update(JSON.stringify([scope, id, fingerprint]))
+    .digest('hex')
+
+export function passingCitation(config: ProjectMemoryConfiguration, id: string, fingerprint: string) {
+  if (!config.enabled || !config.feedback?.length || !/^[0-9a-f]{64}$/u.test(fingerprint)) return
+  const citation = citationDigest(projectMemoryBindingDigest(config), id, fingerprint)
+  const use = [...config.feedback].reverse().find((item) => item.citation === citation)
+  const edited = config.changedMemories?.[id]
+  if (
+    use?.outcome !== 'passed' ||
+    !Number.isFinite(Date.parse(use.recordedAt)) ||
+    (edited && !(Date.parse(edited) < Date.parse(use.recordedAt)))
+  )
+    return
+  return { citedOnPass: true as const, ...(use.regressionOnPass === true && { regressionOnPass: true as const }) }
+}
+
 function resolvedReference(session: NativeCodingSession, id: string, before = session.toolReceipts.length) {
   const found = (session.memoryReads ?? []).flatMap((read) => {
     if (
@@ -37,7 +57,9 @@ export function validateMemoryCitations(session: NativeCodingSession, ids: unkno
     !Array.isArray(ids) ||
     ids.length > 8 ||
     new Set(ids).size !== ids.length ||
-    ids.some((id) => typeof id !== 'string' || !/^pm-[a-zA-Z0-9_-]{1,100}$/.test(id) || !resolvedReference(session, id))
+    ids.some(
+      (id) => typeof id !== 'string' || !/^pm-[a-zA-Z0-9_-]{1,100}$/.test(id) || !resolvedReference(session, id),
+    )
   )
     throw Error('Only cite distinct memory_search results actually read for this objective')
 }
@@ -127,7 +149,15 @@ export function memoryFeedback(
         .update(JSON.stringify([scope, session.id, evidence.id, id, source.ref.contentDigest]))
         .digest('hex')
       if (!feedback.has(usage)) {
-        feedback.set(usage, { usage, outcome: check.status, recordedAt: now })
+        feedback.set(usage, {
+          usage,
+          outcome: check.status,
+          recordedAt: now,
+          ...(check.status === 'passed' &&
+            binding.verifyRegression === true &&
+            revision.regression?.runs === 4 && { regressionOnPass: true as const }),
+          citation: citationDigest(scope, memoryId, source.ref.statementDigest),
+        })
         appended = true
       }
       if (check.status === 'failed') failed.set(memoryId, source.ref.statementDigest)

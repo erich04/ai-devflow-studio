@@ -1,4 +1,6 @@
 import type { NativeCodingPolicy, NativeToolCall, ReadOnlyFunctionDefinition } from '@ai-devflow/shared'
+import { offeredTools } from './tool-menu'
+import { countsAsRepair, inconclusiveVerification } from './verification-outcome'
 import { needsRegression, relevantProbes } from './instructions'
 import { codingDigest } from '../coding-candidate-workspace'
 import type { NativeCodingSession } from '../native-coding-session'
@@ -53,8 +55,28 @@ function latestEdit(session: NativeCodingSession) {
   return { receipt, failed }
 }
 
+// A manual rejection has no test record but consumes Fast's edit allowance.
+// A stopped verifier supplies no reason to request another edit.
+function fastReviews(session: NativeCodingSession) {
+  const verdicts = new Map(session.deliveryEvidence.map(item => [item.revisionDigest, item]))
+  const active = session.revisions.filter(item => item.objectiveVersion === session.objectiveVersion)
+  // A user can reject a previously interrupted revision at the next review.
+  // Keep the interrupted evidence but honor that later decision exactly once.
+  const declined = new Set(session.commands.flatMap(command => command.rejectedRevision ? [command.rejectedRevision] : []))
+  const rejected = active.filter(revision => {
+    const result = verdicts.get(revision.digest)
+    return declined.has(revision.digest) || !result || countsAsRepair(result)
+  })
+  const last = active.at(-1)
+  const evidence = last && !declined.has(last.digest) && verdicts.get(last.digest)
+  return {
+    rejected: rejected.length,
+    interrupted: evidence && (evidence.status === 'evidence_invalid' || inconclusiveVerification(evidence)),
+  }
+}
+
 export function fastRound(session: NativeCodingSession) {
-  return session.revisions.some(revision => revision.objectiveVersion === session.objectiveVersion) ? 'repair' : 'initial'
+  return fastReviews(session).rejected ? 'repair' : 'initial'
 }
 
 /** Only accepted implementation decisions count here. Planning, compaction and network
@@ -67,10 +89,12 @@ export function fastBoundary(session: NativeCodingSession) {
   // Two related files may need a coordinated edit. Do not let the first
   // write trigger the single-file submission before investigating the other.
   if (session.mode === 'auto' && paths.size > 1) return 'multiple_sources'
-  const round = fastRound(session)
+  const { rejected, interrupted } = fastReviews(session)
+  if (interrupted) return 'needs_tools'
+  const round = rejected ? 'repair' : 'initial'
   const turns = session.attempts.filter(t => t.objectiveVersion === session.objectiveVersion && t.fastTurn === round).length
   if (round === 'repair') {
-    if (session.revisions.filter(r => r.objectiveVersion === session.objectiveVersion).length >= 2 || turns >= 2)
+    if (rejected >= 2 || turns >= 2)
       return 'repair_limit'
   } else if (turns >= 3 || turns >= 2 && !paths.size) return 'investigation_limit'
   return
@@ -82,7 +106,7 @@ export function codingTurn(session: NativeCodingSession, tools: ReadOnlyFunction
     return { tools: tools.filter(t => controls.has(t.function.name) || inspect.has(t.function.name)),
       systemPrompt: systemPrompt + '\n发现字面互斥的要求。先查明是否有明确例外，向用户确认适用规则后再继续修改。' }
   }
-  if (policy.strategy === 'agent') return { tools, systemPrompt }
+  if (policy.strategy === 'agent') return { tools: offeredTools(session, tools), systemPrompt }
   const edits = new Set<string>(readSources(session).values())
   const allowed = tools.filter(({ function: { name } }) => controls.has(name) || inspect.has(name) || edits.has(name))
   if (policy.mode === 'auto') allowed.push(requestAgent)

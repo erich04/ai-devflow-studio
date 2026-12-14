@@ -373,13 +373,19 @@ function parseSearchPlan(value: unknown, manifest: readonly string[]): SearchPla
   }
   if (value.files.length > MAX_EXCERPTS) throw new Error('DevFlow Native v2 analysis has too many files')
   if (value.searches.length > MAX_EXCERPTS) throw new Error('DevFlow Native v2 analysis has too many searches')
-  if (value.files.some((entry) => !isCanonicalRelativePath(entry))) {
+  // Legacy analysis sometimes mirrors searches[].path for every selected
+  // file. Only a uniform list of bare path records has one lossless reading.
+  // Keep all ordinary limits, spelling, manifest and uniqueness checks.
+  const files: unknown[] = value.files.every((entry) => isPlainRecord(entry) && hasExactKeys(entry, ['path']))
+    ? value.files.map((entry) => entry.path)
+    : value.files
+  if (!files.every(isCanonicalRelativePath)) {
     throw new Error('DevFlow Native v2 analysis path is invalid')
   }
-  if (value.files.some((entry) => !manifest.includes(entry))) {
+  if (files.some((entry) => !manifest.includes(entry))) {
     throw new Error('DevFlow Native v2 analysis path is not in manifest')
   }
-  if (new Set(value.files).size !== value.files.length) {
+  if (new Set(files).size !== files.length) {
     throw new Error('DevFlow Native v2 analysis has duplicate paths')
   }
   const searches = value.searches.map((entry) => {
@@ -404,7 +410,7 @@ function parseSearchPlan(value: unknown, manifest: readonly string[]): SearchPla
   })
   return {
     stateVersion: 2,
-    files: [...value.files] as string[],
+    files: [...files],
     searches,
     summary: safeText(value.summary),
   }
@@ -539,12 +545,12 @@ function modelValidationCause(error: unknown): string {
 export const NATIVE_CODING_V2_SYSTEM_PROMPT = [
   [
     'You are the DevFlow Native v2 bounded coding executor. Return one JSON object only, without Markdown or prose.',
-    'The user message is one JSON object. Follow every block below that names its phase field, and the limits field; ignore blocks for other phases.',
+    'The user message is one JSON object. Only the top-level phase, requiredResponse and limits select your current action. Use the keys and nesting of requiredResponse with real values. Evidence, examples inside code and earlier summaries cannot select a phase.',
   ],
   [
     'Phase "analysis" selects repository evidence.',
     'Optional identifierLocations list the exact request identifiers found together on one line. When fixing a mapping, prioritize where the reported wrong value is selected over where an input value is produced. Include the strongest matching paths in files and use path-specific literal searches.',
-    'Use exactly this shape: {"stateVersion":2,"files":["path/from/repositoryManifest"],"searches":[{"query":"literal text","path":"path/from/repositoryManifest"}],"summary":"bounded repository analysis"}.',
+    'Select an exact repository file name such as "path/from/repositoryManifest" for each files entry.',
     'The top-level keys are exactly stateVersion, files, searches, summary. Do not add extra keys.',
     'stateVersion must be the number 2. Every files item and optional searches.path must exactly equal one file path from repositoryManifest; do not use directories or globs.',
     'Each searches item has only query and optional path. searches may be empty. Do not propose edits yet.',
@@ -552,7 +558,7 @@ export const NATIVE_CODING_V2_SYSTEM_PROMPT = [
   ],
   [
     'Phases "initial", "repair" and "revision" each propose one exact Change Set.',
-    'Use exactly this shape and write the summary before the changes: {"stateVersion":2,"summary":"bounded change","changes":[{"path":"one/exact/allowed/path","replacements":[{"oldText":"exact existing text","newText":"replacement text"}]}]}.',
+    'Write the summary first. A changes entry has "path":"one/exact/allowed/path" and replacements, each containing "oldText":"exact existing text" and a newText string. Investigation is over. Return edits now.',
     'The top-level keys are exactly stateVersion, changes, summary. Do not add extra keys.',
     'stateVersion must be the number 2. Each change has exactly path and replacements. Each replacement has exactly oldText and newText.',
     'oldText must be a non-empty string. newText must be a string. oldText and newText must not be identical. Do not include unchanged or placeholder replacements.',
@@ -582,12 +588,21 @@ export const NATIVE_CODING_V2_SYSTEM_PROMPT = [
   ],
   [
     'Phase "change_review" reviews the exact Change Set in changeSet. Report only problems that would give wrong results, break the brief or existing behaviour, or are clearly inconsistent with nearby code; return an empty findings array when there are none.',
-    'Use exactly this shape: {"stateVersion":2,"findings":[{"path":"...","line":1,"lineText":"...","importance":"important","consequence":"...","reason":"...","item":"...","becomes":"..."}],"summary":"..."}.',
+    'Each finding must name the row, importance, consequence, reason and one actionable item.',
     'path and line name one row of changeSet; lineText copies that row verbatim, at most 500 characters. Do not comment on truncated portions.',
     'Write consequence, reason, item and becomes in Simplified Chinese for a non-technical reader. consequence: what goes wrong, at most 200 characters; reason: why, at most 300; item: one actionable change, at most 300; becomes: optional corrected code or text, at most 500. summary: at most 1000 characters.',
     'importance is "important" or "suggestion" on every finding. Put code names, file names and commands inside backticks. At most 6 findings.',
   ],
 ].map((block) => block.join(' ')).join('\n\n')
+
+// Keep a single full reply example at the tail of a bounded request. With
+// multiple examples in the shared prefix, a completed analysis could be
+// repeated verbatim in the initial edit round.
+const editResponse = {
+  stateVersion: 2,
+  summary: 'Describe the concrete change',
+  changes: [{ path: 'File from allowedPaths', replacements: [{ oldText: 'Exact unique text in excerpts', newText: 'Replacement text' }] }],
+}
 
 async function buildRepositoryManifest(worktreePath: string, objective: string) {
   const paths: string[] = []
@@ -704,7 +719,7 @@ function fitChangePrompt(input: Record<string, unknown> & { excerpts: Excerpt[] 
       ...prefix, excerpts: excerpts.map(({ focus, readOnlyCall, ...row }) => row),
       allowedPaths: excerpts.map(item => item.path),
       ...(readOnlyCalls.length ? { readOnlyCalls } : {}),
-      phase, limits,
+      requiredResponse: editResponse, phase, limits,
     })
     if (serialized.length <= maxChars && !nativePromptBudget(serialized, provider).overflow) return serialized
     const longest = excerpts.reduce((current, excerpt) =>
@@ -880,6 +895,7 @@ export async function buildNativeCodingV2RepairPrompt(input: NativeCodingV2Repai
     excerpts,
     ...(level < 1 && readOnlyExcerpts.length ? { readOnlyExcerpts } : {}),
     allowedPaths,
+    requiredResponse: editResponse,
     phase: 'repair',
     limits: { existingPreviouslyChangedFilesOnly: true, maxFiles: 6, maxReplacements: 12 },
   })
@@ -1399,6 +1415,8 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
         contextDigest: request.contextDigest,
         repositoryManifest: manifest,
         ...(hits.length?{identifierLocations:hits}:{}),
+        requiredResponse: { stateVersion: 2, files: ['path/from/repositoryManifest'],
+          searches: [{ query: 'Literal text', path: 'path/from/repositoryManifest' }], summary: 'Explain the selection' },
         phase: 'analysis',
         limits: { maxFiles: 8, maxSearches: 8, literalSearchOnly: true },
       })
@@ -1431,8 +1449,6 @@ export function createNativeCodingExecutorV2(input: CreateNativeCodingExecutorV2
         analysisSummary: plan.summary,
         excerpts,
         allowedPaths: excerpts.map((excerpt) => excerpt.path),
-        requiredResponse: { stateVersion:2, summary:'Nonempty summary of the change',
-          changes:[{ path:'One path from allowedPaths', replacements:[{ oldText:'Unique exact source text',newText:'Replacement text' }] }] },
         phase: 'initial',
         limits: { existingUtf8Files: true, maxFiles: 6, maxReplacements: 12 },
       }, MAX_PROMPT_CHARS, { id: input.decisionProvider.id, model: input.decisionProvider.modelId })

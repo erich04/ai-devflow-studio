@@ -68,3 +68,31 @@ it('executes each one-off command only after approval, then reuses an explicit t
     expect(session.permissions.map(p => p.scope)).toEqual(['once', 'task'])
   } finally { await f.executor.shutdown(); await f.store.close(); await rm(f.root, { recursive: true, force: true }) }
 }, 15000)
+
+
+it.runIf(process.platform === 'darwin')(
+  'refuses a denied private verifier before spending on a model or running the shell plan',
+  async () => {
+    let calls = 0
+    const stop = async () => {
+      calls++
+      return codingToolReply('stop', 'report_blocked', { reason: 'unexpected' })
+    }
+    const f = await codingHarnessFixture(stop, 'node --test public.test.mjs', {}, stop, {
+      baselineFiles: { 'public.test.mjs': 'import test from "node:test"; test("ok",()=>{})' },
+      commandRules: [{ prefix: ['node'], decision: 'deny' }],
+    })
+    try {
+      await expect(f.authorize({ profile: 'os_sandbox', network: 'none' })).rejects.toThrow(
+        /conflicts with a deny rule/,
+      )
+      await f.executor.settled('coding')
+      expect(calls).toBe(0)
+      expect((await f.store.getNativeCodingSession('native-coding'))!.binding!.executionGranted).toBe(false)
+    } finally {
+      await f.executor.shutdown()
+      await f.store.close()
+      await rm(f.root, { recursive: true, force: true })
+    }
+  },
+)

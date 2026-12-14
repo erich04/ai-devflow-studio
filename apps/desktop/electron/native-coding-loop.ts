@@ -1,3 +1,5 @@
+import { testScope } from './harness/extra-tests'
+import { canRepairDraft } from './harness/case-amendment'
 import { focusReviewTurn } from './native-coding-peer-review'
 import { childPrompt, childRole, focusDelegatedEdit } from './native-coding-delegation'
 import { nextHarnessTurn, requestInputTokenBound } from '@ai-devflow/shared'
@@ -24,11 +26,14 @@ import { updateNativeCodingSession, type NativeCodingSession, type CodingModelAt
 import { codingContext, codingHistory, codingProjection, codingSummaryFallback } from './native-coding-context'
 import { IndependentCoverageMismatch, fixtureSelectionFromResponse, fixtureChecksFromResponse, independentCheckRequest, independentCheckSourceDigest, independentChecksFromResponse, currentIndependentChecks, currentApprovedVerification, needsIndependentChecks, type FrozenIndependentChecks } from './native-coding-independent-verification'
 import { NoFixtureChangeWitness, FixtureCaseCorrection, InvalidFixtureDraft } from './native-coding-fixture-cases'
+import { selectionProblem } from './harness/coverage-repair'
 import type { IndependentPreflight } from './native-coding-check-preflight'
 import { developmentState, focusDevelopment } from './harness/development'
+import { countsAsRepair } from './harness/verification-outcome'
 import { codingRepairBudget } from './harness/repair-budget'
 
 export type CodingLoopTools = {
+  entryPoints?(command: string, objective: string, signal: AbortSignal): ReturnType<typeof import('./harness/entry-points').publicEntryPoints>
   offload?: ToolResultOffloadConfig
   definitions: ReadOnlyFunctionDefinition[]
   effects: Record<string, CodingToolReceipt['effect']>
@@ -37,7 +42,7 @@ export type CodingLoopTools = {
   execute(name: string, input: Record<string, unknown>, context: { session: NativeCodingSession; operationId: string; signal: AbortSignal }): Promise<unknown>
   /** Checks a call and records its one-time authorization; the returned function runs it. Read groups need it. */
   authorize?(name: string, input: Record<string, unknown>, context: { session: NativeCodingSession; operationId: string; signal: AbortSignal }): Promise<() => Promise<unknown>>
-  reconcile?(receipt: CodingToolReceipt, session: NativeCodingSession): Promise<{ state: 'completed'; result: unknown } | { state: 'not_executed' } | { state: 'unknown' }>
+  reconcile?(receipt: CodingToolReceipt, session: NativeCodingSession): Promise<{ state: 'completed'; result: unknown } | { state: 'not_executed' } | { state: 'interrupted' } | { state: 'unknown' }>
   drain?(): Promise<void>
 }
 type LoopStore = Pick<LocalStore, 'getNativeCodingSession' | 'saveNativeCodingSession'>
@@ -278,6 +283,26 @@ export class NativeCodingLoop {
     const result = await this.change(id, session => { if (!terminal(session)) { session.status = 'paused'; session.pauseReason = reason } })
     this.active.get(id)?.controller.abort(); return result
   }
+  // A rejected plan blocks new work. An already sent request owned by this
+  // live loop can still return usage. Paused sessions never accept its tools.
+  async pauseForAcceptance(id: string, reason: string, relevant: (draft: NativeCodingSession) => boolean) {
+    let paused = false
+    await this.change(id, draft => {
+      if (terminal(draft) || !relevant(draft)) return
+      const active = this.active.get(id)
+      const sent = draft.attempts.some(item => item.status === 'started')
+      const drain = sent && draft.status === 'running' && draft.writer?.owner === this.owner &&
+        active && !active.controller.signal.aborted
+      const unknown = (sent && !drain) || draft.attempts.some(item => item.status === 'unknown' && !item.acknowledgedBy)
+      draft.status = unknown ? 'reconciling' : 'paused'
+      draft.pauseReason = unknown ? 'model_delivery_unknown' : reason
+      return () => {
+        paused = true
+        if (!drain || unknown) active?.controller.abort()
+      }
+    })
+    return paused
+  }
   async cancel(id: string): Promise<NativeCodingSession> {
     const existing = await this.read(id)
     if (terminal(existing)) return existing
@@ -288,6 +313,7 @@ export class NativeCodingLoop {
     return this.change(id, session => {
       if (session.status !== 'paused' || session.attempts.some(item => item.status === 'started' || (item.status === 'unknown' && !item.acknowledgedBy))) throw new Error('Reconciliation required before resuming')
       session.status = session.question ? 'waiting_input' : session.permissions.some(permission => permission.objectiveVersion === session.objectiveVersion && permission.decision === 'pending') ? 'waiting_permission' : 'ready'
+      delete session.reviewOnResume
       delete session.pauseReason; session.progressFingerprints = []; delete session.progressReads; delete session.progressNudge; delete session.invalidToolBatches
     })
   }
@@ -407,7 +433,7 @@ export class NativeCodingLoop {
         const evidence = session.deliveryEvidence.filter(item => currentRevisions.has(item.revisionDigest))
         const previousCheck = evidence.filter(item => item.verificationBefore && item.verificationAfter && item.result && item.result.status !== 'cancelled').at(-1)
         const lastVerificationMs = previousCheck ? Date.parse(previousCheck.completedAt) - Date.parse(previousCheck.startedAt) : undefined
-        const failedRevisions = evidence.filter(item => item.status === 'test_failed' && item.result?.status !== 'cancelled' && item.result?.independentVerification?.status !== 'invalid').length
+        const failedRevisions = evidence.filter(countsAsRepair).length
         const acceptanceSchedule = !session.parent && session.binding?.independentVerificationRequired ? codingRepairBudget(session.limits, usedSteps, elapsed, failedRevisions, {
           ...(wallClock ? { wallRemaining: wallClock.remainingMilliseconds } : {}), ...(lastVerificationMs ? { lastVerificationMs } : {}),
         }) : undefined
@@ -420,13 +446,23 @@ export class NativeCodingLoop {
         })
         const development = session.binding && !session.parent && !session.privateAcceptanceFor && !this.host.stopAfterIndependentChecks
           ? developmentState(session, turnBudget.remaining) : undefined
-        const runtimeState = { ...(development && { development }), steps: { usedBeforeThisCall: usedSteps, remainingIncludingThisCall: turnBudget.remaining, maximum: session.limits.maxSteps },
+        const entryPoints = development && session.binding?.executionGranted && !session.toolReceipts.some(item =>
+          item.objectiveVersion === session.objectiveVersion) && this.host.tools.entryPoints
+          ? await this.host.tools.entryPoints(session.binding.context.project.testCommand, session.objective, controller.signal)
+            .catch(() => { controller.signal.throwIfAborted(); return undefined })
+          : undefined
+        const runtimeState = {
+          ...(entryPoints && { publicEntryPoints: entryPoints }),
+          ...(development && { development }), steps: { usedBeforeThisCall: usedSteps, remainingIncludingThisCall: turnBudget.remaining, maximum: session.limits.maxSteps },
           activeMilliseconds: { usedBeforeThisCall: elapsed, remaining: Math.max(0, session.limits.maxActiveMilliseconds - elapsed) },
           ...(wallClock ? { wallClock } : {}), ...(acceptanceSchedule ? { acceptanceSchedule: { ...acceptanceSchedule, ...(approved ? { repairRoundsRemaining: null } : {}) } } : {}),
           ...(approved ? { approvedAcceptance: { sourceRef: approved.tests.sourceRef, testFiles: approved.tests.files.map(file => file.path), expectedTests: approved.tests.expectedTests,
             instruction: 'The user supplied fixed acceptance tests. Propose an exact revision to receive concrete verification failures, then repair and resubmit within the remaining shared step, time and cost limits. These approved tests determine the requested changed behavior. Preserve existing compatibility and report the observed results.' } } : {}),
           objectiveVersion: session.objectiveVersion, plan: codingPlanContext(session), role: session.parent ? childRole(session.parent) : 'root',
           candidateEditingGranted: Boolean(session.binding?.executionGranted && session.parent?.mode !== 'read_only'),
+          ...(development && session.binding?.includeNewTests && { candidateTestScope: testScope(session.binding.context.project.testCommand) }),
+          ...(session.binding?.verifyRegression && { regression:
+            'A regression comparison is required before review. Add a standalone test that fails an assertion on the old code and passes after the fix. Keep the saved tests and dependency inputs unchanged. Run the saved test plan. At submission the host compares the same controls and new tests on both clean trees twice.' }),
           ...(session.binding?.testInputPolicyVersion === 1 ? { testInputAuthority: 'Existing baseline tests, fixtures and runner configuration are acceptance inputs. Preserve unrelated behavior and prefer adding tests in new files. If the approved objective explicitly changes an old expectation, stage the smallest corresponding input update and call propose_changeset; the host will request separate exact-content human authorization before freezing it. That permission card is the authorization channel for the staged bytes; ask a clarification question when the required behavior itself is ambiguous. Until the grant, the update cannot be submitted or delivered. Editing code and passing modified tests do not grant authority. Never weaken unrelated assertions or modify host fixed acceptance.' } : {}),
           finalVerification: 'Host independently verifies the approved frozen revision; neither a model statement nor human approval alone proves completion.' }
         const planning = !this.host.prepareIndependentChecksInBackground && needsIndependentChecks(session) ? await independentCheckRequest(session, this.host.verificationWorkspace ?? (() => { throw new Error('Independent verification workspace is required') })()) : undefined
@@ -476,7 +512,7 @@ export class NativeCodingLoop {
           }
           void collapse.schedule(reduced?.messages ?? active)
         }
-        const context = planning ? { request: { ...planning.request, messages: continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions }, compact: undefined, local: undefined }
+        const context = planning ? { request: { ...planning.request, messages: planning.repair || planning.freshCaseDraft ? planning.request.messages : continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions }, compact: undefined, local: undefined }
           : codingContext(session, provider, normalInput, JSON.stringify(runtimeState),
             { warm, delivery: session.parent || session.privateAcceptanceFor ? undefined : delivery.advice })
         const request: NativeConversationRequest = context.request
@@ -516,10 +552,12 @@ export class NativeCodingLoop {
         if (!retryOf && this.host.reserveRootStep && !await this.host.reserveRootStep(attemptId)) return await this.change(id, draft => { draft.status = 'paused'; draft.pauseReason = 'task_limit' })
         // Every send, including a re-send, is a new durable attempt and a new governed reservation.
         session = await this.change(id, draft => {
+          if (draft.status !== 'running' || draft.writer?.owner !== this.owner || draft.writer.epoch !== epoch || controller.signal.aborted) return
           if (retryOf && draft.attempts.at(-1)?.id !== retryOf.id) throw new Error('A scheduled model retry was superseded')
           if (!retryOf) draft.steps++
           draft.attempts.push({ id: attemptId, operationKey, requestDigest, capacity, step: retryOf?.step ?? draft.steps, objectiveVersion: draft.objectiveVersion, status: 'started', createdAt: this.now(), ...(retryOf ? { retryOf: retryOf.id } : {}) })
         })
+        if (session.attempts.at(-1)?.id !== attemptId) return session
         let received = false, receivedUsage: AgentProviderUsage | undefined, receivedTurn: PrivateAuthorTurn | undefined
         try {
           const snapshot = detector.recordPreCall(cacheSource, { ...prefix, compactionBoundary, cacheTtlExpired: cold })
@@ -605,8 +643,7 @@ export class NativeCodingLoop {
               if (preflight && preflight.status !== 'valid') {
                 draft.independentVerification.drafts ??= []
                 draft.independentVerification.drafts.push({ attemptId, ...(receivedTurn ? {authorTurn:receivedTurn} : {}), objectiveVersion: plan.objectiveVersion, sourceDigest: plan.sourceDigest, feedback: preflight.feedback, preflightStatus: preflight.status, ...(preflight.correctCases ? {correctCases: true, ...(preflight.retainedCaseIds?.length ? {retainedCaseIds:preflight.retainedCaseIds} : {})} : {}), plan })
-                const failures = draft.independentVerification.drafts.filter(item => item.objectiveVersion === plan.objectiveVersion && item.sourceDigest === plan.sourceDigest && !item.selection && !item.progress).length
-                if (preflight.status === 'unavailable' || failures >= 3) { draft.status = 'paused'; draft.pauseReason = preflight.status === 'unavailable' ? 'independent_verification_preflight_unavailable' : 'independent_verification_plan_invalid' }
+                if (preflight.status === 'unavailable' || !canRepairDraft(draft.independentVerification.drafts, plan)) { draft.status = 'paused'; draft.pauseReason = preflight.status === 'unavailable' ? 'independent_verification_preflight_unavailable' : 'independent_verification_plan_invalid' }
                 return
               }
               if ((plan.adapter || plan.nodeBaseline) && preflight) {
@@ -701,13 +738,15 @@ export class NativeCodingLoop {
               if (draft.pendingInput.length || draft.objectiveVersion !== planning.source.objectiveVersion || independentCheckSourceDigest(draft) !== planning.source.sourceDigest) return
               draft.independentVerification ??= { plans: [], humanInputs: [] }
               draft.independentVerification.drafts ??= []
+              const problem = planning.phase === 'select' && receivedTurn && !outputTruncated && !invalidEnvelope
+                ? selectionProblem(error) : undefined
               draft.independentVerification.drafts.push({ attemptId, ...(receivedTurn ? {authorTurn:receivedTurn} : {}), objectiveVersion: planning.source.objectiveVersion, sourceDigest: planning.source.sourceDigest,
+                ...(problem && { selectionProblem: problem }),
                 ...(outputTruncated && { truncated: true as const }),
                 ...(error instanceof FixtureCaseCorrection ? {partial:error.partial} : {}),
                 ...(error instanceof NoFixtureChangeWitness ? {reselect:true} : {}),
                 feedback: `${invalidEnvelope ? `Invalid tool call envelope: ${invalidEnvelope}. ` : ''}${outputTruncated ? `The prior reply reached its ${request.maxOutputTokens} token output limit before completing a tool call. Keep the analysis concise and emit the requested structured result within that limit. ` : ''}` + (planning.phase ? `${error instanceof InvalidFixtureDraft ? error.message + '. ' : ''}Return one valid ${planning.request.tools[0]!.function.name} call. Use the exact listed IDs and return a single well-formed JSON object. ${planning.phase === 'cases' ? 'Return only the displayed pending batch. Other valid cases stay retained, and the host checks full coverage before freezing.' : 'Cover every approved source unit in the selection.'} No private checks have run in this attempt.` : error instanceof IndependentCoverageMismatch ? error.feedback : 'The last response did not contain one valid submit_independent_checks call with exactly the approved criteria. Return concise executable checks using valid JSON string escaping. Ordinary text, truncated output, empty checks and invalid JSON are not acceptance plans.') })
-              const failures = draft.independentVerification.drafts.filter(item => item.objectiveVersion === planning.source.objectiveVersion && item.sourceDigest === planning.source.sourceDigest && !item.selection && !item.progress).length
-              if (failures < 3) return
+              if (canRepairDraft(draft.independentVerification.drafts, planning.source)) return
             }
             if (writing && retry) { attempt.retry = retry; return }
             if (writing && failure.kind === 'invalid_batch') {
@@ -915,6 +954,11 @@ export class NativeCodingLoop {
       if (receipt && receipt.effect !== 'read') {
         const reconciled = await this.host.tools.reconcile?.(receipt, session)
         if (!reconciled || reconciled.state === 'unknown') return this.change(session.id, draft => { draft.status = 'reconciling'; draft.pauseReason = 'tool_effect_unknown' })
+        if (reconciled.state === 'interrupted') {
+          session = await record(call.id, { error: 'regression_comparison: The previous comparison was interrupted. No revision was published. Recheck the candidate and submit a fresh proposal.' })
+          batchFailed = true
+          continue
+        }
         if (reconciled.state === 'completed') {
           session = await record(call.id, reconciled.result)
           if (name === 'propose_changeset' || name === 'report_findings') return flushResults(true)

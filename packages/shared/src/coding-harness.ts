@@ -12,9 +12,22 @@ export type CodingSandboxNetwork = typeof sandboxNetworks[number]
 export function isCodingSandboxNetwork(value: unknown): value is CodingSandboxNetwork {
   return sandboxNetworks.some(network => network === value)
 }
+/** Four sandbox runs on the same new test bytes. A project-supplied suite
+ * remains distinct from the independent acceptance evidence. */
+export type CodingRegressionProof = {
+  runner: 'node' | 'vitest'
+  runs: 4
+  controls: number
+  newTests: number
+  failedBefore: number
+  caseDigest: string
+  failuresDigest: string
+  selectionDigest: string
+  commandDigest: string
+}
 export type CodingHarnessCommand =
   | (CommandBase & CodingHarnessPage & { type: 'get' })
-  | (Mutation & { type: 'authorize'; profile: 'os_sandbox' | 'trusted_local' | 'container'; network?: CodingSandboxNetwork; permissionMode?: CodingPermissionMode; manualValidationPlan?: string })
+  | (Mutation & { type: 'authorize'; profile: 'os_sandbox' | 'trusted_local' | 'container'; network?: CodingSandboxNetwork; permissionMode?: CodingPermissionMode; includeNewTests?: true; verifyRegression?: true; manualValidationPlan?: string })
   | (Mutation & { type: 'pause' | 'resume' | 'cancel' | 'retry_unknown' | 'renew_authorization' })
   | (Mutation & { type: 'cleanup_scratch' })
   | (Mutation & { type: 'steer'; text: string })
@@ -138,6 +151,14 @@ export type CodingRequestBudgetView = {
   projectedTools?: number
 }
 export type CodingHarnessSnapshot = CodingHarnessSummary & {
+  /** Historical background and public command observations. Never an acceptance verdict. */
+  experience?: {
+    probes: Array<{risk:'out_of_order'|'duplicate_effect'|'scope_mixup'|'revoked'|'retry_limit'|'disposal'|'symbol_regression';incident:boolean;mitigation:boolean;read:boolean;citedOnPass?:true;regressionOnPass?:true;experiment:string;observedPath?:string}>
+    selectedTests?: string[]
+    proof?: { before: string; after: string }
+    check:'not_run'|'added'|'baseline_failed'|'failed'|'passed'|'same_tests_passed'|'inconsistent'|'stale'|'pending'
+    action:string
+  }
   requestBudget?: CodingRequestBudgetView
   policy?: NativeCodingPolicy
   codingRunId: string; objectiveVersion: number; pauseReason?: string; steps: number; activeMilliseconds: number
@@ -147,8 +168,8 @@ export type CodingHarnessSnapshot = CodingHarnessSummary & {
   messages: Array<{ id: string; role: 'user' | 'assistant' | 'tool'; text: string; truncated?: boolean }>
   question?: { id: string; text: string; options: string[] }
   permission?: { id: string; title: string; details: string }
-  execution?: { testCommand: string; dependencyCommand?: string; baseline: string; inputDigest?: string; dirtyPaths?: string[]; maxTokens?: number; maxCostUsd?: number; profiles: Array<{ kind: 'os_sandbox' | 'trusted_local' | 'container'; available: boolean; reason: string; npmRegistry?: boolean }> }
-  revision?: { id: string; digest: string; summary: string; files: Array<{ path: string; kind: string; sourcePath?: string; beforeHash: string | null; afterHash: string | null; binary: boolean; diff: string; truncated?: boolean }> }
+  execution?: { testCommand: string; canIncludeNewTests?: boolean; includeNewTests?: true; canVerifyRegression?: boolean; verifyRegression?: true; dependencyCommand?: string; baseline: string; inputDigest?: string; dirtyPaths?: string[]; maxTokens?: number; maxCostUsd?: number; profiles: Array<{ kind: 'os_sandbox' | 'trusted_local' | 'container'; available: boolean; reason: string; npmRegistry?: boolean }> }
+  revision?: { id: string; digest: string; summary: string; regression?: CodingRegressionProof; files: Array<{ path: string; kind: string; sourcePath?: string; beforeHash: string | null; afterHash: string | null; binary: boolean; diff: string; truncated?: boolean }> }
   detail?: CodingHarnessDetail & { text: string; total: number; previous: number | null; next: number | null }
   /** Advisory conflicts with the initial memory at read time, independent of model output. */
   memoryChecks?: {
@@ -172,7 +193,7 @@ export type CodingHarnessSnapshot = CodingHarnessSummary & {
   testComparison?: CodingTestComparison
   manualValidationPlan?: string
   permissionPolicy?: { mode: CodingPermissionMode; rules: CodingCommandRule[]; humanPrompts: number; automaticDecisions: number }
-  independentVerification?: { offlineNodeChecks?: true; baseline?: { passed: number; failed: number }; status: 'preparing' | 'frozen'; criteriaCount: number; repairRounds: number; repairLimit?: 1 | 2; lastResult?: 'passed' | 'failed' | 'invalid' | 'timed_out' | 'cancelled' }
+  independentVerification?: { offlineNodeChecks?: true; sandboxNodeChecks?: true; baseline?: { passed: number; failed: number }; status: 'preparing' | 'frozen'; criteriaCount: number; repairRounds: number; repairLimit?: 1 | 2; lastResult?: 'passed' | 'failed' | 'invalid' | 'timed_out' | 'cancelled' }
 }
 
 export function parseCodingHarnessCommand(value: unknown): CodingHarnessCommand {
@@ -184,7 +205,7 @@ export function parseCodingHarnessCommand(value: unknown): CodingHarnessCommand 
     request_review: ['revisionDigest', 'objectiveVersion'], reply: ['questionId', 'objectiveVersion', 'text'], approve: ['revisionDigest', 'objectiveVersion'], reject: ['revisionDigest', 'objectiveVersion'], permission: ['permissionId', 'decision'], extend_limits: ['maxSteps', 'maxActiveMilliseconds'],
   }
   if (typeof type !== 'string' || !Object.hasOwn(fields, type) || input.protocolVersion !== 2) throw new Error('Unsupported coding harness protocol')
-  const optional = type === 'get' ? ['historyOffset', 'revisionOffset', 'detail'] : type === 'approve' ? ['confirmedCriteria', 'manualValidationEvidence', 'reviewOverride', 'comparisonOverride'] : type === 'authorize' ? ['manualValidationPlan', 'permissionMode', 'network'] : type === 'permission' ? ['scope'] : []
+  const optional = type === 'get' ? ['historyOffset', 'revisionOffset', 'detail'] : type === 'approve' ? ['confirmedCriteria', 'manualValidationEvidence', 'reviewOverride', 'comparisonOverride'] : type === 'authorize' ? ['manualValidationPlan', 'permissionMode', 'network', 'includeNewTests', 'verifyRegression'] : type === 'permission' ? ['scope'] : []
   const expected = ['protocolVersion', 'type', 'codingRunId', ...(type === 'get' ? [] : ['commandId', 'expectedVersion']), ...fields[type]!, ...optional.filter(key => Object.hasOwn(input, key))]
   if (Object.keys(input).length !== expected.length || expected.some(key => !Object.hasOwn(input, key))) throw new Error('Unexpected coding command fields')
   for (const field of ['codingRunId', 'commandId', 'questionId', 'permissionId']) if (field in input && (typeof input[field] !== 'string' || !/^[A-Za-z0-9_.:-]{1,200}$/u.test(input[field]))) throw new Error('Invalid coding command identity')
@@ -195,6 +216,11 @@ export function parseCodingHarnessCommand(value: unknown): CodingHarnessCommand 
   if ('reviewOverride' in input && (typeof input.reviewOverride !== 'string' || !input.reviewOverride.trim() || input.reviewOverride.length > 2000)) throw new Error('Invalid peer review override')
   if ('revisionDigest' in input && (typeof input.revisionDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(input.revisionDigest))) throw new Error('Invalid revision digest')
   if ('profile' in input && !['os_sandbox', 'trusted_local', 'container'].includes(String(input.profile))) throw new Error('Invalid coding execution profile')
+  if ('verifyRegression' in input && (input.verifyRegression !== true || input.includeNewTests !== true ||
+      input.type !== 'authorize' || input.profile !== 'os_sandbox' || ('network' in input && input.network !== 'none')))
+    throw new Error('Invalid regression comparison authorization')
+  if ('includeNewTests' in input && (input.includeNewTests !== true || input.type !== 'authorize' || input.profile !== 'os_sandbox' ||
+      input.network === 'enabled' || 'manualValidationPlan' in input)) throw new Error('Invalid added test authorization')
   if ('network' in input && (input.type !== 'authorize' || input.profile !== 'os_sandbox' || !isCodingSandboxNetwork(input.network))) throw new Error('Invalid sandbox network authorization')
   if ('decision' in input && !['approved', 'rejected'].includes(String(input.decision))) throw new Error('Invalid coding permission decision')
   if ('permissionMode' in input && !['ask', 'sandbox_rules', 'unattended'].includes(String(input.permissionMode))) throw new Error('Invalid coding permission mode')

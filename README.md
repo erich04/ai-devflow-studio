@@ -20,6 +20,8 @@ _系统与进程边界动态拓扑图：动态箭头与脉冲光点表示运行�
 
 第一次体验可跟着[交付演练](docs/guides/devflow-task-lifecycle.zh-CN.md)从工作请求走到回归。要在自己的项目里使用 Native 或 OpenCode，先看[如何从需求写出会失败的用例](docs/guides/devflow-tested-delivery.md)。[实测索引](docs/validation/README.md)把 30 题执行器对照、12 个 Studio 问题、记忆污染、入队压测和故障接管分别连到实现、结果与已知失败。
 
+**Studio 能不能改好自己的代码？** [一次真实的检索修复](docs/validation/2026-12-13-harness-experience/studio/README.md)里，Native 用 DeepSeek 改了记忆和源码搜索。第一版测试在旧代码上连断言都没跑到。它收到拒绝后自己改用原有接口，重跑时旧版 4 项断言失败，修复版 9 项新测试全过，外部检查通过 27 项。记录包含全部五次尝试、采用的原稿和人工审阅改动。另有[四题对照](docs/validation/2026-12-13-harness-experience/deepseek/README.md)和[本地小模型的失败样本](docs/validation/2026-12-13-repository-evaluation/README.md)，用来核对成功案例之外的表现。
+
 ## 从需求到验收
 
 一个 **工作流实例（Run）** 串联原始需求、产物（Artifact）、代码变更、测试、审查决策和交付记录。默认流程包含六个阶段、八个节点，其中有两个中间人工门禁（Gate）。
@@ -98,6 +100,7 @@ _在历史步骤上的操作不会改变实际进度。「材料与版本」按�
 - **[项目记忆](docs/engineering/project-memory.md)** 按项目与账号隔离 Hindsight bank，召回时核对本地来源和冲突。用户可确认、更正、隔离或忘记。Native 可记录哪条记忆影响了修改，独立检查失败后可将相关记忆交还用户核对。见 [ADR 0034](docs/adr/0034-project-memory-evidence.md) 和[污染与恢复对照](docs/validation/2026-12-13-memory-lifecycle/README.md)。
   - 开启后脱敏采集公开讨论、结束的非 `fake` 编码任务、已批准材料、Gate 结果与当前分支近期提交。Hindsight 的抽取、归纳和知识页整理经 Electron 本机中继计入项目预算。中继持有调用凭据。
   - 新 bank 默认关闭服务端重排和图扩展。已有 bank 的显式选择在重启后保留，可在「项目记忆」查看生效值。应用侧另做多意图补查、修订核验和有界重排。用户可编辑事实、忘记来源或清空，单独维护有版本的讨论约定。自动整理的知识页不能代替用户确认。详见[项目记忆说明](docs/engineering/project-memory.md)。
+- **从经验到回归**。Native 把匹配的历史故障作为待核对的反例。授权后可让无网络沙箱把新用例纳入候选测试，再从面板核对是否由同一套测试先失败、后通过。[操作与实测](docs/validation/2026-12-13-harness-experience/README.md)
 - **有界上下文**。Native Coding 和 OpenCode 共用编码任务简报。批准前按 UTF-8 字节检查必需内容下限，组装时再检查完整简报。超过 24,000 字节时可在尚未启动的桌面任务中退回修改方案并重新签收。可选记忆可以省略，必要输入不会被静默截断。
 - **真实证据**：编码完成时，系统对照当前产物、精确代码差异和实际执行的测试记录检查结果；测试阶段通过的报告需绑定已批准改动指纹并经人工显式确认才进入 PR 交付。成功的评估样例不能替代缺失或过期的证据，记忆和模型建议均不能满足 Gate 条件或授权操作。
 

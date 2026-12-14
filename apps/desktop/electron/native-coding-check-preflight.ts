@@ -1,5 +1,6 @@
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
+import { nodeCorrection } from './harness/node-problems'
 import { codingDigest, snapshotCodingTree, type CodingCandidateWorkspace } from './coding-candidate-workspace'
 import { codingDependencyCacheOptions, codingDependencyPlan, prepareCodingDependencies } from './coding-dependency-preparation'
 import { captureCodingDependencySeed, restoreCodingDependencySeed } from './coding-dependency-seed'
@@ -58,7 +59,7 @@ export function classifyIndependentPreflight(
     .join(', ')
   const fixCases = plan.coverage ? { correctCases: true as const, retainedCaseIds: retained } : {}
   if (plan.nodeBaseline && result.status==='invalid') {
-    return {status:'invalid',feedback:`Invalid Node checks for ${(result.invalidCriteria ?? []).join(', ')}. Check ESM paths and fixture setup. Call check(condition) on an observed behavior. A missing invocation or an uncaught exception is not an evaluated baseline failure.`}
+    return {status:'invalid',feedback:`Invalid Node checks for ${(result.invalidCriteria ?? []).join(', ')}. ${nodeCorrection(diagnostics)} Call check(condition) on an observed behavior. A missing invocation or an uncaught exception is not an evaluated baseline failure.`}
   }
   if (result.status === 'invalid')
     return {
@@ -88,9 +89,13 @@ export function classifyIndependentPreflight(
 /** Execute only against a fresh B copy. Never inspect C,
  * reference patches or external acceptance tests when validating a draft. */
 export async function preflightIndependentChecks(input: { plan: FrozenIndependentChecks; workspace: CodingCandidateWorkspace; runner: CodingCommandRunner; profile: CodingExecutionProfile; operationId: string; signal: AbortSignal; dependencyCacheVersion?: 1 | 2; approvedPlanDigest?:string }): Promise<IndependentPreflight> {
-  if (input.plan.nodeBaseline && (input.profile.kind !== 'container' || input.profile.network !== 'none' ||
-    input.plan.baselineDigest !== input.workspace.identity.base.digest)) {
-    return {status:'unavailable',feedback:'Node checks require the authorized offline container and the matching immutable baseline.'}
+  if (input.plan.nodeBaseline) {
+    const { profile, approvedPlanDigest } = input
+    const offline = profile.kind === 'container' && profile.network === 'none' ||
+      profile.kind === 'os_sandbox' && profile.network === 'none' &&
+      typeof approvedPlanDigest === 'string' && /^[a-f0-9]{64}$/u.test(approvedPlanDigest)
+    if (!offline || input.plan.baselineDigest !== input.workspace.identity.base.digest)
+      return { status: 'unavailable', feedback: 'Node checks require authorized offline execution and the matching immutable baseline.' }
   }
   if (!input.plan.adapter && !input.plan.nodeBaseline) return { status: 'valid', feedback: 'Legacy node check format; no framework baseline preflight.' }
   const { plan, workspace, runner, profile, signal } = input, base = workspace.identity.base

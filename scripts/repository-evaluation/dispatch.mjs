@@ -3,8 +3,9 @@ import { mkdir, writeFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { execFileSync } from 'node:child_process'
+import { verifiedTrees } from './source-trees.mjs'
 import { adapters } from './freeze.mjs'
-import { fileSha, readJson, replaySchedule, checkPublic } from './study.mjs'
+import { fileSha, readJson, replaySchedule, checkPublic, diagnosticSchedule } from './study.mjs'
 import { affordableTrial, availableCny, estimatedCharge } from './billing.mjs'
 import { launch } from './launch.mjs'
 
@@ -52,6 +53,13 @@ export async function dispatch({ study, digest, repository, sources, key, until 
   if (process.env.DEVFLOW_NATIVE_EVALUATION_ROUND || typeof key !== 'string' || !key.trim())
     throw Error('Standalone authorized operator required')
   const plan = verifyManifest(study, digest)
+  const followup = plan.followup
+  if (
+    JSON.stringify(verifiedTrees({ repository, sources, oldSha: plan.oldSha, newSha: plan.newSha })) !==
+    JSON.stringify(plan.trees)
+  )
+    throw Error('Unexpected production archives')
+  const selected = new Set(diagnosticSchedule(plan))
   const { createCnyEvaluationRound, openInteractiveRound } = await load(
     sources.current,
     'native-coding-round-budget.ts',
@@ -64,6 +72,7 @@ export async function dispatch({ study, digest, repository, sources, key, until 
   for (const [index, item] of plan.schedule.entries()) {
     if (index >= until) break
     const { taskId, scopeId, variant, engine } = item
+    if (!selected.has(item)) continue
     const task = plan.tasks.find((t) => t.id === taskId)
     const run = join(base, taskId + '-' + variant),
       roundRoot = join(run, 'meter'),
@@ -93,8 +102,9 @@ export async function dispatch({ study, digest, repository, sources, key, until 
       continue
     }
     if (await exists(run)) throw Error('Unresolved previous attempt: ' + scopeId)
-    const allowance = affordableTrial(plan.maxCny, rows, await availableCny(key))
-    if (!allowance) {
+    const remaining = affordableTrial(plan.maxCny, rows, (await availableCny(key)) - (followup?.reservedCny ?? 0))
+    const allowance = followup ? followup.ceiling : remaining
+    if (!allowance || allowance > remaining) {
       console.log('conservative ceiling', index, total(rows))
       break
     }

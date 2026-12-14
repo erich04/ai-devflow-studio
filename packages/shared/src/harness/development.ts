@@ -1,4 +1,4 @@
-export type DevelopmentFailure = 'syntax' | 'assertion' | 'test_design' | 'preparation' | 'timeout' | 'stale' | 'interrupted' | 'command'
+export type DevelopmentFailure = 'syntax' | 'assertion' | 'test_design' | 'environment' | 'preparation' | 'timeout' | 'stale' | 'interrupted' | 'command'
 
 interface DevelopmentFacts {
   remaining: number
@@ -24,6 +24,7 @@ export function decideDevelopment(facts: DevelopmentFacts): { next: DevelopmentS
     case 'syntax': return { next: 'repair_syntax', action: 'Read both sides of the reported location. Fix unmatched tokens before a new run.' }
     case 'assertion': return { next: 'repair_behavior', action: 'Trace the failing input from its public call site. Compare expected and observed behavior. Preserve the failing assertion.' }
     case 'test_design': return { next: 'add_regression', action: 'Exercise the changed public route. Include an input distinguishing the old behavior. Assert an observable output.' }
+    case 'environment': return { next: 'inspect_environment', action: 'Check the missing dependency, working directory or denied resource in the log. Use only granted paths. Preserve the tests and sandbox.' }
     case 'preparation': return { next: 'inspect_environment', action: 'The suite did not run. Check dependencies, runner and working directory. Avoid speculative product changes.' }
     case 'timeout': return { next: 'narrow_check', action: 'Check whether a process is still running. Isolate a single failing case within existing limits.' }
     case 'stale': return { next: 'refresh', action: 'Read current bytes and hash, then rebase the intended hunk on them.' }

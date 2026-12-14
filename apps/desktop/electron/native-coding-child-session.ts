@@ -1,3 +1,4 @@
+import { delegatedProbes } from './harness/experience'
 import { mkdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -115,6 +116,7 @@ export async function prepareChild(
         ? objective
         : JSON.stringify({
             task: child.objective,
+            optionalCounterexamples: delegatedProbes(parent,childRole(child.parent)),
             rootObjectiveVersion: parent.objectiveVersion,
             role: childRole(child.parent),
             sourceDigest: child.parent.baseDigest,

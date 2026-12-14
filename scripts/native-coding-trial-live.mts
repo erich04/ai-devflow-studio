@@ -16,11 +16,12 @@ import { runLocalTestCommand } from '../apps/desktop/electron/test-runner.ts'
 import { createWorkflowRuntime } from '../apps/desktop/electron/workflow-runtime.ts'
 import { createEvaluationLedger, evaluationUsage, saveJson, digest, configureEvaluationHarnessLimits } from './native-coding-live-support.ts'
 import { historicalPrefixSystem, legacyPrefixRequest } from './native-coding-cache-probe.ts'
-import { handleEvaluationChildControls, evaluationPermissionDecision, type EvaluationTestInputPolicy } from './native-coding-live-operator.ts'
+import { handleEvaluationChildControls, evaluationPermissionDecision, evaluationAuthorization, type EvaluationTestInputPolicy } from './native-coding-live-operator.ts'
 import { parseCodingCommandRules, type CodingCommandRule, type CodingPermissionMode } from '../packages/shared/src/index.ts'
 
-export type TrialInput = { requestLayout?: 'legacy' | 'fixed'; id: string; engine: 'native-v2' | 'native-v3' | 'opencode'; repository: string; output: string; prompt: string; testCommand: string; maxCalls: number; maxCostUsd: number; maxSteps: number; maxActiveMilliseconds: number; maxOutputTokens: number; opencodeBinary: string; questionAnswer?: string; testInputPolicy?: EvaluationTestInputPolicy; approvedTests?: ApprovedCodingTests; roundRoot?: string; scopeId?: string; execution?: { profile: 'os_sandbox'; network: 'none' | 'enabled'; permissionMode: CodingPermissionMode; commandRules: CodingCommandRule[] } }
-export async function runLiveTrial(input: TrialInput, apiKey: string) {
+export type TrialInput = { requestLayout?: 'legacy' | 'fixed'; id: string; engine: 'native-v2' | 'native-v3' | 'opencode'; repository: string; output: string; prompt: string; testCommand: string; maxCalls: number; maxCostUsd: number; maxSteps: number; maxActiveMilliseconds: number; maxOutputTokens: number; opencodeBinary: string; questionAnswer?: string; testInputPolicy?: EvaluationTestInputPolicy; approvedTests?: ApprovedCodingTests; roundRoot?: string; scopeId?: string; execution?: { profile: 'os_sandbox'; network: 'none' | 'enabled'; permissionMode: CodingPermissionMode; commandRules: CodingCommandRule[]; verifyRegression?: true } }
+export async function runLiveTrial(input: TrialInput, apiKey: string, stageOfflinePackages?: import('../apps/desktop/electron/coding-offline-install.ts').StageOfflinePackages) {
+  const authorization = evaluationAuthorization(input.engine, input.execution)
   const start = Date.now(), now = () => new Date().toISOString(), projectId = 'evaluation-project', providerId = 'deepseek-evaluation'
   const ledger = await createEvaluationLedger({ file: path.join(input.output, 'ledger.json'), projectId, maxCalls: input.maxCalls, maxCostUsd: input.maxCostUsd,
     ...(input.roundRoot ? { roundRoot: input.roundRoot } : {}), ...(input.scopeId ? { scopeId: input.scopeId } : {}) })
@@ -68,7 +69,7 @@ export async function runLiveTrial(input: TrialInput, apiKey: string) {
   const manager = createOpencodeProcessManager()
   let engine: ReturnType<typeof createOpencodeHttpCodingEngineAdapter> | undefined
   let executor: ReturnType<typeof createNativeCodingExecutorV2> | ReturnType<typeof createNativeCodingExecutorV3> | undefined
-  if (input.engine === 'native-v3') executor = native = createNativeCodingExecutorV3({ store, provider, root: path.join(input.output, 'harness'), configVersion: 1, ...(input.approvedTests ? { approvedTests: input.approvedTests } : {}), ...(input.execution ? { commandRules: parseCodingCommandRules(input.execution.commandRules) } : {}) })
+  if (input.engine === 'native-v3') executor = native = createNativeCodingExecutorV3({ store, provider, ...(input.execution?.verifyRegression && stageOfflinePackages ? { stageOfflinePackages } : {}), root: path.join(input.output, 'harness'), configVersion: 1, ...(input.approvedTests ? { approvedTests: input.approvedTests } : {}), ...(input.execution ? { commandRules: parseCodingCommandRules(input.execution.commandRules) } : {}) })
   else if (input.engine === 'native-v2') executor = createNativeCodingExecutorV2({ store, decisionProvider: createAgentProviderNativeCodingV2DecisionProvider(provider), configVersion: 1, runSavedTest: runBoundedTest, testTimeoutMs: 300000 })
   else {
     relay = await createGovernedOpencodeProxy({ binding: { providerId, modelId: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', apiKey, fingerprint: digest('frozen-deepseek-flash-high') }, projectId, governance: ledger, maxOutputTokens: input.maxOutputTokens,
@@ -120,7 +121,7 @@ export async function runLiveTrial(input: TrialInput, apiKey: string) {
       await recordAction({ type: 'frozen_harness_limits', limits, wallDeadline })
       const get = (target = codingRunId!) => coding.codingHarnessCommand({ protocolVersion: 2, type: 'get', codingRunId: target })
       const command = async (body: Record<string, unknown>, target = codingRunId!) => { const snapshot = await get(target); const value = { protocolVersion: 2, codingRunId: target, commandId: `operator-${actions.length}`, expectedVersion: snapshot.version, ...body } as CodingHarnessCommand; await recordAction({ command: value }); return coding.codingHarnessCommand(value) }
-      await command({ type: 'authorize', ...(input.execution ? { profile: input.execution.profile, network: input.execution.network, permissionMode: input.execution.permissionMode } : { profile: 'trusted_local' }) })
+      await command({ type: 'authorize', ...authorization })
       const decidePermission = async (permissionId: string, target: string) => {
         const session = await store.getNativeCodingSession(`native-${target}`)
         const decision = evaluationPermissionDecision(permissionId, session, input.testInputPolicy)

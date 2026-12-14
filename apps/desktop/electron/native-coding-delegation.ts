@@ -138,6 +138,8 @@ export function childWriteAllowed(scope: ChildScope, path: string, base: CodingM
 /** Deliberately omit the root transcript, initial memories and verification inputs. */
 export function childBinding(parent: NativeCodingSession, child: NativeCodingSession, workspaceRoot: string) {
   const binding = structuredClone(parent.binding!)
+  delete binding.includeNewTests
+  delete binding.verifyRegression
   const ctx = binding.context
   delete binding.approvedVerification
   delete binding.independentVerificationRequired

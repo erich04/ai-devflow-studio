@@ -1,0 +1,228 @@
+{
+  "source": "6b8faa50ed3cfc16d6003e52c237d327da166e70c19d9bc9793f3a4a93232f21",
+  "variant": "new and v3",
+  "postHoc": true,
+  "variantOrder": "whole, then development history",
+  "observations": [
+    {
+      "id": "repo-01"
+    },
+    {
+      "id": "repo-02",
+      "files": 1,
+      "suggested": 1,
+      "budget": 96,
+      "changes": 9,
+      "unseen": 7,
+      "sequential": 1,
+      "guided": 4,
+      "shared": 1,
+      "guidedFiles": 1,
+      "sequentialFiles": 1
+    },
+    {
+      "id": "repo-03",
+      "files": 1,
+      "suggested": 1,
+      "budget": 96,
+      "changes": 3,
+      "unseen": 3,
+      "sequential": 1,
+      "guided": 1,
+      "shared": 1,
+      "guidedFiles": 1,
+      "sequentialFiles": 1
+    },
+    {
+      "id": "repo-04",
+      "files": 2,
+      "suggested": 2,
+      "budget": 192,
+      "changes": 3,
+      "unseen": 3,
+      "sequential": 0,
+      "guided": 1,
+      "shared": 0,
+      "guidedFiles": 1,
+      "sequentialFiles": 0
+    },
+    {
+      "id": "repo-05",
+      "files": 1,
+      "suggested": 1,
+      "budget": 96,
+      "changes": 0,
+      "unseen": 0,
+      "sequential": 0,
+      "guided": 0,
+      "shared": 0,
+      "guidedFiles": 0,
+      "sequentialFiles": 0
+    },
+    {
+      "id": "repo-06",
+      "files": 1,
+      "suggested": 1,
+      "budget": 91,
+      "changes": 3,
+      "unseen": 1,
+      "sequential": 1,
+      "guided": 1,
+      "shared": 1,
+      "guidedFiles": 1,
+      "sequentialFiles": 1
+    },
+    {
+      "id": "repo-07"
+    },
+    {
+      "id": "repo-08",
+      "files": 1,
+      "suggested": 0,
+      "budget": 0,
+      "changes": 1,
+      "unseen": 0,
+      "sequential": 0,
+      "guided": 0,
+      "shared": 0,
+      "guidedFiles": 0,
+      "sequentialFiles": 0
+    },
+    {
+      "id": "repo-09",
+      "files": 2,
+      "suggested": 1,
+      "budget": 72,
+      "changes": 3,
+      "unseen": 1,
+      "sequential": 0,
+      "guided": 1,
+      "shared": 0,
+      "guidedFiles": 1,
+      "sequentialFiles": 0
+    },
+    {
+      "id": "repo-10",
+      "files": 1,
+      "suggested": 1,
+      "budget": 96,
+      "changes": 0,
+      "unseen": 0,
+      "sequential": 0,
+      "guided": 0,
+      "shared": 0,
+      "guidedFiles": 0,
+      "sequentialFiles": 0
+    },
+    {
+      "id": "devflow-history-02"
+    },
+    {
+      "id": "devflow-history-04"
+    },
+    {
+      "id": "devflow-history-05",
+      "files": 1,
+      "suggested": 1,
+      "budget": 96,
+      "changes": 1,
+      "unseen": 1,
+      "sequential": 0,
+      "guided": 1,
+      "shared": 0,
+      "guidedFiles": 1,
+      "sequentialFiles": 0
+    },
+    {
+      "id": "devflow-history-07"
+    },
+    {
+      "id": "devflow-history-08",
+      "files": 2,
+      "suggested": 0,
+      "budget": 0,
+      "changes": 6,
+      "unseen": 0,
+      "sequential": 0,
+      "guided": 0,
+      "shared": 0,
+      "guidedFiles": 0,
+      "sequentialFiles": 0
+    },
+    {
+      "id": "devflow-history-10",
+      "files": 1,
+      "suggested": 1,
+      "budget": 96,
+      "changes": 2,
+      "unseen": 1,
+      "sequential": 0,
+      "guided": 1,
+      "shared": 0,
+      "guidedFiles": 1,
+      "sequentialFiles": 0
+    },
+    {
+      "id": "devflow-history-11"
+    },
+    {
+      "id": "devflow-history-13"
+    },
+    {
+      "id": "devflow-history-14"
+    },
+    {
+      "id": "devflow-history-17"
+    },
+    {
+      "id": "devflow-history-19",
+      "files": 2,
+      "suggested": 2,
+      "budget": 192,
+      "changes": 2,
+      "unseen": 2,
+      "sequential": 0,
+      "guided": 0,
+      "shared": 0,
+      "guidedFiles": 0,
+      "sequentialFiles": 0
+    },
+    {
+      "id": "devflow-history-20",
+      "files": 3,
+      "suggested": 1,
+      "budget": 96,
+      "changes": 0,
+      "unseen": 0,
+      "sequential": 0,
+      "guided": 0,
+      "shared": 0,
+      "guidedFiles": 0,
+      "sequentialFiles": 0
+    }
+  ],
+  "whole": {
+    "files": 10,
+    "suggested": 8,
+    "budget": 739,
+    "changes": 22,
+    "unseen": 15,
+    "sequential": 3,
+    "guided": 8,
+    "shared": 3,
+    "guidedFiles": 5,
+    "sequentialFiles": 3
+  },
+  "history": {
+    "files": 9,
+    "suggested": 5,
+    "budget": 480,
+    "changes": 11,
+    "unseen": 4,
+    "sequential": 0,
+    "guided": 2,
+    "shared": 0,
+    "guidedFiles": 2,
+    "sequentialFiles": 0
+  }
+}

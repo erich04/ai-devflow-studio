@@ -1,10 +1,11 @@
-import { RegressionOffer, RegressionResult } from './NativeCodingRegression'
+import { RegressionOffer, RegressionResult, RegressionProof } from './NativeCodingRegression'
 import { DelegateSummary, DelegateDetails, IndependentReview } from './NativeCodingCollaboration'
 import { useCallback, useEffect, useState } from 'react'
 import { nativePolicyLabel } from '@ai-devflow/shared'
 import type { CodingSandboxNetwork, NativeCodingEscalation, CodingHarnessCommand, CodingHarnessSnapshot, CodingHarnessStatus, CodingHarnessDetail, CodingModelRetryReason, CodingPermissionMode } from '@ai-devflow/shared'
 import { ipcErrorMessage } from '../app/ipc-error'
 import type { DevFlowDesktopApi } from '../desktop-api'
+import { CodingExperience } from './CodingExperience'
 import { requestCalibration } from './request-calibration'
 import './NativeCodingHarnessPanel.css'
 
@@ -32,6 +33,9 @@ const pauseReasons: Record<string, string> = {
   task_bytes: '任务剩余的请求字节不足，本次没有发送。请缩小范围或核对任务预算。',
   task_calls: '任务允许的请求次数已用完，本次没有发送。请核对任务预算。',
   fast_investigation_limit: 'Fast 已用完快速调查次数。请补充目标文件和修改范围后继续，或用 Agent 开始新任务。',
+  review_after_renewal: '执行授权已续签。点“继续”核对原修订，重新批准后才能验收。',
+  fast_verification_interrupted: '本次验收超时或被取消，工作区已恢复，返修次数不变。排查后点“继续”可重新查看原修订，再次批准后才会重新验收。',
+  fast_needs_tools: '当前需要运行检查。请排查验收环境，或用 Agent 继续调查。',
   fast_repair_limit: 'Fast 已用完一次返修机会。请检查失败记录，补充说明后继续，或用 Agent 开始新任务。',
   fast_edit_failed: 'Fast 未能完成局部修改。请核对改动和文件内容后补充说明。',
   project_memory_stale: '本次查询引用的项目记忆已修改、删除或不再可用。请取消旧任务，核对记忆和配对后重新开始。',
@@ -91,6 +95,8 @@ export function NativeCodingHarnessPanel(props: PanelProps) {
 function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
   const [snapshot, setSnapshot] = useState<CodingHarnessSnapshot | null>(null), [text, setText] = useState(''), [error, setError] = useState(''), [pending, setPending] = useState(0)
   const [manualMode, setManualMode] = useState(false), [manualPlan, setManualPlan] = useState('')
+  const [includeNewTests, setIncludeNewTests] = useState(false)
+  const [verifyRegression, setVerifyRegression] = useState(false)
   const busy = pending > 0
   // Send only the visible root task's phase. Child panels have no callback.
   const status = snapshot?.status
@@ -99,6 +105,14 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
   }, [codingRunId, status, onStatus])
   const [permissionMode, setPermissionMode] = useState<CodingPermissionMode>('ask')
   const [profile, setProfile] = useState<'os_sandbox' | 'trusted_local' | 'container'>('os_sandbox'), [network, setNetwork] = useState<CodingSandboxNetwork>('none')
+  const canIncludeNew = !manualMode && profile === 'os_sandbox' && network !== 'enabled' && snapshot?.execution?.canIncludeNewTests
+  useEffect(() => {
+    setIncludeNewTests(false)
+  }, [codingRunId, snapshot?.objectiveVersion, snapshot?.execution?.testCommand, canIncludeNew])
+  const canCompare = canIncludeNew && includeNewTests && network === 'none' && snapshot?.execution?.canVerifyRegression
+  useEffect(() => {
+    setVerifyRegression(false)
+  }, [codingRunId, snapshot?.objectiveVersion, snapshot?.execution?.testCommand, canCompare])
   const accept = useCallback((next: CodingHarnessSnapshot) => setSnapshot(previous => previous?.codingRunId === next.codingRunId && previous.version > next.version ? previous : next), [])
   const refresh = useCallback(async () => {
     if (!api.codingHarness) return
@@ -132,7 +146,9 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
   const policy = snapshot.policy
   const title = snapshot.parent ? (snapshot.parent.mode==='read_only'?'只读子任务':'隔离编码子任务') : policy ? nativePolicyLabel(policy) : 'v3'
   const pendingRetry = snapshot.modelRetries?.recent.find(item => item.pending)
-  const viewingMemoryCheck = snapshot.detail?.kind === 'message' &&
+  const viewingExperience = snapshot.detail?.kind === 'message' && snapshot.experience?.proof &&
+    [snapshot.experience.proof.before, snapshot.experience.proof.after].includes(snapshot.detail.id)
+  const viewingMemoryCheck = !viewingExperience && snapshot.detail?.kind === 'message' &&
     snapshot.memoryChecks?.items.some(item => item.messageId === snapshot.detail?.id)
   const detailPanel = snapshot.detail ? <section aria-label="完整内容分页"><h4>{snapshot.detail.kind === 'diff' ? '改动全文' : '记录全文'} · {snapshot.detail.id}</h4><pre>{snapshot.detail.text}</pre><p>字符 {snapshot.detail.offset}–{snapshot.detail.offset + snapshot.detail.text.length} / {snapshot.detail.total}</p><button disabled={snapshot.detail.previous === null} onClick={() => void detail({ ...snapshot.detail!, offset: snapshot.detail!.previous! })}>上页内容</button><button disabled={snapshot.detail.next === null} onClick={() => void detail({ ...snapshot.detail!, offset: snapshot.detail!.next! })}>下页内容</button></section> : null
   return <section className="agent-evidence-card native-coding-harness" aria-label="Native 编码任务">
@@ -154,6 +170,10 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
       下一步建议先{stepAdvice[snapshot.development.next]}。已读 {snapshot.development.reads} 个文件，编辑涉及 {snapshot.development.changedFiles} 个文件。
       {snapshot.development.risks > 0 && <>有 {snapshot.development.risks} 个边界场景可供核对。</>}
     </p>}
+    {snapshot.experience && <CodingExperience data={snapshot.experience} completed={finished}
+      active={viewingExperience ? snapshot.detail?.id : undefined} inspect={id => void detail({kind:'message',id,offset:0})}>
+      {viewingExperience ? detailPanel : null}
+    </CodingExperience>}
     {snapshot.plan ? <section aria-label="任务计划">
       <h4>任务计划</h4>
       <p>已完成 {snapshot.plan.nodes.filter(node => node.status === 'done').length} / {snapshot.plan.nodes.length} 项 · 计划版本 {snapshot.plan.version}</p>
@@ -176,6 +196,9 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
         {profile === 'container' && snapshot.independentVerification.offlineNodeChecks
           ? '本次授权包括先用原始代码的独立副本，在断网容器内预检生成的 Node 检查。'
           : null}
+        {profile === 'os_sandbox' && network === 'none' && snapshot.independentVerification.sandboxNodeChecks
+          ? '本次授权包括先用原始代码的独立副本，在断网系统沙箱中预检生成的 Node 检查。'
+          : null}
       </p>}
       <p>输入快照包含当前目录中的源文件与新增文件。新任务排除 .env、.env.*、.aws、.ssh、credentials、依赖和缓存目录，其他文件仍可能包含敏感信息。摘要：{snapshot.execution?.inputDigest}</p>
       {snapshot.execution?.dirtyPaths?.length ? <details open><summary>这次一并纳入的现有改动（授权即确认此输入）</summary><pre>{snapshot.execution.dirtyPaths.join('\n')}</pre></details> : null}
@@ -193,7 +216,17 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
         仅允许查询和下载公共 npm 包（包名会发送到 registry.npmjs.org，其他地址仍断网）
       </label>}
       {profile === 'os_sandbox' ? <label><input type="checkbox" checked={network === 'enabled'} onChange={event => setNetwork(event.target.checked ? 'enabled' : 'none')} />允许本任务沙箱命令联网（完整网络，默认关闭，含安装脚本和子任务）</label> : null}
-      <button disabled={busy || !snapshot.execution?.profiles.find(item => item.kind === profile)?.available || (manualMode ? !manualPlan.trim() : !snapshot.execution?.testCommand.trim())} onClick={() => void command({ type: 'authorize', profile, permissionMode, ...(profile === 'os_sandbox' ? { network } : {}), ...(manualMode ? { manualValidationPlan: manualPlan } : {}) })}>授权并开始</button>
+      {canIncludeNew && <label>
+        <input type="checkbox" checked={includeNewTests} onChange={event => setIncludeNewTests(event.target.checked)} />
+        在候选验证中追加本次新建的测试文件（最多 8 个）
+        <small>提交前使用保存的命令运行新测试代码，并要求候选命令通过。最终验收仍会单独运行原测试。</small>
+      </label>}
+      {canCompare && <label>
+        <input type="checkbox" checked={verifyRegression} onChange={event => setVerifyRegression(event.target.checked)} />
+        提交前复现原问题（适用于修复缺陷）
+        <small>每次提交时会额外准备四个断网副本，用报告器核对原有测试和新增测试。需保留原有测试与依赖，至少一项新增断言在原版稳定失败、在候选版通过。会增加执行时间。</small>
+      </label>}
+      <button disabled={busy || !snapshot.execution?.profiles.find(item => item.kind === profile)?.available || (manualMode ? !manualPlan.trim() : !snapshot.execution?.testCommand.trim())} onClick={() => void command({ type: 'authorize', profile, permissionMode, ...(profile === 'os_sandbox' ? { network } : {}), ...(canIncludeNew && includeNewTests ? {includeNewTests: true as const} : {}), ...(canCompare && verifyRegression ? {verifyRegression:true as const} : {}), ...(manualMode ? { manualValidationPlan: manualPlan } : {}) })}>授权并开始</button>
     </div> : null}
     {!snapshot.controlUnavailableReason && snapshot.permission ? <div className="coding-permission-card"><h4>{snapshot.permission.title}</h4><pre>{snapshot.permission.details}</pre>
       <button disabled={busy} onClick={() => void command({ type: 'permission', permissionId: snapshot.permission!.id, decision: 'approved' })}>允许这次操作</button>
@@ -217,6 +250,7 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
       {viewingMemoryCheck ? detailPanel : null}
     </section> : null}
     {snapshot.revision ? <div className="coding-changeset-review"><h4>候选修订 · {snapshot.revision.summary}</h4><p className="meta revision-digest">{snapshot.revision.digest}</p>
+      {snapshot.revision.regression && <RegressionProof proof={snapshot.revision.regression} review={snapshot.status === 'review'} />}
       {snapshot.revision.files.length ? snapshot.revision.files.map(file => <details key={file.path}><summary>{file.kind} · {file.sourcePath ? `${file.sourcePath} → ` : ''}{file.path}{file.binary ? ' · 二进制' : ''}</summary><pre>{file.diff}</pre>{file.truncated ? <button onClick={() => void detail({ kind: 'diff', id: file.path, revisionDigest: snapshot.revision!.digest, offset: 0 })}>改动较长，逐页查看全文</button> : null}</details>) : <p>无需代码变更，仍需批准并运行验证。</p>}
       {snapshot.peerReview && <IndependentReview review={snapshot.peerReview}/>}
       {snapshot.testComparison && <RegressionResult result={snapshot.testComparison}
@@ -239,7 +273,7 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
     <details><summary>任务对话与工具记录（{snapshot.historyPage?.total ?? snapshot.messages.length}）</summary>{snapshot.messages.map(message => <div key={message.id}><strong>{message.role === 'user' ? '你' : message.role === 'assistant' ? 'Native' : '工具结果'}</strong><pre>{message.text}</pre>{message.truncated ? <button onClick={() => void detail({ kind: 'message', id: message.id, offset: 0 })}>记录较长，逐页查看全文</button> : null}</div>)}
       {snapshot.historyPage ? <p><button disabled={snapshot.historyPage.previous === null} onClick={() => void page('historyOffset', snapshot.historyPage!.previous)}>更早记录</button><button disabled={snapshot.historyPage.next === null} onClick={() => void page('historyOffset', snapshot.historyPage!.next)}>后续记录</button></p> : null}
     </details>
-    {!viewingMemoryCheck && detailPanel}
+    {!viewingMemoryCheck && !viewingExperience && detailPanel}
     {snapshot.controlUnavailableReason ? null : snapshot.parent?.role==='reviewer' ? (
       ['ready','running'].includes(snapshot.status)?<button disabled={busy} onClick={()=>void command({type:'cancel'})}>停止本次审查</button>:null
     ) : !finished ? <>

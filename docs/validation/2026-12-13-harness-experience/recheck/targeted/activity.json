@@ -1,0 +1,547 @@
+{
+  "plan": "651a2319bc66f9fb20043bacc24d192b75561e33889857bec4ed4db094f85f9a",
+  "rows": [
+    {
+      "scopeId": "repo-01/old",
+      "trialDigest": "d896f55a48032b5efe942675f3660926d4b54f166684630d3523c8bb4f3a6353",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 278598,
+        "overlappingCodingMs": 266507,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 356146,
+          "expandedBytes": 356146,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-01/new",
+      "trialDigest": "5caf85106658bfdeca9f02d77753fb7e99e39ca54ebad39b7f19ac2549075ceb",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 147933,
+        "overlappingCodingMs": 140240,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 132144,
+          "expandedBytes": 166820,
+          "references": 2,
+          "referencedCalls": 1
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-01/opencode",
+      "trialDigest": "4907441adef71f86b1dcd5cf9571183daf936a5707dc28ef3975c7201a7bc68f",
+      "firstWrite": {
+        "lowerMs": 142792,
+        "upperMs": 142792
+      },
+      "timing": null,
+      "verification": null
+    },
+    {
+      "scopeId": "repo-02/new",
+      "trialDigest": "a8311c462a081daa2574c103d30559dabd3f6cd0e5fec8c2995294bc66d9b260",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 5,
+        "completeAuthorCalls": 5,
+        "authorRequestMs": 309895,
+        "overlappingCodingMs": 307983,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 125052,
+          "expandedBytes": 136426,
+          "references": 2,
+          "referencedCalls": 1
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-02/opencode",
+      "trialDigest": "5bda38ed5696481a3777469030cddfb4b74acf347f5bc0443907f6a390743f53",
+      "firstWrite": null,
+      "timing": null,
+      "verification": null
+    },
+    {
+      "scopeId": "repo-02/old",
+      "trialDigest": "51507da87b477db255dab00b4a6d2c2c299e60b8dec8eba2491e4c8604d47369",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 4,
+        "completeAuthorCalls": 4,
+        "authorRequestMs": 313372,
+        "overlappingCodingMs": 306926,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 254982,
+          "expandedBytes": 254982,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-03/opencode",
+      "trialDigest": "49427321242b72edafe45c2099cf89c399e163b5f17bbf34fd93f86417b365c0",
+      "firstWrite": null,
+      "timing": null,
+      "verification": null
+    },
+    {
+      "scopeId": "repo-03/old",
+      "trialDigest": "40507a91bcf6096a230e26e0acbb2b402bafb8d9861f279ed18a38cb0ac2dfad",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 129501,
+        "overlappingCodingMs": 124009,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 92279,
+          "expandedBytes": 92279,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-03/new",
+      "trialDigest": "ae52f05a60885506ab1ff2eefffae177622dee6f2bec10a470590107f3c9a112",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 5,
+        "completeAuthorCalls": 5,
+        "authorRequestMs": 289286,
+        "overlappingCodingMs": 286407,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 175905,
+          "expandedBytes": 219079,
+          "references": 2,
+          "referencedCalls": 1
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-04/old",
+      "trialDigest": "6fe8646c0de33aa92436cf87ca003979038f6fc49934339fcad3c7773ec8a25f",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 4,
+        "completeAuthorCalls": 4,
+        "authorRequestMs": 394308,
+        "overlappingCodingMs": 389942,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 408081,
+          "expandedBytes": 408081,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-04/new",
+      "trialDigest": "5327811c6ba20796b189d38bc7395e9e24114cc2b001f9fc293f39d17093d417",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 188884,
+        "overlappingCodingMs": 179185,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 102178,
+          "expandedBytes": 128009,
+          "references": 2,
+          "referencedCalls": 1
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-04/opencode",
+      "trialDigest": "f4a2b00a8ab5d3db45afd0adaf1971842e4708ebcaae4cf9da449c969b46a451",
+      "firstWrite": null,
+      "timing": null,
+      "verification": null
+    },
+    {
+      "scopeId": "repo-05/new",
+      "trialDigest": "5d8be57e4d5c006da27f55bcefcf3947a6690c90170737623d39329ca748ef64",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 152437,
+        "overlappingCodingMs": 149176,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 156314,
+          "expandedBytes": 199193,
+          "references": 2,
+          "referencedCalls": 1
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-05/opencode",
+      "trialDigest": "3ef89334c52aecd93fdc6d7f9ada559cb37c760cdcf34306d06d6046f9dbc4e4",
+      "firstWrite": null,
+      "timing": null,
+      "verification": null
+    },
+    {
+      "scopeId": "repo-05/old",
+      "trialDigest": "356736fa2557df165aae43828b234a9d4c5282b638edbde7684267131c985a57",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 361306,
+        "overlappingCodingMs": 358917,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 379580,
+          "expandedBytes": 379580,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-06/opencode",
+      "trialDigest": "45fc5d7e515d2fbbe0207d48c61249eb1373985a3e625c92ec398b66b7d08d9d",
+      "firstWrite": null,
+      "timing": null,
+      "verification": null
+    },
+    {
+      "scopeId": "repo-06/old",
+      "trialDigest": "488802bcbe970558144e4b9a9303bd0d7292667ef220508a30ea280e446f3a2c",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 181148,
+        "overlappingCodingMs": 179583,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 210262,
+          "expandedBytes": 210262,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-06/new",
+      "trialDigest": "15feb46e0b075dbe5dcabc1019d108d0bcd51a0cac4c52e6fad593ded67b863c",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 5,
+        "completeAuthorCalls": 5,
+        "authorRequestMs": 378098,
+        "overlappingCodingMs": 375747,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 219008,
+          "expandedBytes": 219008,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-07/old",
+      "trialDigest": "2636c1b5fbf4ff2f3145eedc82c0ca0dde9528c0a7da02b286b74cb734a9cd09",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 204724,
+        "overlappingCodingMs": 201663,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 211359,
+          "expandedBytes": 211359,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-07/new",
+      "trialDigest": "137622470c7a526a291ffb1c3cc45326d231969e916984132f29c7a7cd0cba00",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 4,
+        "completeAuthorCalls": 4,
+        "authorRequestMs": 286288,
+        "overlappingCodingMs": 279783,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 125299,
+          "expandedBytes": 125299,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-07/opencode",
+      "trialDigest": "1bce3af251c5c71c34f7f556e1c533adf47ee7ab0c49ac963b7f3ad7b9583972",
+      "firstWrite": null,
+      "timing": null,
+      "verification": null
+    },
+    {
+      "scopeId": "repo-08/new",
+      "trialDigest": "e54bdf9f76862a3865b918d1a00bcda2a45efdbdd7a6afc9ee557e45ad7ed4cb",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 157323,
+        "overlappingCodingMs": 137253,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 65662,
+          "expandedBytes": 76577,
+          "references": 2,
+          "referencedCalls": 1
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-08/opencode",
+      "trialDigest": "0ca325d46dc823f0e5c15e379749204f96194853cce9421a2c2df4fffcc407be",
+      "firstWrite": {
+        "lowerMs": 124587,
+        "upperMs": 124587
+      },
+      "timing": null,
+      "verification": null
+    },
+    {
+      "scopeId": "repo-08/old",
+      "trialDigest": "c025480430b023b0a5e751a4254479b522271fdbf99be076b0dcfb1eff1a7f13",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 137347,
+        "overlappingCodingMs": 132069,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 119609,
+          "expandedBytes": 119609,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-09/opencode",
+      "trialDigest": "28ac924ff8050de41a2eaee25032876783286b07a5173de69710733c12328fb4",
+      "firstWrite": {
+        "lowerMs": 115385,
+        "upperMs": 115385
+      },
+      "timing": null,
+      "verification": null
+    },
+    {
+      "scopeId": "repo-09/old",
+      "trialDigest": "27986baafc03624c562573b7732b40591f8555b9334386476700a51cf74159ed",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 105436,
+        "overlappingCodingMs": 104664,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 103539,
+          "expandedBytes": 103539,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-09/new",
+      "trialDigest": "b5936d013429780f24dae89cc46f8f37b642a5f4443d7f9de72747643f538c9a",
+      "firstWrite": {
+        "lowerMs": 132553,
+        "upperMs": 132882
+      },
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 4,
+        "completeAuthorCalls": 4,
+        "authorRequestMs": 151156,
+        "overlappingCodingMs": 150039,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 71283,
+          "expandedBytes": 71283,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-10/old",
+      "trialDigest": "34d6c5ff456b55cdd2fdbf777c111a207f38858af740b6c33d67c6e1dfe9c382",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 111546,
+        "overlappingCodingMs": 109167,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 53118,
+          "expandedBytes": 53118,
+          "references": 0,
+          "referencedCalls": 0
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-10/new",
+      "trialDigest": "9ff2e95a1c4fa5f5cd349d88c7c94c8f9793d578efbd7d62f4a106eb16adcd47",
+      "firstWrite": null,
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 100318,
+        "overlappingCodingMs": 99490,
+        "afterFirstOfferMs": null,
+        "authorInput": {
+          "bytes": 36434,
+          "expandedBytes": 42456,
+          "references": 1,
+          "referencedCalls": 1
+        }
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      }
+    },
+    {
+      "scopeId": "repo-10/opencode",
+      "trialDigest": "5b72c9c72a9de84be966eea0ea02148d7072a882dd247eeb5e42aca086d0c851",
+      "firstWrite": null,
+      "timing": null,
+      "verification": null
+    }
+  ]
+}

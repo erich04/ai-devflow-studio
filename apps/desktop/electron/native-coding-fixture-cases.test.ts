@@ -10,6 +10,7 @@ import {
   requireNamedFixtureSubjects,
   readFixtureSelection,
   scopedPublicFixture,
+  fixtureScopeOptions,
 } from './native-coding-fixture-cases'
 import { codingDigest } from './coding-candidate-workspace'
 
@@ -27,6 +28,13 @@ it('scopes a compound observation at a complete assertion without discarding set
     'expect(result.action).toBe("approve")',
     'expect(result.sections).toEqual(["old-layout"])',
   ].join('\n')
+  expect(fixtureScopeOptions('screen.test.ts', body)).toEqual([2])
+  expect(fixtureScopeOptions('screen.test.ts', body + '\ncleanup()')).toEqual([])
+  expect(fixtureScopeOptions('screen.test.ts', body + '\nstart()\n' + body)).toEqual([6])
+  expect(fixtureScopeOptions('screen.test.ts', "if (enabled) { expect(true).toBe(true) }\n" + body)).toEqual([3])
+  expect(fixtureScopeOptions('screen.test.ts', body.replace('result.action', 'result\n.action'))).toEqual([3])
+  expect(() => scopedPublicFixture('screen.test.ts', body, 245)).toThrow(/omit throughLine.*2\b/i)
+  expect(scopedPublicFixture('screen.test.ts',body,3)).toEqual(body)
   const scoped = scopedPublicFixture('screen.test.ts', body, 2)
   expect(scoped).toBe(body.split('\n').slice(0, 2).join('\n'))
   expect(scopedPublicFixture('screen.test.ts', body)).toBe(body)
@@ -191,4 +199,68 @@ check.skip.each([1])('skip this row',(input)=>{expect(input).toBe(1)})`
     expect(program).not.toContain('buildTable()')
     expect(program).not.toContain(row.title.includes('enabled') ? "'disabled'" : "'enabled'")
   }
+})
+
+
+it('reports every gap with host IDs only, distinguishes a whole criterion waived as context, and still demands full coverage', () => {
+  const fixture = fixtureTemplate('queue.test.ts', `
+    it('observes display',()=>{ expect(screen.done).toBe(true) })
+    it('observes action',()=>{ expect(run()).toBe(2) })
+  `)
+  const extra = { id: 'other', sourceRef: 'private', text: 'PRIVATE EXTRA BEHAVIOR' }
+  const proposal = { scenarios: [{ units: ['r1.1'], anchor: 'f1:t1', precondition: 'PRIVATE PRECONDITION' }], contextOnly: [{ unit: 'r2.1', reason:'PRIVATE REASON' }] }
+  let message = ''
+  try { readFixtureSelection([...criteria,extra],[fixture],proposal) }
+  catch (error) { message = (error as Error).message }
+  expect(message).toContain('Unassigned: r1.2')
+  expect(message).toContain('No scenario for: r2')
+  expect(message).not.toContain('PRIVATE')
+  const one = {units:['r1.2'],anchor:'f1:t2',precondition:'observe execution'}
+  const two = {units:['r2.1'],anchor:'f1:t2',precondition:'observe alternate behavior'}
+  expect(() => readFixtureSelection([...criteria,extra],[fixture],{
+    scenarios:[{...one,units:[...one.units,...two.units]}],contextOnly:[],
+  })).toThrow(/one criterion/)
+  const repaired = { ...proposal, contextOnly: [], scenarios: [...proposal.scenarios, one, two] }
+  expect(readFixtureSelection([...criteria,extra],[fixture],repaired).scenarios).toHaveLength(3)
+})
+
+it('reports original edit coordinates and the actual callback boundary without printing model text', () => {
+  expect(()=>varyPublicFixture('setup()\nverify()',[{line:4,deleteCount:1,insert:'private'}])).toThrow(/line 4.*1.*2.*append.*3/u)
+  expect(()=>varyPublicFixture('setup()\nverify()',[{line:3,deleteCount:1,insert:'private'}])).toThrow(/deleteCount 0/u)
+})
+
+
+it.each([
+  "import { it as unrelatedCase } from 'test-suite'",
+  "import 'test-suite'",
+  "if (active) { import type { Hidden } from './test-suite' }",
+  "export { value }",
+  "export const other = 1",
+])('rejects a module declaration before retaining a callback variation (%s)', (insert) => {
+  const update = () => varyPublicFixture('const value=1\nexpect(value).toBe(1)', [{ line: 3, deleteCount: 0, insert }])
+  expect(update).toThrow(/callback line 3.*import.*export/i)
+  expect(update).not.toThrow(/test-suite|unrelatedCase/)
+})
+
+it('keeps the whole variation inside the public callback', () => {
+  const update = () => varyPublicFixture('expect(true).toBe(true)', [
+    { line: 2, deleteCount: 0, insert: '}\nfunction unrelated() {' },
+  ])
+  expect(update).toThrow(/inside.*callback/)
+})
+
+it('flags a copied local declaration while permitting destructured keys, shadowing and dynamic imports', () => {
+  const original = 'const { id: value } = data\nexpect(value).toBe(1)'
+  const update = (insert: string) => varyPublicFixture(original, [{ line: 3, deleteCount: 0, insert }], 'order.test.ts')
+  expect(() => update('const [value] = more')).toThrow(/callback line 3.*declared.*line 1/i)
+  expect(() => update('let { entry: { id: value } } = more')).toThrow(/callback line 3.*declared.*line 1/i)
+  expect(() => update('const [other, other] = more')).toThrow(/already declared/i)
+  const ok = [
+    'const { value: fresh } = await import("./more")',
+    'const text = "import example from module"',
+    '// export { value }',
+    'if (fresh) { const value=2; expect(value).toBe(2) }',
+    'function read() { const value=3; return value }',
+  ].join('\n')
+  expect(update(ok)).toBe(original + '\n' + ok)
 })

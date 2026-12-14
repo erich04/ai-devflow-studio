@@ -1,6 +1,9 @@
 import { validateNativeHistory, type NativeConversationResponse, type NativeToolMessage } from '@ai-devflow/shared'
 import { codingDigest } from './coding-candidate-workspace'
-import type { IndependentCheckSource, IndependentVerificationState } from './native-coding-independent-verification'
+import type {
+  IndependentCheckSource,
+  IndependentVerificationState,
+} from './native-coding-independent-verification'
 
 export type PrivateAuthorTurn = {
   baselineDigest: string
@@ -33,7 +36,8 @@ export function validPrivateAuthorTurn(turn: PrivateAuthorTurn): boolean {
     !turn.assistant ||
     turn.assistant.role !== 'assistant' ||
     (turn.assistant.tool_calls &&
-      (turn.assistant.tool_calls.length !== 1 || !authorTools.has(turn.assistant.tool_calls[0]?.function?.name ?? '')))
+      (turn.assistant.tool_calls.length !== 1 ||
+        !authorTools.has(turn.assistant.tool_calls[0]?.function?.name ?? '')))
   )
     return false
   const serialized = JSON.stringify({
@@ -62,6 +66,57 @@ export function capturePrivateAuthorTurn(
   return validPrivateAuthorTurn(turn) ? turn : undefined
 }
 
+// Keep the original provider prefix, including the private tool exchange. Only
+// elide immutable payloads repeated verbatim in the *next* brief. The stored
+// receipt is made from the full brief, so the next correction stands alone.
+function referenceRepeatedEvidence(turn: PrivateAuthorTurn, messages: NativeToolMessage[]) {
+  const prior = turn.messages[0]!
+  const next = messages[0]
+  if (
+    messages.length !== 1 ||
+    next?.role !== 'user' ||
+    typeof next.content !== 'string' ||
+    typeof prior.content !== 'string' ||
+    next.content.length < 2048
+  )
+    return messages
+  try {
+    const old = JSON.parse(prior.content)
+    const current = JSON.parse(next.content)
+    if (
+      !current ||
+      typeof current !== 'object' ||
+      Array.isArray(current) ||
+      Object.hasOwn(current, 'reusedEvidence')
+    )
+      return messages
+    const repeated: Record<string, string> = {}
+    for (const name of [
+      'fixtures',
+      'baselineContractExcerpts',
+      'historicalBaselineObservations',
+      'files',
+      'namedInputsInImportedPublicData',
+      'ownedReadModelFixtures',
+    ]) {
+      if (!Array.isArray(current[name])) continue
+      const data = JSON.stringify(current[name])
+      if (data.length < 2048 || data !== JSON.stringify(old?.[name])) continue
+      repeated[name] = codingDigest(data)
+      delete current[name]
+    }
+    if (!Object.keys(repeated).length) return messages
+    current.reusedEvidence = {
+      instruction:
+        'Use these exact unchanged fields from the first user message. Digests identify the payloads. Apply the current correction and scenario IDs.',
+      ...repeated,
+    }
+    return [{ ...next, content: JSON.stringify(current) }]
+  } catch {
+    return messages
+  }
+}
+
 /** The continuation is private to the author, bound to the same approved source
  * and immutable B. The implementer's transcript never receives these messages. */
 export function continuePrivateAuthor(
@@ -70,13 +125,26 @@ export function continuePrivateAuthor(
   state?: IndependentVerificationState,
   toolName?: string,
 ): NativeToolMessage[] {
-  const last = [...(state?.drafts ?? [])].reverse().find(
-    (d) => d.objectiveVersion === source.objectiveVersion && d.sourceDigest === source.sourceDigest,
+  const last = [...(state?.drafts ?? [])]
+    .reverse()
+    .find((d) => d.objectiveVersion === source.objectiveVersion && d.sourceDigest === source.sourceDigest)
+  if (
+    !last?.authorTurn ||
+    last.authorTurn.baselineDigest !== source.baselineDigest ||
+    !validPrivateAuthorTurn(last.authorTurn)
   )
-  if (!last?.authorTurn || last.authorTurn.baselineDigest !== source.baselineDigest) return messages
+    return messages
   // The current brief already carries an accepted selection and retained cases.
   // Continue reasoning for corrections, not across completed phases or batches.
-  if (last.selection || last.progress || (toolName && last.authorTurn.assistant.tool_calls?.[0]?.function.name !== toolName)) return messages
-  const continued = [...receipt(last.authorTurn, last.feedback), ...messages]
+  if (
+    last.selection ||
+    last.progress ||
+    (toolName && last.authorTurn.assistant.tool_calls?.[0]?.function.name !== toolName)
+  )
+    return messages
+  const continued = [
+    ...receipt(last.authorTurn, last.feedback),
+    ...referenceRepeatedEvidence(last.authorTurn, messages),
+  ]
   return Buffer.byteLength(JSON.stringify(continued)) <= 2 * maxTurnBytes ? structuredClone(continued) : messages
 }

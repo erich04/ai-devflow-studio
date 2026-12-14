@@ -1,0 +1,102 @@
+{
+  "format": 1,
+  "model": "scripted local replies",
+  "environment": "macOS, Node 24, pnpm 9.15.0, other workloads running",
+  "store": {
+    "inputFiles": 20816,
+    "manifestDigest": "9c734b000b2662ce05129cf2a1b351bfe5f2d354d2ce580543a96291e81a5baa",
+    "runs": [
+      {
+        "mode": "original",
+        "captureMs": 40989,
+        "restoreMs": 46477,
+        "totalMs": 87466
+      },
+      {
+        "mode": "bounded",
+        "captureMs": 19392,
+        "restoreMs": 16861,
+        "totalMs": 36253
+      },
+      {
+        "mode": "bounded",
+        "captureMs": 9029,
+        "restoreMs": 13190,
+        "totalMs": 22219
+      },
+      {
+        "mode": "original",
+        "captureMs": 26663,
+        "restoreMs": 106282,
+        "totalMs": 132945
+      }
+    ]
+  },
+  "repository": {
+    "unpublishedFixtureTree": "4d9db8ebc1eb7e8314147bf058a0bd49108f001f",
+    "files": 2741,
+    "command": "corepack pnpm exec vitest run packages/shared/src/memory-relevance.test.ts apps/desktop/electron/harness/nearby-lines.test.ts",
+    "runs": [
+      {
+        "mode": "original",
+        "replyCount": 3,
+        "durationMs": 166993,
+        "stage": "paused",
+        "test": "cancelled",
+        "passed": null,
+        "session": "201c9fd8f4ed84f34398522767e68bbf0e6cef64efd29f7bd4c17ee0d072dc6c",
+        "input": "fa6d3104bde56615852189c42b52dd4f365c3b1507c40b775203c9d8e28a586d",
+        "preparedStore": "6cdb8277b145c777f924763c19f2726b3700b090fa5b40b497c152939531f283",
+        "manager": "9458d6a00e9c8379fe35076ea06b923c520cc9a6d1f034ea4f4c13b680692d72"
+      },
+      {
+        "mode": "bounded",
+        "replyCount": 3,
+        "durationMs": 90896,
+        "stage": "paused",
+        "test": "cancelled",
+        "passed": null,
+        "session": "5b9a05c77d6f4cde2ef30861fd219dce6edc2e403dd194cfcceb256feb3d2c20",
+        "input": "fa6d3104bde56615852189c42b52dd4f365c3b1507c40b775203c9d8e28a586d",
+        "preparedStore": "909547c75b16947f2df45d002d0b920bcf617eeabf68cefeca7cac116f873e0a",
+        "manager": "9458d6a00e9c8379fe35076ea06b923c520cc9a6d1f034ea4f4c13b680692d72"
+      },
+      {
+        "mode": "bounded",
+        "replyCount": 4,
+        "durationMs": 171441,
+        "stage": "waiting_input",
+        "test": "passed",
+        "passed": 15,
+        "session": "b26753a7b20f8a52ae4120cfccd39b0ef690f57ee387de5063c86f8e9aefa2be",
+        "input": "fa6d3104bde56615852189c42b52dd4f365c3b1507c40b775203c9d8e28a586d",
+        "preparedStore": "6f2d3cde410d4b45332fb8d456ceddd639d87c1f9700415a208481842479e6cf",
+        "manager": "9458d6a00e9c8379fe35076ea06b923c520cc9a6d1f034ea4f4c13b680692d72"
+      },
+      {
+        "mode": "original",
+        "replyCount": 4,
+        "durationMs": 222638,
+        "stage": "waiting_input",
+        "test": "passed",
+        "passed": 15,
+        "session": "edd842559f9567a86dc9bc572bcb0b5bb3c97a91b3bf5799bbee0eca704c6344",
+        "input": "fa6d3104bde56615852189c42b52dd4f365c3b1507c40b775203c9d8e28a586d",
+        "preparedStore": "df697f1b5996b137e00ba9240b713fae26b2d73c3d7d5847bd223920aced6102",
+        "manager": "9458d6a00e9c8379fe35076ea06b923c520cc9a6d1f034ea4f4c13b680692d72"
+      },
+      {
+        "mode": "bounded",
+        "replyCount": 4,
+        "durationMs": 129847,
+        "stage": "waiting_input",
+        "test": "passed",
+        "passed": 15,
+        "session": "3909ff1ff3db5592940781267cebd8d8561484ca3e841f4764d42fe57395f0aa",
+        "input": "fa6d3104bde56615852189c42b52dd4f365c3b1507c40b775203c9d8e28a586d",
+        "preparedStore": "5981d16af2d795b8a5dd7187674e2a95687b10b78b5280ab5400ba48cd75f885",
+        "manager": "9458d6a00e9c8379fe35076ea06b923c520cc9a6d1f034ea4f4c13b680692d72"
+      }
+    ]
+  }
+}

@@ -61,6 +61,17 @@ function expectCacheFriendlyNativeCalls(
     const payload = JSON.parse(call.userPrompt) as Record<string, unknown>
     expect(payload.phase).toBe(call.phase)
     expect(Object.keys(payload).slice(-2)).toEqual(['phase', 'limits'])
+    // A local model kept returning the analysis object when it needed to edit.
+    // Only the current round should have a complete response example.
+    const response = payload.requiredResponse as Record<string, unknown>
+    expect(response).toBeDefined()
+    expect(Object.keys(response)).toEqual(call.phase === 'analysis'
+      ? ['stateVersion','files','searches','summary']
+      : ['stateVersion','summary','changes'])
+    if(call.phase !== 'analysis') {
+      expect(Object.keys(payload).indexOf('requiredResponse')).toBeGreaterThan(Object.keys(payload).indexOf('excerpts'))
+      expect(Object.keys(payload).indexOf('requiredResponse')).toBeGreaterThan(Object.keys(payload).indexOf('allowedPaths'))
+    }
   }
 }
 
@@ -68,6 +79,8 @@ describe('DevFlow Native Executor v2 runtime', () => {
   it('shares one static system prompt that carries every phase contract', () => {
     const prompt = NATIVE_CODING_V2_SYSTEM_PROMPT
 
+    expect(prompt).not.toMatch(/\{\s*"stateVersion"\s*:/u)
+    expect(prompt).toContain('requiredResponse')
     // Analysis contract.
     expect(prompt).toContain('"path/from/repositoryManifest"')
     expect(prompt).toContain('The top-level keys are exactly stateVersion, files, searches, summary')

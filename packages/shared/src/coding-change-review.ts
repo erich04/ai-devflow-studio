@@ -23,6 +23,12 @@ export function buildChangeReviewPayload(input: { brief: unknown; view: ChangeSe
     stateVersion: 2 as const, brief: input.brief, phase: 'change_review' as const,
     changeSet: { files: input.view.files.map(file => ({ path: file.path, rows: file.rows.flatMap(row =>
       row.kind === 'add' || row.kind === 'del' ? [{ kind: row.kind === 'add' ? '+' as const : '-' as const, line: row.kind === 'add' ? row.newLine : row.oldLine, text: redactChangeReviewText(row.text) }] : []), truncated: false })) },
+    requiredResponse: {
+      stateVersion: 2,
+      findings: [{ path: 'Edited path', line: 1, lineText: 'Exact line', importance: 'important',
+        consequence: '影响', reason: '原因', item: '修改建议', becomes: '可选替换' }],
+      summary: '审查结论',
+    },
     limits: { maxFindings: 6, lineTextMaxChars: 500 },
   }
   while (JSON.stringify(payload).length > 30_000) {

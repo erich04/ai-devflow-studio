@@ -4,11 +4,13 @@
 
 | 要验证什么 | 重点读数 | 证据 |
 |---|---|---|
-| 在整仓里能推进到哪一步 | 三个执行器各跑 10 个新题，独立交付均为 0/10。另有历史 31 题和单独的外部模型小样本 | [整仓交付与失败定位](2026-12-13-repository-evaluation/README.md) |
+| 哪次交付真的用在了 Studio | 检索改动尝试 5 次，选中的原稿通过 27 项外部检查，新测试能复现旧问题，代码审阅另计 | [检索改动、全部尝试与审阅](2026-12-13-harness-experience/studio/README.md) |
+| 在整仓里能推进到哪一步 | 本地 Qwen 4B 配三种执行器的 10 个新题均为 0/10。另有历史 31 题和单独的外部模型小样本 | [整仓交付与失败定位](2026-12-13-repository-evaluation/README.md) |
 | 旧工具结果还能找回来吗 | 合成档案 8 次都找回目标值，额外查询也计入开销 | [档案实验](2026-12-12-runtime-evidence/README.md#上下文与成本) |
 | 有限预算里能交出正确代码吗 | 同一组 30 题，Agent 首稿 26 题通过，限一次返修后 27 题 | [四路对照](2026-12-12-runtime-evidence/README.md#真实模型与独立判题) |
-| 能修 Studio 自己的问题吗 | 从 12 个历史问题提取模块，初轮 7 → 8 题通过 | [逐题人工介入](2026-12-12-studio-cases/README.md) |
+| 模块级历史问题能修几道 | 从 12 个历史问题提取模块，初轮 7 → 8 题通过 | [逐题人工介入](2026-12-12-studio-cases/README.md) |
 | 错误记忆会改变代码吗 | 核对来源后，应修改的 48 次中正确修改 44 次，另 24 次应保留的全部保留 | [记忆污染与纠正](2026-12-13-memory-lifecycle/README.md) |
+| 已知故障能带来什么检查 | 真实索引、桌面经验复用、[四题三方对照](2026-12-13-harness-experience/deepseek/README.md)与 41 题公开测试兼容性 | [从历史记录到回归测试](2026-12-13-harness-experience/README.md) |
 | 一万个任务怎么排队 | 三轮入队中位 1,163 条/秒。一次容量实验只领取 80 条 | [队列与容量](2026-12-13-reliability/README.md#一万个任务进入队列后会怎样) |
 | Worker 退出后会重复执行或扣费吗 | 普通任务可接管，可能已计费的调用暂停等核账 | [进程与网络故障](2026-12-13-reliability/README.md#进程消失时能重试哪些操作) |
 | 沙箱和追踪能证明什么 | 第一次浏览器交付成功，追踪丢了中间的召回记录。修复后重跑三个阶段 | [追踪缺口与复验](2026-12-13-reliability/README.md#长任务的追踪窗口) |
@@ -17,7 +19,7 @@
 
 ## 真实仓库对照的起点
 
-[优化前版本、任务选择与 27 个问题的证据](2026-12-13-native-baseline/README.md)固定两套独立评测的边界。历史小题、待运行的整仓任务和实际可合入的修订分别统计。
+[优化前版本、任务选择与 27 个问题的证据](2026-12-13-native-baseline/README.md)固定两套独立评测的边界。[完整仓库对照](2026-12-13-repository-evaluation/README.md)已运行 10 道新题与 31 道历史题，共 123 次。两组都未达到独立交付要求。[后续复测](2026-12-13-harness-experience/README.md)按模型和已见任务另计。[Studio 检索改动](2026-12-13-harness-experience/studio/README.md)可直接对照模型交付、外部检查和人工审阅后的提交。
 
 ## 桌面编码
 
@@ -67,7 +69,7 @@
 
 ### 当实现和测试同时由模型编写
 
-[公开对照](../../apps/desktop/electron/native-coding-regression-runner.ts)只执行新增的独立 Node 测试。对同一修订分别跑两次原版和修改版。真实工作中仍须核对断言是否针对用户报告的错误。[五次同题并行演练](2026-12-13-test-comparison/README.md#再让两个-agent-从零写实现和公开测试)有四次完成隔离交付。第四场项目测试通过、审查同意，原版也全部通过，演练停在待审。脚本模拟协调和审批。开发、编写测试、返修和审查用真实模型。操作步骤见[桌面指南](../guides/native-coding-harness-v3.md#对照运行新增测试)。
+审查页的[容器对照](../../apps/desktop/electron/native-coding-regression-runner.ts)只执行新增的独立 Node 测试。开发阶段还可授权[提交前复现](2026-12-13-harness-experience/README.md#先改了实现如何知道新测试能抓住原来的问题)，将原测试作为必须通过的对照。对同一修订分别跑两次原版和修改版。真实工作中仍须核对断言是否针对用户报告的错误。[五次同题并行演练](2026-12-13-test-comparison/README.md#再让两个-agent-从零写实现和公开测试)有四次完成隔离交付。第四场项目测试通过、审查同意，原版也全部通过，演练停在待审。脚本模拟协调和审批。开发、编写测试、返修和审查用真实模型。操作步骤见[桌面指南](../guides/native-coding-harness-v3.md#对照运行新增测试)。
 
 ## 在本机核验
 
@@ -76,6 +78,8 @@
 ```sh
 corepack pnpm report:peer-review
 corepack pnpm report:generated-suites
+corepack pnpm eval:repository-report
+node --import tsx scripts/repository-evaluation/followup.mjs
 corepack pnpm exec vitest run scripts/benchmark/score.test.ts scripts/studio-cases/score.test.ts scripts/studio-cases/generated-score.test.ts
 ```
 

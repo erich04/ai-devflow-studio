@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   classifyOpenCodePermission,
+  managedCorrection,
   type OpenCodePermissionPolicyInput,
 } from './opencode-permission-policy.js'
 
@@ -233,4 +234,23 @@ describe('OpenCode first-slice permission policy', () => {
       code: 'permission_origin_invalid',
     })
   })
+})
+
+
+it.each([
+  ['cd src && ls | head','glob',true],
+  ['grep -r NEVER_ECHO . | tail','grep',true],
+  ['find . -name NEVER_ECHO','glob',true],
+  ['git push origin NEVER_ECHO','glob',false],
+  ['curl https://example.invalid/NEVER_ECHO','grep',false],
+])('gives a static tool hint without replaying a denied command %s',(command,tool,example)=>{
+ const request=bash(command)
+ const decision=classifyOpenCodePermission(request)
+ if(decision.status!=='denied')throw Error('expected rejection')
+ const message=managedCorrection(request,decision,1)
+ expect(message).toContain(decision.code)
+ expect(message).not.toContain('NEVER_ECHO')
+ expect(message.includes('{"pattern"')).toBe(example)
+ if(example) expect(message).toContain('tool '+tool)
+ expect(message).not.toContain('another denial')
 })

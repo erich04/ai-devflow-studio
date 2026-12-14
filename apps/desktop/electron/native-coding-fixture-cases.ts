@@ -8,11 +8,24 @@ import {
   type PublicStoreRoundTrip,
 } from './native-coding-storage-fixtures'
 import ts from 'typescript'
+import { callbackScopeIssue } from './harness/callback-scope'
 import { observesPresentationProjection } from './native-coding-presentation-fixtures'
 import { codingSourceDiagnostics } from './coding-source-diagnostics'
 import { codingDigest } from './coding-candidate-workspace'
 
 export class InvalidFixtureDraft extends Error {}
+// Raised only after every submitted scenario and background note has passed
+// structural validation. This exception never represents an accepted selection.
+export class MissingFixtureCoverage extends InvalidFixtureDraft {
+  constructor(message: string, readonly missing: string[], readonly untested: string[]) {
+    super(message)
+  }
+}
+export class RepeatedFixtureCoverage extends InvalidFixtureDraft {
+  constructor(readonly unit: string) {
+    super(`Source ${unit} is already covered. Do not repeat a behavioral or previously noted span in contextOnly.`)
+  }
+}
 export class NoFixtureChangeWitness extends InvalidFixtureDraft {
   constructor() {
     super(
@@ -285,6 +298,31 @@ export function protectedAssertionLines(fileName: string, body: string): Array<[
   ])
 }
 
+// Keep the first assertion ending on each line, matching persisted plans.
+// Only a suffix consisting entirely of further assertions may be omitted.
+function observationBoundaries(fileName: string, body: string) {
+  const { tree } = publicStatements(fileName, body)
+  const positions = new Map<number, number>()
+  const seen = new Set<number>()
+  for (const node of tree.statements) {
+    if (!protectedPublicAssertion(node, tree)) {
+      positions.clear()
+      continue
+    }
+    const line = tree.getLineAndCharacterOfPosition(node.end - 1).line + 1
+    if (!seen.has(line)) positions.set(line, node.end)
+    seen.add(line)
+  }
+  const options = [...positions.keys()].filter(line => positions.get(line) !== tree.statements.at(-1)?.end)
+  return { positions, options }
+}
+
+// A redundant final boundary remains readable in old plans. Give the author
+// only useful cuts, not an invitation to echo every callback's last line.
+export function fixtureScopeOptions(fileName: string, body: string) {
+  return observationBoundaries(fileName, body).options
+}
+
 function validThroughLine(value: unknown): boolean {
   return value === undefined || (Number.isSafeInteger(value) && Number(value) > 0)
 }
@@ -296,13 +334,14 @@ function validThroughLine(value: unknown): boolean {
 export function scopedPublicFixture(fileName: string, body: string, throughLine?: number): string {
   if (throughLine === undefined) return body
   if (!validThroughLine(throughLine)) throw new InvalidFixtureDraft('Invalid fixture observation boundary')
-  const { tree } = publicStatements(fileName, body)
-  const boundary = tree.statements.findIndex((node) =>
-    protectedPublicAssertion(node, tree) && tree.getLineAndCharacterOfPosition(node.end - 1).line + 1 === throughLine,
-  )
-  if (boundary < 0 || tree.statements.slice(boundary + 1).some((node) => !protectedPublicAssertion(node, tree)))
-    throw new InvalidFixtureDraft('throughLine must end a complete top-level assertion; the omitted suffix may contain only further assertions, never setup, actions, or cleanup')
-  return body.slice(0, tree.statements[boundary]!.end)
+  const { positions, options } = observationBoundaries(fileName, body)
+  const end = positions.get(throughLine)
+  if (end === undefined)
+    throw new InvalidFixtureDraft(
+      'throughLine must end a complete top-level assertion; the omitted suffix may contain only further assertions, never setup, actions, or cleanup. ' +
+      'For the full body omit throughLine' + (options.length ? ' or choose a prefix ending on line ' + options.slice(0, 24).join(', ') : '') + '.',
+    )
+  return body.slice(0, end)
 }
 
 /** A compound test can fail during setup on both the baseline and a correct
@@ -340,11 +379,19 @@ export function fixtureWitness(
   return { start: node.getStart(tree), end: node.end }
 }
 
-export function witnessedBaselineBody(fileName: string, body: string) {
+export function witnessedFixtureBody(fileName: string, body: string, baseline: boolean) {
   const witness = fixtureWitness(fileName, body)
   if (!witness) throw new Error('Missing frozen baseline assertion witness')
   const name = '__devflowBoundary' + codingDigest(body).slice(0, 16)
   const statement = body.slice(witness.start, witness.end)
+  // On a candidate every failed assertion is relevant. A normal exit must
+  // additionally prove that the selected observation completed successfully.
+  if (!baseline) return `let ${name}Observed = false;
+await (async () => {
+${body.slice(0, witness.start)}{ ${statement}
+${name}Observed = true; }${body.slice(witness.end)}
+})();
+if (!${name}Observed) throw new Error('DevFlowFixtureWitnessNotReached');`
   return `let ${name}Reached = false, ${name}Failure;
 try {
   await (async () => {
@@ -624,7 +671,8 @@ export function bindFixtureCases(sources: AcceptanceCriterion[], fixtures: Fixtu
       claims.some((claim) => !claim || claim.criterionId !== first.criterionId) ||
       new Set(item.units).size !== item.units.length
     )
-      throw new InvalidFixtureDraft('Invalid sourced case coverage')
+      throw new InvalidFixtureDraft('Invalid sourced case coverage in scenario ' + (i + 1) +
+        '. Use distinct listed IDs from one criterion per scenario (e.g. r1.1 and r1.2). Split other criteria into separate scenarios.')
     const id = `case-${i + 1}`
     criteria.push({ id, text: claims.map((claim) => claim!.text).join('\n'), sourceRef: first.sourceRef })
     for (const unit of item.units) covered.add(unit)
@@ -652,10 +700,7 @@ export function bindFixtureCases(sources: AcceptanceCriterion[], fixtures: Fixtu
         throw new InvalidFixtureDraft(
           `contextOnly.unit takes an approved source ID such as r1.1. ${note.unit} is a public fixture key; omit unused fixture keys and keep only uncovered source spans.`,
         )
-      if (byId.has(note.unit) && covered.has(note.unit))
-        throw new InvalidFixtureDraft(
-          `Source ${note.unit} is already covered. Do not repeat a behavioral or previously noted span in contextOnly.`,
-        )
+      if (byId.has(note.unit) && covered.has(note.unit)) throw new RepeatedFixtureCoverage(note.unit)
     }
     if (
       !record(note) ||
@@ -668,8 +713,19 @@ export function bindFixtureCases(sources: AcceptanceCriterion[], fixtures: Fixtu
     covered.add(note.unit)
     return { unit: note.unit, reason: note.reason }
   })
-  if (covered.size !== units.length || sources.some((criterion) => !exercised.has(criterion.id)))
-    throw new InvalidFixtureDraft('Incomplete independent behavior coverage')
+  const missing = units.filter(unit => !covered.has(unit.id)).map(unit => unit.id)
+  const untested = sources.flatMap((criterion, index) => exercised.has(criterion.id) ? [] : ['r' + (index + 1)])
+  if (missing.length || untested.length) {
+    // Only host-generated coordinates belong in the next stateless correction.
+    // Do not forward arbitrary source clauses, fixture code or agent comments.
+    const describe = (ids: string[]) => ids.slice(0, 64).join(', ') + (ids.length > 64 ? ' (more in units)' : '')
+    throw new MissingFixtureCoverage([
+      'Incomplete independent behavior coverage.',
+      ...(missing.length ? ['Unassigned: ' + describe(missing) + '.'] : []),
+      ...(untested.length ? ['No scenario for: ' + describe(untested) + '. Each criterion needs an exercised unit.'] : []),
+      'Map each missing requirement to a real scenario. Use contextOnly solely for background with a reason.',
+    ].join(' '), missing, untested)
+  }
   return { criteria, checks, coverage: { sources, contextOnly } }
 }
 
@@ -905,7 +961,11 @@ export function varyPublicFixture(control: string, edits: unknown, fileName = 'f
         const start = Number(edit.line) - 1,
           count = Number(edit.deleteCount)
         if (start < 0 || start > lines.length || count < 0 || start + count > lines.length)
-          throw new InvalidFixtureDraft('Fixture edit out of bounds')
+          throw new InvalidFixtureDraft(
+            'Fixture edit out of bounds: line ' + edit.line + ', deleteCount ' + count +
+            '. Edit the numbered body only, lines 1 through ' + lines.length + '; append at ' +
+            (lines.length + 1) + ' with deleteCount 0. Coordinates refer to the original body after any throughLine cut.',
+          )
         return { start, count, insert: edit.insert }
       })
       .sort((a, b) => b.start - a.start)
@@ -921,10 +981,29 @@ export function varyPublicFixture(control: string, edits: unknown, fileName = 'f
   return preservePublicAssertions(control, result, fileName)
 }
 
+const callbackPrefix = 'async function exercise(){\n'
+
+function callbackFile(fileName: string, body: string) {
+  return ts.createSourceFile(
+    fileName,
+    callbackPrefix + body + '\n}',
+    ts.ScriptTarget.Latest,
+    true,
+    fileName.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  )
+}
+
+export function checkedCallbackFile(fileName: string, body: string) {
+  const file = callbackFile(fileName, body)
+  const issue = callbackScopeIssue(file)
+  if (issue) throw new InvalidFixtureDraft(issue)
+  return file
+}
+
 function preservePublicAssertions(control: string, result: string, fileName: string) {
   type Capture = { start: number; end: number; subject: string }
   type Assertion = { key: string; line: number; promised?: string; capture?: Capture }
-  const prefix = 'async function exercise(){\n'
+  const prefix = callbackPrefix
   const bytes = Buffer.from(prefix + result + '\n}')
   const syntax = codingSourceDiagnostics(fileName, bytes, codingDigest(bytes))
   if (syntax?.status === 'syntax_error' && 'diagnostics' in syntax && syntax.diagnostics[0]) {
@@ -933,14 +1012,7 @@ function preservePublicAssertions(control: string, result: string, fileName: str
       `Variation syntax error after applying edits at callback line ${Math.max(1, line - 1)}, column ${column} (TS${code}). Use original callback line numbers for the correction.`,
     )
   }
-  function assertions(body: string): Assertion[] {
-    const file = ts.createSourceFile(
-      fileName,
-      prefix + body + '\n}',
-      ts.ScriptTarget.Latest,
-      true,
-      fileName.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-    )
+  function assertions(file: ts.SourceFile): Assertion[] {
     const found: Assertion[] = []
     function signature(node: ts.Node): string {
       const children = node.getChildren(file)
@@ -1008,8 +1080,8 @@ function preservePublicAssertions(control: string, result: string, fileName: str
     visit(file)
     return found
   }
-  const expected = assertions(control),
-    actual = assertions(result),
+  const expected = assertions(callbackFile(fileName, control)),
+    actual = assertions(checkedCallbackFile(fileName, result)),
     captures: Capture[] = []
   if (!expected.length) throw new InvalidFixtureDraft('Public fixture has no supported original assertion')
   let at = 0

@@ -62,14 +62,21 @@ function stemAsciiWord(word: string): string {
 }
 
 /**
- * Exact-match tokens: ASCII words split on camelCase and every non-alphanumeric character
- * (so paths such as `coding-context.ts` yield `coding` and `context`), lower-cased, with
- * stop words removed and a conservative plural fold; Han text yields overlapping bigrams.
+ * Separate words without filtering them. Digits belong to the preceding word.
+ * Looking at just the last two capitals in a run keeps long all-caps inputs linear.
+ */
+export function splitIdentifierBoundaries(text: string): string {
+  return text.replace(/([a-z0-9])([A-Z])/gu, '$1 $2').replace(/([A-Z])([A-Z][a-z])/gu, '$1 $2')
+}
+
+/**
+ * Split ASCII text at identifier boundaries and punctuation, then lowercase,
+ * remove stop words and fold plurals. Han text yields overlapping bigrams.
  */
 export function tokenizeMemoryText(text: string): string[] {
   const normalized = text.normalize('NFKC')
   const tokens: string[] = []
-  const ascii = normalized.replace(/([a-z0-9])([A-Z])/gu, '$1 $2').toLowerCase()
+  const ascii = splitIdentifierBoundaries(normalized).toLowerCase()
   for (const match of ascii.matchAll(/[a-z0-9]+/gu)) {
     const word = match[0] ?? ''
     if (word.length < 3 || ENGLISH_STOP_WORDS.has(word) || STRUCTURAL_ASCII_TOKENS.has(word)) continue

@@ -2,7 +2,7 @@ import path from 'node:path'
 import { codingDigest, type CodingFileEntry, type CodingManifest, type CodingRevision } from './coding-candidate-workspace'
 import type { NativeCodingSession } from './native-coding-session'
 
-function isTestConfiguration(file: string): boolean {
+export function isTestConfiguration(file: string): boolean {
   const name = path.posix.basename(file)
   return /^(?:vitest|vite|jest|playwright|cypress|nyc)\.(?:config|workspace|setup)\.[^/]+$/iu.test(name) ||
     /^(?:setupTests|test[.-]setup)\.[^/]+$/iu.test(name) ||

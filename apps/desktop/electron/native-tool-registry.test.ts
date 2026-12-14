@@ -491,3 +491,64 @@ describe('main-owned Native Tool Registry', () => {
     }
   })
 })
+
+describe('cancellation while consuming a durable tool grant', () => {
+  it.each(['runtime', 'signal', 'deadline', 'lost', 'audit error'] as const)(
+    'waits for the start record and never starts a cancelled handler (%s)',
+    async (reason) => {
+      vi.useFakeTimers()
+      try {
+        const runtime = runtimeWaitingForTool()
+        const handler = vi.fn(async () => ({ echoed: 'unexpected' }))
+        let finish!: (value: { consumed: boolean }) => void
+        const started = new Promise<{ consumed: boolean }>((resolve) => {
+          finish = resolve
+        })
+        const controller = new AbortController()
+        const registry = createNativeToolRegistry({
+          tools: [{ definition, handler }],
+          clock: () => '2026-08-12T20:30:03.000Z',
+          persistence: {
+            reserveGrant: async () => ({ reserved: true }),
+            beginExecution: async () => {
+              const result = await started
+              if (reason === 'audit error') throw Error('write failed')
+              return result
+            },
+            appendAudit: async () => undefined,
+          },
+        })
+        const grant = await approvedGrant(registry, runtime)
+        const start = () =>
+          registry.execute({ grant, runtime, actionId: 'action-1', input: inputValue, signal: controller.signal })
+        const code =
+          reason === 'lost'
+            ? 'invalid_grant'
+            : reason === 'audit error'
+              ? 'audit_failed'
+              : reason === 'deadline'
+                ? 'deadline_exceeded'
+                : 'cancelled'
+        const check = expect(start()).rejects.toMatchObject({ code })
+        if (reason === 'runtime') expect(registry.cancelRuntime(runtime.id)).toBe(1)
+        else if (reason !== 'deadline') controller.abort()
+        // Let another event-loop turn pass before storage responds. Preserve
+        // the first cancellation reason even if the deadline also fires.
+        await vi.advanceTimersByTimeAsync(definition.defaultDeadlineMs + 1)
+        controller.abort()
+        expect(handler).not.toHaveBeenCalled()
+        finish({ consumed: reason !== 'lost' })
+        await check
+        expect(handler).not.toHaveBeenCalled()
+        expect(registry.cancelRuntime(runtime.id)).toBe(0)
+        const consumed = reason !== 'lost' && reason !== 'audit error'
+        expect(registry.listAuditRecords(runtime.id).map((row) => row.status)).toEqual(
+          consumed ? ['started', reason === 'deadline' ? 'timeout' : 'cancelled'] : [],
+        )
+        if (consumed) await expect(start()).rejects.toMatchObject({ code: 'grant_exhausted' })
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+})

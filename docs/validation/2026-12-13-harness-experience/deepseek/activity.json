@@ -1,0 +1,268 @@
+{
+  "plan": "222108c66a9a23fd9b8368501db230ad8b56694f0564dd989c2f299d29babbbe",
+  "rows": [
+    {
+      "scopeId": "repo-01/old",
+      "trialDigest": "4f36778992f868656bbf6f14099c81fa7c197e9197c2cd58b921b2582cd551a2",
+      "firstWrite": {
+        "lowerMs": 77409,
+        "upperMs": 78091
+      },
+      "timing": {
+        "firstOfferMs": 176163,
+        "authorCalls": 4,
+        "completeAuthorCalls": 4,
+        "authorRequestMs": 334650,
+        "overlappingCodingMs": 115466,
+        "afterFirstOfferMs": 180258
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      },
+      "transport": {
+        "checked": 47,
+        "bytes": 8467686,
+        "masked": 0,
+        "withheld": 487
+      }
+    },
+    {
+      "scopeId": "repo-01/new",
+      "trialDigest": "2f7c09c7581f00c89453ca80d1c4962a017fd1bcd631f04a02ca5b1345a54d70",
+      "firstWrite": {
+        "lowerMs": 112513,
+        "upperMs": 113183
+      },
+      "timing": {
+        "firstOfferMs": 208062,
+        "authorCalls": 2,
+        "completeAuthorCalls": 2,
+        "authorRequestMs": 176552,
+        "overlappingCodingMs": 115414,
+        "afterFirstOfferMs": 0
+      },
+      "verification": {
+        "failures": 3,
+        "repairs": 0
+      },
+      "transport": {
+        "checked": 77,
+        "bytes": 18833163,
+        "masked": 27,
+        "withheld": 868
+      }
+    },
+    {
+      "scopeId": "repo-01/opencode",
+      "trialDigest": "676642360dcf7b69205bbb5582c5177003f5537268d36a0888271546f43b8241",
+      "firstWrite": {
+        "lowerMs": 42241,
+        "upperMs": 42241
+      },
+      "timing": null,
+      "verification": null,
+      "transport": {
+        "checked": 17,
+        "bytes": 2208893,
+        "masked": 42,
+        "withheld": 51
+      }
+    },
+    {
+      "scopeId": "repo-07/old",
+      "trialDigest": "a86a097b57793e325f912c17382123b8ee8b4c97606504f5a1b83854d954bba0",
+      "firstWrite": {
+        "lowerMs": 111066,
+        "upperMs": 112180
+      },
+      "timing": {
+        "firstOfferMs": 197767,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 177449,
+        "overlappingCodingMs": 124348,
+        "afterFirstOfferMs": 2105
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      },
+      "transport": {
+        "checked": 48,
+        "bytes": 9961493,
+        "masked": 0,
+        "withheld": 63
+      }
+    },
+    {
+      "scopeId": "repo-07/new",
+      "trialDigest": "fa98516373c0b50d8488761ba447022831b9fbb6276606b842b757e6e2846868",
+      "firstWrite": {
+        "lowerMs": 120636,
+        "upperMs": 121518
+      },
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 4,
+        "completeAuthorCalls": 4,
+        "authorRequestMs": 138308,
+        "overlappingCodingMs": 91581,
+        "afterFirstOfferMs": null
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      },
+      "transport": {
+        "checked": 60,
+        "bytes": 15684995,
+        "masked": 0,
+        "withheld": 50
+      }
+    },
+    {
+      "scopeId": "repo-07/opencode",
+      "trialDigest": "8c2bdbd9030a259b574a6d2d9a738829a065ffd5aa1c7cb46b8c0d96741bdf3d",
+      "firstWrite": null,
+      "timing": null,
+      "verification": null,
+      "transport": {
+        "checked": 13,
+        "bytes": 1913588,
+        "masked": 19,
+        "withheld": 0
+      }
+    },
+    {
+      "scopeId": "repo-08/new",
+      "trialDigest": "d2adea1a0771f7c41ef7d7d17879d6f975914e1fb4bd0efe5a19f327b9d2abc1",
+      "firstWrite": {
+        "lowerMs": 35888,
+        "upperMs": 36258
+      },
+      "timing": {
+        "firstOfferMs": 143961,
+        "authorCalls": 2,
+        "completeAuthorCalls": 2,
+        "authorRequestMs": 65756,
+        "overlappingCodingMs": 48385,
+        "afterFirstOfferMs": 0
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      },
+      "transport": {
+        "checked": 31,
+        "bytes": 3168928,
+        "masked": 54,
+        "withheld": 645
+      }
+    },
+    {
+      "scopeId": "repo-08/opencode",
+      "trialDigest": "2dd75b7399861abc703d51e64336194f720e451b6d5d9e3d7863f3c6ae638b8c",
+      "firstWrite": null,
+      "timing": null,
+      "verification": null,
+      "transport": {
+        "checked": 5,
+        "bytes": 371535,
+        "masked": 13,
+        "withheld": 3
+      }
+    },
+    {
+      "scopeId": "repo-08/old",
+      "trialDigest": "1f9f209aea4731848ad56fc190fcb99006ccd0eaaadb61e77a68f3242ce19f66",
+      "firstWrite": {
+        "lowerMs": 46195,
+        "upperMs": 46762
+      },
+      "timing": {
+        "firstOfferMs": null,
+        "authorCalls": 2,
+        "completeAuthorCalls": 2,
+        "authorRequestMs": 62653,
+        "overlappingCodingMs": 47212,
+        "afterFirstOfferMs": null
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      },
+      "transport": {
+        "checked": 29,
+        "bytes": 2298459,
+        "masked": 24,
+        "withheld": 131
+      }
+    },
+    {
+      "scopeId": "repo-10/old",
+      "trialDigest": "34df0d1f6c0edc4e53cc8cedc9cabf8d245a46409b56e4e89df8960f908459b2",
+      "firstWrite": {
+        "lowerMs": 59698,
+        "upperMs": 60126
+      },
+      "timing": {
+        "firstOfferMs": 166596,
+        "authorCalls": 2,
+        "completeAuthorCalls": 2,
+        "authorRequestMs": 222182,
+        "overlappingCodingMs": 121432,
+        "afterFirstOfferMs": 61815
+      },
+      "verification": {
+        "failures": 1,
+        "repairs": 1
+      },
+      "transport": {
+        "checked": 64,
+        "bytes": 12225797,
+        "masked": 70,
+        "withheld": 2260
+      }
+    },
+    {
+      "scopeId": "repo-10/new",
+      "trialDigest": "c2d64f2b669094887a6057f744619d38883fe86a445bf37cff1792a0492b28e9",
+      "firstWrite": {
+        "lowerMs": 77414,
+        "upperMs": 77790
+      },
+      "timing": {
+        "firstOfferMs": 151720,
+        "authorCalls": 3,
+        "completeAuthorCalls": 3,
+        "authorRequestMs": 238712,
+        "overlappingCodingMs": 112575,
+        "afterFirstOfferMs": 90155
+      },
+      "verification": {
+        "failures": 0,
+        "repairs": 0
+      },
+      "transport": {
+        "checked": 41,
+        "bytes": 5296672,
+        "masked": 65,
+        "withheld": 451
+      }
+    },
+    {
+      "scopeId": "repo-10/opencode",
+      "trialDigest": "2a0200a3d0ad06c40a55671c03029073434f0eb894fd1066cfaa5e6ca1bdf99c",
+      "firstWrite": null,
+      "timing": null,
+      "verification": null,
+      "transport": {
+        "checked": 13,
+        "bytes": 1466340,
+        "masked": 39,
+        "withheld": 23
+      }
+    }
+  ]
+}

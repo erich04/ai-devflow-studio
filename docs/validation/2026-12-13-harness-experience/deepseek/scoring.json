@@ -1,0 +1,93 @@
+{
+  "source": "222108c66a9a23fd9b8368501db230ad8b56694f0564dd989c2f299d29babbbe",
+  "attempt": "typecheck-lifetime",
+  "scope": "Re-evaluation of sealed output only. No model calls.",
+  "originalSuite": "e968ef1bdbe880880f4609f165d5a034987f97dc576f0c4db2ee09bd50e6ff54",
+  "correctedSuite": "950dada00ee94d9e879222605161e459dc763af5030bf0af3b2e3055a12d9d22",
+  "change": "return await invoke('', ['typecheck'])",
+  "matchedDecisions": [
+    {
+      "id": "repo-01/old",
+      "previous": "729a43b026e19c267d50298af786f0a00e36ec20853f1990c7096cfac8b0e604",
+      "corrected": "0e88904fcb90351056ebdbf9e1f3abaf8b9630c03260636a23a8781255bcb879"
+    },
+    {
+      "id": "repo-01/new",
+      "previous": "de4ed15e9ffb6e1e248a236cb2fc55296f1adce3a14b85aefdc006ba92307c4c",
+      "corrected": "bba558eb076e5b791b58702fe2021d6e52509ac69d38fda9c60401e728475a19"
+    },
+    {
+      "id": "repo-01/opencode",
+      "previous": "8d86d81fc936cb8a3de2d1d2f759438fc726b454982760eefd449c0ceba06f2f",
+      "corrected": "fde9473a4b1116dec3872e7b153c12001047e3d8000055f2596c2ffb00d66b43"
+    },
+    {
+      "id": "repo-07/old",
+      "previous": "431085ad86a1cb23f623b3f4e5ad857f61f5421194f6ea7181750685abd99fa7",
+      "corrected": "1b292f90a4c62703ca6daf3e4d910f4132e4952d6c5e6aaec55066668336171c"
+    },
+    {
+      "id": "repo-07/new",
+      "previous": "94ed15cc5279d7b3cd1f3b10e6a4e50c5b3731b410e2df8408642ac3c28619e6",
+      "corrected": "c31eadf9db5ae943ca4149e270e75bd389c371686d79e4855710846cdfe5ccab"
+    },
+    {
+      "id": "repo-07/opencode",
+      "previous": "2bd61159e4357e9360cfdf5addacdba411a92935e9edc5db9232b9828c9aa349",
+      "corrected": "bb7c53ac46e90a290922f4db106a55da0d01e7c872999c41011577b66b191b5d"
+    },
+    {
+      "id": "repo-08/new",
+      "previous": "0361173301208213817df7ac53ced965b7ccbd9e9c64331880854e7c839ae5b6",
+      "corrected": "6c29a4bb44454169a15a5aaddf9d2edde34c6279073ead384b6b65149eb409a2"
+    },
+    {
+      "id": "repo-08/opencode",
+      "previous": "47c0ed1253bdb0b2f0231d59f2af4b292d10b4b8907b10fe617cb7a7ade0b1ba",
+      "corrected": "a2fe2692caacf8fd9640255b5bdb0a7950f17abd48e4276361dcda090a723a24"
+    },
+    {
+      "id": "repo-08/old",
+      "previous": "fc91b9a29682ebe49a396ad6eb1085cfa63633f3e57326eca85265521ce17062",
+      "corrected": "1c882e1a19465d94f8097e9e3155400ace7137517db245b2d919e4e591f5c3d9"
+    }
+  ],
+  "interrupted": [
+    {
+      "id": "repo-10/old",
+      "stage": "typecheck",
+      "error": "ENOTEMPTY",
+      "typesLog": "45b9f3b3da1dc64119876b84b6b6b4d012f0b5f29520f022c2d30817404d6a66",
+      "earlierSuitesWithMatchingTestNamesAndStatus": [
+        "independent",
+        "saved",
+        "before",
+        "after"
+      ]
+    },
+    {
+      "id": "repo-10/old",
+      "stage": "typecheck",
+      "error": "ENOTEMPTY",
+      "typesLog": "45b9f3b3da1dc64119876b84b6b6b4d012f0b5f29520f022c2d30817404d6a66",
+      "earlierSuitesWithMatchingTestNamesAndStatus": [
+        "independent",
+        "saved",
+        "before",
+        "after"
+      ]
+    },
+    {
+      "id": "repo-10/new",
+      "stage": "typecheck",
+      "error": "ENOTEMPTY",
+      "typesLog": "45b9f3b3da1dc64119876b84b6b6b4d012f0b5f29520f022c2d30817404d6a66",
+      "earlierSuitesWithMatchingTestNamesAndStatus": [
+        "independent",
+        "saved",
+        "before",
+        "after"
+      ]
+    }
+  ]
+}

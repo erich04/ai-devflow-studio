@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "model": "scripted",
+  "synthetic": true,
+  "index": "sha256:77e776a17b02b571500a193fa34a9f006fa5f15284303f3b616bd23a734ec525",
+  "embedding": "intfloat/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "extraction": "chunks",
+  "network": "none",
+  "retained": 1,
+  "queries": 25,
+  "riskQueries": 2,
+  "found": 2,
+  "previousCitationAtStart": false,
+  "followUp": {
+    "freshWorkflow": true,
+    "citedOnPass": true,
+    "regressionOnPass": true,
+    "read": false,
+    "authorized": false,
+    "queries": 24
+  },
+  "check": "same_tests_passed",
+  "commandDetails": [
+    "failed",
+    "passed"
+  ],
+  "selectionDigest": "55e4157428f16c6974b344b99c6b2afa6292be8a8e4979aa3cf5590c80b71e52",
+  "regression": {
+    "controls": 1,
+    "newTests": 1,
+    "caseDigest": "52fa1fda9271481160d2bc56e06b9cea5bb9a36b0418eab7d314b0d8470a95fb",
+    "failedBefore": 1,
+    "failuresDigest": "420e763639adf3ad73795764d31e5d85dfe586b1d44d87d2c1756fd3d56f4b47",
+    "runner": "node",
+    "runs": 4,
+    "selectionDigest": "55e4157428f16c6974b344b99c6b2afa6292be8a8e4979aa3cf5590c80b71e52",
+    "commandDigest": "99bb188ecbe62809aedb37f5f354ef4f0940220516e4343615cf66df599c2057"
+  },
+  "independent": "passed",
+  "revision": "2e78d2fe37e0fdc7fb5c2324cec09301193d9a07d5c87fe7c0b4dd87d7d5f618",
+  "files": [
+    "feature.mjs",
+    "race.test.mjs"
+  ],
+  "executionLocation": "private_verification",
+  "originalPreserved": true,
+  "approvedWorktreeMatches": true
+}

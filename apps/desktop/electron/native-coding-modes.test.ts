@@ -1,7 +1,8 @@
 // @vitest-environment node
-import { readFile, rm } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { CodingCommandRunner } from './coding-command-runner'
 import type { NativeConversationRequest } from '@ai-devflow/shared'
 import { codingHarnessFixture, codingToolReply } from './native-coding-test-fixture'
 import { createLocalStore } from './local-store'
@@ -421,3 +422,251 @@ it('counts only editable text reads and keeps a binary probe out of Auto promoti
   expect(view.status).toBe('review')
   expect(view.revision?.files.map(file => file.path)).toEqual(['value.ts'])
 }, 20_000)
+
+
+it.each(['resume', 'drift'])(
+  'checks the exact Fast revision before re-approval and keeps its one repair (%s)',
+  async (flow) => {
+    const { f, requests, fixed, digest: revision } = await fastReviewFixture(
+      "node -e \"process.exit(require('fs').readFileSync('value.ts','utf8').includes('= 3')?0:1)\"",
+    )
+    const wait = CodingCommandRunner.prototype.wait
+    const spy = vi.spyOn(CodingCommandRunner.prototype, 'wait').mockImplementation(async function (
+      this: CodingCommandRunner,
+      id,
+    ) {
+      const receipt = await wait.call(this, id)
+      if (id.endsWith(':verify:approve-1')) return { ...receipt, status: 'timed_out' as const, exitCode: null }
+      if (id.endsWith(':verify:approve-2')) return { ...receipt, status: 'cancelled' as const, exitCode: null }
+      return receipt
+    })
+    try {
+      for (const n of [1, 2]) {
+        await approve(f, n)
+        await f.executor.settled('coding')
+        if (n === 1) {
+          // Earlier versions identified the interrupted revision by its receipt.
+          await mutateNativeCodingSession(f.store, 'native-coding', (draft) => { delete draft.reviewOnResume })
+        }
+        const paused = (await f.get()).snapshot
+        expect(paused).toMatchObject({ status: 'paused', pauseReason: 'fast_verification_interrupted' })
+        expect(paused.independentVerification?.repairRounds).toBe(0)
+        expect(requests).toHaveLength(2)
+        expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(original)
+        const drift = flow === 'drift' && n === 2
+        if (drift) await writeFile(path.join(f.delivery, 'value.ts'), '// user edit')
+        const retried = await f.executor.harness!.command(
+          {
+            type: 'resume',
+            protocolVersion: 2,
+            codingRunId: 'coding',
+            commandId: 'review-' + n,
+            expectedVersion: paused.version,
+          },
+          async () => {},
+        )
+        if (drift) {
+          expect(retried.snapshot.status).toBe('delivery_conflict')
+          expect(requests).toHaveLength(2)
+          expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe('// user edit')
+          return
+        }
+        expect(retried.snapshot.status).toBe('review')
+        expect(retried.snapshot.revision?.digest).toBe(revision)
+        expect(requests).toHaveLength(2)
+        expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(original)
+      }
+    } finally {
+      spy.mockRestore()
+    }
+    await approve(f, 3)
+    await f.executor.settled('coding')
+    const repaired = (await f.get()).snapshot
+    expect(repaired.status).toBe('review')
+    expect(repaired.revision?.digest).not.toBe(revision)
+    expect(repaired.independentVerification?.repairRounds).toBe(1)
+    expect(requests).toHaveLength(3)
+    const accepted = await approve(f, 4)
+    expect(accepted.snapshot.status).toBe('completed')
+    expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(fixed)
+  },
+  30_000,
+)
+
+
+type RecoveryAction = 'pause' | 'resume' | 'renew_authorization'
+async function recoveryCommand(f: Fixture, type: RecoveryAction, id: string = type) {
+  const { version } = (await f.get()).snapshot
+  return f.executor.harness!.command(
+    { protocolVersion: 2, codingRunId: 'coding', commandId: id, expectedVersion: version, type },
+    async () => {},
+  )
+}
+
+async function fastReviewFixture(command?: string) {
+  const first = 'export const value = 2\n'
+  const fixed = 'export const value = 3\n'
+  const requests: NativeConversationRequest[] = []
+  const f = await codingHarnessFixture(
+    async (request) => {
+      requests.push(request)
+      if (requests.length === 1) return read()
+      if (requests.length === 2) return edit('edit', original, first)
+      if (requests.length === 3) return edit('repair', first, fixed)
+      return codingToolReply('done', 'report_blocked', { reason: 'Unexpected request' })
+    },
+    command,
+    {},
+    undefined,
+    { mode: 'fast' },
+  )
+  fixtures.push(f)
+  await f.authorize()
+  await f.executor.settled('coding')
+  const view = (await f.get()).snapshot
+  expect(view.status).toBe('review')
+  const expire = async () => {
+    await mutateNativeCodingSession(f.store, 'native-coding', (session) => {
+      session.binding!.authorizationExpiresAt = new Date(0).toISOString()
+    })
+  }
+  return { f, first, fixed, requests, expire, digest: view.revision!.digest }
+}
+
+async function waitForVerification(f: Fixture) {
+  await expect.poll(async () => {
+    const session = await f.store.getNativeCodingSession('native-coding')
+    return session?.activity.some((entry) => entry.unitId.endsWith(':verify:approve-1') && !entry.endedAt)
+  }, { timeout: 8000 }).toBe(true)
+}
+
+it('pauses a real verification process and rejects the restored revision for a single Fast repair', async () => {
+  const { f, first, fixed, requests, digest } = await fastReviewFixture(
+    "node -e \"if(require('fs').readFileSync('value.ts','utf8').includes('= 2'))setTimeout(()=>{},30000)\"",
+  )
+  const verifying = approve(f, 1)
+  await waitForVerification(f)
+  expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(first)
+  const [paused] = await Promise.all([recoveryCommand(f, 'pause'), verifying])
+  expect(paused.snapshot).toMatchObject({ status: 'paused', pauseReason: 'fast_verification_interrupted' })
+  expect(paused.snapshot.independentVerification?.repairRounds).toBe(0)
+  expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(original)
+  await reopen(f)
+  const { snapshot: review } = await recoveryCommand(f, 'resume')
+  expect(review.status).toBe('review')
+  expect(review.revision?.digest).toBe(digest)
+  expect(requests).toHaveLength(2)
+  await f.executor.harness!.command({
+    protocolVersion: 2, type: 'reject', codingRunId: 'coding', commandId: 'reject-first',
+    expectedVersion: review.version, objectiveVersion: review.objectiveVersion, revisionDigest: digest,
+  }, async () => {})
+  await f.executor.settled('coding')
+  const repaired = (await f.get()).snapshot
+  expect(repaired.status, repaired.pauseReason).toBe('review')
+  expect(requests).toHaveLength(3)
+  expect(repaired.revision?.digest).not.toBe(digest)
+  expect((await approve(f, 2)).snapshot.status).toBe('completed')
+  expect(await readFile(path.join(f.delivery,'value.ts'), 'utf8')).toBe(fixed)
+}, 30000)
+
+it.each(['expire at resume', 'expire at approval', 'steer', 'reject'])(
+  'resolves a pending Fast verification without reusing the old approval (%s)',
+  async flow => {
+    const { f, requests, expire, digest } = await fastReviewFixture()
+    const wait = CodingCommandRunner.prototype.wait
+    const stopped = vi.spyOn(CodingCommandRunner.prototype, 'wait').mockImplementationOnce(async function (
+      this: CodingCommandRunner, id,
+    ) {
+      return { ...await wait.call(this, id), status: 'timed_out' as const, exitCode: null }
+    })
+    try {
+      expect((await approve(f, 1)).snapshot.pauseReason).toBe('fast_verification_interrupted')
+    } finally {
+      stopped.mockRestore()
+    }
+    const command = (type: RecoveryAction, id: string) => recoveryCommand(f, type, id)
+    const interrupted = (await f.get()).snapshot
+    if (flow === 'steer') {
+      await f.executor.harness!.command({
+        protocolVersion: 2, type: 'steer', codingRunId: 'coding', commandId: 'changed',
+        expectedVersion: interrupted.version, text: 'The new target value must be three.',
+      }, async () => {})
+      await f.executor.settled('coding')
+      await command('resume', 'after-steer')
+      await f.executor.settled('coding')
+      const next = (await f.get()).snapshot
+      expect(next.status).not.toBe('delivery_conflict')
+      expect(next.objectiveVersion).toBe(interrupted.objectiveVersion + 1)
+      expect(next.revision?.digest).not.toBe(digest)
+      expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(original)
+      return
+    }
+    if (flow === 'reject') {
+      const { snapshot } = await command('resume', 'retry')
+      await f.executor.harness!.command({
+        protocolVersion: 2, type: 'reject', codingRunId: 'coding', commandId: 'reject-retry',
+        expectedVersion: snapshot.version, objectiveVersion: snapshot.objectiveVersion, revisionDigest: digest,
+      }, async () => {})
+      await f.executor.settled('coding')
+      const repaired = (await f.get()).snapshot
+      expect(repaired.status, repaired.pauseReason).toBe('review')
+      expect(requests).toHaveLength(3)
+      expect(repaired.revision?.digest).not.toBe(digest)
+      return
+    }
+    if (flow === 'expire at approval') expect((await command('resume', 'first-review')).snapshot.status).toBe('review')
+    await expire()
+    const refused = flow === 'expire at approval' ? await approve(f, 2) : await command('resume', 'expired')
+    expect(refused.snapshot).toMatchObject({status:'paused', pauseReason:'authorization_expired'})
+    expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(original)
+    expect((await f.store.getNativeCodingSession('native-coding'))!.deliveryEvidence).toHaveLength(1)
+    await reopen(f)
+    await command('renew_authorization', 'renew')
+    const renewed = await command('resume', 'after-renew')
+    expect(renewed.snapshot.status).toBe('review')
+    expect(renewed.snapshot.revision?.digest).toBe(digest)
+    expect(requests).toHaveLength(2)
+    expect((await approve(f, 3)).snapshot.status).toBe('completed')
+  },
+  30_000,
+)
+
+
+it('restores delivery if the execution authorization expires during a real test and requires a new approval', async () => {
+  const { f, digest, requests, expire, first } = await fastReviewFixture('node -e "setTimeout(()=>{},1200)"')
+  const pending = approve(f, 1)
+  await waitForVerification(f)
+  await expire()
+  const refused = await pending
+  expect(refused.snapshot).toMatchObject({ status: 'paused', pauseReason: 'authorization_expired' })
+  expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(original)
+  await reopen(f)
+  const renewed = await recoveryCommand(f, 'renew_authorization')
+  expect(renewed.snapshot.status).toBe('paused')
+  const { snapshot: review } = await recoveryCommand(f, 'resume')
+  expect(review.status).toBe('review')
+  expect(review.revision?.digest).toBe(digest)
+  expect(requests).toHaveLength(2)
+  expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(original)
+  expect((await approve(f, 2)).snapshot.status).toBe('completed')
+  expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(first)
+}, 30_000)
+
+it('requires an explicit extension before approving a revision with no active time left', async () => {
+  const { f, digest, requests } = await fastReviewFixture()
+  await mutateNativeCodingSession(f.store, 'native-coding', (session) => { session.limits.maxActiveMilliseconds = 1 })
+  const stopped = await approve(f, 1)
+  expect(stopped.snapshot).toMatchObject({ status: 'paused', pauseReason: 'task_limit' })
+  expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(original)
+  const stillStopped = await recoveryCommand(f, 'resume', 'insufficient')
+  expect(stillStopped.snapshot).toMatchObject({ status: 'paused', pauseReason: 'task_limit' })
+  await f.executor.harness!.command({
+    protocolVersion: 2, type: 'extend_limits', codingRunId: 'coding', commandId: 'extend',
+    maxSteps: 80, maxActiveMilliseconds: 60_000, expectedVersion: stillStopped.snapshot.version,
+  }, async () => {})
+  const { snapshot } = await recoveryCommand(f, 'resume', 'authorized')
+  expect(snapshot.status).toBe('review')
+  expect(snapshot.revision?.digest).toBe(digest)
+  expect(requests).toHaveLength(2)
+  expect((await approve(f, 2)).snapshot.status).toBe('completed')
+}, 30_000)

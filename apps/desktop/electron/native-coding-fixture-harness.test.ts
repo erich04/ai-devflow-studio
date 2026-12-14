@@ -28,7 +28,17 @@ it.each(['serial', 'parallel'] as const)('rejects a projection-only delivery, th
       const scenarios = [{ units: ['r1.1'], anchor: 'f1:t1', precondition: 'Display accepts a live request' }]
       if (selectionCalls > 1)
         scenarios.push({ units: ['r1.2'], anchor: 'f2:t1', precondition: 'The service processes a live request' })
-      return codingToolReply(`selection-${selectionCalls}`, 'select_behavior_contract', { scenarios, contextOnly: [] })
+      if (selectionCalls === 2 && mode === 'parallel') {
+        // Only the omitted source unit is re-requested. Both scenarios must
+        // still reach the ordinary paired baseline and candidate checks.
+        const prompt = JSON.parse(req.messages.at(-1)!.content!)
+        expect(prompt.repair?.pendingUnitIds).toEqual(['r1.2','r1.3'])
+        expect(prompt.deliveryHints).toEqual([{unit:'r1.3',obligations:['existing']}])
+        expect(prompt.units.map((row: {id:string})=>row.id)).toEqual(['r1.2','r1.3'])
+        expect(req.messages).toHaveLength(1)
+        scenarios.shift()
+      }
+      return codingToolReply(`selection-${selectionCalls}`, 'select_behavior_contract', { scenarios, contextOnly: mode==='parallel' && selectionCalls>=2 ? [{unit:'r1.3',reason:'The candidate must leave the existing public tests unchanged.'}]:[] })
     }
     caseCalls++
     return codingToolReply('variations-' + caseCalls, 'submit_fixture_cases', {
@@ -67,7 +77,7 @@ it.each(['serial', 'parallel'] as const)('rejects a projection-only delivery, th
     {},
     author,
     {
-      userInstruction: '界面允许 STORED 请求。实际服务允许 STORED 请求。',
+      userInstruction: '界面允许 STORED 请求。实际服务允许 STORED 请求。'+(mode==='parallel'?'保留现有测试。':''),
       baselineFiles: {
         'package.json': '{"private":true,"type":"module","devDependencies":{"vitest":"3.2.6"}}',
         'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',

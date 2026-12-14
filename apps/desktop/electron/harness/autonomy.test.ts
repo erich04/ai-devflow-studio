@@ -183,3 +183,62 @@ it.each([
   ])
   expect(result.inputs[2]).toContain('ineffective_regression')
 })
+
+
+it('requires a real test in the requested new file, rerunning the saved plan after the final edit',async()=>{
+ const script='module.exports = n=>n+1'
+ const body="const assert=require('node:assert/strict'); assert.equal(require('./inc.cjs')(2),3)"
+ const {inputs,files}=await exercise('Fix inc. Add a new test file. Run the saved test command.',[
+   write('impl','inc.cjs',script),propose('missing'),
+   write('suite','inc.test.cjs',body),propose('untested'),
+   call('try','run_test_plan',{waitMs:8000}),
+   write('edit','inc.cjs',script+'\n',script),propose('stale'),
+   call('again','run_test_plan',{waitMs:8000}),propose('fresh'),
+ ],'node --test inc.test.cjs')
+ expect(inputs[2]).toContain('missing_regression')
+ expect(inputs[4]).toContain('unverified_test_plan')
+ expect(inputs[7]).toContain('unverified_test_plan')
+ expect(files.some(f=>f.path==='inc.test.cjs')).toBe(true)
+},30000)
+
+
+it('repairs a disallowed edit before requesting permission to change a protected test',async()=>{
+ const original="import assert from 'node:assert/strict';assert.equal(1,1)"
+ const actual=original+'\n'
+ const inputs:string[]=[]
+ const steps=[
+    call('read-original','read_file',{path:'unit.test.ts'}),
+    write('try','unit.test.ts',actual,original),propose('wrong'),
+    write('restore','unit.test.ts',original,actual), write('production','api.js','export const sum=(a,b)=>a+b'),propose('correct'),
+ ]
+ const fixture=await codingHarnessFixture(async req=>{
+    inputs.push(JSON.stringify(req.messages))
+    return steps.shift()??call('done','report_blocked',{reason:'No more actions'})
+ },undefined,{},undefined,{mode:'agent',userInstruction:'Export sum. Preserve existing tests.',baselineFiles:{'unit.test.ts':original}})
+ try{
+   await fixture.authorize()
+   await fixture.executor.settled('coding')
+   const session=await fixture.store.getNativeCodingSession('native-coding')
+   expect(session?.status).toBe('review')
+   expect(inputs[3]).toContain('preserve_requested_inputs')
+   expect(session!.revisions[0]!.operations.map(c=>c.path)).toEqual(['api.js'])
+ }finally{
+  await fixture.executor.shutdown()
+  await fixture.store.close()
+  await rm(fixture.root,{recursive:true,force:true})
+ }
+},25000)
+
+
+it('sends a premature empty implementation back for work', async()=>{
+ const result=await exercise('请实现关闭时释放未完成请求。',[
+   propose('early'),write('first','cancel.ts','export const cancel = (controller: AbortController) => controller.abort()\n'),propose('fixed')
+ ])
+ expect(result.inputs[1]).toContain('implementation_missing')
+ expect(result.files.map(f=>f.path)).toContain('cancel.ts')
+})
+
+it('allows an inspection to finish without edits', async()=>{
+ const checked=await exercise('请仅检查是否已实现，不要修改代码。',[propose('inspected')])
+ expect(checked.inputs).toHaveLength(1)
+})

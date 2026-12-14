@@ -1,3 +1,4 @@
+import { validateRegressionScope } from './harness/regression-scope'
 import { validateComparisonHistory, type TestComparisonRecord } from './native-coding-regression-history'
 import { validateChildScope } from './native-coding-delegation'
 import { validateCapacityEvidence, type CodingCapacityEvidence } from './harness/capacity'
@@ -47,6 +48,8 @@ export type NativeCodingSession = {
   objectiveVersion: number
   status: NativeCodingStatus
   pauseReason?: string
+  /** A stopped delivery must return to review even across a grant renewal. */
+  reviewOnResume?: string
   transcript: NativeToolMessage[]
   question?: NativeCodingQuestion
   attempts: CodingModelAttempt[]
@@ -55,7 +58,7 @@ export type NativeCodingSession = {
   toolReceipts: CodingToolReceipt[]
   memoryReads?: CodingMemoryRead[]
   toolAuthorities: Array<{ runtime: AgentRuntimeState; grant?: NativeToolCapabilityGrantRecord; consumed: boolean; audit: NativeToolAuditRecord[] }>
-  commands: Array<{ id: string; digest: string }>
+  commands: Array<{ id: string; digest: string; rejectedRevision?: string }>
   pendingInput: Array<{ id: string; text: string }>
   steps: number
   rootStepAttempts?: string[]
@@ -77,6 +80,8 @@ export type NativeCodingSession = {
     context: Omit<CodingExecutorStartInput['runtimeContext'], 'reportProviderCall' | 'reportPermissionPolicyDecision' | 'assertContextCurrent'>
     workspaceRoot: string
     testPlan: CodingCommandPlan
+    includeNewTests?: true
+    verifyRegression?: true
     testPlanDigest: string
     executionGranted: boolean
     profile: CodingExecutionProfile
@@ -87,7 +92,7 @@ export type NativeCodingSession = {
     permissionPolicy?: import('@ai-devflow/shared').CodingPermissionPolicy
     /** Required for newly authorized automatic V3 tasks; old records retain their historical semantics. */
     independentVerificationRequired?: boolean
-    independentVerificationVersion?: 2 | 3 | 4 | 5
+    independentVerificationVersion?: 2 | 3 | 4 | 5 | 6 | 7
     dependencyCacheVersion?: 1 | 2
     testInputPolicyVersion?: 1
     approvedVerification?: ApprovedCodingVerification
@@ -157,9 +162,13 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
   else if (previous?.independentVerification) throw new Error('Independent verification history cannot be removed')
   if (session.binding?.independentVerificationRequired !== undefined && typeof session.binding.independentVerificationRequired !== 'boolean') throw new Error('Invalid independent verification requirement')
   if (session.operatorDeadlineAt !== undefined && !timestamp(session.operatorDeadlineAt)) throw new Error('Invalid operator wall deadline')
-  if (session.binding?.independentVerificationVersion !== undefined && ![2, 3, 4, 5].includes(session.binding.independentVerificationVersion)) throw new Error('Invalid independent verification version')
+  if (session.binding?.independentVerificationVersion !== undefined && ![2, 3, 4, 5, 6, 7].includes(session.binding.independentVerificationVersion)) throw new Error('Invalid independent verification version')
   if (session.binding?.dependencyCacheVersion !== undefined && ![1, 2].includes(session.binding.dependencyCacheVersion)) throw new Error('Invalid dependency cache version')
   if (session.binding?.testInputPolicyVersion !== undefined && session.binding.testInputPolicyVersion !== 1) throw new Error('Invalid test input policy version')
+  if (session.binding?.includeNewTests !== undefined && (session.binding.includeNewTests !== true || !session.binding.executionGranted ||
+      session.parent || session.privateAcceptanceFor || session.binding.manualValidationPlan || session.binding.profile.kind !== 'os_sandbox' ||
+      !['none','npm_registry'].includes(session.binding.profile.network))) throw new Error('Invalid added test scope')
+  if (previous?.binding?.executionGranted && previous.binding.includeNewTests !== session.binding?.includeNewTests) throw new Error('Cannot change granted test scope')
   if (session.binding?.manualValidationPlan !== undefined && (typeof session.binding.manualValidationPlan !== 'string' || !session.binding.manualValidationPlan.trim() || session.binding.manualValidationPlan.length > 8000)) throw new Error('Invalid manual validation plan')
   if (session.rootStepAttempts && (new Set(session.rootStepAttempts).size !== session.rootStepAttempts.length || !session.rootStepAttempts.every(identifier))) throw new Error('Invalid root step reservations')
   const digest = (item: unknown) => typeof item === 'string' && /^[a-f0-9]{64}$/u.test(item)
@@ -204,10 +213,15 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
   if (![session.steps, session.activeMilliseconds, session.writerEpoch].every(natural) || !session.limits || !Object.values(session.limits).every(item => natural(item) && item > 0) || session.limits.batchSteps > 12 || session.limits.maxSteps > 10000 || session.limits.maxActiveMilliseconds > 24 * 60 * 60_000) throw new Error('Invalid coding execution bounds')
   if (session.writer && (!identifier(session.writer.owner) || !natural(session.writer.processId) || session.writer.processId < 1 || session.writer.epoch !== session.writerEpoch || !timestamp(session.writer.expiresAt))) throw new Error('Invalid coding writer')
   for (const records of [session.attempts, session.toolReceipts, session.commands, session.pendingInput, session.revisions, session.permissions]) if (new Set(records.map(item => item.id)).size !== records.length || records.some(item => !identifier(item.id))) throw new Error('Duplicate coding operation identity')
+  const knownRevision = (value: unknown) => digest(value) && session.revisions.some((entry) => entry.digest === value)
+  if (session.reviewOnResume !== undefined && !knownRevision(session.reviewOnResume)) throw new Error('Invalid review checkpoint')
+  if (session.commands.some((entry) => entry.rejectedRevision !== undefined && !knownRevision(entry.rejectedRevision)))
+    throw new Error('Invalid rejected coding revision')
   if (session.capacityBlock !== undefined) {
     validateCapacityEvidence(session.capacityBlock)
     if (!session.capacityBlock.blockedBy) throw new Error('Invalid coding capacity block')
   }
+  validateRegressionScope(session, previous)
   const earlierAttempts = new Set<string>()
   for (const attempt of session.attempts) {
     if (attempt.capacity !== undefined) {
@@ -302,6 +316,8 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
       (session.objective !== previous.objective && session.objectiveVersion === previous.objectiveVersion) ||
       !isDeepStrictEqual(session.transcript.slice(0, previous.transcript.length), previous.transcript)) throw new Error('Invalid coding checkpoint transition')
     for (const key of ['attempts', 'toolReceipts', 'commands', 'revisions', 'permissions'] as const) if (previous[key].some((record, index) => session[key][index]?.id !== record.id)) throw new Error('Coding receipts are append-only')
+    if (previous.commands.some((entry, index) => entry.rejectedRevision !== session.commands[index]?.rejectedRevision))
+      throw new Error('A rejected coding revision is immutable')
     // A live model attempt acquires its decision phase once, when its reply is accepted.
     // A later restart or usage update must not give back a consumed Fast turn.
     if (previous.attempts.some((attempt, index) => !isDeepStrictEqual(attempt.capacity, session.attempts[index]?.capacity)))

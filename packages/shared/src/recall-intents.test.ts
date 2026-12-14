@@ -42,3 +42,13 @@ describe('recall intents', () => {
     for (const text of ['好的，那撤销窗口改成 10 秒', '谢谢，另外每页加载多少条？', 'ok, what is the retry policy?', '不']) expect(isTrivialReply(text)).toBe(false)
   })
 })
+
+
+it('keeps code identifiers and function parameters inside one retrieval clause',()=>{
+ expect(splitRecallIntents('修复搜索联想。保持 create(load, show) 返回函数。清空列表不发请求。')).toEqual([
+  '修复搜索联想','保持 create(load, show) 返回函数','清空列表不发请求'
+ ])
+ expect(splitRecallIntents('Also fix `run(a, b, c); flush()`, keep old clients compatible.')).toEqual(['Also fix `run(a, b, c); flush()`','keep old clients compatible'])
+ expect(splitRecallIntents('Check fetch(key, init)')).toEqual([])
+ expect(splitRecallIntents('Check fetch(key, init.\nValidate results.')).toContain('Validate results')
+})

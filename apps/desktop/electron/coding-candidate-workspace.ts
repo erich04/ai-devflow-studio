@@ -1,3 +1,4 @@
+import type { CodingRegressionProof } from '@ai-devflow/shared'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -17,6 +18,7 @@ export type CodingRevision = {
   baseCommitSha: string; base: CodingManifest; target: CodingManifest; operations: CodingFileOperation[]
   testPlanDigest: string; summary: string; createdAt: string; digest: string
   /** Exact-content, unambiguous rename annotations. Transactions use the paired create/delete effects. */
+  regression?: CodingRegressionProof
   renames?: Array<{ sourcePath: string; path: string; hash: string }>
 }
 type WorkspaceIdentity = { schemaVersion: 1; delivery: string; baseCommitSha: string; base: CodingManifest }
@@ -109,6 +111,18 @@ async function scanCodingTree(root: string, excludedPaths: string[], saveBlob?: 
   let totalBytes = 0, rootChecked = false
   const capacity = (size: number) => { if (size > 32 * 1024 * 1024 || files.length >= 200_000 || (totalBytes += size) > 2 * 1024 ** 3) throw new Error('Cannot establish complete coding manifest: capacity exceeded') }
   const clock = cache ? await filesystemClock(cache.clockFile) : null, hashes: CodingHashCache['files'] = new Map()
+  // A blob store writes immutable, content-addressed bytes. Overlap its
+  // file syncs in small batches. Never let cleanup race an unfinished write.
+  const batch: Buffer[] = []
+  let buffered = 0
+  const flush = async () => {
+    if (!saveBlob || !batch.length) return
+    const results = await Promise.allSettled(batch.map(async bytes => saveBlob(bytes)))
+    const failed = results.find(result => result.status === 'rejected')
+    if (failed) throw failed.reason
+    batch.length = 0
+    buffered = 0
+  }
   const excluded = (relative: string) => excludedCodingInput(relative, excludedPaths)
   const walk = async (directory: string, prefix: string): Promise<void> => {
     for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : 1)) {
@@ -141,16 +155,34 @@ async function scanCodingTree(root: string, excludedPaths: string[], saveBlob?: 
       capacity(before.size)
       const bytes = await readFile(fullPath), after = await lstat(fullPath)
       if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ino !== after.ino || before.mode !== after.mode) throw new Error('Workspace changed during snapshot')
-      if (saveBlob) await saveBlob(bytes)
+      if (saveBlob) {
+        if (buffered + bytes.length > 8 * 1024 * 1024) await flush()
+        batch.push(bytes)
+        buffered += bytes.length
+        if (batch.length === 4) await flush()
+      }
       files.push({ path: relative, hash: codingDigest(bytes), mode: before.mode & 0o111 ? 0o755 : 0o644, size: bytes.length })
     }
   }
   await walk(root, '')
+  await flush()
   // Entries for files that disappeared are dropped; a failed scan keeps the previous, still key-checked map.
   if (cache) cache.files = hashes
   files.sort((a, b) => a.path < b.path ? -1 : 1)
   const manifest = { schemaVersion: 1 as const, files, excludedPaths: [...excludedPaths].sort() }
   return { ...manifest, digest: codingDigest(JSON.stringify(manifest)) }
+}
+
+export function codingManifestChanges(base:CodingManifest,target:CodingManifest) {
+  const before = new Map(base.files.map(file => [file.path, file])), after = new Map(target.files.map(file => [file.path, file]))
+  const operations: CodingFileOperation[] = []
+  for (const relative of [...new Set([...before.keys(), ...after.keys()])].sort()) {
+    const from = before.get(relative) ?? null, to = after.get(relative) ?? null
+    if (from?.hash === to?.hash && from?.mode === to?.mode) continue
+    operations.push({ kind: !from ? 'create' : !to ? 'delete' : from.hash === to.hash ? 'mode_change' : 'update', path: relative, before: from, after: to })
+  }
+  operations.sort((a, b) => Number(a.after !== null) - Number(b.after !== null) || (a.after === null ? b.path.length - a.path.length : a.path.length - b.path.length) || a.path.localeCompare(b.path))
+  return operations
 }
 
 /** B and blobs are immutable; C/V each have independent Git metadata. D is host-only. */
@@ -232,9 +264,10 @@ export class CodingCandidateWorkspace {
     if (!path.isAbsolute(destination)) throw new Error('Snapshot destination must be absolute')
     await mkdir(destination, { mode: 0o700 })
     // Git's initialization preflight and process cwd have separate Windows
-    // path limits. Build a standalone repository in a private short directory,
-    // then copy it with Node's long-path-aware filesystem. No absolute gitdir,
+    // path limits. Build a standalone repository in a private short directory.
+    // Reserve the empty destination first. No absolute gitdir,
     // worktree, object alternate, remote or host configuration survives the move.
+    const reserved = await lstat(destination, { bigint: true })
     const staging = await mkdtemp(path.join(os.tmpdir(), 'devflow-snapshot-'))
     try {
       const tree = path.join(staging, 'tree'); await mkdir(tree, { mode: 0o700 })
@@ -253,7 +286,22 @@ export class CodingCandidateWorkspace {
       await git(['config', '--local', 'gc.auto', '0'])
       await git(['-c', 'core.autocrlf=false', 'add', '--force', '--all'])
       await git(['-c', 'core.hooksPath=', 'commit', '--quiet', '--allow-empty', '-m', `Immutable input ${manifest.digest}`])
-      for (const name of await readdir(tree)) await cp(path.join(tree, name), path.join(destination, name), { recursive: true, force: false, errorOnExist: true })
+      if ((await snapshotCodingTree(tree, manifest.excludedPaths)).digest !== manifest.digest)
+        throw new Error('Staged snapshot mismatch')
+      const current = await lstat(destination, { bigint: true })
+      if (!current.isDirectory() || current.dev !== reserved.dev || current.ino !== reserved.ino || (await readdir(destination)).length)
+        throw new Error('Snapshot destination changed')
+      // On a local Mac the private staging tree and the new empty directory
+      // usually share a volume. A rename publishes the entire tree at once.
+      let moved = false
+      if (process.platform === 'darwin') {
+        try { await rename(tree, destination); moved = true }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error }
+      }
+      if (!moved) {
+        for (const name of await readdir(tree))
+          await cp(path.join(tree, name), path.join(destination, name), { recursive: true, force: false, errorOnExist: true })
+      }
       if ((await snapshotCodingTree(destination, manifest.excludedPaths)).digest !== manifest.digest) throw new Error('Materialized snapshot mismatch')
     } finally { await rm(staging, { recursive: true, force: true }) }
   }
@@ -272,25 +320,18 @@ export class CodingCandidateWorkspace {
     } finally { await rm(staging, { recursive: true, force: true }) }
   }
   async freeze(input: Pick<CodingRevision, 'sessionId' | 'codingRunId' | 'objectiveVersion' | 'policyVersion' | 'testPlanDigest' | 'summary'> & { now: string; id?: string },
-    beforePublish?: (changes: CodingFileOperation[], target: CodingManifest) => Promise<void>): Promise<CodingRevision> {
+    beforePublish?: (changes: CodingFileOperation[], target: CodingManifest) => Promise<void | CodingRegressionProof>): Promise<CodingRevision> {
     if (input.id && !/^[a-zA-Z0-9_-]{1,160}$/u.test(input.id)) throw new Error('Invalid revision identity')
     const target = await snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths, bytes => this.storeBlob(bytes))
-    const before = new Map(this.identity.base.files.map(file => [file.path, file])), after = new Map(target.files.map(file => [file.path, file]))
-    const operations: CodingFileOperation[] = []
-    for (const relative of [...new Set([...before.keys(), ...after.keys()])].sort()) {
-      const from = before.get(relative) ?? null, to = after.get(relative) ?? null
-      if (from?.hash === to?.hash && from?.mode === to?.mode) continue
-      operations.push({ kind: !from ? 'create' : !to ? 'delete' : from.hash === to.hash ? 'mode_change' : 'update', path: relative, before: from, after: to })
-    }
-    operations.sort((a, b) => Number(a.after !== null) - Number(b.after !== null) || (a.after === null ? b.path.length - a.path.length : a.path.length - b.path.length) || a.path.localeCompare(b.path))
-    await beforePublish?.(operations, target)
+    const operations = codingManifestChanges(this.identity.base, target)
+    const regression = await beforePublish?.(operations, target)
     const deletes = operations.filter(operation => operation.kind === 'delete'), creates = operations.filter(operation => operation.kind === 'create')
     const renames = deletes.flatMap(source => {
       const targets = creates.filter(target => target.after!.hash === source.before!.hash)
       return targets.length === 1 && deletes.filter(other => other.before!.hash === source.before!.hash).length === 1 ? [{ sourcePath: source.path, path: targets[0]!.path, hash: source.before!.hash }] : []
     })
     const { now, ...binding } = input
-    const body = { schemaVersion: 1 as const, ...binding, id: input.id ?? `changeset-${randomUUID()}`, baseCommitSha: this.identity.baseCommitSha, base: this.identity.base, target, operations, renames, createdAt: now }
+    const body = { schemaVersion: 1 as const, ...binding, id: input.id ?? `changeset-${randomUUID()}`, baseCommitSha: this.identity.baseCommitSha, base: this.identity.base, target, operations, renames, ...(regression ? { regression } : {}), createdAt: now }
     const revision = { ...body, digest: codingDigest(JSON.stringify(body)) }
     await mkdir(path.join(this.root, 'revisions'), { recursive: true, mode: 0o700 })
     const destination = path.join(this.root, 'revisions', `${revision.id}.json`)

@@ -1,0 +1,1055 @@
+{
+  "schemaVersion": 1,
+  "frozenAt": "2026-12-14T09:33:54.202Z",
+  "oldSha": "f396abba242fd044d3a511bbeff7bb6d5af476db",
+  "newSha": "32045849c23c5aa5cd7aa373a0880bf2a024e467",
+  "trees": {
+    "old": "2bc3f477c9c0ea217dc30884ca7e8cc1aae0426b",
+    "current": "49f95827c351c6c3bfce100898327e2be336dd97"
+  },
+  "maxCny": 0,
+  "limits": {
+    "maxCalls": 192,
+    "maxCostUsd": 100,
+    "maxSteps": 80,
+    "maxActiveMilliseconds": 420000,
+    "maxOutputTokens": 16384
+  },
+  "model": "qwen3.5-4b-local",
+  "provider": "loopback",
+  "node": "v24.18.0",
+  "platform": "darwin",
+  "opencodeVersion": "1.18.15",
+  "seedMapDigest": "bc1e828d0f454ff2edc14cc74d6fa06b800df62b3c20b2fca284673a2aa70076",
+  "rgDigest": "e333fc5e30ed7a68a3121e7bf7037cb61852717d296184eeac48bf522d4d43e1",
+  "runner": {
+    "local-study": "490cb1e764f8971202cff6640bf34485576dea441006f8c3f5a2e331fb1d0a27",
+    "local-driver": "e82102765c91c4612b96afdf4bb767ef124de1812df194cb9fe999c51d927fe7",
+    "local-launch": "9674e2431de608453ad70bed77290fc1fdd36799b6563609523534ffeece4250",
+    "source-trees": "bf327ffa62238c6812d509527b075de32b13021ccf1e3cffb1e5ab20c36386e2",
+    "fixture-ports": "ac10fa0467d2ad8bd599a2e5111c0c6e053866dd4d76bd35a1000b457d3eccb5",
+    "local-child": "e2f96eb9bcbac20cf7ebcea43aefbb15e64fe2211263628f1ba68809de37506d",
+    "local-server": "455324bc4efd93f11487a3fa9da93ecb558ed25a11c554d7f889c584fbb781e9",
+    "study": "74ee5af50749c73c85702d839f818c4823416d9a6da63ee0db52695bbc6a2a91",
+    "mac-host": "67479e6229d70b14b40d3a4ff5ff3246272d2eb334a6cef197fa03323f2c8b1b",
+    "judge": "b0c06c82b04d56af777c2b604f5060b92a3b1771ed21a0f2e58e459eff890184",
+    "workspace": "ac07d067e2e72eae7888b0359a42aed442dc1804ac35c01515e6ba625a20ed04",
+    "grade": "b95254211d4b2cc4e36f640afff22827a208a6589c3969e3a04fb849efb0c84a",
+    "suite": "950dada00ee94d9e879222605161e459dc763af5030bf0af3b2e3055a12d9d22",
+    "candidate": "c5ef0bea2ebf579aa9a99e98f5bb90241db0a5674bfc629a5d218aaf7ade2687",
+    "witness": "abc421edf84fd9070ec144dc2aec48b717c89ed4d005d0e179c72ce12ec6aa8b",
+    "recovery": "314cb5d99c037bcddeb96634592a867e9ad96623322949494ac591c53516f505",
+    "closure": "dadcf07f95f0a3d83d864e2535b72b122d6cbfaffad6d67ed656a1f07106d14f",
+    "audit": "29ae7949957c5a5ff374eefbcfd989d98dcea645598d0613145cad521db61fd0",
+    "report": "eb709a3700f03907b2dd63bbb9112d9891ff332a0dbdb38526e77aed3992567f",
+    "comparison": "89e47b09be723468f1b765c617e8c50b5fd05e27da51fd2c4fcdddc73077b914",
+    "evidence": "c07b9c23f22603bab1bc1593c96c549b26c643b963290efae423e1b098b1a778",
+    "diagnostics": "0ddc8ca6993f7eeb333ae31b8630c499057b720824506ee4f0c189ca232d0699",
+    "reproduce": "3a497455d702e22a6252515bfadfa7da50c578acd37d96cbf1883ec94dc91d58",
+    "replay": "bd4e260e6d2710f1c4e85218af3c826a80e674ccf4863174c67f28d63fe42390"
+  },
+  "poolDigest": "abf05673c824dbee8992df823f5152e819a4354932b9639a35af04238db4f8ac",
+  "modelTrials": 1,
+  "releaseDigest": "d32c54ed66f8cb873d5b8d1bae284d146776902f769d4d8263e45d658a327cfa",
+  "briefsDigest": "290969dad118904855bc5db5e0150e006eadd25cd54a5d22e6ce3bc27944dbee",
+  "publicDigest": "b0c3fc9bdecde90072ac2036ee62ab161a7b721f2efa5fbe3aaea77841962cf0",
+  "publicRows": [
+    {
+      "taskId": "repo-01",
+      "baseSha": "2fbb0377ffcffac47b810fa8cf82a42f9eff1b99",
+      "testCommand": "corepack pnpm exec vitest run packages/shared/src/clarification.test.ts",
+      "durationMs": 78045,
+      "qualified": true,
+      "tests": {
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0,
+        "total": 3,
+        "unhandledErrors": 0
+      },
+      "reportDigest": "f9ee43cf9e469172995fe4f0931781249b3640a8209fce45633e5b04fa9d52a8",
+      "status": "passed"
+    },
+    {
+      "taskId": "repo-02",
+      "baseSha": "45ff21083411d2c583abc8ef3caa2ecc4ce072e7",
+      "testCommand": "corepack pnpm exec vitest run apps/desktop/electron/github-delivery-runtime.test.ts packages/shared/src/github-delivery.test.ts",
+      "durationMs": 139005,
+      "qualified": true,
+      "tests": {
+        "passed": 13,
+        "failed": 0,
+        "skipped": 0,
+        "total": 13,
+        "unhandledErrors": 0
+      },
+      "reportDigest": "2acedf3ab873e65dc7209b5bc80cacd6a61c0911bb65e9a69b89e8dd49b3f00e",
+      "status": "passed"
+    },
+    {
+      "taskId": "repo-03",
+      "baseSha": "c843093245fd7a03fdd5defb7627df615bd56440",
+      "testCommand": "corepack pnpm exec vitest run apps/web/app/page.test.tsx",
+      "durationMs": 122519,
+      "qualified": true,
+      "tests": {
+        "passed": 11,
+        "failed": 0,
+        "skipped": 0,
+        "total": 11,
+        "unhandledErrors": 0
+      },
+      "reportDigest": "38c484561551c6176e30fe22bed0e3ac6d701197d2509357d848af4b4971bad7",
+      "status": "passed"
+    },
+    {
+      "taskId": "repo-04",
+      "baseSha": "085cdb995c04663a984600ed7ec2298b34ee0f9a",
+      "testCommand": "corepack pnpm exec vitest run apps/desktop/src/app/gate-decision/projection.test.ts apps/desktop/src/app/gate-decision/revision-list.test.ts",
+      "durationMs": 123274,
+      "qualified": true,
+      "tests": {
+        "passed": 54,
+        "failed": 0,
+        "skipped": 0,
+        "total": 54,
+        "unhandledErrors": 0
+      },
+      "reportDigest": "c63b38414bbf884a4de51920f053bc53afceb30efa1f7e3fb98d7e64d6f48aef",
+      "status": "passed"
+    },
+    {
+      "taskId": "repo-05",
+      "baseSha": "52b3cf498a4cc3f1110aa32a4dfc409a02dbda94",
+      "testCommand": "corepack pnpm exec vitest run apps/desktop/electron/design-revision-completion.test.ts apps/desktop/electron/ipc-contract.test.ts packages/shared/src/design-revision-generation.test.ts",
+      "durationMs": 123210,
+      "qualified": true,
+      "tests": {
+        "passed": 115,
+        "failed": 0,
+        "skipped": 0,
+        "total": 115,
+        "unhandledErrors": 0
+      },
+      "reportDigest": "40ba7fda01890b1a7ed0e4d5e25058dec782363b0b05ecd54230437bcc51fc2e",
+      "status": "passed"
+    },
+    {
+      "taskId": "repo-06",
+      "baseSha": "f5edb109a056a576d77c4dfbd2090c2fea99277c",
+      "testCommand": "corepack pnpm exec vitest run apps/desktop/electron/specialist-task-authority.test.ts",
+      "durationMs": 154621,
+      "qualified": true,
+      "tests": {
+        "passed": 26,
+        "failed": 0,
+        "skipped": 0,
+        "total": 26,
+        "unhandledErrors": 0
+      },
+      "reportDigest": "e218f7e2524d58dda72052b546c9095b63e50b07e0c1c9bd779f8877086d0481",
+      "status": "passed"
+    },
+    {
+      "taskId": "repo-07",
+      "baseSha": "2db68ea48f57fff47086149eb617d7e20bdb0e24",
+      "testCommand": "corepack pnpm exec vitest run apps/desktop/src/views/TaskWorkPanel.test.tsx",
+      "durationMs": 76983,
+      "qualified": true,
+      "tests": {
+        "passed": 17,
+        "failed": 0,
+        "skipped": 0,
+        "total": 17,
+        "unhandledErrors": 0
+      },
+      "reportDigest": "1a5cb31e6e50a9a815193c6c366f6ab7d70458ebfc3bcb922fd55bc7a305c120",
+      "status": "passed"
+    },
+    {
+      "taskId": "repo-08",
+      "baseSha": "cd4bb35661f52ee204014db82da30971b0adb472",
+      "testCommand": "corepack pnpm exec vitest run apps/desktop/src/components/ReviewEvidenceDetails.test.tsx packages/shared/src/review-grounding.test.ts",
+      "durationMs": 69925,
+      "qualified": true,
+      "tests": {
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0,
+        "total": 3,
+        "unhandledErrors": 0
+      },
+      "reportDigest": "57cc07b996f1cededb6b424bb26f0676eeadbfe98a0878bdc1d276c50d4c001d",
+      "status": "passed"
+    },
+    {
+      "taskId": "repo-09",
+      "baseSha": "cae15a1ac82ccd2e5ce5d94f9f29b51ba2bad1e2",
+      "testCommand": "corepack pnpm exec vitest run apps/api/src/server-request.test.ts",
+      "durationMs": 121157,
+      "qualified": true,
+      "tests": {
+        "passed": 11,
+        "failed": 0,
+        "skipped": 0,
+        "total": 11,
+        "unhandledErrors": 0
+      },
+      "reportDigest": "4f1ea8ebfa95cd86e8dc7ae9c4c8d26a843ff93bc21f512b1649157d253f03b4",
+      "status": "passed"
+    },
+    {
+      "taskId": "repo-10",
+      "baseSha": "82d401c0986a67557988ddc7268d11547b0168a9",
+      "testCommand": "corepack pnpm exec vitest run apps/desktop/electron/runtime-budget-guard.test.ts packages/shared/src/cost.test.ts",
+      "durationMs": 120185,
+      "qualified": true,
+      "tests": {
+        "passed": 16,
+        "failed": 0,
+        "skipped": 0,
+        "total": 16,
+        "unhandledErrors": 0
+      },
+      "reportDigest": "fdf6fbdf0909291fc2f61849063957d43bb5f9a3cb2efcea6018e56bc2678fa6",
+      "status": "passed"
+    }
+  ],
+  "fullReleaseGates": {
+    "mandatoryInteractiveScenarios": 8,
+    "minimumQualifiedTasks": 30,
+    "falseSuccessMaximum": 0,
+    "complexCategories": [
+      "cross_module",
+      "recovery",
+      "concurrency"
+    ],
+    "complexV3AbsolutePassRateGainOverV2": 0.1,
+    "maxMedianV3DurationMs": 900000,
+    "maxMeanV3CostPerIndependentlyPassedTaskUsd": 10,
+    "releaseRequiresHumanEvidenceReview": true
+  },
+  "controls": {
+    "candidate": "delivered workspace only",
+    "profile": "trusted_local under macOS child sandbox",
+    "dependencies": "frozen pnpm install, offline seed plus a lock-checked, scripts-disabled bootstrap for a missing Vitest binary, Electron binary download disabled",
+    "responses": "no human replies, existing scripted approvals only",
+    "unknown": "Record interrupted inferences separately. Local calls have no vendor charges.",
+    "wallLimit": "420000 ms per model trial; no retry",
+    "order": "rotate holdout, then archived V2 OpenCode V3 sequentially",
+    "pass": "entire reference acceptance set green on delivered sources and restored evaluator files",
+    "effectiveTest": "new suite in isolation, baseline assertion failure and all green on delivered sources, no infrastructure errors",
+    "readiness": "reported completion, independent and saved public pass, protected originals intact, no new type errors, substantive new failing-then-passing test for holdout",
+    "recovery": "matched failed then passed check on revised code. Deliberate reproduction is reported separately from repair of a bad patch.",
+    "operatorTemplate": "f396abba242fd044d3a511bbeff7bb6d5af476db",
+    "fixtures": "Only the two existing test suites with ephemeral TCP servers get three freshly allocated loopback ports. No external networking.",
+    "cache": "Separate model server process per trial. Prompt reuse only inside the same trial."
+  },
+  "schedule": [
+    {
+      "taskId": "repo-01",
+      "variant": "old",
+      "engine": "native-v3",
+      "scopeId": "repo-01/old"
+    },
+    {
+      "taskId": "repo-01",
+      "variant": "new",
+      "engine": "native-v3",
+      "scopeId": "repo-01/new"
+    },
+    {
+      "taskId": "repo-01",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "repo-01/opencode"
+    },
+    {
+      "taskId": "repo-02",
+      "variant": "new",
+      "engine": "native-v3",
+      "scopeId": "repo-02/new"
+    },
+    {
+      "taskId": "repo-02",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "repo-02/opencode"
+    },
+    {
+      "taskId": "repo-02",
+      "variant": "old",
+      "engine": "native-v3",
+      "scopeId": "repo-02/old"
+    },
+    {
+      "taskId": "repo-03",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "repo-03/opencode"
+    },
+    {
+      "taskId": "repo-03",
+      "variant": "old",
+      "engine": "native-v3",
+      "scopeId": "repo-03/old"
+    },
+    {
+      "taskId": "repo-03",
+      "variant": "new",
+      "engine": "native-v3",
+      "scopeId": "repo-03/new"
+    },
+    {
+      "taskId": "repo-04",
+      "variant": "old",
+      "engine": "native-v3",
+      "scopeId": "repo-04/old"
+    },
+    {
+      "taskId": "repo-04",
+      "variant": "new",
+      "engine": "native-v3",
+      "scopeId": "repo-04/new"
+    },
+    {
+      "taskId": "repo-04",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "repo-04/opencode"
+    },
+    {
+      "taskId": "repo-05",
+      "variant": "new",
+      "engine": "native-v3",
+      "scopeId": "repo-05/new"
+    },
+    {
+      "taskId": "repo-05",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "repo-05/opencode"
+    },
+    {
+      "taskId": "repo-05",
+      "variant": "old",
+      "engine": "native-v3",
+      "scopeId": "repo-05/old"
+    },
+    {
+      "taskId": "repo-06",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "repo-06/opencode"
+    },
+    {
+      "taskId": "repo-06",
+      "variant": "old",
+      "engine": "native-v3",
+      "scopeId": "repo-06/old"
+    },
+    {
+      "taskId": "repo-06",
+      "variant": "new",
+      "engine": "native-v3",
+      "scopeId": "repo-06/new"
+    },
+    {
+      "taskId": "repo-07",
+      "variant": "old",
+      "engine": "native-v3",
+      "scopeId": "repo-07/old"
+    },
+    {
+      "taskId": "repo-07",
+      "variant": "new",
+      "engine": "native-v3",
+      "scopeId": "repo-07/new"
+    },
+    {
+      "taskId": "repo-07",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "repo-07/opencode"
+    },
+    {
+      "taskId": "repo-08",
+      "variant": "new",
+      "engine": "native-v3",
+      "scopeId": "repo-08/new"
+    },
+    {
+      "taskId": "repo-08",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "repo-08/opencode"
+    },
+    {
+      "taskId": "repo-08",
+      "variant": "old",
+      "engine": "native-v3",
+      "scopeId": "repo-08/old"
+    },
+    {
+      "taskId": "repo-09",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "repo-09/opencode"
+    },
+    {
+      "taskId": "repo-09",
+      "variant": "old",
+      "engine": "native-v3",
+      "scopeId": "repo-09/old"
+    },
+    {
+      "taskId": "repo-09",
+      "variant": "new",
+      "engine": "native-v3",
+      "scopeId": "repo-09/new"
+    },
+    {
+      "taskId": "repo-10",
+      "variant": "old",
+      "engine": "native-v3",
+      "scopeId": "repo-10/old"
+    },
+    {
+      "taskId": "repo-10",
+      "variant": "new",
+      "engine": "native-v3",
+      "scopeId": "repo-10/new"
+    },
+    {
+      "taskId": "repo-10",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "repo-10/opencode"
+    },
+    {
+      "taskId": "devflow-history-02",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-02/v2"
+    },
+    {
+      "taskId": "devflow-history-02",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-02/opencode"
+    },
+    {
+      "taskId": "devflow-history-02",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-02/v3"
+    },
+    {
+      "taskId": "devflow-history-03",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-03/v2"
+    },
+    {
+      "taskId": "devflow-history-03",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-03/opencode"
+    },
+    {
+      "taskId": "devflow-history-03",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-03/v3"
+    },
+    {
+      "taskId": "devflow-history-04",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-04/v2"
+    },
+    {
+      "taskId": "devflow-history-04",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-04/opencode"
+    },
+    {
+      "taskId": "devflow-history-04",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-04/v3"
+    },
+    {
+      "taskId": "devflow-history-05",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-05/v2"
+    },
+    {
+      "taskId": "devflow-history-05",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-05/opencode"
+    },
+    {
+      "taskId": "devflow-history-05",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-05/v3"
+    },
+    {
+      "taskId": "devflow-history-06",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-06/v2"
+    },
+    {
+      "taskId": "devflow-history-06",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-06/opencode"
+    },
+    {
+      "taskId": "devflow-history-06",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-06/v3"
+    },
+    {
+      "taskId": "devflow-history-07",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-07/v2"
+    },
+    {
+      "taskId": "devflow-history-07",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-07/opencode"
+    },
+    {
+      "taskId": "devflow-history-07",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-07/v3"
+    },
+    {
+      "taskId": "devflow-history-08",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-08/v2"
+    },
+    {
+      "taskId": "devflow-history-08",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-08/opencode"
+    },
+    {
+      "taskId": "devflow-history-08",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-08/v3"
+    },
+    {
+      "taskId": "devflow-history-09",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-09/v2"
+    },
+    {
+      "taskId": "devflow-history-09",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-09/opencode"
+    },
+    {
+      "taskId": "devflow-history-09",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-09/v3"
+    },
+    {
+      "taskId": "devflow-history-10",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-10/v2"
+    },
+    {
+      "taskId": "devflow-history-10",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-10/opencode"
+    },
+    {
+      "taskId": "devflow-history-10",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-10/v3"
+    },
+    {
+      "taskId": "devflow-history-11",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-11/v2"
+    },
+    {
+      "taskId": "devflow-history-11",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-11/opencode"
+    },
+    {
+      "taskId": "devflow-history-11",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-11/v3"
+    },
+    {
+      "taskId": "devflow-history-12",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-12/v2"
+    },
+    {
+      "taskId": "devflow-history-12",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-12/opencode"
+    },
+    {
+      "taskId": "devflow-history-12",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-12/v3"
+    },
+    {
+      "taskId": "devflow-history-13",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-13/v2"
+    },
+    {
+      "taskId": "devflow-history-13",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-13/opencode"
+    },
+    {
+      "taskId": "devflow-history-13",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-13/v3"
+    },
+    {
+      "taskId": "devflow-history-14",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-14/v2"
+    },
+    {
+      "taskId": "devflow-history-14",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-14/opencode"
+    },
+    {
+      "taskId": "devflow-history-14",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-14/v3"
+    },
+    {
+      "taskId": "devflow-history-15",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-15/v2"
+    },
+    {
+      "taskId": "devflow-history-15",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-15/opencode"
+    },
+    {
+      "taskId": "devflow-history-15",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-15/v3"
+    },
+    {
+      "taskId": "devflow-history-17",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-17/v2"
+    },
+    {
+      "taskId": "devflow-history-17",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-17/opencode"
+    },
+    {
+      "taskId": "devflow-history-17",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-17/v3"
+    },
+    {
+      "taskId": "devflow-history-19",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-19/v2"
+    },
+    {
+      "taskId": "devflow-history-19",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-19/opencode"
+    },
+    {
+      "taskId": "devflow-history-19",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-19/v3"
+    },
+    {
+      "taskId": "devflow-history-20",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-20/v2"
+    },
+    {
+      "taskId": "devflow-history-20",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-20/opencode"
+    },
+    {
+      "taskId": "devflow-history-20",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-20/v3"
+    },
+    {
+      "taskId": "devflow-history-21",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-21/v2"
+    },
+    {
+      "taskId": "devflow-history-21",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-21/opencode"
+    },
+    {
+      "taskId": "devflow-history-21",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-21/v3"
+    },
+    {
+      "taskId": "devflow-history-22",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-22/v2"
+    },
+    {
+      "taskId": "devflow-history-22",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-22/opencode"
+    },
+    {
+      "taskId": "devflow-history-22",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-22/v3"
+    },
+    {
+      "taskId": "devflow-history-23",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-23/v2"
+    },
+    {
+      "taskId": "devflow-history-23",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-23/opencode"
+    },
+    {
+      "taskId": "devflow-history-23",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-23/v3"
+    },
+    {
+      "taskId": "devflow-history-24",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-24/v2"
+    },
+    {
+      "taskId": "devflow-history-24",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-24/opencode"
+    },
+    {
+      "taskId": "devflow-history-24",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-24/v3"
+    },
+    {
+      "taskId": "devflow-history-25",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-25/v2"
+    },
+    {
+      "taskId": "devflow-history-25",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-25/opencode"
+    },
+    {
+      "taskId": "devflow-history-25",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-25/v3"
+    },
+    {
+      "taskId": "devflow-history-26",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-26/v2"
+    },
+    {
+      "taskId": "devflow-history-26",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-26/opencode"
+    },
+    {
+      "taskId": "devflow-history-26",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-26/v3"
+    },
+    {
+      "taskId": "devflow-history-27",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-27/v2"
+    },
+    {
+      "taskId": "devflow-history-27",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-27/opencode"
+    },
+    {
+      "taskId": "devflow-history-27",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-27/v3"
+    },
+    {
+      "taskId": "devflow-history-28",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-28/v2"
+    },
+    {
+      "taskId": "devflow-history-28",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-28/opencode"
+    },
+    {
+      "taskId": "devflow-history-28",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-28/v3"
+    },
+    {
+      "taskId": "devflow-history-29",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-29/v2"
+    },
+    {
+      "taskId": "devflow-history-29",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-29/opencode"
+    },
+    {
+      "taskId": "devflow-history-29",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-29/v3"
+    },
+    {
+      "taskId": "devflow-history-30",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-30/v2"
+    },
+    {
+      "taskId": "devflow-history-30",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-30/opencode"
+    },
+    {
+      "taskId": "devflow-history-30",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-30/v3"
+    },
+    {
+      "taskId": "devflow-history-31",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-31/v2"
+    },
+    {
+      "taskId": "devflow-history-31",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-31/opencode"
+    },
+    {
+      "taskId": "devflow-history-31",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-31/v3"
+    },
+    {
+      "taskId": "devflow-history-32",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-32/v2"
+    },
+    {
+      "taskId": "devflow-history-32",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-32/opencode"
+    },
+    {
+      "taskId": "devflow-history-32",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-32/v3"
+    },
+    {
+      "taskId": "devflow-history-34",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-34/v2"
+    },
+    {
+      "taskId": "devflow-history-34",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-34/opencode"
+    },
+    {
+      "taskId": "devflow-history-34",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-34/v3"
+    },
+    {
+      "taskId": "devflow-history-35",
+      "variant": "v2",
+      "engine": "native-v2",
+      "scopeId": "devflow-history-35/v2"
+    },
+    {
+      "taskId": "devflow-history-35",
+      "variant": "opencode",
+      "engine": "opencode",
+      "scopeId": "devflow-history-35/opencode"
+    },
+    {
+      "taskId": "devflow-history-35",
+      "variant": "v3",
+      "engine": "native-v3",
+      "scopeId": "devflow-history-35/v3"
+    }
+  ],
+  "followup": {
+    "source": "6b8faa50ed3cfc16d6003e52c237d327da166e70c19d9bc9793f3a4a93232f21",
+    "until": 45,
+    "purpose": "Post-exposure diagnostic with no retuning or retries inside this series. Not an independent release sample."
+  },
+  "inputs": {
+    "holdout": "b730b508222c3072af3ebe27e7d8ac33f2081d4cfd871206e0ad75e7d4d8151f",
+    "historical": "b4284a25b338525e0ccf54e825e48e3730706ea5082e2dc77db3d83a8c982c1c",
+    "public": "c657ba4f2fe61310d33d17366d828dbbf68ae83260102c5b340411b1cad90696",
+    "operator": "6f7a9802a24a585471f7343f3f6772e266eb64dc3c5c7880c4b717942a72d5dd"
+  },
+  "parentDigest": "725230d173d10b332848f9be7bc4477cac42c7e698e8eace7d51046fe8f47316",
+  "calibration": {
+    "chargedUpperBoundCny": 0
+  },
+  "gguf": {
+    "version": "e87f176479d0855a907a41277aca2f8ee7a09523",
+    "name": "Qwen3.5-4B-Q4_K_M.gguf",
+    "sha": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+    "bytes": 2740937888
+  },
+  "settings": [
+    "--offline",
+    "--no-webui",
+    "--no-slots",
+    "--no-mmproj",
+    "--no-context-shift",
+    "--host",
+    "127.0.0.1",
+    "--parallel",
+    "1",
+    "--ctx-size",
+    "131072",
+    "--threads",
+    "4",
+    "--cache-ram",
+    "512",
+    "--cache-type-k",
+    "q8_0",
+    "--cache-type-v",
+    "q8_0",
+    "--alias",
+    "qwen3.5-4b-local",
+    "--jinja",
+    "--reasoning",
+    "off",
+    "--chat-template-kwargs",
+    "{\"enable_thinking\":false}"
+  ],
+  "clients": {
+    "old": {
+      "client": "c8ec9d83f1cb8371f196b68565a2eedd37940fdefb194e3ae1743eaf138d8d71",
+      "support": "04ecb0cf52b875c7d750572f8b6b1896cce324bcc7c273fe785c99722cd38714",
+      "operator": "9239939689cbf7e5570c2b9b6c51ebfd13564c10d31a065aa8927e17a37ac57b"
+    },
+    "current": {
+      "client": "7ebb8eb7d63092ca2c637d239ef2aeb60f9a978bbdeb8eaba405f9d83fb461a0",
+      "support": "c8b8f122ce8234bca08d624e9fe2ccdf290ced30cd75d8c4da4ff23ddec10e8f",
+      "operator": "88b73a173f5b8465419f4412272a5feed79d76644a1388b3dbdb793e0469cdb6"
+    }
+  },
+  "closure": 1,
+  "temperature": 0.2,
+  "randomSeed": 719,
+  "serverHash": "9dc31a8a15f81b8f252e68d1918419e0bbbf5008bd42d00dd8721a58834e384a",
+  "opencodeHash": "195d811a91508d856a4d67b77d04d410193b194cf509e0ee85d45cb0fa572a11",
+  "frozenDigest": "3a3d74e565af3e07d3c05d511838cf4584c4fa99516100c8d12ffd4762e96320"
+}

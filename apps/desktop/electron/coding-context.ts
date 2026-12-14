@@ -67,7 +67,7 @@ export type RecalledMemory = {
   /** When the memory was recalled; later edits, deletions or a clear make it stale. */
   recalledAt: string
   /** What prompts render, in order. */
-  context: Array<{ id: string; revision: number; statement: string }>
+  context: Array<{ id: string; revision: number; statement: string; citedOnPass?: true; regressionOnPass?:true }>
   memories: CodingContextReceipt['memories']
   /** Recalled but not attached: over the item or byte budget. */
   omittedMemoryCount: number
@@ -94,14 +94,14 @@ export async function assertScopedMemoryCurrent(store: CodingMemoryStore, recall
 export async function recallScopedMemory(input: {
   store: CodingMemoryStore; projectId: string; userId: string; runtimeId: string; requestId: string
   /** `intents`: the separate asks in the user's own words (`splitRecallIntents`), each recalled beside `query`. */
-  query: string; intents?: readonly string[]; now: string; budget: MemoryRecallBudget; includeCompactConventions?: boolean; signal?: AbortSignal
+  query: string; intents?: readonly string[]; experience?: string; now: string; budget: MemoryRecallBudget; includeCompactConventions?: boolean; signal?: AbortSignal
 }): Promise<RecalledMemory> {
   const deadline = performance.now() + RECALL_DEADLINE_MS
   const scope = await executionScope({ store: input.store, projectId: input.projectId, userId: input.userId, runtimeId: input.runtimeId })
   const port = projectMemoryRecall.get(input.store)
   const projectMemory = await port?.recall({
     projectId: input.projectId, userId: input.userId, query: input.query, budget: input.budget, ...(input.signal ? { signal: input.signal } : {}),
-    ...(input.intents?.length ? { intents: input.intents } : {}),
+    ...(input.intents?.length ? { intents: input.intents } : {}), ...(input.experience && { experience: input.experience }),
   })
   if (!projectMemory) return { scope, runtimeId: input.runtimeId, recalledAt: input.now, context: [], memories: [], omittedMemoryCount: 0 }
   // The project recall port has already combined the Hindsight lists.
@@ -114,7 +114,8 @@ export async function recallScopedMemory(input: {
   const currentScope = await executionScope({ store: input.store, projectId: input.projectId, userId: input.userId, runtimeId: input.runtimeId })
   if (JSON.stringify(currentScope) !== JSON.stringify(scope)) throw new Error('Coding Context pairing changed during recall')
   return { scope, runtimeId: input.runtimeId, recalledAt: input.now,
-    context: selected.map(({ id, statement }) => ({ id, revision: 1, statement })),
+    context: selected.map(({ id, statement, citedOnPass, regressionOnPass }) => ({ id, revision: 1, statement,
+      ...(input.experience && citedOnPass === true ? { citedOnPass: true as const, ...(regressionOnPass === true && {regressionOnPass: true as const}) } : {}) })),
     memories: selected.map(({ id, contentDigest }) => ({ id, revision: 1, headVersion: 1, contentDigest })),
     omittedMemoryCount: candidates.length - selected.length,
     projectMemory: { degraded: projectMemory.degraded } }
@@ -126,14 +127,14 @@ export async function recallScopedMemory(input: {
  * conventions the request never mentions, which recall by the request cannot find.
  */
 export async function recallCodingMemory(input: {
-  store: CodingMemoryStore; run: WorkflowRun; codingRunId: string; userId: string; query: string; intents?: readonly string[]; now: string
+  store: CodingMemoryStore; run: WorkflowRun; codingRunId: string; userId: string; query: string; intents?: readonly string[]; experience?: string; now: string
 }): Promise<RecalledMemory> {
   const deadline = performance.now() + RECALL_DEADLINE_MS
   const recalled = await recallScopedMemory({
     store: input.store, projectId: input.run.projectId, userId: input.userId,
     runtimeId: `agent-runtime-coding-${input.codingRunId}`,
     requestId: `coding-memory-${codingPromptDigest(input.codingRunId).slice(0, 32)}`,
-    query: input.query, ...(input.intents ? { intents: input.intents } : {}), now: input.now, budget: CODING_MEMORY_RECALL_BUDGET,
+    query: input.query, ...(input.intents ? { intents: input.intents } : {}), ...(input.experience && { experience: input.experience }), now: input.now, budget: CODING_MEMORY_RECALL_BUDGET,
   })
   if (!recalled.projectMemory) return recalled
   const conventions = await projectMemoryRecall.get(input.store)?.conventions?.({ projectId: input.run.projectId, userId: input.userId, deadline })

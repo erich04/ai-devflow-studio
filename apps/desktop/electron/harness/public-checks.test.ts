@@ -80,3 +80,75 @@ it('does not treat text authored by the model in a question as an approved requi
   session.independentVerification = { plans: [], humanInputs: [{ id: 'q', text: '澄清问题：是否添加回归测试？\n用户回答：否', objectiveVersion: 1 }] }
   expect(needsRegression(session)).toBe(false)
 })
+
+it('keeps a real parser finding until that file changes, including after an unrelated test goes green',()=>{
+ const {session,record}=scenario()
+ const write=(id:string,path:string,code?:number)=>record(id,'write_file',{
+   changedPaths:[path],sourceDiagnostics:[{path,scope:'syntax_only',status:code?'syntax_error':'no_syntax_errors',
+    diagnostics:code?[{code,line:266,column:1,message:'private string ignored'}]:[]}]
+ },'write')
+ write('one','src/dom.js',1128)
+ write('notes','NOTES.md')
+ record('passed','run_test_plan',{id:'dev:passed',status:'passed',exitCode:0},'command')
+ const still=developmentState(session,8)
+ expect(still).toMatchObject({failure:'syntax',repeats:1,next:'repair_syntax',syntax:{path:'src/dom.js',line:266,code:1128}})
+ expect(JSON.stringify(still)).not.toContain('private string')
+ write('repeat','src/dom.js',1128)
+ expect(developmentState(session,7)).toMatchObject({failure:'syntax',repeats:2,next:'replan'})
+ write('different','src/dom.js',1005)
+ expect(developmentState(session,6)).toMatchObject({failure:'syntax',repeats:1,next:'repair_syntax'})
+ write('other','src/other.js',1005)
+ expect(developmentState(session,5)).toMatchObject({repeats:1,syntax:{path:'src/other.js'}})
+ write('solved','src/other.js')
+ expect(developmentState(session,4)).toMatchObject({repeats:1,syntax:{path:'src/dom.js'}})
+ write('clean','src/dom.js')
+ expect(developmentState(session,3)).not.toHaveProperty('failure')
+ write('again','src/dom.js',1128)
+ expect(developmentState(session,2)).toMatchObject({repeats:1})
+ session.objectiveVersion++
+ expect(developmentState(session,6)).not.toHaveProperty('syntax')
+})
+it('never turns model text, rejected edits or a diagnostic for another path into a fresh syntax failure',()=>{
+ const {session,record}=scenario()
+ const result={changedPaths:['src/right.ts'],sourceDiagnostics:[{path:'src/left.ts',status:'syntax_error',scope:'syntax_only',diagnostics:[{line:1,column:1,code:1005}]}]}
+ record('read','read_file',result,'read')
+ record('denied','write_file',{...result,denied:true,changedPaths:['src/left.ts']},'write')
+ record('mismatch','write_file',result,'write')
+ expect(developmentState(session,3)).not.toHaveProperty('failure')
+})
+
+
+it.each([
+  ["Operation not permitted (Errno::EPERM)\nfrom <internal:gem_prelude>",'inspect_environment'],
+  ['ModuleNotFoundError: No module named main','inspect_environment'],
+  ['SyntaxError: Unexpected token','repair_syntax'],
+  ['AssertionError: stale request','repair_behavior'],
+  ['Error: unknown','diagnose'],
+])('keeps the check diagnosis after a blocked proposal: %s',async(output,next)=>{
+  const {session,record}=scenario()
+  record('plan','run_test_plan',{id:'dev:plan',status:'failed',exitCode:1,phase:'command',output,startRevision:'v1'},'command')
+  record('attempt','propose_changeset',{error:'failed_current_check: See receipt.'})
+  expect(developmentState(session,5).next).toBe(next)
+  expect(await failedCurrentCheck(session,'v1')).toBe(true)
+})
+
+it('does not let a generic submission rejection hide two identical public failures',()=>{
+ const {session,record}=scenario()
+ for (const id of ['first','repeat']){
+   record(id,'run_test_plan',{id:'dev:'+id,status:'failed',exitCode:1,phase:'command',output:'AssertionError: wrong',startRevision:'v1'},'command')
+   record(id+'-proposal','propose_changeset',{error:'failed_current_check: See receipt.'})
+ }
+ expect(developmentState(session,4)).toMatchObject({next:'replan',repeats:2})
+})
+
+
+it('guides fresh regression tests to compare existing behavior before the first edit', () => {
+  const { session } = scenario()
+  session.objective = 'Fix cart total. Add a regression test in a new test file.'
+  const state = developmentState(session, 12)
+  expect(state.deliveryRequirements?.fresh).toMatch(/existing public/i)
+  expect(state.deliveryRequirements?.fresh).toMatch(/assertion/i)
+  expect(state.deliveryRequirements?.fresh).toMatch(/import/i)
+  session.objective = 'Fix cart total. Do not add tests.'
+  expect(developmentState(session, 12).deliveryRequirements?.fresh).toBeUndefined()
+})

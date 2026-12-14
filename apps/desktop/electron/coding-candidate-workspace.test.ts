@@ -5,7 +5,7 @@ import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { afterEach, expect, it } from 'vitest'
-import { CodingCandidateWorkspace, codingDigest, codingRelativePath } from './coding-candidate-workspace'
+import { CodingCandidateWorkspace, codingDigest, codingRelativePath, snapshotCodingTree } from './coding-candidate-workspace'
 import { applyAndVerifyCodingRevision, recoverCodingDelivery } from './coding-evidence-v3'
 
 const directories: string[] = []
@@ -169,3 +169,47 @@ it('re-hashes only changed files, never freezes from the cache, starts cold afte
   await writeFile(path.join(reopened.candidatePath, 'zz-large.bin'), Buffer.alloc(32 * 1024 * 1024 + 1))
   for (const observe of [() => reopened.inspect(), () => reopened.inspectCached()]) await expect(observe()).rejects.toThrow('Cannot establish complete coding manifest: capacity exceeded')
 }, 20_000)
+
+
+it('bounds simultaneous blob writes and drains failures before the snapshot owner can clean up', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'devflow-blob-writes-'))
+  directories.push(directory)
+  for (let i = 0; i < 21; i++) await writeFile(path.join(directory, 'f' + i), String(i % 5))
+  const expected = await snapshotCodingTree(directory, [])
+  let active = 0, calls = 0, peak = 0
+  const store = async () => {
+    calls++
+    peak = Math.max(peak, ++active)
+    await new Promise(resolve => setImmediate(resolve))
+    active--
+  }
+  expect(await snapshotCodingTree(directory, [], store)).toEqual(expected)
+  expect(calls).toBe(21)
+  expect(peak).toBeGreaterThan(1)
+  expect(peak).toBeLessThanOrEqual(4)
+  expect(active).toBe(0)
+  calls = 0
+  await expect(snapshotCodingTree(directory, [], async () => {
+    if (!calls) { calls++; throw new Error('disk write failed') }
+    await store()
+  })).rejects.toThrow('disk write failed')
+  expect(active).toBe(0)
+  expect(calls).toBeLessThanOrEqual(4)
+})
+
+
+it('keeps the reserved directory empty on a manifest mismatch and never overlays an existing destination', async () => {
+  const { workspace } = await fixture()
+  const base = workspace.identity.base
+  const failed = path.join(workspace.root, 'bad-manifest')
+  await expect(workspace.materialize({ ...base, digest: 'f'.repeat(64) }, failed)).rejects.toThrow(/mismatch/)
+  expect((await snapshotCodingTree(failed, [])).files).toEqual([])
+  await expect(lstat(path.join(failed, '.git'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await writeFile(path.join(failed, 'kept.txt'), 'untouched')
+  await expect(workspace.materialize(base, failed)).rejects.toMatchObject({ code: 'EEXIST' })
+  expect(await readFile(path.join(failed, 'kept.txt'), 'utf8')).toBe('untouched')
+  const good = path.join(workspace.root, 'standalone')
+  await workspace.materialize(base, good)
+  expect(await snapshotCodingTree(good, base.excludedPaths)).toEqual(base)
+  expect((await promisify(execFile)('git', ['-C', good, 'status', '--porcelain'])).stdout).toBe('')
+})
