@@ -88,7 +88,7 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const suggested = repair ?? step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
   const experience = experienceAdvice(session,destination)
   const counterexamples = relevantProbes(session)
-  return { ...suggested, ...(newFailure && failure === 'assertion' && { action: newFailure.action }), ...(outstanding && {syntax:outstanding.location}), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {
+  return { ...suggested, ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(outstanding && {syntax:outstanding.location}), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {
     next: 'clarify' as const, action: 'Confirm which conflicting directive applies before editing.',
   }), ...(failure && { failure, repeats }), reads: sources.size, changedFiles: touched.size,
     ...(checked && { publicRun: delivery?.publicRun ?? 'passed, pending independent verification' }),

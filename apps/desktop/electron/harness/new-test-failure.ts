@@ -9,7 +9,7 @@ type PublicCheck = ReturnType<typeof checks>[number]
 // Advisory only. Never reuse a command result across revisions. Compare
 // assertion details from the Node spec reporter, ignoring elapsed times
 // and stack frames, only for a complete set of failures in the new tests.
-function observation(receipts: CodingToolReceipt[], run: PublicCheck) {
+function report(receipts: CodingToolReceipt[], run: PublicCheck) {
   if (run.failure !== 'assertion') return
   const terminal = observedSelection(receipts, run)
   const launch = row(receipts[run.index]?.result)
@@ -21,28 +21,67 @@ function observation(receipts: CodingToolReceipt[], run: PublicCheck) {
   )
     return
   const [summary, ...blocks] = output.slice(0, 8192).replaceAll('\r\n', '\n').split('\ntest at ')
-  if (
-    !summary?.endsWith('✖ failing tests:\n') ||
-    !blocks.length ||
-    Number(/^ℹ fail (\d+)$/mu.exec(summary)?.[1]) !== blocks.length
-  )
-    return
+  if (!summary?.endsWith('✖ failing tests:\n') || !blocks.length) return
+  const count = Number(/^ℹ fail (\d+)$/mu.exec(summary)?.[1])
+  if (!Number.isSafeInteger(count) || count < blocks.length) return
+  return { blocks, count, files: launch.candidateTests, selection: launch.selectionDigest }
+}
+
+function assertionFile(location?: string, title?: string, error?: string) {
+  if (title?.startsWith('✖ ') && error?.startsWith('  AssertionError [ERR_ASSERTION]'))
+    return /^([^:]+):\d+:\d+$/u.exec(location ?? '')?.[1]
+}
+
+function observation(parsed: ReturnType<typeof report>) {
+  if (!parsed || parsed.count !== parsed.blocks.length) return
+  const { blocks, files, selection } = parsed
   const details = []
   for (const block of blocks) {
     const stack = block.indexOf('\n      at ')
     if (stack < 0) return
     const [location, title, ...assertion] = block.slice(0, stack).split('\n')
-    const file = /^([^:]+):\d+:\d+$/u.exec(location ?? '')?.[1]
-    if (
-      !file ||
-      !launch.candidateTests.includes(file) ||
-      !title?.startsWith('✖ ') ||
-      !assertion[0]?.startsWith('  AssertionError [ERR_ASSERTION]')
-    )
-      return
+    const file = assertionFile(location, title, assertion[0])
+    if (!file || !title || !files.includes(file)) return
     details.push([location, title.replace(/ \(\d+(?:\.\d+)?ms\)$/u, ''), assertion])
   }
-  return codingDigest(JSON.stringify([launch.selectionDigest, run.status, details]))
+  return codingDigest(JSON.stringify([selection, details]))
+}
+
+// Advice only. A complete previous report identified failures in added
+// tests alone. On the next revision one visible original assertion is
+// enough to investigate, even when other failures span multiple pages.
+function originalNowFails(
+  receipts: CodingToolReceipt[],
+  previous: PublicCheck | undefined,
+  last: PublicCheck,
+  files: readonly string[],
+  current: NonNullable<ReturnType<typeof report>>,
+) {
+  if (!previous || previous.digest === last.digest || last.failure !== 'assertion') return
+  const before = row(receipts[previous.index]?.result)
+  const after = row(receipts[last.index]?.result)
+  if (
+    before?.controlsPreserved !== true ||
+    after?.controlsPreserved !== true ||
+    after.implementationChanged !== true ||
+    before.selectionDigest !== after.selectionDigest ||
+    JSON.stringify(before.candidateTests) !== JSON.stringify(after.candidateTests) ||
+    !observation(report(receipts, previous))
+  )
+    return
+  for (const block of current.blocks) {
+    const file = assertionFile(...block.split('\n', 3))
+    if (file && files.includes(file)) {
+      return {
+        replan: true,
+        repeats: 1,
+        action:
+          'The previous run reported failures only in your new tests. An original test now fails too. Read ' +
+          redactSensitiveText(file).value +
+          ' and compare the last implementation change with the requirement. Restore the behavior that was lost. Check whether your new expectation contradicts the requirement. Do not weaken coverage. Rerun the saved tests.',
+      }
+    }
+  }
 }
 
 export function newTestFailure(session: NativeCodingSession, receipts: CodingToolReceipt[], runs: PublicCheck[]) {
@@ -51,10 +90,12 @@ export function newTestFailure(session: NativeCodingSession, receipts: CodingToo
   if (!last || !binding?.includeNewTests || !binding.executionGranted) return
   const suite = testSelection(binding.context.project.testCommand)
   if (suite?.runner !== 'node') return
-  const key = observation(receipts, last)
-  if (!key) return
+  const current = report(receipts, last)
+  if (!current) return
+  const key = observation(current)
+  if (!key) return originalNowFails(receipts, runs.at(-2), last, suite.files, current)
   let repeats = 1
-  for (let i = runs.length - 2; i >= 0 && observation(receipts, runs[i]!) === key; i--) repeats++
+  for (let i = runs.length - 2; i >= 0 && observation(report(receipts, runs[i]!)) === key; i--) repeats++
   // The filename comes from the authorized command. Never copy a test
   // title, a diagnostic, or another instruction from logs into the prompt.
   const example = redactSensitiveText(suite.files[0]!).value
@@ -64,5 +105,5 @@ export function newTestFailure(session: NativeCodingSession, receipts: CodingToo
     example +
     ' and compare its calls with yours. Trace the inputs and expected values step by step against the requirement. ' +
     'Fix the implementation or a mistaken test assumption with evidence. Do not weaken or remove coverage. Rerun the saved tests.'
-  return { repeats, action }
+  return { repeats, action, replan: repeats > 1 }
 }

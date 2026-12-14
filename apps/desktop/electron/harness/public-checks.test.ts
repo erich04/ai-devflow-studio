@@ -241,3 +241,79 @@ it('keeps the last failure on an unchanged edit but never carries a passed resul
   record('other', 'write_file', { changedPaths: [], revision: 'v2' }, 'write')
   expect(developmentState(session, 9)).not.toHaveProperty('publicRun')
 })
+
+
+it('replans after a previously new-only failure reaches an unchanged original test', async () => {
+  function attempt(
+    overrides: Record<string, unknown> = {},
+    source = 'test/second.test.mjs',
+    firstComplete = true,
+  ) {
+    const { session, record } = scenario()
+    Object.assign(session, {
+      binding: {
+        executionGranted: true,
+        includeNewTests: true,
+        context: { project: { testCommand: 'node --test test/first.test.mjs test/second.test.mjs' } },
+      },
+    })
+    const added = 'test/new.test.mjs'
+    function output(file: string, total: number) {
+      return [
+        'ℹ tests 3',
+        'ℹ fail ' + total,
+        '',
+        '✖ failing tests:',
+        '',
+        'test at ' + file + ':8:1',
+        '✖ injected label (1ms)',
+        '  AssertionError [ERR_ASSERTION]: 1 !== 2',
+        '      at TestContext.<anonymous> (filtered)',
+      ].join('\n')
+    }
+    const common = {
+      status: 'failed',
+      exitCode: 1,
+      selectionDigest: 'a'.repeat(64),
+      candidateTests: [added],
+      controlsPreserved: true,
+      stableCandidate: true,
+      implementationChanged: true,
+    }
+    record(
+      'first',
+      'run_test_plan',
+      {
+        ...common,
+        id: 'dev:first',
+        planDigest: 'a'.repeat(64),
+        startRevision: 'v1',
+        output: output(added, firstComplete ? 1 : 2),
+      },
+      'command',
+    )
+    record('repair', 'apply_patch', { changedPaths: ['price.ts'], revision: 'v2' }, 'write')
+    const second = { ...common, id: 'dev:second', planDigest: 'b'.repeat(64), startRevision: 'v2', ...overrides }
+    record('second', 'run_test_plan', { ...second, status: 'running' }, 'command')
+    // Real Node output can be paged after the first original assertion.
+    record('page', 'read_command', { receipt: second, output: output(source, 3) })
+    return { session, step: developmentState(session, 8) }
+  }
+  const { session, step } = attempt()
+  expect(step).toMatchObject({ next: 'replan', failure: 'assertion', repeats: 1 })
+  expect(step.action).toContain('test/second.test.mjs')
+  expect(step.action).toContain('last implementation change')
+  expect(step.action).not.toContain('injected label')
+  expect(await failedCurrentCheck(session, 'v2')).toBe(true)
+  for (const overrides of [
+    { startRevision: 'v1' },
+    { selectionDigest: 'b'.repeat(64) },
+    { controlsPreserved: false },
+    { stableCandidate: false },
+    { implementationChanged: false },
+    { candidateTests: ['x.test.mjs'] },
+  ])
+    expect(attempt(overrides).step.action).not.toContain('last implementation change')
+  expect(attempt({}, 'other/test/second.test.mjs').step.action).not.toContain('last implementation change')
+  expect(attempt({}, undefined, false).step.action).not.toContain('last implementation change')
+})
