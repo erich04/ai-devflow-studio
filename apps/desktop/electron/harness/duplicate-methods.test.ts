@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { codingDigest } from '../coding-candidate-workspace'
-import { reviewCodingSource } from '../coding-source-diagnostics'
+import { reviewCodingChange, reviewCodingSource } from '../coding-source-diagnostics'
 
 const check = (source: string, path = 'next.ts') =>
   reviewCodingSource(path, Buffer.from(source), codingDigest(source))
@@ -57,4 +57,42 @@ it('keeps a directive on another line or inside a string from hiding a duplicate
   expect(
     check('class C {\n // @ts-expect-error\n f(){}\n // @ts-expect-error\n f(){}\n}').duplicate,
   ).toBeUndefined()
+})
+
+it.each([
+  "f(){} 'f'(){}",
+  "2(){} '2'(){}",
+  "['f'](){} f(){}",
+  '#p(){} #p(){}',
+  'f(){}\n // comment mentions @ts-ignore\n f(){}',
+  'f(){}\n // @ts-expect-error\n f(){}',
+])('finds statically identical names without honoring comments that do not suppress both errors (%s)', (body) => {
+  expect(check('class C { ' + body + ' }').duplicate).toBeDefined()
+})
+
+it('does not confuse a private name with a string literal or a static body with an instance member', () => {
+  expect(check("class C { #f(){} '#f'(){} static 'g'(){} g(){} }").duplicate).toBeUndefined()
+  expect(check('// this example mentions @ts-nocheck\nclass C { f(){} f(){} }').duplicate).toBeDefined()
+})
+
+it('compares the number of bodies and returns no names or unrelated baseline conflicts', async () => {
+  const before = Buffer.from('class SensitiveClass {\n  hidden() {}\n  hidden() {}\n}\n')
+  const base = { size: before.length, hash: codingDigest(before) }
+  const compare = async (source: string) =>
+    reviewCodingChange('main.ts', Buffer.from(source), codingDigest(source), base, async (hash) => {
+      expect(hash).toBe(base.hash)
+      return before
+    })
+  const shifted = await compare('const v=0\n' + before.toString())
+  expect(shifted.duplicate).toBeUndefined()
+  const added = await compare(before.toString().replace('\n}\n', "\n  'hidden'() {}\n}\n"))
+  expect(added.duplicate).toMatchObject({ first: { line: 2 }, second: { line: 4 } })
+  expect(JSON.stringify(added)).not.toMatch(/SensitiveClass|hidden/)
+  const clean = Buffer.from('export class C { f() {} }')
+  let loaded = false
+  await reviewCodingChange('main.ts', clean, codingDigest(clean), base, async () => {
+    loaded = true
+    return before
+  })
+  expect(loaded).toBe(false)
 })

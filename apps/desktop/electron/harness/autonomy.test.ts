@@ -449,3 +449,35 @@ it('separates a newly introduced duplicate from a pre-existing one in an edited 
   )
   expect(unrelated.inputs).toHaveLength(2)
 })
+
+
+it('compares duplicates by class and method instead of exempting a file with a different conflict', async () => {
+  const path = 'state.ts'
+  const a = 'export class A { pick() {} pick() {} }\n'
+  const b = 'export class B { pick() {} }\n'
+  const clean = 'export class A { pick() {} }\n'
+  const broken = "export class B {\n  pick() {}\n  'pick'() {}\n}\n"
+  const original = a + b
+  const candidate = a + broken
+  const moved = clean + broken
+  const fixed = clean + b
+  const result = await exercise(
+    'Fix the existing duplicate and keep one implementation on each class.',
+    [
+      write('second-conflict', path, candidate, original),
+      propose('still-broken'),
+      write('moved', path, moved, candidate),
+      propose('still-broken-again'),
+      write('fixed', path, fixed, moved),
+      propose('ready'),
+    ],
+    undefined,
+    { [path]: original },
+  )
+  expect(result.inputs[2]).toContain('duplicate_implementation')
+  expect(result.inputs[4]).toContain('duplicate_implementation')
+  expect(result.receipts.find((r) => r.id === 'second-conflict')?.result).toMatchObject({
+    duplicateMethods: [{ first: { line: 3 }, second: { line: 4 } }],
+  })
+  expect(result.files).toContainEqual(expect.objectContaining({ path, hash: codingDigest(fixed) }))
+})

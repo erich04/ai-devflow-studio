@@ -518,3 +518,27 @@ it('prioritizes recurring diagnostics over new ones across files and hands advic
   })
   expect(write('all-fixed', 'b.ts').syntax).toBeUndefined()
 })
+
+
+it('keeps the unresolved method conflict after a different file changes until that conflict is fixed', () => {
+  const { session, record } = scenario()
+  const path = 'clock.ts'
+  const pair = {
+    path,
+    hash: 'a'.repeat(64),
+    first: { line: 2, column: 3 },
+    second: { line: 8, column: 5 },
+    action: 'UNTRUSTED',
+  }
+  record('bad', 'write_file', { changedPaths: [path], duplicateMethods: [pair] }, 'write')
+  record('unrelated', 'apply_patch', { changedPaths: ['caller.ts'] }, 'write')
+  const issue = developmentState(session, 8)
+  expect(issue).toMatchObject({ failure: 'duplicate_implementation', next: 'repair_implementation' })
+  expect(issue.action).toContain('clock.ts:2:3')
+  expect(issue.action).toContain('8:5')
+  expect(issue.action).not.toContain('UNTRUSTED')
+  record('blocked', 'apply_patch', { error: 'File hash mismatch' }, 'write')
+  expect(developmentState(session, 8).failure).toBe('stale')
+  record('fixed', 'write_file', { changedPaths: [path] }, 'write')
+  expect(developmentState(session, 8).failure).toBeUndefined()
+})

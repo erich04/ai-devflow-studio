@@ -40,7 +40,7 @@ import { baselineCallWarning } from './harness/baseline-calls'
 import { publicEntryPoints } from './harness/entry-points'
 import { suggestReadingRanges } from './harness/reading-ranges'
 import { initialImpact, traceImpact } from './harness/impact'
-import { reviewCodingSource } from './coding-source-diagnostics'
+import { reviewCodingChange } from './coding-source-diagnostics'
 import { codingExtensionNames, type createCodingExtensions } from './native-coding-extensions'
 
 // Keep process identities, host paths, arguments and private recovery details
@@ -219,11 +219,14 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       if (edit.afterHash === null) await workspace.remove(edit.path, edit.beforeHash!)
       else await workspace.write(edit.path, edit.encoding === 'base64' ? Buffer.from(edit.content!, 'base64') : edit.content!, edit.beforeHash, edit.mode)
     }
-    const reviews = effect.edits.flatMap(edit => {
-      if (edit.afterHash === null) return []
+    const reviews = []
+    for (const edit of effect.edits) {
+      if (edit.afterHash === null) continue
       const bytes = edit.encoding === 'base64' ? Buffer.from(edit.content!, 'base64') : Buffer.from(edit.content!)
-      return [reviewCodingSource(edit.path, bytes, edit.afterHash)]
-    })
+      const before = workspace.identity.base.files.find(file => file.path === edit.path)
+      reviews.push(await reviewCodingChange(edit.path, bytes, edit.afterHash, before,
+        hash => workspace.blob(hash).catch(() => undefined)))
+    }
     const sourceDiagnostics = reviews.flatMap(r => r.syntax ? [r.syntax] : [])
     const duplicateMethods = reviews.flatMap(r => r.duplicate ? [r.duplicate] : [])
     // Compare durable before/after values. During crash recovery a real edit

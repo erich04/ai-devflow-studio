@@ -2,7 +2,7 @@ import { fileEdits, textEdits } from './file-edits'
 import { deliveryAdvice } from './delivery-repair'
 import { SyntaxHistory } from './syntax-history'
 import { experienceAdvice } from './experience'
-import { decideDevelopment, type DevelopmentFailure, type NativeConversationRequest } from '@ai-devflow/shared'
+import { decideDevelopment, redactSensitiveText, type DevelopmentFailure, type NativeConversationRequest } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
 import { testDelivery, needsRegression, relevantProbes } from './instructions'
 import { nextCheck } from './next-check'
@@ -17,9 +17,23 @@ function errorKind(value: string): DevelopmentFailure | undefined {
   if (value.startsWith('failed_current_check')) return 'command'
 }
 
+// Retain only verified locations, never raw feedback from the tool or compiler.
+function methodLocations(value: unknown) {
+  const pair = row(value)
+  if (!pair || typeof pair.path !== 'string' || typeof pair.hash !== 'string' || !/^[a-f0-9]{64}$/u.test(pair.hash)) return
+  const point = (item: unknown) => {
+    const p = row(item)
+    if (p && typeof p.line === 'number' && Number.isSafeInteger(p.line) && p.line > 0 &&
+        typeof p.column === 'number' && Number.isSafeInteger(p.column) && p.column > 0) return p.line + ':' + p.column
+  }
+  const first = point(pair.first), second = point(pair.second)
+  if (first && second) return { path: pair.path, first, second }
+}
+
 export function developmentState(session: NativeCodingSession, remaining: number, destination: 'conversation' | 'desktop' = 'conversation') {
   const receipts = completed(session)
   const syntaxHistory = new SyntaxHistory()
+  const conflicts = new Map<string, NonNullable<ReturnType<typeof methodLocations>>>()
   const publicChecks = checks(session, receipts)
   const last = publicChecks.at(-1)
   const sources = new Set<string>(), touched = new Set<string>()
@@ -62,9 +76,14 @@ export function developmentState(session: NativeCodingSession, remaining: number
       syntaxHistory.update(data.changedPaths,data.sourceDiagnostics)
       priorIssue = ''
       const changed = data.changedPaths
-      if (Array.isArray(changed) && Array.isArray(data.duplicateMethods) &&
-          data.duplicateMethods.some(item => typeof item?.path === 'string' && changed.includes(item.path))) {
-        observeFailure('duplicate_implementation', index, JSON.stringify(data.duplicateMethods))
+      if (Array.isArray(changed)) {
+        for (const path of changed) if (typeof path === 'string') conflicts.delete(path)
+        if (Array.isArray(data.duplicateMethods)) for (const item of data.duplicateMethods) {
+          const pair = methodLocations(item)
+          if (!pair || !changed.includes(pair.path)) continue
+          conflicts.set(pair.path, pair)
+          observeFailure('duplicate_implementation', index, JSON.stringify(pair))
+        }
       }
     }
   }
@@ -83,6 +102,11 @@ export function developmentState(session: NativeCodingSession, remaining: number
     failure='syntax'
     repeats=outstanding.repeats
   }
+  const conflict = conflicts.values().next().value
+  if (!failure && conflict) {
+    failure = 'duplicate_implementation'
+    repeats = 1
+  }
   const checked = !!latestCheck && observedPass(receipts, latestCheck)
   const stale = !!latestCheck?.passed && !checked
   const requested = testDelivery(session)
@@ -93,7 +117,10 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const suggested = repair ?? step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
   const experience = experienceAdvice(session,destination)
   const counterexamples = relevantProbes(session)
-  return { ...suggested, ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(outstanding && { syntax: {
+  const method = failure === 'duplicate_implementation' && conflict
+    ? { action: suggested.action + ' Check ' + redactSensitiveText(conflict.path).value + ':' + conflict.first + ' and ' + conflict.second + '.' }
+    : undefined
+  return { ...suggested, ...method, ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(outstanding && { syntax: {
       ...outstanding.location, repeats: outstanding.repeats,
       ...(syntaxHistory.pendingFiles > 1 && { pendingFiles: syntaxHistory.pendingFiles }),
     } }), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {
