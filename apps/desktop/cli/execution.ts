@@ -333,6 +333,7 @@ export async function execute(
 
 function view(snapshot: CodingHarnessSnapshot) {
   const {
+    development,
     codingRunId,
     version,
     status,
@@ -363,6 +364,7 @@ function view(snapshot: CodingHarnessSnapshot) {
     policy,
   } = snapshot
   return {
+    development,
     codingRunId,
     version,
     status,

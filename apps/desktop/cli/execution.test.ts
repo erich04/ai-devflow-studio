@@ -435,7 +435,12 @@ it.skipIf(process.platform !== 'darwin').each(executions)(
         }
         const limited = await cli('status', '--run', initial.id)
         const held = await approve(limited.version, review.revision!.digest)
-        expect(held).toMatchObject({ status: 'paused', pauseReason: 'task_limit' })
+        expect(held).toMatchObject({
+          status: 'paused',
+          pauseReason: 'task_limit',
+          development: { next: expect.any(String), changedFiles: 1 },
+        })
+        expect(await cli('status', '--run', initial.id)).toMatchObject({ development: { changedFiles: 1 } })
         const extend = (v: number) =>
           cli('extend', '--run', initial.id, '--version', String(v), '--max-active-ms', '3600000')
         await expect(extend(limited.version)).rejects.toThrow()

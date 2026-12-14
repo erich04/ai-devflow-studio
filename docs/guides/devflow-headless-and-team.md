@@ -111,7 +111,8 @@ Python 用标准库 `unittest.TestCase`，测试路径要能按模块导入。Ru
 
 ## 暂停与恢复
 
-- 读取 `pauseReason`、`question`、`permission` 和 `children`。对子任务的问答或权限决定使用 `--child` 选择具体任务。执行权限只对当前操作生效。
+- 读取 `pauseReason`、`question`、`permission` 和 `children`。主任务的 `development.next` 给出下一步建议。若 `development.syntax` 存在，可查看上次写入时未解决错误的路径、行列、编号和出现次数。
+- 对子任务的问答或权限决定使用 `--child` 选择具体任务。执行权限只对当前操作生效。
 - 需要澄清时用 `reply`，目标变化时用 `steer`。继续前重新确认目标与版本。任务闲置时可用 `pause`。同一任务一次只允许一个进程写入。任务在前台运行时，在原终端按 Ctrl+C 请求停止，等待进程退出，再读一次 `status`。若请求结果不确定，先对账。已经停在可恢复状态时，用 `resume` 继续。
 - 若根任务显示 `authorization_expired`，使用 `renew --run "$run_id" --version "$version"` 续签执行授权。若显示 `task_limit`，先读取 `limits`，再按需用 `extend --run "$run_id" --version "$version" --max-steps 120 --max-active-ms 5400000` 增加步数或活动时间。示例把上限设为 120 步和 90 分钟。参数为新的总上限，未提供的保留原值。至少提高一项，不能降低另一项。
 - 续签或增加执行时间不会扩大模型请求次数与费用预算，也不会自动执行、批准或重新提交。读回新版本，再发起 `resume`。若恢复到评审，请重新查看差异。

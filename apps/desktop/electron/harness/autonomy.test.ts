@@ -341,6 +341,7 @@ it('shows the shifted parser error before approval and clears it only after a va
     propose('first'),
     write('two', path, shifted, broken),
     propose('second'),
+    call('missing-context', 'apply_patch', { path, expectedHash: codingDigest(shifted), before: 'absent', after: '' }),
     write('three', path, fixed, shifted),
     propose('done'),
   ]
@@ -364,7 +365,7 @@ it('shows the shifted parser error before approval and clears it only after a va
   try {
     await fixture.authorize()
     await fixture.executor.settled('coding')
-    expect(views.map((view) => view.revision)).toEqual(Array(6).fill(undefined))
+    expect(views.map((view) => view.revision)).toEqual(Array(7).fill(undefined))
     expect(views[2]?.development).toMatchObject({
       next: 'repair_syntax',
       syntax: { path, line: 266, code: 1128, column: 1, repeats: 1 },
@@ -374,7 +375,12 @@ it('shows the shifted parser error before approval and clears it only after a va
       syntax: { path, line: 267, code: 1128, column: 1, repeats: 2 },
     })
     expect(requests[4]).toContain('replan')
-    expect(views[5]?.development).not.toHaveProperty('syntax')
+    expect(views[5]?.development).toMatchObject({
+      next: 'refresh',
+      syntax: { path, line: 267, code: 1128, column: 1, repeats: 2 },
+    })
+    expect(requests[5]).toContain('Patch context')
+    expect(views[6]?.development).not.toHaveProperty('syntax')
     const session = await fixture.store.getNativeCodingSession('native-coding')
     expect(session?.status).toBe('review')
     expect(session?.revisions).toHaveLength(1)
