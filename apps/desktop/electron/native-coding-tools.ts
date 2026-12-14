@@ -17,7 +17,7 @@ import { extendedTestPlan } from './harness/extra-tests'
 import { privateCodingInput, excludedCodingInput } from './harness/input-policy'
 import { createAgentRuntime, resumeAgentRuntime, requestAgentAction, validateNativeToolValue, redactSensitiveValue, type AgentRuntimeScope, type NativeToolDefinition, type NativeToolJsonSchema } from '@ai-devflow/shared'
 import { createNativeToolRegistry, digestNativeToolValue, NativeToolExecutionError, type NativeToolRegistration } from './native-tool-registry'
-import { CodingCandidateWorkspace, atomicCodingFile, codingDigest, codingFilePath, codingRelativePath, codingManifestChanges, snapshotCodingTree } from './coding-candidate-workspace'
+import { CodingCandidateWorkspace, atomicCodingFile, codingDigest, isBinaryContent, codingFilePath, codingRelativePath, codingManifestChanges, snapshotCodingTree } from './coding-candidate-workspace'
 import { CodingCommandRunner, type CodingCommandPlan, type CodingCommandReceipt } from './coding-command-runner'
 import type { LocalStore } from './local-store'
 import { mutateNativeCodingSession, type CodingToolReceipt } from './native-coding-session'
@@ -313,7 +313,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       let after: Awaited<ReturnType<typeof workspace.read>> | undefined
       try { after = await workspace.read(relative) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
       const beforeBytes = before ? await workspace.blob(before.hash) : Buffer.alloc(0), afterBytes = after?.bytes ?? Buffer.alloc(0)
-      if (beforeBytes.includes(0) || afterBytes.includes(0)) return { path: relative, binary: true, beforeHash: before?.hash, afterHash: after?.hash, beforeBytes: beforeBytes.length, afterBytes: afterBytes.length }
+      if (isBinaryContent(beforeBytes) || isBinaryContent(afterBytes)) return { path: relative, binary: true, beforeHash: before?.hash, afterHash: after?.hash, beforeBytes: beforeBytes.length, afterBytes: afterBytes.length }
       return sourceDiff(relative, before, after, beforeBytes.toString('utf8'), afterBytes.toString('utf8'), offset, Math.min(limit, 16000))
     }
     if (name === 'memory_search' && host.memorySearch && !host.child) return host.memorySearch(input, ctx)
@@ -359,7 +359,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           context.safeFailure = new Error('File unavailable. Check the exact name and spelling relative to the repository root before retrying.')
         throw error
       })
-      if (file.bytes.includes(0)) return { path: relative, hash: file.hash, binary: true, bytes: file.bytes.length }
+      if (isBinaryContent(file.bytes)) return { path: relative, hash: file.hash, binary: true, bytes: file.bytes.length }
       const text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes), lines = sourceLines(text), start = Math.max(1, Number(input.startLine ?? 1))
       const count = Math.min(limit, 400)
       const editRef = editReference(ctx.session, relative, file.hash)
@@ -494,7 +494,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       const dependencies = await codingDependencyPlan(workspace.candidatePath, current.binding?.profile ?? { kind: 'trusted_local' }, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(current.binding?.dependencyCacheVersion, current.binding?.dependencyPlan, workspace.identity.base))
       const revision = await workspace.freeze({ id: `changeset-${codingDigest(`${host.sessionId}:${ctx.operationId}`)}`, sessionId: host.sessionId, codingRunId: current.codingRunId, objectiveVersion: current.objectiveVersion, policyVersion: host.authority.policyVersion, testPlanDigest: codingDigest(JSON.stringify({ testPlan: current.binding?.testPlanDigest ?? host.testPlanDigest, dependencies: dependencies.digest })), summary: String(input.summary), now: new Date().toISOString() },
         async (changes, target) => {
-          await requireContributions(host.store, current, changes, target.digest)
+          await requireContributions(host.store, current, changes, target.digest, workspace)
           if (current.binding?.verifyRegression) {
             const proof = await verifiedComparison(ctx.comparison, target.digest, dependencies.digest)
             ctx.signal.throwIfAborted()
@@ -531,7 +531,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         matchedFiles++
         ctx.signal.throwIfAborted()
         const value = await workspace.read(file.path)
-        if (value.bytes.includes(0)) { binaryFilesSkipped++; continue }
+        if (isBinaryContent(value.bytes)) { binaryFilesSkipped++; continue }
         scannedTextFiles++
         const text = value.bytes.toString('utf8'), lines = sourceLines(text), contextLines = Number(input.contextLines ?? 0)
         for (const line of await codingMatchingLines(text, String(input.query), Boolean(input.regex), signal)) {

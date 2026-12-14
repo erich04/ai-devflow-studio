@@ -73,7 +73,7 @@ export async function prepareComparison(
     await current()
     const target = await workspace.capture()
     const changes = codingManifestChanges(workspace.identity.base, target)
-    await requireContributions(host.store, session, changes, target.digest)
+    await requireContributions(host.store, session, changes, target.digest, workspace)
     await inspectProposal(workspace, session, changes, target.digest, runner, signal, paths)
     const proof = await proveRegression({
       workspace,

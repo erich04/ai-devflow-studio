@@ -1,10 +1,21 @@
 import type { NativeCodingSession } from '../native-coding-session'
-import type { CodingFileOperation } from '../coding-candidate-workspace'
+import { isBinaryContent, type CodingCandidateWorkspace, type CodingFileOperation } from '../coding-candidate-workspace'
 import { ProposalRepair } from './proposal'
 import { verifiedChildReport } from '../native-coding-delegation'
 import { assignmentForChild } from './profiles'
 
 type Store = { getNativeCodingSession(id: string): Promise<NativeCodingSession | undefined> }
+
+type Evidence = Pick<CodingCandidateWorkspace, 'blob'>
+
+async function hasReadableChange(changes: CodingFileOperation[], workspace: Evidence) {
+  // Read frozen, hash-checked bytes only when the verifier cited a caller.
+  // File extensions and the worker's own "binary" claim are not evidence.
+  for (const change of changes) {
+    if (change.after && !isBinaryContent(await workspace.blob(change.after.hash))) return true
+  }
+  return false
+}
 
 // Check actual host-owned collection/merge records, never the lead's summary.
 // A verifier must have inspected these exact bytes. Earlier investigation may
@@ -14,6 +25,7 @@ export async function requireContributions(
   root: NativeCodingSession,
   changes: CodingFileOperation[],
   target: string,
+  workspace: Evidence,
 ) {
   const selection = root.binding?.assignment
   if (!selection?.squad) return
@@ -45,14 +57,10 @@ export async function requireContributions(
       if (!report) continue
       if (role === 'verifier') {
         if (relation.baseDigest !== target) continue
-        const affected = changes.filter((change) => change.after)
-        if (
-          affected.length &&
-          !affected.some((change) =>
-            report.sources.some((source) => source.path === change.path && source.hash === change.after?.hash),
-          )
+        const cited = changes.some((change) =>
+          report.sources.some((source) => source.path === change.path && source.hash === change.after?.hash),
         )
-          continue
+        if (!cited && (await hasReadableChange(changes, workspace))) continue
       }
     } else {
       const revision = session.revisions.find((item) => item.id === entry.mergedChangeSetId)
@@ -75,6 +83,6 @@ export async function requireContributions(
     throw new ProposalRepair(
       'Required squad contributions missing or stale: ' +
         [...pending].join(', ') +
-        '. Collect or merge the current contributions. A verifier must read and cite a changed file from the final snapshot when available.',
+        '. Collect or merge the current contributions. A verifier must read and cite a changed file from the final snapshot when available. For deletions or binary files only, cite an inspected caller or test.',
     )
 }
