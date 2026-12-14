@@ -26,7 +26,7 @@ export function unresolvedModelAttempt(attempt: CodingModelAttempt) {
   return attempt.status === 'started' || (attempt.status === 'unknown' && !attempt.acknowledgedBy)
 }
 
-export type CodingModelAttempt = { capacity?: CodingCapacityEvidence; unbilledResponse?: true; fastTurn?: 'initial' | 'repair'; id: string; operationKey: string; requestDigest: string; step: number; objectiveVersion: number; status: 'started' | 'completed' | 'not_sent' | 'unknown'; createdAt: string; completedAt?: string; usage?: AgentProviderUsage; error?: string; acknowledgedBy?: string; retry?: CodingModelRetry; retryOf?: string }
+export type CodingModelAttempt = { capacity?: CodingCapacityEvidence; pendingAdmission?: true; unbilledResponse?: true; fastTurn?: 'initial' | 'repair'; id: string; operationKey: string; requestDigest: string; step: number; objectiveVersion: number; status: 'started' | 'completed' | 'not_sent' | 'unknown'; createdAt: string; completedAt?: string; usage?: AgentProviderUsage; error?: string; acknowledgedBy?: string; retry?: CodingModelRetry; retryOf?: string }
 export type CodingMemoryRead = {
   toolCallId: string
   scopeDigest: string
@@ -260,6 +260,9 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
       validateCapacityEvidence(attempt.capacity)
       if (attempt.capacity.blockedBy) throw new Error('Invalid dispatched coding capacity')
     }
+    if (attempt.pendingAdmission !== undefined && (attempt.pendingAdmission !== true || attempt.status !== 'started' ||
+        attempt.completedAt !== undefined || attempt.usage !== undefined || attempt.error !== undefined || attempt.retry !== undefined))
+      throw new Error('Invalid pending model admission')
     if (attempt.unbilledResponse !== undefined && (attempt.unbilledResponse !== true || attempt.status !== 'completed' || !attempt.error))
       throw new Error('Invalid unbilled response')
     if (attempt.fastTurn !== undefined && (attempt.status !== 'completed' || !['initial', 'repair'].includes(attempt.fastTurn) || !session.mode || session.mode === 'agent'))
@@ -358,6 +361,11 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
       throw new Error('Model retry authorization is immutable')
     if (previous.attempts.some((attempt, index) => !isDeepStrictEqual(attempt.capacity, session.attempts[index]?.capacity)))
       throw new Error('Coding request capacity changed')
+    // No restored, running or billed attempt can move back behind the transport checkpoint.
+    if (previous.attempts.some((attempt, index) => !attempt.pendingAdmission && session.attempts[index]?.pendingAdmission))
+      throw new Error('Model admission cannot be reverted')
+    if (previous.attempts.some((attempt, index) => attempt.pendingAdmission && !['started', 'not_sent'].includes(session.attempts[index]!.status)))
+      throw new Error('Model response before admission')
     if (previous.attempts.some((attempt, index) => attempt.status !== 'started' && attempt.unbilledResponse !== session.attempts[index]?.unbilledResponse))
       throw new Error('Model billing evidence is immutable')
     if (previous.attempts.some((attempt, index) => attempt.status !== 'started' && attempt.fastTurn !== session.attempts[index]?.fastTurn))

@@ -224,6 +224,12 @@ it('matches dispatch identities across workers and retains extra reservations', 
     expect(() => b.requireCoverage([second])).toThrow(/ledger/)
     expect(() => b.requireCoverage([first, second])).toThrow(/ledger/)
     expect(() => b.requireCoverage([transient])).toThrow(/ledger/)
+    const queued = { ...transient, pendingAdmission: true as const }
+    b.requireCoverage([queued, first])
+    // A real reservation can precede the second session write. It still counts.
+    b.requireCoverage([{ ...queued, id: 'charged' }])
+    expect(() => b.requireCoverage([{ ...queued, status: 'unknown' }])).toThrow(/ledger/)
+    expect(() => b.requireCoverage([{ ...queued, status: 'completed' }])).toThrow(/ledger/)
     expect(b.totals()).toMatchObject({ reserved: 1, calls: 1 })
     b.close()
     b = openBudget(d, local, 'read')

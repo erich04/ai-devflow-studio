@@ -686,3 +686,69 @@ it('stops before another retry when the shared call allowance has run out, even 
     await store.close()
   }
 })
+
+it('checkpoints an opted-in dispatch only after durable admission and before transport', async () => {
+  const { store } = await sessionStore()
+  const timeline: string[] = []
+  const inspect = async (event: string) => {
+    const attempt = (await store.getNativeCodingSession('session'))!.attempts.at(-1)!
+    timeline.push(event + '/' + attempt.status + '/' + (attempt.pendingAdmission ? 'waiting' : 'admitted'))
+  }
+  const model = deepSeek(async () => {
+    await inspect('fetch')
+    await expect(
+      mutateNativeCodingSession(store, 'session', (draft) => {
+        draft.attempts.at(-1)!.pendingAdmission = true
+      }),
+    ).rejects.toThrow(/admission cannot be reverted/i)
+    return blocked()
+  })
+  const reserve = model.governance.reserve
+  model.governance.reserve = async (quote) => {
+    await inspect('reserve')
+    return reserve(quote)
+  }
+  model.governance.persist = async (_result, metadata) => {
+    if (!metadata?.final) await inspect('persist')
+  }
+  const provider = { ...model.provider, checkpointNativeAdmission: true as const }
+  try {
+    const loop = new NativeCodingLoop({ store, provider, tools: noTools })
+    await loop.runBatch('session')
+    expect(timeline.slice(0, 3)).toEqual([
+      'reserve/started/waiting',
+      'persist/started/waiting',
+      'fetch/started/admitted',
+    ])
+    const result = (await store.getNativeCodingSession('session'))!
+    expect(result.attempts[0]).toMatchObject({ status: 'completed' })
+    expect(result.attempts[0]).not.toHaveProperty('pendingAdmission')
+    await expect(
+      mutateNativeCodingSession(store, 'session', (draft) => {
+        draft.attempts[0]!.pendingAdmission = true
+      }),
+    ).rejects.toThrow(/admission/i)
+  } finally {
+    await store.close()
+  }
+})
+
+it('blocks transport when saving the admission checkpoint fails', async () => {
+  const network = scripted([blocked()])
+  const model = deepSeek(network.fetcher)
+  const input: NativeConversationRequest = {
+    messages: [{ role: 'user', content: 'fixture' }],
+    tools: [],
+    systemPrompt: 'test',
+  }
+  await expect(
+    model.provider.completeNativeConversation!(input, async () => {
+      throw new Error('write failed')
+    }),
+  ).rejects.toMatchObject({ deliveryState: 'not_sent', billingState: 'not_incurred', retryable: false })
+  expect(network.sent).toHaveLength(0)
+  expect(model.reservations).toHaveLength(1)
+  expect(model.settlements).toEqual([
+    expect.objectContaining({ id: model.reservations[0]!.id, state: 'not_sent' }),
+  ])
+})

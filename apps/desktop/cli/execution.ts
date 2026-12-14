@@ -61,7 +61,7 @@ function providerFor(
     resolveRequestPolicy: (value) =>
       raw.resolveRequestPolicy!({ ...value, maxOutputTokens: Math.min(16384, value.maxOutputTokens ?? 8192) }),
   }
-  return governAgentProvider(capped, service.projectId, ledger)
+  return { ...governAgentProvider(capped, service.projectId, ledger), checkpointNativeAdmission: true as const }
 }
 
 async function readService(home: string, id: string) {

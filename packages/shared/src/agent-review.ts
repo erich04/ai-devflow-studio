@@ -348,7 +348,9 @@ export type AgentProvider = {
   /** Same JSON body used for preflight measurement and transport; excludes credentials. */
   serializeNativeRequest?: (input: NativeConversationRequest) => string
   validateNativeRequest?: (input: NativeConversationRequest) => void
-  completeNativeConversation?: (input: NativeConversationRequest) => Promise<NativeConversationResponse>
+  /** Opt in only on a governed host that can checkpoint between durable reservation and transport. */
+  checkpointNativeAdmission?: true
+  completeNativeConversation?: (input: NativeConversationRequest, onAdmitted?: () => Promise<void>) => Promise<NativeConversationResponse>
   supportsNativeTools?: boolean
   validateStructuredRequest?: (input: Parameters<NonNullable<AgentProvider['completeStructuredJson']>>[0]) => void
   completeStructuredJson?: (input: {

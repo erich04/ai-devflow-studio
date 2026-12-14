@@ -319,6 +319,17 @@ function createHarnessService(host: HarnessHost): Harness {
     const core = { loop, workspace, commands }; cores.set(session.codingRunId, core); return core
   }
   const uncertainModel = (session: NativeCodingSession) => session.attempts.some(unresolvedModelAttempt)
+  const acknowledgeInterrupted = (session: NativeCodingSession, commandId: string) => {
+    for (const attempt of session.attempts) if (unresolvedModelAttempt(attempt)) {
+      if (attempt.pendingAdmission) {
+        delete attempt.pendingAdmission
+        attempt.status = 'not_sent'
+      } else {
+        attempt.status = 'unknown'
+        attempt.acknowledgedBy = commandId
+      }
+    }
+  }
   // A legacy pause can have an unacknowledged request on the author, a
   // delegate, or a private test planner. Rebuild each gate before scheduling.
   // Delegates have their own retry command. Private workers share the root's.
@@ -1048,15 +1059,13 @@ function createHarnessService(host: HarnessHost): Harness {
           if (jobs.has(worker.codingRunId) || worker.writer || privateCore.commands.hasActiveCommands) throw new Error('Private acceptance has not stopped')
         }
         for (const worker of workers.filter(uncertainModel)) await mutate(worker.codingRunId, draft => {
-          for (const attempt of draft.attempts) if (unresolvedModelAttempt(attempt)) {
-            attempt.status = 'unknown'; attempt.acknowledgedBy = command.commandId
-          }
+          acknowledgeInterrupted(draft, command.commandId)
           const current = draft.privateAcceptanceFor!.objectiveVersion === session.objectiveVersion && draft.privateAcceptanceFor!.sourceDigest === independentCheckSourceDigest(session)
           draft.status = current ? 'ready' : 'paused'
           draft.pauseReason = current ? 'human_authorized_new_attempt' : 'source_superseded'
         })
         await mutate(id, draft => {
-          for (const attempt of draft.attempts) if (unresolvedModelAttempt(attempt)) { attempt.status = 'unknown'; attempt.acknowledgedBy = command.commandId }
+          acknowledgeInterrupted(draft, command.commandId)
           draft.status = 'ready'; draft.pauseReason = 'human_authorized_new_attempt'
           draft.commands.push({ id: command.commandId, digest: fingerprint })
         })

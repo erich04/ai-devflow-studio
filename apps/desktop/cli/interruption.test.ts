@@ -11,8 +11,8 @@ import { expect, it } from 'vitest'
 const run = promisify(execFile)
 const built = process.env.DEVFLOW_TEST_BUILT_CLI === '1' && process.platform === 'darwin'
 
-it.runIf(built).each(['SIGINT', 'SIGTERM', 'SIGKILL'] as const)(
-  'preserves a dispatched request on %s across CLI processes',
+it.runIf(built).each(['SIGINT', 'SIGTERM', 'SIGKILL', 'before reservation', 'after reservation'] as const)(
+  'recovers without replay or lost reservations on interruption (%s)',
   async (signal) => {
     const base = await mkdtemp(join(tmpdir(), 'devflow-interrupt-'))
     const repo = join(base, 'repo'),
@@ -22,8 +22,9 @@ it.runIf(built).each(['SIGINT', 'SIGTERM', 'SIGKILL'] as const)(
       cwd: base,
       timeout: 20_000,
     }
+    let inject: string[] = []
     function cli(...args: string[]) {
-      const processRun = run(process.execPath, [join(bundle, 'devflow.mjs'), '--json', ...args], cfg)
+      const processRun = run(process.execPath, [...inject, join(bundle, 'devflow.mjs'), '--json', ...args], cfg)
       return {
         child: processRun.child,
         result: processRun.then(
@@ -32,8 +33,9 @@ it.runIf(built).each(['SIGINT', 'SIGTERM', 'SIGKILL'] as const)(
         ),
       }
     }
-    // Stop SIGTERM during coding, the others during private acceptance.
-    const interruptAt = signal === 'SIGTERM' ? 2 : 1
+    const early = signal === 'before reservation' || signal === 'after reservation'
+    // Cover the acceptance worker (call 1) and root implementer (call 2).
+    const interruptAt = signal === 'SIGTERM' || signal === 'after reservation' ? 2 : 1
     const dispatchedRoles: string[] = []
     let markSent!: () => void
     const dispatched = new Promise<void>((resolve) => {
@@ -46,7 +48,7 @@ it.runIf(built).each(['SIGINT', 'SIGTERM', 'SIGKILL'] as const)(
         (t: { function: { name: string } }) => t.function.name === 'submit_independent_checks',
       )
       dispatchedRoles.push(planning ? 'acceptance' : 'coding')
-      if (dispatchedRoles.length === interruptAt) {
+      if (!early && dispatchedRoles.length === interruptAt) {
         markSent()
         return
       }
@@ -130,30 +132,57 @@ it.runIf(built).each(['SIGINT', 'SIGTERM', 'SIGKILL'] as const)(
       const command = (verb: string, v: number, ...args: string[]) =>
         cli(verb, '--run', id, '--version', String(v), ...args)
       const status = async () => JSON.parse((await cli('status', '--run', id).result).stdout)
+      // Interrupt just this child at the SQLite boundary. No production crash switches or timers.
+      if (early) {
+        const trap = join(base, 'crash.mjs')
+        await writeFile(
+          trap,
+          `
+          import { StatementSync } from 'node:sqlite'
+          const save = StatementSync.prototype.run
+          let calls = 0
+          StatementSync.prototype.run = function (...args) {
+            if (/^INSERT INTO attempts /i.test(this.sourceSQL) && ++calls === ${interruptAt}) {
+              if (${signal === 'after reservation'}) save.apply(this, args)
+              process.kill(process.pid, 'SIGKILL')
+            }
+            return save.apply(this, args)
+          }
+        `,
+        )
+        inject = ['--import', trap]
+      }
       const pending = command('authorize', version, '--include-new-tests')
-      try {
-        await Promise.race([
-          dispatched,
-          pending.result.then(() => {
-            throw new Error('Authorizer stopped before dispatch')
-          }),
-        ])
-        const running = await status()
-        expect(running.status).toBe('running')
-        expect((await command('recover', running.version).result).code).toBe(1)
-      } finally {
-        pending.child.kill(signal)
+      inject = []
+      if (!early) {
+        try {
+          await Promise.race([
+            dispatched,
+            pending.result.then(() => {
+              throw new Error('Authorizer stopped before dispatch')
+            }),
+          ])
+          const running = await status()
+          expect(running.status).toBe('running')
+          expect((await command('recover', running.version).result).code).toBe(1)
+        } finally {
+          pending.child.kill(signal)
+        }
       }
       const exit = await pending.result
-      if (signal !== 'SIGKILL') expect(exit.code).toBe(130)
-      else expect(exit.signal).toBe('SIGKILL')
+      const hard = signal === 'SIGKILL' || early
+      if (hard) expect(exit.signal).toBe('SIGKILL')
+      else expect(exit.code).toBe(130)
       const before = await status()
       const unknown = {
         status: 'reconciling',
         pauseReason: 'model_delivery_unknown',
-        usage: { calls: interruptAt, reserved: signal === 'SIGKILL' ? 1 : 0 },
+        usage: {
+          calls: signal === 'before reservation' ? 0 : interruptAt,
+          reserved: hard && signal !== 'before reservation' ? 1 : 0,
+        },
       }
-      if (signal !== 'SIGKILL') expect(before).toMatchObject(unknown)
+      if (!hard) expect(before).toMatchObject(unknown)
       const restored = await command('recover', before.version).result
       expect(restored.code).toBe(2)
       expect(JSON.parse(restored.stdout)).toMatchObject(unknown)
@@ -161,15 +190,17 @@ it.runIf(built).each(['SIGINT', 'SIGTERM', 'SIGKILL'] as const)(
       expect(saved).toMatchObject(unknown)
       expect((await command('resume', saved.version).result).code).toBe(1)
       expect((await command('retry-unknown', version).result).code).toBe(1)
-      expect(dispatchedRoles).toHaveLength(interruptAt)
+      expect(dispatchedRoles).toHaveLength(early ? interruptAt - 1 : interruptAt)
       const retried = await command('retry-unknown', (await status()).version).result
       expect(retried.code).toBe(0)
       expect(JSON.parse(retried.stdout)).toMatchObject({
         status: 'paused',
         pauseReason: 'End of interrupted-request fixture',
-        usage: { calls: 3, reserved: unknown.usage.reserved },
+        usage: { calls: signal === 'before reservation' ? 2 : 3, reserved: unknown.usage.reserved },
       })
-      expect(dispatchedRoles).toEqual(['acceptance', interruptAt === 1 ? 'acceptance' : 'coding', 'coding'])
+      expect(dispatchedRoles).toEqual(
+        early ? ['acceptance', 'coding'] : ['acceptance', interruptAt === 1 ? 'acceptance' : 'coding', 'coding'],
+      )
       expect((await git('status', '--short')).stdout).toBe('')
     } finally {
       server.closeAllConnections()

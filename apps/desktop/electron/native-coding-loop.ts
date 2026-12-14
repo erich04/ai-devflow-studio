@@ -605,13 +605,27 @@ export class NativeCodingLoop {
           if (draft.status !== 'running' || draft.writer?.owner !== this.owner || draft.writer.epoch !== epoch || controller.signal.aborted) return
           if (retryOf && draft.attempts.at(-1)?.id !== retryOf.id) throw new Error('A scheduled model retry was superseded')
           if (!retryOf) draft.steps++
-          draft.attempts.push({ id: attemptId, operationKey, requestDigest, capacity, step: retryOf?.step ?? draft.steps, objectiveVersion: draft.objectiveVersion, status: 'started', createdAt: this.now(), ...(retryOf ? { retryOf: retryOf.id } : {}) })
+          draft.attempts.push({ id: attemptId, operationKey, requestDigest, capacity,
+            ...(provider.checkpointNativeAdmission && { pendingAdmission: true }), step: retryOf?.step ?? draft.steps, objectiveVersion: draft.objectiveVersion, status: 'started', createdAt: this.now(), ...(retryOf ? { retryOf: retryOf.id } : {}) })
         })
         if (session.attempts.at(-1)?.id !== attemptId) return session
         let received = false, receivedUsage: AgentProviderUsage | undefined, receivedTurn: PrivateAuthorTurn | undefined
         try {
           const snapshot = detector.recordPreCall(cacheSource, { ...prefix, compactionBoundary, cacheTtlExpired: cold })
-          const response = await provider.completeNativeConversation(request)
+          // Keep the marker through reservation. The CLI can then distinguish a pre-admission
+          // crash from a potentially charged dispatch whose ledger was rolled back.
+          const admit = async () => {
+            await this.change(id, draft => {
+              const attempt = draft.attempts.at(-1)
+              if (draft.status !== 'running' || draft.writer?.owner !== this.owner || draft.writer.epoch !== epoch ||
+                  controller.signal.aborted || attempt?.id !== attemptId || attempt.status !== 'started' || !attempt.pendingAdmission)
+                throw new Error('Model admission superseded')
+              delete attempt.pendingAdmission
+            })
+          }
+          const response = provider.checkpointNativeAdmission
+            ? await provider.completeNativeConversation(request, admit)
+            : await provider.completeNativeConversation(request)
           received = true; receivedUsage = response.usage
           detector.evaluatePostCall(cacheSource, snapshot, response.usage?.cacheReadTokens)
           overflow.healthyTurn(overflowTurn)
@@ -773,7 +787,9 @@ export class NativeCodingLoop {
           const retry = failure.kind === 'retry' ? this.retrySchedule(session, attemptId, failure) : undefined
           session = await this.change(id, draft => {
             const attempt = draft.attempts.find(item => item.id === attemptId)!
-            attempt.status = responseReceived ? 'completed' : error instanceof AgentProviderRequestError && error.deliveryState === 'not_sent' ? 'not_sent' : 'unknown'
+            const unsent = attempt.pendingAdmission || (error instanceof AgentProviderRequestError && error.deliveryState === 'not_sent')
+            delete attempt.pendingAdmission
+            attempt.status = responseReceived ? 'completed' : unsent ? 'not_sent' : 'unknown'
             if (responseReceived) attempt.completedAt = this.now()
             // HTTP rejection completes the dispatch, but does not always incur a model charge.
             if (!received && responseReceived && error instanceof AgentProviderRequestError && error.billingState === 'not_incurred')

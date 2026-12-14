@@ -192,13 +192,13 @@ export function openBudget(home: string, limits: Limits, mode: LedgerMode = 'exi
       )
     },
   }
-  function requireCoverage(attempts: Pick<CodingModelAttempt, 'id' | 'status' | 'unbilledResponse'>[]) {
+  function requireCoverage(attempts: Pick<CodingModelAttempt, 'id' | 'status' | 'unbilledResponse' | 'pendingAdmission'>[]) {
     // Compare identities, not counts. A crash can leave extra reservations.
-    // Live readers can observe 'started' just before admission. A writer
-    // recovering the run must account for every potentially dispatched call.
+    // Only an explicit pre-transport checkpoint proves a missing row is safe.
+    // Preserve all reservations, including a crash before that checkpoint cleared.
     const receipts = new Map(all().map((row) => [row.id, row.state]))
-    for (const { id, status, unbilledResponse } of attempts) {
-      if (status === 'not_sent' || (mode === 'read' && status === 'started')) continue
+    for (const { id, status, unbilledResponse, pendingAdmission } of attempts) {
+      if (status === 'not_sent' || (status === 'started' && (mode === 'read' || pendingAdmission === true))) continue
       const state = receipts.get(id)
       if (state === undefined) throw new Error(inconsistent)
       // The provider records an explicitly unbilled HTTP rejection as not_sent.
