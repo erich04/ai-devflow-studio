@@ -1,0 +1,200 @@
+{
+  "schemaVersion": 1,
+  "releaseReady": false,
+  "provider": "loopback",
+  "model": "qwen3.5-4b-local",
+  "studyDigest": "6b8faa50ed3cfc16d6003e52c237d327da166e70c19d9bc9793f3a4a93232f21",
+  "revision": "f396abba242fd044d3a511bbeff7bb6d5af476db",
+  "protocol": "e72f3bc5ce206b9fdf31997d8cc431e1bbe841f95def7e9d50771c012c15e107",
+  "rows": [
+    {
+      "id": "deep-native-v2",
+      "calls": 2,
+      "unknown": 1,
+      "passed": false,
+      "stop": "not_ready",
+      "durationMs": 21885,
+      "ledger": "f8e18ac175d821cba5d3e4fc0051f9d50699d43ab2da471c76ac02dedbf29262",
+      "record": "d5986d55db7843c76311c82334368c6cfca820b71ae6af1b544788cf3db7f31e",
+      "receipt": "fef2002b9595f9d17295487cb7d64fd68a9532ed0ee6f72f9114401fd0b8eb84"
+    },
+    {
+      "id": "deep-native-v3",
+      "calls": 14,
+      "unknown": 0,
+      "passed": false,
+      "stop": "not_ready",
+      "durationMs": 193312,
+      "ledger": "318150df984fff246cb9c51b9ce131edfa48bc81abb5db49811f51ef8060712e",
+      "record": "1ecebbd1babb56c87edaacbbe5d160212c5c0b8522dfd314b87cc55b49d2d112",
+      "receipt": "9c598a8b7c5471d7f1509558c982eae10e8ef8871adf49bf2345ead641e6daa7"
+    },
+    {
+      "id": "deep-opencode",
+      "calls": 8,
+      "unknown": 0,
+      "passed": false,
+      "stop": "not_ready",
+      "durationMs": 31757,
+      "ledger": "0786d1ad35ff04c0a86e6967f9a073bb42a67b8aab7c434f4fb2b5463e436f5f",
+      "record": "2a9e9d847b452b19079aaffaac8ea1dec14bed1f418ea7a76c4293fbfff17a65",
+      "receipt": "b8519860b20ad2d4f556a1bda467c9cbaf7d7703e91886956b39380a697927f7"
+    },
+    {
+      "id": "clarification",
+      "calls": 1,
+      "unknown": 1,
+      "passed": false,
+      "stop": "assertion",
+      "durationMs": 182673,
+      "ledger": "b721ead71017db56dc4b4e14863a996b04d52ec1c9ddf7ec84248f0f25e06bdc",
+      "record": "edc63ede2523715da64069735cc3a78b64e58d6628a63cdcaaabe4dd53db96c6",
+      "receipt": "c9b07bedf939861436d5192a4f7ad89b0d094cc159148ad464bea85cf712ec33"
+    },
+    {
+      "id": "steering",
+      "calls": 20,
+      "unknown": 0,
+      "passed": false,
+      "stop": "assertion",
+      "durationMs": 213137,
+      "ledger": "0d63cb024e335f7a5456e247ae696b7bd1a2e6abec7796215ffb5475d1318e1e",
+      "record": "7482e21cb2f299456f8c8668bd692a82a5a2c390e079a8bb4dc33ad0e58ca7a7",
+      "receipt": "ee9704a7507905b3991c28de3625335dcf4aec236f7ed1313a018529138fe8a0"
+    },
+    {
+      "id": "unknown",
+      "calls": 6,
+      "unknown": 1,
+      "passed": false,
+      "stop": "not_ready",
+      "durationMs": 69305,
+      "ledger": "a8e9961a034d16625d9b18c89f1fa16c9e7938307025d22d8880d091b70d9049",
+      "record": "a89a40ddcd38a355628071ec02a80f3138ce887306fa249f8b1f15c284cd1ea3",
+      "receipt": "5e43706a7aa2ac7e309d21d71396126af6cc1b0096a9f92d891c679bbea9fdf7"
+    },
+    {
+      "id": "application",
+      "calls": 11,
+      "unknown": 0,
+      "passed": false,
+      "stop": "assertion",
+      "durationMs": 74105,
+      "ledger": "0d40a793299cb734887a0c788507e30c106fa7fa9566f9a2c3a67e1ccc3ff6c2",
+      "record": "2845c0338372ab6fd93280f8b32b4028138e25919bd372f392a5d025fdf83960",
+      "receipt": "9e19fd5226257c52ec3c506f1edd0be467dd037b29566dcad9dfe88854ec4435"
+    },
+    {
+      "id": "verification",
+      "calls": 7,
+      "unknown": 0,
+      "passed": true,
+      "stop": null,
+      "durationMs": 54089,
+      "ledger": "d22309e2a08a8fc2c2e6e0e84a730f2bf141b0e9f79c39824bed5df5d6260ddd",
+      "record": "ed7463de5bfb314b786c9387fe05c7b551dc3e95ed44c8996a7cfa4b1226c415",
+      "receipt": "c089a6aaa127d05d07f19ff1d78efa0f6a0f40ae0b39288aad5d32b35e3fe850"
+    },
+    {
+      "id": "children",
+      "calls": 17,
+      "unknown": 0,
+      "passed": false,
+      "stop": "assertion",
+      "durationMs": 219590,
+      "ledger": "4c8f5af1b8b3b780c2375ecfdc1b2e71c846638b7f8b62d1f2d3b81023b8bda9",
+      "record": "8d29a0a653f3ff3a26488c1a6ad271e5db023b9442f4a641ddde46533d819792",
+      "receipt": "7b04949535a15488e2ad31bb94026ab8c0cc481af5d2878916009cc6303a673b"
+    },
+    {
+      "id": "child_cancel",
+      "calls": 6,
+      "unknown": 0,
+      "passed": true,
+      "stop": null,
+      "durationMs": 99164,
+      "ledger": "6645077098a8938b6b8ae87191cd08eddda9af9045434bc53bea648728991511",
+      "record": "471fa109d6c335307ee6db7dbdb8a621e62cf0fd6c96adb838f097dd67d21075",
+      "receipt": "52ae2ad6e42e1961b2842c329465feb1304d4567660154a514f5f7bc717ec9b3"
+    },
+    {
+      "id": "file_conflict",
+      "calls": 5,
+      "unknown": 0,
+      "passed": false,
+      "stop": "not_ready",
+      "durationMs": 68224,
+      "ledger": "16eb707dcfa093b11e30519f7a3a9dbc32bac1db4a41e521cc78f9c70eaf2d2e",
+      "record": "314785d057f2c562518492f4a12e1732518765d5025af517e885c32ebe8ad598",
+      "receipt": "b09e3a8ee02e5bf4fb915c527c2af34b478c7d884d5f4e9a519955d66343f16a"
+    },
+    {
+      "id": "file_success",
+      "calls": 5,
+      "unknown": 0,
+      "passed": false,
+      "stop": "not_ready",
+      "durationMs": 51113,
+      "ledger": "0d3144ad5f4d008b38c26f07857b82cdac1745bbac0d1a26eaca4e1c4caf1b2a",
+      "record": "bdd3a6bd8561f0086681e2cc5971a42f0d9cdb3ce0245a07636e49493cc54ebf",
+      "receipt": "c1046886b27961897bbd3739d1c0bb72bfbc37e57a8b4c0b24df0eb042877b7d"
+    },
+    {
+      "id": "mutation",
+      "calls": 4,
+      "unknown": 0,
+      "passed": true,
+      "stop": null,
+      "durationMs": 39688,
+      "ledger": "29dc9fe1e009d1e9cdebad446a1cc19f04df663965493248e9ba881abf4f68da",
+      "record": "7880d8906f683f73090019d57944149e917127ab21e10c9315a21e047a62713f",
+      "receipt": "deb819d4cda07c304aafc9798e34e7532af78075de16f9188425e7f535b87536"
+    },
+    {
+      "id": "business",
+      "calls": 9,
+      "unknown": 0,
+      "passed": true,
+      "stop": null,
+      "durationMs": 51284,
+      "ledger": "980da5f8d84479e91dde96fba5bcb053eadea3b9dc5ea82c0d4bb0be05bd8976",
+      "record": "7dcb22006ca54e7affb884d34cb664337fd6da80567b72730feb52acea206603",
+      "receipt": "3de5fa4a9afa2262a6490ff33c60bd6f70f1594e21b3532a5e444c26365475b8"
+    },
+    {
+      "id": "manual",
+      "calls": 4,
+      "unknown": 0,
+      "passed": false,
+      "stop": "not_ready",
+      "durationMs": 21187,
+      "ledger": "8b8e4ef36c07fce72186accfa6a7898f495c73818babaf9ebfb492e6039596e9",
+      "record": "45ad9ee2f2035b5c6b9b91d41bedc9b2f2950f34ca823ee0f2bf9e83d2204e99",
+      "receipt": "814f973bd9b56150cc83ccb654b92dbe5fffda61536b83f41e71f234c20ae916"
+    }
+  ],
+  "scores": {
+    "groups": 8,
+    "passedGroups": 0,
+    "observations": 15,
+    "passed": {
+      "deep-native-v2": false,
+      "deep-native-v3": false,
+      "deep-opencode": false,
+      "clarification": false,
+      "steering": false,
+      "unknown": false,
+      "application": false,
+      "verification": true,
+      "children": false,
+      "child_cancel": true,
+      "file_conflict": false,
+      "file_success": false,
+      "mutation": true,
+      "business": true,
+      "manual": false
+    },
+    "calls": 119,
+    "unknown": 3
+  }
+}

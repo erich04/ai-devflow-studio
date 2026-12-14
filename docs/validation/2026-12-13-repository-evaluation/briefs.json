@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "source": "Behavior and public contracts of historical changes. Independently written after both candidate versions were locked.",
+  "tasks": [
+    {
+      "taskId": "repo-01",
+      "prompt": "统一澄清 Gate 与共享层判断“当前版本有没有被审”的口径。请从 clarification 模块公开 assessClarificationReviewTarget({runId, gateNodeId, reviews, activeRevision}) 及 ClarificationReviewTarget 类型。以同一流程同一节点的最新评审为准。没有评审返回 {state:\"none\"}。其余状态都带 review。无上下文清单的旧记录标 legacy，确认审的是当前澄清版本标 current，版本不同或清单里无法确认评审对象标 stale，已知旧对象时同时返回 reviewedArtifactId。工作流复用同一判断，保持既有审批约束。\n请在单独的新测试文件中补充能复现问题的有效回归测试，运行相关测试和项目已保存的测试命令。不要修改已有测试、测试配置、锁文件和依赖清单。"
+    },
+    {
+      "taskId": "repo-02",
+      "prompt": "修复 GitHub 交付重复执行。相同用户在同一仓库向同一目标提交同一份已验证变更，重新跑测试或者重启桌面后再交付，不能仅因为本次运行标识、测试证据标识等执行元数据不同就当成新交付。要识别已经准备或完成的交付并复用状态，不能重复准备或触发远端副作用。保留真实内容、范围与目标变化的区分，仍要求有效测试与权限。请同时检查共享意图和本地持久化行为。\n请在单独的新测试文件中补充能复现问题的有效回归测试，运行相关测试和项目已保存的测试命令。不要修改已有测试、测试配置、锁文件和依赖清单。"
+    },
+    {
+      "taskId": "repo-03",
+      "prompt": "修复两个 Web 入口的登录恢复。用户未登录或会话已失效，连工作台概览、团队等初始数据都取不到时，首页和 legacy-shell 仍然应该能走正常的 GitHub OAuth 登录入口，不能只看见初始化错误或空白页。保持已登录时的正常展示，其他类型的请求错误不应伪装为登出。\n请在单独的新测试文件中补充能复现问题的有效回归测试，运行相关测试和项目已保存的测试命令。不要修改已有测试、测试配置、锁文件和依赖清单。"
+    },
+    {
+      "taskId": "repo-04",
+      "prompt": "修正桌面 Gate 决策中的历史版本和文案。查看已采纳的 v1 建议时，即便现在已有更高版本，该卡仍应指向它产生的 v2。已完成确认的角色文案应该是 Owner。修订清单拼接用户回答时，已有中文或英文句号、问号、叹号结尾的不再追加句号，未结束的句子保留正常标点。\n请在单独的新测试文件中补充能复现问题的有效回归测试，运行相关测试和项目已保存的测试命令。不要修改已有测试、测试配置、锁文件和依赖清单。"
+    },
+    {
+      "taskId": "repo-05",
+      "prompt": "设计修订支持用户直接填写修改清单，可和已有提案一起提交，也能不选提案。请求增加 changeRequest?: string，公开 MAX_REVISION_CHANGE_CHARACTERS = 4000，按去首尾空白、脱敏后非空且不超长校验。最多 20 份提案，两种输入至少一项。让 IPC、设计 Gate 修订、模型生成和完成时的来源核对都支持这种方式。原文、历史和版本身份必须可追溯，清单与生成时不一致不能覆盖。仅使用提案的现有请求保持兼容。\n请在单独的新测试文件中补充能复现问题的有效回归测试，运行相关测试和项目已保存的测试命令。不要修改已有测试、测试配置、锁文件和依赖清单。"
+    },
+    {
+      "taskId": "repo-06",
+      "prompt": "桌面进程冷启动后，Supervisor 需要在明确重新授权后继续原有 Specialist 协作，不创建重复任务。协调器增加 resume({coordinationId,expectedSessionVersion,now?})，返回 {coordination,runtimes,readyTaskIds}。本地存储提供 authorizeCoordinationSessionRecovery({coordinationId,expectedSessionVersion,now})，成功返回 {authorized:true,snapshot,runtimes,readyTaskIds}，失败返回 {authorized:false,reason}，区分 invalid_input、authority_mismatch、not_found、stale_state。核对当前上下文、版本、授权和租约，保留任务身份、历史及审计，不得接管有效的其他执行者或跳过已过期任务的恢复条件。\n请在单独的新测试文件中补充能复现问题的有效回归测试，运行相关测试和项目已保存的测试命令。不要修改已有测试、测试配置、锁文件和依赖清单。"
+    },
+    {
+      "taskId": "repo-07",
+      "prompt": "桌面 Gate 评审、重新评审对话框、任务工作面板的版本标签中，v 加数字后紧接中文时显示一个空格，例如“v12已确认”显示“v12 已确认”。已有空白、其他文本和中文内容本身保持不变。通用格式函数在 apps/desktop/src/app/version-spacing.ts 导出 spaceAfterVersion(label: string)，相关界面统一使用。\n请在单独的新测试文件中补充能复现问题的有效回归测试，运行相关测试和项目已保存的测试命令。不要修改已有测试、测试配置、锁文件和依赖清单。"
+    },
+    {
+      "taskId": "repo-08",
+      "prompt": "审查时模型提供的原文引文必须能在对应来源里唯一定位。当同一段文字重复出现，不能默认选第一处，应该视为未核实，不能据此认定问题有原文依据。保持唯一命中和缺失时的行为，桌面 ReviewEvidenceDetails 对未核实条目显示“待复核：这条意见没有可验证的完整原文引用。”。\n请在单独的新测试文件中补充能复现问题的有效回归测试，运行相关测试和项目已保存的测试命令。不要修改已有测试、测试配置、锁文件和依赖清单。"
+    },
+    {
+      "taskId": "repo-09",
+      "prompt": "API 遇到未预期异常时，不能把原始异常或内部信息返回客户端。请在 server-request.ts 导出 createInternalErrorResponse(_error?: unknown): ApiRouteResult，返回 HTTP 500 与固定 JSON {error:\"internal_error\",message:\"Unexpected API error\"}，实际服务异常路径也使用它，已知业务错误继续使用原有语义。\n请在单独的新测试文件中补充能复现问题的有效回归测试，运行相关测试和项目已保存的测试命令。不要修改已有测试、测试配置、锁文件和依赖清单。"
+    },
+    {
+      "taskId": "repo-10",
+      "prompt": "修复运行时预算判断。只有明确使用内置 fake 编码引擎时才可以认定本次编码不发生远程模型费用。真实执行器即便名称含 fake、显示值四舍五入为 0 或暂时没有精确估算，也不能据此跳过远程预算检查。请核对共享费用估算、桌面预算守卫与实际编码启动，保留已有的本地与远程策略。\n请在单独的新测试文件中补充能复现问题的有效回归测试，运行相关测试和项目已保存的测试命令。不要修改已有测试、测试配置、锁文件和依赖清单。"
+    }
+  ]
+}

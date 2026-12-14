@@ -1,0 +1,304 @@
+{
+  "schemaVersion": 1,
+  "releaseReady": false,
+  "holdout": {
+    "oldToNew": {
+      "verified": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 10,
+        "missing": 0,
+        "delta": 0
+      },
+      "independent": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 10,
+        "missing": 0,
+        "delta": 0
+      },
+      "crossFile": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 10,
+        "missing": 0,
+        "delta": 0
+      },
+      "effectiveTest": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 10,
+        "missing": 0,
+        "delta": 0
+      },
+      "prReady": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 10,
+        "missing": 0,
+        "delta": 0
+      },
+      "privateOnly": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 10,
+        "missing": 0,
+        "delta": 0
+      }
+    },
+    "opencodeToNew": {
+      "verified": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 10,
+        "missing": 0,
+        "delta": 0
+      },
+      "independent": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 10,
+        "missing": 0,
+        "delta": 0
+      },
+      "crossFile": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 10,
+        "missing": 0,
+        "delta": 0
+      },
+      "effectiveTest": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 10,
+        "missing": 0,
+        "delta": 0
+      },
+      "prReady": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 10,
+        "missing": 0,
+        "delta": 0
+      },
+      "privateOnly": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 10,
+        "missing": 0,
+        "delta": 0
+      }
+    }
+  },
+  "historical": {
+    "v2ToV3": {
+      "verified": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 31,
+        "missing": 0,
+        "delta": 0
+      },
+      "independent": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 31,
+        "missing": 0,
+        "delta": 0
+      },
+      "crossFile": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 31,
+        "missing": 0,
+        "delta": 0
+      },
+      "effectiveTest": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 31,
+        "missing": 0,
+        "delta": 0
+      },
+      "prReady": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 31,
+        "missing": 0,
+        "delta": 0
+      },
+      "privateOnly": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 31,
+        "missing": 0,
+        "delta": 0
+      }
+    },
+    "opencodeToV3": {
+      "verified": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 31,
+        "missing": 0,
+        "delta": 0
+      },
+      "independent": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 31,
+        "missing": 0,
+        "delta": 0
+      },
+      "crossFile": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 31,
+        "missing": 0,
+        "delta": 0
+      },
+      "effectiveTest": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 31,
+        "missing": 0,
+        "delta": 0
+      },
+      "prReady": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 31,
+        "missing": 0,
+        "delta": 0
+      },
+      "privateOnly": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 31,
+        "missing": 0,
+        "delta": 0
+      }
+    },
+    "complexTasks": 17,
+    "complex": {
+      "verified": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 17,
+        "missing": 0,
+        "delta": 0
+      },
+      "independent": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 17,
+        "missing": 0,
+        "delta": 0
+      },
+      "crossFile": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 17,
+        "missing": 0,
+        "delta": 0
+      },
+      "effectiveTest": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 17,
+        "missing": 0,
+        "delta": 0
+      },
+      "prReady": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 17,
+        "missing": 0,
+        "delta": 0
+      },
+      "privateOnly": {
+        "both": 0,
+        "leftOnly": 0,
+        "rightOnly": 0,
+        "neither": 17,
+        "missing": 0,
+        "delta": 0
+      }
+    },
+    "meanCostUsd": null,
+    "medianDurationMs": 233014,
+    "gates": {
+      "qualification": true,
+      "falseSuccess": true,
+      "complexGain": false,
+      "medianDuration": true,
+      "knownUnitCost": null
+    }
+  },
+  "stops": {
+    "holdout": {
+      "old": {
+        "model_delivery_unknown": 9,
+        "time_limit": 1
+      },
+      "new": {
+        "model_delivery_unknown": 9,
+        "time_limit": 1
+      },
+      "opencode": {
+        "permission_limit": 7,
+        "stopped": 2,
+        "time_limit": 1
+      }
+    },
+    "historical": {
+      "v2": {
+        "invalid_model_output": 30,
+        "provider_timeout": 1
+      },
+      "opencode": {
+        "permission_limit": 13,
+        "reported_complete": 2,
+        "stopped": 4,
+        "time_limit": 11,
+        "tool_limit": 1
+      },
+      "v3": {
+        "model_delivery_unknown": 27,
+        "no_progress": 1,
+        "stopped": 1,
+        "time_limit": 2
+      }
+    }
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "role": "synthetic development check, excluded from both cohorts",
+  "commit": "f396abba242fd044d3a511bbeff7bb6d5af476db",
+  "id": "dev-overlap-search",
+  "engine": "native-v3",
+  "model": "deepseek-flash",
+  "provider": "deepseek",
+  "status": "completed",
+  "durationMs": 67329,
+  "inputTokens": 114161,
+  "outputTokens": 25324,
+  "costUsd": 0.036337837,
+  "unknownCosts": 0,
+  "calls": 12,
+  "trialDigest": "396193acf3a22a786d325e7077e97896826f555d03dac71d9008e48cc35908ce",
+  "ledgerDigest": "7efa3c8b37870712f801122719b67b081807c6e09991a34fd17e8be60bf50a3e",
+  "humanReplies": 0,
+  "delivered": true,
+  "tests": [
+    "test/panel.consecutive.test.js"
+  ],
+  "outcomes": [
+    {
+      "variant": "base",
+      "state": "failed",
+      "assertions": 4,
+      "passed": 0,
+      "failed": 4
+    },
+    {
+      "variant": "candidate",
+      "state": "passed",
+      "assertions": 0,
+      "passed": 4,
+      "failed": 0
+    },
+    {
+      "variant": "mutant",
+      "state": "failed",
+      "assertions": 2,
+      "passed": 2,
+      "failed": 2
+    },
+    {
+      "variant": "oracle-only",
+      "state": "passed",
+      "assertions": 0,
+      "passed": 9,
+      "failed": 0
+    }
+  ]
+}

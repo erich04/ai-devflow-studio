@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { createInteractiveRound, openInteractiveRound } from './native-coding-round-budget.ts'
 
+import { manualEvidence } from './repository-evaluation/manual-evidence.mjs'
+
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
 const [operation, roundPath, attemptOrCost, keyOrCalls, scenarioList] = args
@@ -262,7 +264,8 @@ await run('manual', async () => {
   const client = await fixture('manual', 'new', 'Inspect the frozen value.js and confirm value is exactly 1. No automated test is planned.'), view = await review(client)
   await assert.rejects(() => approve(client, view), /人工|manual/i)
   assert.match(await deliveredValue('manual'), /value\s*=\s*1/)
-  const final = await approve(client, view, { manualValidationEvidence: 'Operator inspected the actual value.js bytes: export const value = 1. No automated test ran.' })
+  const final = await approve(client, view, { manualValidationEvidence: manualEvidence(view, await deliveredValue('manual'), baseFiles['value.js']) })
+  manualEvidence(view, await deliveredValue('manual'), baseFiles['value.js'])
   assert.equal(final.snapshot.status, 'completed'); assert.equal(final.completion.manualEvidence.status, 'manual_accepted'); assert.equal(final.completion.testEvidence, undefined)
   return { preselectedPlan: true, explicitEvidenceRequired: true, noFabricatedPassedTest: true }
 })
