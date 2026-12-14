@@ -67,7 +67,7 @@ export function planDelivery(session: NativeCodingSession, scope: NativeCodingSe
       continue
     }
     for (const a of current.attempts) {
-      if (a.status === 'not_sent') continue
+      if (a.status === 'not_sent' || (a.status === 'completed' && a.unbilledResponse)) continue
       if (seen.has(a.id)) {
         complete = false
         continue

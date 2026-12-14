@@ -15,6 +15,8 @@ export function foldReviewReads(
   const pages = new Map<string, Page[]>()
   const folded = visible.map((message) => {
     if (message.role !== 'tool' || message.content.length < 512) return message
+    // A receipt can already contain the same masking as the wire view.
+    if (message.content.includes('[REDACTED:')) return message
     const receipt = receipts.get(message.tool_call_id)
     if (!receipt || typeof receipt.input.path !== 'string') return message
     const read = textRead(session, receipt, receipt.input.path)

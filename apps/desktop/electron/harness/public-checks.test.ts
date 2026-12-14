@@ -224,6 +224,13 @@ it('recognizes unchanged new-test failures across real Node timings and differen
     expect(developmentState(session, 8).action).toBe(first.action)
   }
   const beforePages = session.toolReceipts.length
+  record('from-zero', 'read_file', read)
+  const fromZero = session.toolReceipts.at(-1)!
+  fromZero.input = { path: original, startLine: -1 }
+  expect(developmentState(session, 8).action).toBe(first.action)
+  fromZero.input = { path: original, startLine: 0 }
+  expect(developmentState(session, 8).action).toContain('test/new.test.mjs:8')
+  session.toolReceipts.length = beforePages
   const page = (startLine: number, nextLine: number | null, hash = read.hash, revision = read.revision) => {
     const content = nextLine ? Array(nextLine - startLine).fill('line').join('\n') : 'last'
     record('page-' + startLine, 'read_file', { ...read, startLine, nextLine, content, hash, revision })

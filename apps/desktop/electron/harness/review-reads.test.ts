@@ -85,3 +85,11 @@ it('never refers to a displaced, stale, denied or partially hidden source', () =
     expect(fold([prior, second])).toEqual([prior.message, second.message])
   expect(fold([second])).toEqual([second.message])
 })
+
+
+it('does not cite a page masked before both the receipt and the visible message were saved', () => {
+  const masked = '[REDACTED:private_key]\n' + JSON.parse(second.message.content!).content
+  const before = read('redacted', 24, 30, { content: masked })
+  const repeated = read('again', 24, 30, { content: masked })
+  expect(fold([before, repeated, second])).toEqual([before.message, repeated.message, second.message])
+})

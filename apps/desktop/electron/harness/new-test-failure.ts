@@ -52,11 +52,13 @@ function inspectedAfterFailure(
     const seen = textRead(session, receipt, path)
     if (!seen || seen.result.revision !== run.digest) continue
     const { startLine: start, nextLine: next, content } = seen.result
+    // The read_file schema accepts zero as the beginning of the file.
+    const requested = receipt.input.startLine ?? 1
     if (
       typeof start !== 'number' ||
       !Number.isSafeInteger(start) ||
       start < 1 ||
-      start !== (receipt.input.startLine ?? 1) ||
+      start !== (requested === 0 ? 1 : requested) ||
       typeof content !== 'string' ||
       (!content && start === 1 && next === null) ||
       (next !== null && (typeof next !== 'number' || next !== start + content.split('\n').length))

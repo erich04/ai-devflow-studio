@@ -103,6 +103,11 @@ it('fits an otherwise refused final local report to the ledger estimate without 
   expect(fitWireOutput(plan, 'short', 8192)).toBe(8192)
   expect(review.taskBudget!.maxTokens).toBe(48000)
 
+  const denied: CodingModelAttempt = { ...attempt('unbilled'), unbilledResponse: true, error: 'HTTP 429' }
+  delete denied.usage
+  review.attempts.push(denied)
+  expect(fitWireOutput(planDelivery(review, [review], clock), wire, 8192)).toBe(7884)
+
   // A local estimate is never a price bound for an arbitrary remote endpoint.
   review.providerId = 'other'
   expect(fitWireOutput(planDelivery(review, [review], clock), wire, 8192)).toBe(8192)
