@@ -104,10 +104,15 @@ function container({ image }: Service) {
   return image ? { containerProfile: { kind: 'container' as const, network: 'none' as const, image } } : {}
 }
 
-async function locate(store: NativeSnapshotReader, service: Service, options: Options) {
-  const root = (await store.listNativeCodingSessions(service.projectId)).find(
-    (s) => !s.parent && !s.privateAcceptanceFor,
-  )
+async function locate(
+  store: NativeSnapshotReader,
+  service: Service,
+  options: Options,
+  ledger: ReturnType<typeof openBudget>,
+) {
+  const sessions = await store.listNativeCodingSessions(service.projectId)
+  ledger.requireCoverage(sessions.flatMap((session) => session.attempts))
+  const root = sessions.find((s) => !s.parent && !s.privateAcceptanceFor)
   if (
     !root?.binding ||
     root.binding.assignment?.digest !== service.assignment?.digest ||
@@ -138,7 +143,7 @@ async function inspect(
   options: Options,
   ledger: ReturnType<typeof openBudget>,
 ) {
-  const { root, record, state } = await locate(store, service, options)
+  const { root, record, state } = await locate(store, service, options, ledger)
   const workspace = root.binding?.context.workspace
   const last = root.deliveryEvidence.at(-1)
   const rootState = root === record ? state : await codingHarnessSnapshot(root, { store, ...container(service) })
@@ -207,9 +212,9 @@ export async function exportRunPatch(home: string, id: string, options: Options)
   const service = await readService(home, id)
   const store = await openNativeSnapshot(join(home, 'studio.sqlite'))
   try {
-    const { root } = await locate(store, service, {})
     const ledger = openBudget(home, budgetLimits(service), 'read')
     try {
+      const { root } = await locate(store, service, {}, ledger)
       if (ledger.totals().reserved) throw Error('Unsettled usage')
       return await exportDelivery(
         home,
@@ -289,7 +294,7 @@ export async function execute(
               test: start.test,
             })
           const selection = start || options.child === undefined ? {} : { child: options.child }
-          const { root, state } = await locate(store, service, selection)
+          const { root, state } = await locate(store, service, selection, ledger)
           signal.throwIfAborted()
           if (command === 'recover') {
             if (state.version !== integer(options, 'version', Number.MAX_SAFE_INTEGER))

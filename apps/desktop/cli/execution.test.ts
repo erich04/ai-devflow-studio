@@ -465,6 +465,20 @@ it.skipIf(process.platform !== 'darwin').each(cases)(
         await expect(stat(ledgerPath)).rejects.toMatchObject({ code: 'ENOENT' })
         expect(fetches).toHaveLength(calls)
         await rename(ledgerPath + '.saved', ledgerPath)
+        // An earlier but structurally valid copy from the same run must not
+        // erase dispatches recorded by Studio, even for read-only commands.
+        await cp(ledgerPath, ledgerPath + '.saved')
+        const stale = new DatabaseSync(ledgerPath)
+        try {
+          expect(stale.prepare('DELETE FROM attempts').run().changes).toBeGreaterThan(0)
+        } finally {
+          stale.close()
+        }
+        await expect(cli('status', '--run', initial.id)).rejects.toThrow()
+        await expect(exportPatch(final.version)).rejects.toThrow()
+        await expect(cli('resume', '--run', initial.id, '--version', String(final.version))).rejects.toThrow()
+        expect(fetches).toHaveLength(calls)
+        await rename(ledgerPath + '.saved', ledgerPath)
         const ready = await exportPatch(final.version)
         expect(ready.base).toBe((await git('rev-parse', 'HEAD')).stdout.trim())
         expect(ready.revision).toBe(review.revision!.digest)

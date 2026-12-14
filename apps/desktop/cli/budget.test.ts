@@ -203,3 +203,55 @@ it.each(['missing', 'empty', 'missing-budget', 'missing-attempts'] as const)(
     }
   },
 )
+
+it('matches dispatch identities across workers and retains extra reservations', async () => {
+  const d = await mkdtemp(join(tmpdir(), 'receipts-'))
+  let b = openBudget(d, local, 'create')
+  try {
+    expect((await b.reserve(quote('charged'))).accepted).toBe(true)
+    b.close()
+    b = openBudget(d, local)
+    const first = { id: 'charged', status: 'unknown' as const }
+    const second = { id: 'child', status: 'completed' as const }
+    const transient = { id: 'pending', status: 'started' as const }
+    b.requireCoverage([])
+    b.requireCoverage([first, { id: 'denied', status: 'not_sent' }])
+    expect(() => b.requireCoverage([second])).toThrow(/ledger/)
+    expect(() => b.requireCoverage([first, second])).toThrow(/ledger/)
+    expect(() => b.requireCoverage([transient])).toThrow(/ledger/)
+    expect(b.totals()).toMatchObject({ reserved: 1, calls: 1 })
+    b.close()
+    b = openBudget(d, local, 'read')
+    b.requireCoverage([transient])
+    expect(() => b.requireCoverage([second])).toThrow(/ledger/)
+  } finally {
+    b.close()
+    await rm(d, { recursive: true, force: true })
+  }
+})
+
+it.each(["id='alias'", "body='{}'", "body=json_set(body,'$.costUsd',-1)"])(
+  'refuses malformed receipts even in a structurally intact ledger (%s)',
+  async (assignment) => {
+    const d = await mkdtemp(join(tmpdir(), 'bad-receipt-'))
+    let b: ReturnType<typeof openBudget> | undefined
+    try {
+      b = openBudget(d, local, 'create')
+      await b.reserve(quote('spent'))
+      b.close()
+      b = undefined
+      const db = new DatabaseSync(join(d, 'calls.sqlite'))
+      try {
+        db.exec('UPDATE attempts SET ' + assignment)
+      } finally {
+        db.close()
+      }
+      expect(() => {
+        b = openBudget(d, local)
+      }).toThrow(/ledger/)
+    } finally {
+      b?.close()
+      await rm(d, { recursive: true, force: true })
+    }
+  },
+)

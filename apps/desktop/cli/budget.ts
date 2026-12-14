@@ -9,6 +9,7 @@ import {
   type ModelCallAttempt,
   type ModelCallSettlement,
 } from '@ai-devflow/shared'
+import type { CodingModelAttempt } from '../electron/native-coding-session'
 import { privateDatabase } from './library'
 
 type Limits = {
@@ -25,6 +26,35 @@ const operator = 'local-operator'
 // A single writer owns the run directory. Charges and reservations commit
 // independently of the session so a killed worker never regains its allowance.
 type LedgerMode = 'create' | 'existing' | 'read'
+const inconsistent =
+  'Existing call ledger missing, damaged or inconsistent. Restore the original run before continuing.'
+
+function checkReceipt(id: unknown, row: Row, limits: Limits) {
+  const quote = parseModelCallQuote(row)
+  const local = limits.provider === 'local'
+  const bound = row.verifiedBound
+  if (
+    quote.id !== id ||
+    quote.projectId !== limits.projectId ||
+    quote.providerId !== limits.provider ||
+    quote.model !== limits.model ||
+    row.userId !== operator ||
+    row.billingProvider !== (local ? 'openai_compatible' : 'deepseek') ||
+    (!local && (!bound || !Number.isFinite(bound.costUsd) || bound.costUsd <= 0)) ||
+    row.projectedCostUsd !== (local ? 0 : bound?.costUsd) ||
+    (row.costUsd !== null && (!Number.isFinite(row.costUsd) || row.costUsd < 0)) ||
+    (local && row.costUsd !== 0)
+  )
+    throw new Error(inconsistent)
+  const final = row.final && parseModelCallSettlement(row.final)
+  if (final && (final.id !== id || final.projectId !== limits.projectId)) throw new Error(inconsistent)
+  if (row.state === 'reserved') {
+    if (!local && row.costUsd !== null) throw new Error(inconsistent)
+  } else if (!final || final.state !== row.state || !isDeepStrictEqual(row.usage, final.usage)) {
+    throw new Error(inconsistent)
+  }
+}
+
 function checkedLedger(home: string, limits: Limits, mode: LedgerMode) {
   let db: ReturnType<typeof privateDatabase> | undefined
   try {
@@ -39,15 +69,14 @@ function checkedLedger(home: string, limits: Limits, mode: LedgerMode) {
     // An existing run can never mint a fresh allowance, even on a failed
     // command or after a crash partway through creating the ledger.
     const saved = db.prepare('SELECT body FROM budget WHERE id=1').get()
-    db.prepare('SELECT id,body FROM attempts LIMIT 0').all()
+    for (const { id, body } of db.prepare('SELECT id,body FROM attempts').all())
+      checkReceipt(id, JSON.parse(String(body)), limits)
     if (!saved || !isDeepStrictEqual(JSON.parse(String(saved.body)), limits)) throw new Error('Run limits changed')
     return db
   } catch (error) {
     db?.close()
     if (mode === 'create') throw error
-    throw new Error(
-      'Existing call ledger missing, damaged or inconsistent. Restore the original run before continuing.',
-    )
+    throw new Error(inconsistent)
   }
 }
 
@@ -156,5 +185,16 @@ export function openBudget(home: string, limits: Limits, mode: LedgerMode = 'exi
       )
     },
   }
-  return { ...ledger, totals: () => totals(), close: () => db.close() }
+  function requireCoverage(attempts: Pick<CodingModelAttempt, 'id' | 'status'>[]) {
+    // Compare identities, not counts. A crash can leave extra reservations.
+    // Live readers can observe 'started' just before admission. A writer
+    // recovering the run must account for every potentially dispatched call.
+    const receipts = new Map(all().map((row) => [row.id, row.state]))
+    for (const { id, status } of attempts) {
+      if (status === 'not_sent' || (mode === 'read' && status === 'started')) continue
+      if (!receipts.has(id) || (status === 'completed' && receipts.get(id) === 'not_sent'))
+        throw new Error(inconsistent)
+    }
+  }
+  return { ...ledger, requireCoverage, totals: () => totals(), close: () => db.close() }
 }
