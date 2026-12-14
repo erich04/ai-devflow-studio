@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { createNativeCodingSession, type CodingModelAttempt } from '../native-coding-session'
-import { planDelivery, fitCodingOutput } from './delivery-budget'
+import { planDelivery, fitCodingOutput, fitWireOutput } from './delivery-budget'
 
 const now = '2026-12-12T19:00:00.000Z'
 function start(id: string, tokens: number) {
@@ -85,4 +85,28 @@ it('uses elapsed time and cost for guidance and never increases an allowance', (
   expect(fitCodingOutput(roomy, 12000, 65536)).toBeLessThanOrEqual(38000)
   expect(fitCodingOutput(roomy, 12000, 128)).toBe(128)
   expect(planDelivery(root, [root], { ...time, steps: 1, verified: false }).advice?.resource).toBe('steps')
+})
+
+it('fits an otherwise refused final local report to the ledger estimate without raising either limit', () => {
+  const review = start('review', 48000)
+  review.providerId = 'local'
+  review.model = 'local-test'
+  review.taskBudget!.maxCostUsd = 0
+  review.taskBudget!.rootMaxCostUsd = 0
+  review.attempts.push(attempt('spent', 27893))
+  const clock = { ...time, verified: false, steps: 1 }
+  const plan = planDelivery(review, [review], clock)
+  expect(plan.remainingTokens).toBe(20107)
+  const wire = '查'.repeat(14931) // 44,793 bytes. The local ledger reserves ceil(bytes / 4) + 1024.
+  expect(fitWireOutput(plan, wire, 8192)).toBe(7884)
+  expect(fitWireOutput(plan, wire, 512)).toBe(512)
+  expect(fitWireOutput(plan, 'short', 8192)).toBe(8192)
+  expect(review.taskBudget!.maxTokens).toBe(48000)
+
+  // A local estimate is never a price bound for an arbitrary remote endpoint.
+  review.providerId = 'other'
+  expect(fitWireOutput(planDelivery(review, [review], clock), wire, 8192)).toBe(8192)
+  review.providerId = 'local'
+  review.attempts.push({ ...attempt('unknown'), status: 'unknown' })
+  expect(fitWireOutput(planDelivery(review, [review], clock), wire, 8192)).toBe(8192)
 })

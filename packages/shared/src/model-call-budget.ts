@@ -32,6 +32,11 @@ export type ModelCallAttempt = ModelCallQuote & {
 }
 export type VerifiedModelCallBound = { costUsd: number; inputTokenBound: number; maxOutputTokens: number; priceVersion: string; basis: ModelCallBoundBasis }
 export const DEEPSEEK_CONTEXT_TOKENS = 1048576
+/** Estimate for compatible providers without a measured price bound. Never use for DeepSeek billing. */
+export function compatibleInputEstimate(serializedRequest: string) {
+  return Math.ceil(new TextEncoder().encode(serializedRequest).byteLength / 4) + 1024
+}
+
 /** Room for the chat-template tokens DeepSeek adds around the serialized messages and tools. */
 export const REQUEST_TEMPLATE_TOKEN_MARGIN = 8192
 /**

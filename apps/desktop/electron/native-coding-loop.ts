@@ -5,10 +5,10 @@ import { focusReviewTurn } from './native-coding-peer-review'
 import { agentGuidance } from './harness/profiles'
 import { retryEditReference } from './harness/edit-reference'
 import { childPrompt, childRole, focusDelegatedEdit } from './native-coding-delegation'
-import { nextHarnessTurn, requestInputTokenBound } from '@ai-devflow/shared'
+import { nextHarnessTurn } from '@ai-devflow/shared'
 import { deferCodingSummary, preserveCodingResults, warmCodingPrefix } from './harness/context-priority'
 import { focusSearchTurn } from './harness/search-turn'
-import { planDelivery, fitCodingOutput } from './harness/delivery-budget'
+import { planDelivery, fitWireOutput } from './harness/delivery-budget'
 import { pendingCodingPermission } from './harness/permissions'
 import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './harness/policy'
 import { editOutcome, fileEditGroup, isObservation, recordCodingProgress } from './harness/progress'
@@ -571,7 +571,7 @@ export class NativeCodingLoop {
         validateNativeHistory(request.messages)
         let serialized = provider.serializeNativeRequest(request)
         if (session.taskBudget && !planning && !context.compact) {
-          const output = fitCodingOutput(delivery, requestInputTokenBound(serialized), request.maxOutputTokens)
+          const output = fitWireOutput(delivery, serialized, request.maxOutputTokens)
           if (output < request.maxOutputTokens) {
             request.maxOutputTokens = output
             serialized = provider.serializeNativeRequest(request)

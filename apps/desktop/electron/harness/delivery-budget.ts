@@ -1,4 +1,8 @@
-import { resolveDeepSeekPricingSnapshot } from '@ai-devflow/shared'
+import {
+  compatibleInputEstimate,
+  requestInputTokenBound,
+  resolveDeepSeekPricingSnapshot,
+} from '@ai-devflow/shared'
 import type { CodingModelAttempt, NativeCodingSession } from '../native-coding-session'
 
 type Resource = 'steps' | 'time' | 'tokens' | 'cost'
@@ -86,13 +90,16 @@ export function planDelivery(session: NativeCodingSession, scope: NativeCodingSe
   const remainingTokens =
     task && complete ? Math.max(0, Math.min(task.rootMaxTokens - rootTokens, task.maxTokens - ownTokens)) : null
   const remainingUsd =
-    task && complete && prices ? Math.max(0, Math.min(task.rootMaxCostUsd - rootCost, task.maxCostUsd - ownCost)) : null
+    task && complete && prices
+      ? Math.max(0, Math.min(task.rootMaxCostUsd - rootCost, task.maxCostUsd - ownCost))
+      : null
   const history = recent.slice(-3)
   const average = (key: 'time' | 'tokens' | 'usd') =>
     history.reduce((n, item) => n + item[key], 0) / Math.max(1, history.length)
   const limits: [Resource, number][] = [['steps', clock.steps]]
   if (average('time') > 0) limits.push(['time', clock.milliseconds / average('time')])
-  if (remainingTokens !== null && average('tokens') > 0) limits.push(['tokens', remainingTokens / average('tokens')])
+  if (remainingTokens !== null && average('tokens') > 0)
+    limits.push(['tokens', remainingTokens / average('tokens')])
   if (remainingUsd !== null && average('usd') > 0) limits.push(['cost', remainingUsd / average('usd')])
   const [resource, turns] = limits.sort((a, b) => a[1] - b[1])[0]!
   const advice =
@@ -104,24 +111,31 @@ export function planDelivery(session: NativeCodingSession, scope: NativeCodingSe
             'Tight delivery budget. Stop broad searches. Use verified evidence for a focused edit, check and submit. If blocked, report specific missing evidence. Do not skip required checks.',
         }
       : undefined
-  return { remainingTokens, remainingUsd, prices, advice, steps: clock.steps }
+  const local =
+    !clock.verified && session.providerId === 'local' && task?.maxCostUsd === 0 && task.rootMaxCostUsd === 0
+  return { remainingTokens, remainingUsd, prices, advice, steps: clock.steps, local }
 }
 
 // Keep room for a subsequent submission when the same wire size would fit
 // twice. This can only lower the requested output; never change a grant or
 // pretend that an unaffordable minimum has been admitted.
 export function fitCodingOutput(plan: ReturnType<typeof planDelivery>, inputBound: number, requested: number) {
-  if (!plan.prices || plan.remainingTokens === null || plan.remainingUsd === null) return requested
-  const price = plan.prices
-  const output = (turns: number) =>
-    Math.floor(
-      Math.min(
-        plan.remainingTokens! / turns - inputBound,
-        ((plan.remainingUsd! * 1e6) / turns - inputBound * price.cacheMissInputUsdPerMillion) /
-          price.outputUsdPerMillion,
-      ),
-    )
+  const { remainingTokens, remainingUsd, prices } = plan
+  if (remainingTokens === null) return requested
+  const output = (turns: number) => {
+    const tokens = remainingTokens / turns - inputBound
+    if (plan.local) return Math.floor(tokens)
+    if (!prices || remainingUsd === null) return requested
+    const cost =
+      ((remainingUsd * 1e6) / turns - inputBound * prices.cacheMissInputUsdPerMillion) / prices.outputUsdPerMillion
+    return Math.floor(Math.min(tokens, cost))
+  }
   const minimum = Math.min(2048, requested)
   const share = plan.steps > 1 && output(2) >= minimum ? output(2) : output(1)
   return Math.min(requested, Math.max(minimum, share))
+}
+
+export function fitWireOutput(plan: ReturnType<typeof planDelivery>, serialized: string, requested: number) {
+  const tokens = plan.local ? compatibleInputEstimate(serialized) : requestInputTokenBound(serialized)
+  return fitCodingOutput(plan, tokens, requested)
 }

@@ -1,7 +1,7 @@
 const randomUUID = () => globalThis.crypto.randomUUID()
 import { AgentProviderRequestError, reviewProviderCapabilities, type AgentProvider } from './agent-review'
 import type { AgentProviderUsage } from './domain'
-import { requestInputTokenBound, type ModelCallQuote, type ModelCallSettlement, type ModelCallAdmission } from './model-call-budget'
+import { compatibleInputEstimate, requestInputTokenBound, type ModelCallQuote, type ModelCallSettlement, type ModelCallAdmission } from './model-call-budget'
 
 export type ModelCallGovernance = {
   reserve(input: ModelCallQuote, signal?: AbortSignal): Promise<ModelCallAdmission>
@@ -33,7 +33,7 @@ export async function governedModelCall<T extends CallResult>(input: {
   if (!/^[a-zA-Z0-9_.:-]{1,200}$/u.test(id) || activeAttempts.has(id)) throw new Error('Invalid or active model attempt')
   const quote: ModelCallQuote = { id, projectId: input.projectId, providerId: p.id, model: p.model, createdAt: new Date().toISOString(),
     inputTokens: input.boundBasis === 'deepseek-context-v1' ? 1_048_576 : input.boundBasis === 'deepseek-request-bytes-v1' ? requestInputTokenBound(input.prompt)
-      : Math.ceil(new TextEncoder().encode(input.prompt).length / 4) + 1024, maxOutputTokens: input.maxOutputTokens ?? p.defaultReviewOutputTokens ?? null,
+      : compatibleInputEstimate(input.prompt), maxOutputTokens: input.maxOutputTokens ?? p.defaultReviewOutputTokens ?? null,
     ...(input.boundBasis ? { boundBasis: input.boundBasis } : {}), ...(input.operation ? { operation: input.operation } : {}),
     ...(input.taskBudget ? { task: input.taskBudget } : {}),
     billingProvider: p.billingProvider ?? 'openai_compatible', ...(input.approvalId ? { approvalId: input.approvalId } : {}) }
