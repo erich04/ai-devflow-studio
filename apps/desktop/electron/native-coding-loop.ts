@@ -1,3 +1,4 @@
+import { testScope } from './harness/extra-tests'
 import { focusReviewTurn } from './native-coding-peer-review'
 import { childPrompt, childRole, focusDelegatedEdit } from './native-coding-delegation'
 import { nextHarnessTurn, requestInputTokenBound } from '@ai-devflow/shared'
@@ -29,6 +30,7 @@ import { developmentState, focusDevelopment } from './harness/development'
 import { codingRepairBudget } from './harness/repair-budget'
 
 export type CodingLoopTools = {
+  entryPoints?(command: string, objective: string, signal: AbortSignal): ReturnType<typeof import('./harness/entry-points').publicEntryPoints>
   offload?: ToolResultOffloadConfig
   definitions: ReadOnlyFunctionDefinition[]
   effects: Record<string, CodingToolReceipt['effect']>
@@ -278,6 +280,26 @@ export class NativeCodingLoop {
     const result = await this.change(id, session => { if (!terminal(session)) { session.status = 'paused'; session.pauseReason = reason } })
     this.active.get(id)?.controller.abort(); return result
   }
+  // A rejected plan blocks new work. An already sent request owned by this
+  // live loop can still return usage. Paused sessions never accept its tools.
+  async pauseForAcceptance(id: string, reason: string, relevant: (draft: NativeCodingSession) => boolean) {
+    let paused = false
+    await this.change(id, draft => {
+      if (terminal(draft) || !relevant(draft)) return
+      const active = this.active.get(id)
+      const sent = draft.attempts.some(item => item.status === 'started')
+      const drain = sent && draft.status === 'running' && draft.writer?.owner === this.owner &&
+        active && !active.controller.signal.aborted
+      const unknown = (sent && !drain) || draft.attempts.some(item => item.status === 'unknown' && !item.acknowledgedBy)
+      draft.status = unknown ? 'reconciling' : 'paused'
+      draft.pauseReason = unknown ? 'model_delivery_unknown' : reason
+      return () => {
+        paused = true
+        if (!drain || unknown) active?.controller.abort()
+      }
+    })
+    return paused
+  }
   async cancel(id: string): Promise<NativeCodingSession> {
     const existing = await this.read(id)
     if (terminal(existing)) return existing
@@ -420,13 +442,23 @@ export class NativeCodingLoop {
         })
         const development = session.binding && !session.parent && !session.privateAcceptanceFor && !this.host.stopAfterIndependentChecks
           ? developmentState(session, turnBudget.remaining) : undefined
-        const runtimeState = { ...(development && { development }), steps: { usedBeforeThisCall: usedSteps, remainingIncludingThisCall: turnBudget.remaining, maximum: session.limits.maxSteps },
+        const entryPoints = development && session.binding?.executionGranted && !session.toolReceipts.some(item =>
+          item.objectiveVersion === session.objectiveVersion) && this.host.tools.entryPoints
+          ? await this.host.tools.entryPoints(session.binding.context.project.testCommand, session.objective, controller.signal)
+            .catch(() => { controller.signal.throwIfAborted(); return undefined })
+          : undefined
+        const runtimeState = {
+          ...(entryPoints && { publicEntryPoints: entryPoints }),
+          ...(development && { development }), steps: { usedBeforeThisCall: usedSteps, remainingIncludingThisCall: turnBudget.remaining, maximum: session.limits.maxSteps },
           activeMilliseconds: { usedBeforeThisCall: elapsed, remaining: Math.max(0, session.limits.maxActiveMilliseconds - elapsed) },
           ...(wallClock ? { wallClock } : {}), ...(acceptanceSchedule ? { acceptanceSchedule: { ...acceptanceSchedule, ...(approved ? { repairRoundsRemaining: null } : {}) } } : {}),
           ...(approved ? { approvedAcceptance: { sourceRef: approved.tests.sourceRef, testFiles: approved.tests.files.map(file => file.path), expectedTests: approved.tests.expectedTests,
             instruction: 'The user supplied fixed acceptance tests. Propose an exact revision to receive concrete verification failures, then repair and resubmit within the remaining shared step, time and cost limits. These approved tests determine the requested changed behavior. Preserve existing compatibility and report the observed results.' } } : {}),
           objectiveVersion: session.objectiveVersion, plan: codingPlanContext(session), role: session.parent ? childRole(session.parent) : 'root',
           candidateEditingGranted: Boolean(session.binding?.executionGranted && session.parent?.mode !== 'read_only'),
+          ...(development && session.binding?.includeNewTests && { candidateTestScope: testScope(session.binding.context.project.testCommand) }),
+          ...(session.binding?.verifyRegression && { regression:
+            'A regression comparison is required before review. Add a standalone test that fails an assertion on the old code and passes after the fix. Keep the saved tests and dependency inputs unchanged. Run the saved test plan. At submission the host compares the same controls and new tests on both clean trees twice.' }),
           ...(session.binding?.testInputPolicyVersion === 1 ? { testInputAuthority: 'Existing baseline tests, fixtures and runner configuration are acceptance inputs. Preserve unrelated behavior and prefer adding tests in new files. If the approved objective explicitly changes an old expectation, stage the smallest corresponding input update and call propose_changeset; the host will request separate exact-content human authorization before freezing it. That permission card is the authorization channel for the staged bytes; ask a clarification question when the required behavior itself is ambiguous. Until the grant, the update cannot be submitted or delivered. Editing code and passing modified tests do not grant authority. Never weaken unrelated assertions or modify host fixed acceptance.' } : {}),
           finalVerification: 'Host independently verifies the approved frozen revision; neither a model statement nor human approval alone proves completion.' }
         const planning = !this.host.prepareIndependentChecksInBackground && needsIndependentChecks(session) ? await independentCheckRequest(session, this.host.verificationWorkspace ?? (() => { throw new Error('Independent verification workspace is required') })()) : undefined
@@ -476,7 +508,7 @@ export class NativeCodingLoop {
           }
           void collapse.schedule(reduced?.messages ?? active)
         }
-        const context = planning ? { request: { ...planning.request, messages: continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions }, compact: undefined, local: undefined }
+        const context = planning ? { request: { ...planning.request, messages: planning.repair || planning.freshCaseDraft ? planning.request.messages : continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions }, compact: undefined, local: undefined }
           : codingContext(session, provider, normalInput, JSON.stringify(runtimeState),
             { warm, delivery: session.parent || session.privateAcceptanceFor ? undefined : delivery.advice })
         const request: NativeConversationRequest = context.request
@@ -516,10 +548,12 @@ export class NativeCodingLoop {
         if (!retryOf && this.host.reserveRootStep && !await this.host.reserveRootStep(attemptId)) return await this.change(id, draft => { draft.status = 'paused'; draft.pauseReason = 'task_limit' })
         // Every send, including a re-send, is a new durable attempt and a new governed reservation.
         session = await this.change(id, draft => {
+          if (draft.status !== 'running' || draft.writer?.owner !== this.owner || draft.writer.epoch !== epoch || controller.signal.aborted) return
           if (retryOf && draft.attempts.at(-1)?.id !== retryOf.id) throw new Error('A scheduled model retry was superseded')
           if (!retryOf) draft.steps++
           draft.attempts.push({ id: attemptId, operationKey, requestDigest, capacity, step: retryOf?.step ?? draft.steps, objectiveVersion: draft.objectiveVersion, status: 'started', createdAt: this.now(), ...(retryOf ? { retryOf: retryOf.id } : {}) })
         })
+        if (session.attempts.at(-1)?.id !== attemptId) return session
         let received = false, receivedUsage: AgentProviderUsage | undefined, receivedTurn: PrivateAuthorTurn | undefined
         try {
           const snapshot = detector.recordPreCall(cacheSource, { ...prefix, compactionBoundary, cacheTtlExpired: cold })

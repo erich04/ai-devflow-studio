@@ -185,7 +185,10 @@ describe('opencode HTTP coding engine', () => {
     }
     const engine = createOpencodeHttpCodingEngineAdapter({ binaryPath: 'opencode', providerID: 'fixture', modelID: 'fixture',
       processManager: { ensure: async () => ({ baseUrl: 'http://127.0.0.1:4097', child: child as never, projectId: 'local-1' }) }, resolveManagedDirectory: identityManagedDirectory, fetcher,
-      captureWorktreeDiff: async () => ({ changedPaths: [], patch: workspaceChanged ? 'changed' : '' }), nowMs: () => clock,
+      captureWorktreeDiff: async () => pending
+        ? { changedPaths: [], patch: workspaceChanged ? 'changed' : '' }
+        : { changedPaths: ['src/app.ts'], patch: 'diff --git a/src/app.ts b/src/app.ts\n+export const color = "Blue"\n' },
+      nowMs: () => clock,
       enableQuestions: true, requireExecutionAuthorization: true, permissionPollMs: 1, permissionDiscoveryTimeoutMs: 30, maxWallClockMs: 1000 })
     const run = runs[0]!, node = run.nodes.find((candidate) => candidate.id === 'n-build')!, project = localProject(projects[0]!)
     const workspace = managedWorkspace(project.id, run.id, node.id), input = startInput({ run, node, project, workspace })
@@ -211,7 +214,7 @@ describe('opencode HTTP coding engine', () => {
       await expect(reply).rejects.toMatchObject({ questionStatus: scenario === 'lost response' ? 'delivery_unknown' : 'invalidated' })
       expect(posts.filter((pathname) => pathname.endsWith('/reply')).length).toBe(scenario === 'lost response' ? 1 : 0)
     } else {
-      expect(expectCompletedResult(await reply).codingRun.status).toBe('completed')
+      expect(expectCompletedResult(await reply).codingRun).toMatchObject({status:'completed',changedPaths:['src/app.ts']})
       expect(posts).toContain(`/question/que-1/${scenario === 'dismiss' ? 'reject' : 'reply'}`)
     }
     expect(posts.some((pathname) => pathname.startsWith('/permission/'))).toBe(false)
@@ -380,6 +383,12 @@ describe('opencode HTTP coding engine', () => {
       workspace, project, authorizedStart: input, now: input.now, reportPermissionPolicyDecision,
     })).rejects.toThrow('opencode_permission_correction_limit_exceeded')
     expect(reportPermissionPolicyDecision).toHaveBeenCalledTimes(4)
+    const hints = fetcher.bodies.map(body => JSON.parse(body)).filter(r => r.reply === 'reject').map(r => r.message)
+    expect(hints).toHaveLength(4)
+    expect(hints[3]).toBe('Rejected during DevFlow session cleanup.')
+    expect(hints[0]).toContain('glob')
+    expect(hints[0]).toContain('{"pattern":"*"}')
+    expect(hints[2]).toContain('another denial')
     expect(fetcher.bodies.some((body) => JSON.parse(body).reply === 'once')).toBe(false)
     expect(fetcher.urls.filter((url) => url.includes('/abort?'))).toHaveLength(1)
   })
@@ -399,7 +408,9 @@ describe('opencode HTTP coding engine', () => {
         binaryPath: 'opencode', providerID: 'deepseek', modelID: 'deepseek-v4-flash',
         processManager: readyServer(), resolveManagedDirectory: identityManagedDirectory,
         fetcher, requireExecutionAuthorization: true, nowMs: () => clock,
-        captureWorktreeDiff: async () => ({ changedPaths: patch ? ['src/app.ts'] : [], patch }),
+        captureWorktreeDiff: async () => fetcher.urls.some(url => url.includes('/permission/original-edit/reply?'))
+          ? {changedPaths:['src/app.ts'],patch:'diff --git a/src/app.ts b/src/app.ts\n+export const ready = true\n'}
+          : { changedPaths: patch ? ['src/app.ts'] : [], patch },
         permissionPollMs: 1, permissionDiscoveryTimeoutMs: 50,
       })
       const run = runs[0]!
@@ -438,7 +449,7 @@ describe('opencode HTTP coding engine', () => {
           await expect(approval).rejects.toThrow('changed while paused')
           expect(fetcher.bodies.some((body) => JSON.parse(body).reply === 'once')).toBe(false)
         } else {
-          await approval
+          expect(expectCompletedResult(await approval).codingRun.changedPaths).toEqual(['src/app.ts'])
           expect(fetcher.urls.some((url) => url.includes('/permission/original-edit/reply?'))).toBe(true)
         }
         expect(fetcher.urls.some((url) => url.includes('/permission/renewed-edit/reply?'))).toBe(false)
@@ -779,6 +790,24 @@ describe('opencode HTTP coding engine', () => {
       codingRun: { status: 'waiting_permission' },
       permissionRequest: { id: 'perm-bash', permission: 'bash' },
     })
+  })
+
+  it.each([
+    ['Implement the build node.',true],['请实现部署重试。',true],['Inspect the deployment. Do not change code.',false]
+  ] as const)('checks authoritative work before reporting success for %s',async (instruction,needsEdit)=>{
+    const fetcher=sequenceFetcher([managedOpencodeSession(),immediateSuccessfulOpencodeMessage(),[],{'ses-1':{type:'idle'}},
+      [{file:'pretend.ts',patch:'+model claim'}],true,[],[],[]])
+    const engine=createOpencodeHttpCodingEngineAdapter({
+      binaryPath:'opencode',providerID:'openai',modelID:'gpt-4.1-mini',processManager:readyServer(),resolveManagedDirectory:identityManagedDirectory,
+      fetcher,captureWorktreeDiff:async()=>({changedPaths:[],patch:''}),permissionPollMs:1,permissionDiscoveryTimeoutMs:50,requireExecutionAuthorization:true,
+    })
+    const run=runs[0]!,node=run.nodes.find(n=>n.id==='n-build')!, project=localProject(projects[0]!)
+    const workspace=managedWorkspace(project.id,run.id,node.id)
+    const authorizedStart={...startInput({run,node,project,workspace}),userInstruction:instruction}
+    const approval=expectPermissionResult(await engine.start(authorizedStart))
+    const result=engine.approvePermission({codingRun:approval.codingRun,workspace,project,request:approval.permissionRequest,authorizedStart,now:'2026-06-17T00:00:01.000Z'})
+    if(needsEdit)await expect(result).rejects.toThrow(/implementation_missing/)
+    else expect(expectCompletedResult(await result).codingRun.changedPaths).toEqual([])
   })
 
   it('can finish an authorized OpenCode run without inventing a tool permission', async () => {

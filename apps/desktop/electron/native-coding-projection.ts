@@ -1,3 +1,6 @@
+import { experienceAdvice } from './harness/experience'
+import { comparisonRunner } from './harness/regression-scope'
+import { testSelection } from './harness/extra-tests'
 import { comparisonOffer, visibleComparison } from './native-coding-regression-history'
 import { reviewSource } from './coding-review-source'
 import { peerReview, reviewOffer } from './native-coding-peer-review'
@@ -85,8 +88,9 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     const memoryChecks = projectMemoryChecks(session)
     const requestBudget = latestCodingRequest(session)
     const advice = !session.parent && !session.privateAcceptanceFor && ['running', 'ready', 'waiting_input', 'paused'].includes(session.status)
-      ? developmentState(session, session.limits.maxSteps - (session.rootStepAttempts?.length ?? session.steps)) : undefined
-    const result: CodingHarnessSnapshot = { protocolVersion: 2, ...(requestBudget && { requestBudget }), ...(session.mode ? { policy: codingPolicy(session) } : {}), sessionId: session.id, codingRunId: session.codingRunId, status: session.status, version: session.version,
+      ? developmentState(session, session.limits.maxSteps - (session.rootStepAttempts?.length ?? session.steps),'desktop') : undefined
+    const experience = advice ? advice.experience : experienceAdvice(session,'desktop')
+    const result: CodingHarnessSnapshot = { protocolVersion: 2, ...(experience && { experience }), ...(requestBudget && { requestBudget }), ...(session.mode ? { policy: codingPolicy(session) } : {}), sessionId: session.id, codingRunId: session.codingRunId, status: session.status, version: session.version,
       ...(review && { peerReview: review }),
       ...(offer && { reviewOffer: offer }),
       ...(testComparison && { testComparison }),
@@ -111,7 +115,11 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       } } : {}),
       ...(session.question ? { question: { id: session.question.id, text: session.question.text, options: session.question.options } } : {}),
       ...(pendingCodingPermission(session) ? { permission: { id: pendingCodingPermission(session)!.id, title: '需要额外执行授权', details: pendingCodingPermission(session)!.details } } : {}),
-      execution: { testCommand: binding.context.project.testCommand, dependencyCommand: binding.dependencyPlan?.command ?? '', baseline: binding.context.workspace.baseCommitSha ?? 'unknown', ...(binding.input ? { inputDigest: binding.input.digest, dirtyPaths: binding.input.dirtyPaths } : {}), ...(session.taskBudget ? { maxTokens: session.taskBudget.maxTokens, maxCostUsd: session.taskBudget.maxCostUsd } : {}), profiles: [
+      execution: { testCommand: binding.context.project.testCommand,
+        ...(!session.parent && !session.privateAcceptanceFor && testSelection(binding.context.project.testCommand) ? { canIncludeNewTests:true } : {}),
+        ...(!session.parent && !session.privateAcceptanceFor && comparisonRunner(binding.context.project.testCommand) ? { canVerifyRegression:true } : {}),
+        ...(binding.verifyRegression ? {verifyRegression:true as const} : {}),
+        ...(binding.includeNewTests ? {includeNewTests:true as const} : {}), dependencyCommand: binding.dependencyPlan?.command ?? '', baseline: binding.context.workspace.baseCommitSha ?? 'unknown', ...(binding.input ? { inputDigest: binding.input.digest, dirtyPaths: binding.input.dirtyPaths } : {}), ...(session.taskBudget ? { maxTokens: session.taskBudget.maxTokens, maxCostUsd: session.taskBudget.maxCostUsd } : {}), profiles: [
         { kind: 'os_sandbox', ...await codingSandboxAvailability() },
         { kind: 'trusted_local', available: true, reason: '在独立候选/验证目录中以当前用户权限执行，非操作系统沙箱。' },
         { kind: 'container', available: Boolean(host.containerProfile), reason: host.containerProfile ? '使用已配置且固定镜像摘要的容器，启动前检查镜像。' : '尚未配置受管容器镜像。' },
@@ -162,7 +170,7 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       const renames = revision.renames ?? [], operations = revision.operations.filter(operation => !renames.some(rename => rename.sourcePath === operation.path && operation.kind === 'delete'))
       const offset = Math.min(page?.revisionOffset ?? 0, Math.max(0, operations.length - 1))
       result.revisionPage = { offset, total: operations.length, previous: offset ? Math.max(0, offset - 30) : null, next: offset + 30 < operations.length ? offset + 30 : null }
-      result.revision = { id: revision.id, digest: revision.digest, summary: revision.summary, files: await Promise.all(operations.slice(offset, offset + 30).map(async operation => {
+      result.revision = { id: revision.id, digest: revision.digest, summary: revision.summary, ...(revision.regression ? {regression:revision.regression} : {}), files: await Promise.all(operations.slice(offset, offset + 30).map(async operation => {
         const rename = renames.find(rename => rename.path === operation.path), beforeHash = rename?.hash ?? operation.before?.hash
         const before = beforeHash ? await workspace.blob(beforeHash) : Buffer.alloc(0), after = operation.after ? await workspace.blob(operation.after.hash) : Buffer.alloc(0)
         const binary = before.includes(0) || after.includes(0)

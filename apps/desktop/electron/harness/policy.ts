@@ -1,4 +1,5 @@
 import type { NativeCodingPolicy, NativeToolCall, ReadOnlyFunctionDefinition } from '@ai-devflow/shared'
+import { offeredTools } from './tool-menu'
 import { needsRegression, relevantProbes } from './instructions'
 import { codingDigest } from '../coding-candidate-workspace'
 import type { NativeCodingSession } from '../native-coding-session'
@@ -82,7 +83,7 @@ export function codingTurn(session: NativeCodingSession, tools: ReadOnlyFunction
     return { tools: tools.filter(t => controls.has(t.function.name) || inspect.has(t.function.name)),
       systemPrompt: systemPrompt + '\n发现字面互斥的要求。先查明是否有明确例外，向用户确认适用规则后再继续修改。' }
   }
-  if (policy.strategy === 'agent') return { tools, systemPrompt }
+  if (policy.strategy === 'agent') return { tools: offeredTools(session, tools), systemPrompt }
   const edits = new Set<string>(readSources(session).values())
   const allowed = tools.filter(({ function: { name } }) => controls.has(name) || inspect.has(name) || edits.has(name))
   if (policy.mode === 'auto') allowed.push(requestAgent)

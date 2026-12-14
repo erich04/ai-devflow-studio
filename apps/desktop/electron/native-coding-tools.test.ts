@@ -105,6 +105,17 @@ it('traces imports, reexports and indirect consumers from current, authorized so
     await workspace.write('src/index.ts', "export * from './example.js'", null, 0o644)
     await workspace.write('module.ts', "// import './src/example'\nimport {value} from './src'", null, 0o644)
     await workspace.write('module.test.ts', "import './module'", null, 0o644)
+    const rootListing = await call('list_directory', {}, 'list-default')
+    expect(await call('list_directory', { path: '.' }, 'list-dot')).toEqual(rootListing)
+    expect(await call('list_directory', { path: './' }, 'list-dot-slash')).toEqual(rootListing)
+    expect(await call('list_directory', { path: './src/', limit: 1 }, 'list-sub')).toMatchObject({ entries:['example.ts'],nextOffset:1 })
+    for (const [index,bad] of ['/', '..', './..', '.git/', './.git', 'src/../', '././', './/', 'src//', '/etc/'].entries()) {
+      await expect(call('list_directory', { path:bad }, 'unsafe-'+index)).rejects.toThrow()
+    }
+    const absent = await call('glob_files', { pattern:'**/*.js' }, 'unknown-language')
+    expect(absent).toMatchObject({ emptyReason:'no_matching_files', availableExtensions:expect.arrayContaining([{extension:'.ts',count:4}]) })
+    expect(await call('search_text', {query:'needle',glob:'**/*.dart'},'language-hint')).toHaveProperty('availableExtensions')
+    expect(await call('search_text', {query:'no-occurrences',glob:'**/*.ts'},'no-hint')).not.toHaveProperty('availableExtensions')
     const trace = { path: 'src/example.ts', expectedHash: codingDigest(source) }
     expect(await call('trace_impact', trace, 'impact-edited')).toMatchObject({
       revision: (await workspace.inspect()).digest,
@@ -123,6 +134,20 @@ it('traces imports, reexports and indirect consumers from current, authorized so
     const after = await call('trace_impact', trace, 'after-hidden')
     expect(JSON.stringify(after)).not.toContain('hidden')
     expect(after).toMatchObject({ scanned: 4 })
+    const longPath = 'src/guide.ts'
+    const guide = '// line\n'.repeat(200) + 'function findSource() {}'
+    await workspace.write(longPath, guide, null, 0o644)
+    const first = await call('read_file', { path: longPath }, 'guide') as { content: string; suggestedRanges?: unknown }
+    expect(first.content).not.toContain('findSource')
+    expect(first.suggestedRanges).toEqual([{ startLine:101, limit:32 }, { startLine:197, limit:5 }])
+    const follow = await call('read_ranges', { path: longPath, ranges: first.suggestedRanges }, 'guide-follow')
+    expect(follow).toMatchObject({ ranges:[{ startLine:101 }, { startLine:197, content:expect.stringContaining('findSource') }] })
+    expect(follow).not.toHaveProperty('suggestedRanges')
+    session.toolReceipts.push({ id:'guide', name:'read_file', input:{path:longPath}, inputDigest:'c'.repeat(64),
+      effect:'read', status:'completed', objectiveVersion:session.objectiveVersion, result:first })
+    expect(await call('read_file', { path:longPath }, 'guide-again')).not.toHaveProperty('suggestedRanges')
+    await workspace.write(longPath, guide+'\n', codingDigest(guide), 0o644)
+    expect(await call('read_file', { path:longPath }, 'guide-revised')).toHaveProperty('suggestedRanges')
   } finally { await store.close() }
 })
 
@@ -143,6 +168,17 @@ it('distinguishes an empty file scope from no text matches and exposes the actua
     expect(await call('search_text', { query: 'needle', glob: '*.ts' }, 'root-only')).toMatchObject({ matches: [], matchedFiles: 0, emptyReason: 'no_matching_files', totalMatches: 0 })
     expect(await call('search_text', { query: 'absent', glob: '**/*.ts' }, 'no-text')).toMatchObject({ matches: [], matchedFiles: 1, scannedTextFiles: 1, emptyReason: 'no_text_matches' })
     expect(await call('search_text', { query: 'needle|absent', glob: '**/*.ts' }, 'literal-pattern')).toMatchObject({ matches: [], regex: false, hint: expect.stringContaining('regex=true') })
+    const clue = await call('search_text', {query:'needle|absent', glob:'**/*.ts'},'clue')
+    expect(clue).toMatchObject({totalMatches:0,matches:[],emptyReason:'no_text_matches',nearby:{
+      candidates:[{path:'src/example.ts',line:1,basis:'terms'}],
+    }})
+    expect(await call('search_text', {query:'example.ts',glob:'**/*.ts'},'leaf')).toMatchObject({
+      totalMatches:0,nearby:{candidates:[{path:'src/example.ts',basis:'filename'}]},
+    })
+    for (const [id,args] of [
+      ['excluded',{query:'example.ts',glob:'*.ts'}], ['offset',{query:'example.ts',offset:3}],
+      ['exact',{query:'needle'}], ['explicit',{query:'example.ts',regex:true}],
+    ] as const)expect(await call('search_text',args,id)).not.toHaveProperty('nearby')
     expect(await call('search_text', { query: 'needle|absent', regex: true, glob: '**/*.ts' }, 'explicit-pattern')).toMatchObject({ totalMatches: 45, regex: true })
     expect(await call('search_text', { query: 'needle', limit: 200 }, 'first-page')).toMatchObject({ totalMatches: 45, returned: 30, pageSize: 30, matchedFiles: 2, scannedTextFiles: 1, binaryFilesSkipped: 1, nextOffset: 30 })
     expect(await call('search_text', { query: 'needle', offset: 30, limit: 200 }, 'last-page')).toMatchObject({ totalMatches: 45, returned: 15, nextOffset: null })

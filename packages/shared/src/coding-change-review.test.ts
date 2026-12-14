@@ -28,6 +28,7 @@ describe('change review boundary', () => {
     const large = buildChangeSetDiffView([{ path: 'a.ts', before: '', after: Array.from({ length: 2000 }, (_, i) => `const x${i} = '/Users/example/private'`).join('\n') }])
     const payload = buildChangeReviewPayload({ brief: { purpose: 'fix' }, view: large })
     expect(Object.keys(payload).slice(0, 3)).toEqual(['stateVersion', 'brief', 'phase'])
+    expect(Object.keys(payload.requiredResponse)).toEqual(['stateVersion','findings','summary'])
     expect(JSON.stringify(payload).length).toBeLessThanOrEqual(30000)
     expect(JSON.stringify(payload)).not.toContain('/Users/example')
     expect(payload.changeSet.files[0]!.truncated).toBe(true)

@@ -1,6 +1,8 @@
+import { SyntaxHistory } from './syntax-history'
+import { experienceAdvice } from './experience'
 import { decideDevelopment, type DevelopmentFailure, type NativeConversationRequest } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
-import { needsRegression, relevantProbes } from './instructions'
+import { testDelivery, needsRegression, relevantProbes } from './instructions'
 import { checks, completed, isPlan, row } from './public-checks'
 
 const edits = new Set(['apply_patch', 'write_file', 'rename_file', 'delete_file', 'merge_task'])
@@ -9,11 +11,12 @@ function errorKind(value: string): DevelopmentFailure | undefined {
   if (/^(?:File hash mismatch|Patch context|source_changed)/u.test(value)) return 'stale'
   if (value.startsWith('repair_syntax')) return 'syntax'
   if (/^(?:missing|ineffective)_regression/u.test(value)) return 'test_design'
-  if (value.startsWith('failed_current_check')) return 'assertion'
+  if (value.startsWith('failed_current_check')) return 'command'
 }
 
-export function developmentState(session: NativeCodingSession, remaining: number) {
+export function developmentState(session: NativeCodingSession, remaining: number, destination: 'conversation' | 'desktop' = 'conversation') {
   const receipts = completed(session)
+  const syntaxHistory = new SyntaxHistory()
   const publicChecks = checks(session, receipts)
   const last = publicChecks.at(-1)
   const sources = new Set<string>(), touched = new Set<string>()
@@ -27,7 +30,11 @@ export function developmentState(session: NativeCodingSession, remaining: number
   }
   for (const [index, r] of receipts.entries()) {
     const data = row(r.result)
-    const error = errorKind(String(r.error || data?.error || ''))
+    const message = String(r.error || data?.error || '')
+    // A submission veto summarizes the exact failed command. Keep the
+    // command's diagnosis and repeat count until the candidate changes.
+    const veto = message.startsWith('failed_current_check') && last?.failure && last.index > latestEdit && last.index < index
+    const error = veto ? undefined : errorKind(message)
     if (error) observeFailure(error, index, JSON.stringify([r.name, r.input.path, r.error ?? data?.error]))
     if (r.effect === 'read') {
       consecutiveReads++
@@ -36,13 +43,12 @@ export function developmentState(session: NativeCodingSession, remaining: number
       continue
     }
     consecutiveReads = 0
-    if (edits.has(r.name) && !r.error && data && !data.error && data.executed !== false && !data.denied) {
+    if (r.effect === 'write' && edits.has(r.name) && !r.error && data && !data.error && data.executed !== false && !data.denied && !data.conflicts && !data.alreadyMerged) {
       latestEdit = index
       writes++
       if (Array.isArray(data.changedPaths)) for (const path of data.changedPaths) if (typeof path === 'string') touched.add(path)
-      if (Array.isArray(data.sourceDiagnostics) && data.sourceDiagnostics.some(value => row(value)?.status === 'syntax_error')) {
-        observeFailure('syntax', index, JSON.stringify([r.input.path, data.sourceDiagnostics.map(d => row(d)?.diagnostics)]))
-      } else priorIssue = ''
+      syntaxHistory.update(data.changedPaths,data.sourceDiagnostics)
+      priorIssue = ''
     }
   }
   const latestCheck = last && last.index > latestEdit ? last : undefined
@@ -58,13 +64,25 @@ export function developmentState(session: NativeCodingSession, remaining: number
     const proposed = receipts.findIndex(r => r.name === 'propose_changeset' && row(r.result)?.revisionId === revision.id)
     if (proposed >= 0 && proposed >= latestEdit && proposed > (latestCheck?.index ?? -1)) failure = 'assertion'
   }
+  const outstanding=syntaxHistory.latest()
+  if (outstanding && (!failure || failure === 'syntax' || issueIndex <= latestEdit)) {
+    failure='syntax'
+    repeats=outstanding.repeats
+  }
   const checked = latestCheck?.passed === true
   const suggested = decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
+  const requested = testDelivery(session)
+  const experience = experienceAdvice(session,destination)
   const counterexamples = relevantProbes(session)
-  return { ...suggested, ...(counterexamples.some(item => item.risk === 'incompatible') && {
+  return { ...suggested, ...(outstanding && {syntax:outstanding.location}), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {
     next: 'clarify' as const, action: 'Confirm which conflicting directive applies before editing.',
   }), ...(failure && { failure, repeats }), reads: sources.size, changedFiles: touched.size,
     ...(checked && { publicRun: 'passed, pending independent verification' }),
+    ...(Object.keys(requested).length && {deliveryRequirements: {
+       ...(requested.run && {run:'Run the saved plan after the final edit. Verify the result before submission.'}),
+       ...(requested.fresh && {fresh:'Create a separate new test file. Use observable assertions.'}),
+       preserve:Object.keys(requested).filter(k=>!['run','fresh'].includes(k)),
+     }}),
     ...(needsRegression(session) && { regression: 'Add an executable test that distinguishes the behavior.' }),
     ...(counterexamples.length && { counterexamples }) }
 }

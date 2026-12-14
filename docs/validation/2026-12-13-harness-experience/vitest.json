@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "model": "none",
+  "manager": "pnpm@9.15.0",
+  "vitest": "3.2.6",
+  "scope": "synthetic offline Vitest comparison",
+  "command": "corepack pnpm exec vitest run saved.test.mjs",
+  "files": [
+    [
+      "cart.mjs",
+      "c73d425a937b974bec62136830ec0f80c0c469ab1544eb515d33d14e4377774d"
+    ],
+    [
+      "package.json",
+      "7c426bd83d2071eaeb9c92498ab00cf4501d1d0fca988dbd217e1705dab186cc"
+    ],
+    [
+      "pnpm-lock.yaml",
+      "aef5cf96ca87afafb159f85ee0101ce943f3d8870ed84fb9ff07d9ce9072c4ff"
+    ],
+    [
+      "saved.test.mjs",
+      "297d29d049654147762e0bde93ec59b55837b3ecc7a336ce4291f86b3f2fdccf"
+    ],
+    [
+      "vitest.config.mjs",
+      "eea33a9249f9d339db8f653a7e9988bd11cc6184db3f910a14a79e20327e5d2d"
+    ]
+  ],
+  "seed": "6a4409db966fffde90b96f224b2e4dccf7a7c6caacbcc74dfebfa63c9e2c1c63",
+  "summary": {
+    "controls": 1,
+    "newTests": 1,
+    "caseDigest": "d63c981998dc777c9d04470e5248af277b4241a7ccaa2c7e5f643997824ba65e",
+    "failedBefore": 1,
+    "failuresDigest": "375e3a2258f6673a4383e282d37a44f3993843974e0d7b844dbb63883868da6d",
+    "runner": "vitest",
+    "runs": 4,
+    "selectionDigest": "34705e60f4b906e2cc7c85feadde406c05b50274f829a80cb0066bf7f0393b3a",
+    "commandDigest": "2f75bf51fdcb739ee6d8c8d06c86b22435f03f0a62fa855b8c78d28302302559"
+  },
+  "observed": [
+    {
+      "backend": "seatbelt",
+      "status": "passed",
+      "exitCode": 0,
+      "preparation": true
+    },
+    {
+      "backend": "seatbelt",
+      "status": "failed",
+      "exitCode": 1,
+      "preparation": false
+    },
+    {
+      "backend": "seatbelt",
+      "status": "passed",
+      "exitCode": 0,
+      "preparation": true
+    },
+    {
+      "backend": "seatbelt",
+      "status": "passed",
+      "exitCode": 0,
+      "preparation": false
+    },
+    {
+      "backend": "seatbelt",
+      "status": "passed",
+      "exitCode": 0,
+      "preparation": true
+    },
+    {
+      "backend": "seatbelt",
+      "status": "passed",
+      "exitCode": 0,
+      "preparation": false
+    },
+    {
+      "backend": "seatbelt",
+      "status": "passed",
+      "exitCode": 0,
+      "preparation": true
+    },
+    {
+      "backend": "seatbelt",
+      "status": "failed",
+      "exitCode": 1,
+      "preparation": false
+    }
+  ],
+  "elapsedMs": 31671
+}

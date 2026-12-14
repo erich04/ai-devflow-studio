@@ -126,8 +126,13 @@ export function buildCodingRunMemoryDocument(input: {
   const { run, workflow } = input
   if (isActiveCodingAgentRunStatus(run.status) || run.engine === 'fake') return null
   const node = workflow.nodes.find((candidate) => candidate.id === run.nodeId)
-  const tests = input.testEvidence.filter((evidence) => evidence.runId === run.runId && evidence.nodeId === run.nodeId &&
-    evidence.createdAt >= run.startedAt && (!run.completedAt || evidence.createdAt <= run.completedAt))
+  // Modern runs bind the exact host receipt. Manual approvals and interrupted
+  // sessions must not inherit another attempt's tests from the same time window.
+  // Only legacy, unattributed evidence uses the historical time-based fallback.
+  const tests = input.testEvidence.filter((evidence) =>
+    evidence.projectId === run.projectId && evidence.runId === run.runId && evidence.nodeId === run.nodeId &&
+    evidence.createdAt >= run.startedAt && (!run.completedAt || evidence.createdAt <= run.completedAt) &&
+    (run.testEvidenceId ? evidence.id === run.testEvidenceId : !run.harness && !evidence.codingVerification && !evidence.reusedFrom))
   const header = [
     `Development task: ${workflow.title}`,
     ...(node ? [`Step: ${node.title}`] : []),

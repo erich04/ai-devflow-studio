@@ -81,12 +81,65 @@ export function stalledSearch(session: NativeCodingSession) {
   return groups.slice(0, 3).every((g) => g.every((p) => known.has(p)))
 }
 
+// An exact repeat of a complete listing is a common dead end before the first file read.
+// Compare two separate decisions and actual receipts. Parallel calls and pages can be complementary.
+function repeatedDirectory(session: NativeCodingSession) {
+  if (
+    !session.progressReads ||
+    session.progressFingerprints.length < 2 ||
+    session.pendingInput.length ||
+    session.parent ||
+    session.privateAcceptanceFor ||
+    !session.binding?.executionGranted ||
+    codingPolicy(session).strategy !== 'agent'
+  )
+    return false
+  const listings: string[] = []
+  for (let i = session.transcript.length - 1; i > 0 && listings.length < 2; i -= 2) {
+    const page = session.transcript[i]!,
+      request = session.transcript[i - 1]!
+    if (
+      page.role !== 'tool' ||
+      request.role !== 'assistant' ||
+      request.tool_calls?.length !== 1 ||
+      request.tool_calls[0]?.function.name !== 'list_directory' ||
+      request.tool_calls[0]?.id !== page.tool_call_id
+    )
+      return false
+    const receipt = session.toolReceipts.at(-1 - listings.length)
+    if (
+      receipt?.name !== 'list_directory' ||
+      receipt.id !== page.tool_call_id ||
+      (receipt.input.offset ?? 0) !== 0
+    )
+      return false
+    const data = result(receipt, session.objectiveVersion)
+    if (!data || typeof data.revision !== 'string' || !Array.isArray(data.entries) || data.nextOffset !== null)
+      return false
+    const path = String(receipt.input.path ?? '')
+    listings.push(JSON.stringify([path === '.' || path === './' ? '' : path, data.revision, data.entries]))
+  }
+  return listings.length === 2 && listings[0] === listings[1]
+}
+
 // Change only the next model menu. Never reinterpret an already authorized
 // batch on resume. A focused read or plan update immediately restores search.
 export function focusSearchTurn(
   session: NativeCodingSession,
   turn: Pick<NativeConversationRequest, 'tools' | 'systemPrompt'>,
 ) {
+  if (
+    turn.tools.some((t) => t.function.name === 'read_file') &&
+    turn.tools.some((t) => t.function.name === 'list_directory') &&
+    repeatedDirectory(session)
+  ) {
+    return {
+      tools: turn.tools.filter((t) => t.function.name !== 'list_directory'),
+      systemPrompt:
+        turn.systemPrompt +
+        '\n已经连续获得相同目录的完整清单。仅本轮暂停列目录，按已见路径读取具体文件或使用合适的通配符查找实现。',
+    }
+  }
   if (
     !stalledSearch(session) ||
     !turn.tools.some((t) => searches.has(t.function.name)) ||

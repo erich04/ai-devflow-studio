@@ -84,6 +84,9 @@
 .native-coding-harness input[type='checkbox'] { accent-color: var(--accent); }
 .native-coding-harness .confirm-revision:enabled { background: var(--text); color: var(--surface); }
 .native-coding-harness .revision-actions { margin-top: 6px; }
+.native-coding-harness .native-experience-records { display: flex; flex-wrap: wrap; gap: 6px; }
+.native-coding-harness .native-experience-records button { margin: 0; font-size: var(--font-size-xs); }
+.native-coding-harness .native-experience-records button[aria-pressed='true'],
 .native-coding-harness .memory-check button[aria-pressed='true'] {
   background: var(--surface-3);
   border-color: var(--text-muted);
@@ -106,7 +109,16 @@
 .native-coding-harness :is(.native-peer-review, .native-child-facts) code { white-space: normal; }
 .native-coding-harness .native-peer-review p { white-space: pre-wrap; }
 
-.native-coding-harness .native-regression {
+.native-coding-harness .native-experience code {
+  display: inline;
+  margin-inline-end: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.native-coding-harness .native-experience:is([data-status='failed'], [data-status='stale'], [data-status='baseline_failed'], [data-status='inconsistent']) {
+  border-inline-start-color: var(--warning, #b1741b);
+}
+.native-coding-harness :is(.native-regression, .native-experience) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
@@ -134,3 +146,12 @@
   gap: 4px 16px;
   font-variant-numeric: tabular-nums;
 }
+
+.native-coding-harness .proposal-comparison {
+  border-left: 3px solid var(--accent);
+  padding: 4px 10px;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.native-coding-harness .proposal-comparison p { margin: 5px 0; }
+.native-coding-harness .proposal-comparison details { min-width: 0; }

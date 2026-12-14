@@ -1,0 +1,141 @@
+import type { NativeCodingSession } from '../native-coding-session'
+import { completed, isPlan, row } from './public-checks'
+import { codingDigest, type CodingFileEntry, type CodingFileOperation } from '../coding-candidate-workspace'
+import type { CodingCommandPlan, CodingCommandRunner } from '../coding-command-runner'
+import { privateCodingInput } from './input-policy'
+
+const suite = /\.(?:test|spec)\.[cm]?[jt]sx?$/u
+const pathPattern = /^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/u
+
+function safePath(path: string) {
+  return (
+    path.length <= 240 &&
+    pathPattern.test(path) &&
+    !/[\r\n]/u.test(path) &&
+    !privateCodingInput(path) &&
+    !path.split('/').some((part) => ['node_modules', 'coverage', 'dist'].includes(part.toLowerCase()))
+  )
+}
+
+// Only commands whose trailing arguments are literal test paths. A shell fragment, flags, glob,
+// test-runner script, implicit discovery or another language needs its own explicit plan.
+export function testSelection(command: string) {
+  const prefix = ['node --test ', 'corepack pnpm exec vitest run ', 'pnpm exec vitest run ', 'vitest run '].find(
+    (p) => command.startsWith(p),
+  )
+  if (!prefix || command.length > 4096) return
+  const files = command.slice(prefix.length).split(' ')
+  if (!files.every((path) => safePath(path) && suite.test(path))) return
+  return { files, runner: prefix === 'node --test ' ? 'node' : 'vitest' }
+}
+
+export function testScope(command: string) {
+  const runner = testSelection(command)?.runner
+  const example = runner === 'node' ? 'regression.test.mjs' : 'regression.test.ts'
+  return (
+    'For this candidate only, run_test_plan appends up to eight eligible new test files to the saved command. Choose a literal relative test path such as ' +
+    example +
+    '. Respect the objective. Check actual coverage. The independent verification command remains unchanged.'
+  )
+}
+
+export function eligibleNewTest(command: string, path: string) {
+  const selection = testSelection(command)
+  if (!selection || !safePath(path)) return false
+  return suite.test(path) && (selection.runner !== 'node' || /\.[cm]?[jt]s$/u.test(path))
+}
+
+export function extendedTestPlan(
+  saved: CodingCommandPlan,
+  baseline: readonly CodingFileEntry[],
+  current: readonly CodingFileEntry[],
+): CodingCommandPlan {
+  if (
+    saved.profile.kind !== 'os_sandbox' ||
+    !['none', 'npm_registry'].includes(saved.profile.network) ||
+    saved.executable !== '/bin/sh' ||
+    saved.args.length !== 2 ||
+    saved.args[0] !== '-c'
+  )
+    throw Error('新增测试只适用于受限系统沙箱')
+  const command = saved.args[1]!
+  const selection = testSelection(command)
+  if (!selection) throw Error('保存的测试命令无法安全地追加文件')
+  const original = new Set(baseline.map((file) => file.path))
+  const seen = new Set(baseline.map((file) => file.path.toLowerCase()))
+  const paths: string[] = []
+  for (const { path, size } of current) {
+    if (original.has(path) || !suite.test(path.trimEnd())) continue
+    if (
+      !safePath(path) ||
+      seen.has(path.toLowerCase()) ||
+      !size ||
+      size > 512 * 1024 ||
+      paths.length === 8 ||
+      (selection.runner === 'node' && !/\.[cm]?[jt]s$/u.test(path))
+    )
+      throw Error('新增测试需使用无歧义的相对路径，每个文件最多 512 KiB，每次最多 8 个')
+    seen.add(path.toLowerCase())
+    if (!selection.files.includes(path)) paths.push(path)
+  }
+  if (!paths.length) return saved
+  paths.sort()
+  const target = new Map(current.map((f) => [f.path, f]))
+  const selectionDigest = codingDigest(
+    JSON.stringify(paths.map((path) => [path, target.get(path)!.hash, target.get(path)!.mode])),
+  )
+  const onlyNewTests =
+    current.length === baseline.length + paths.length &&
+    baseline.every((f) => {
+      const after = target.get(f.path)
+      return after?.hash === f.hash && after.mode === f.mode
+    })
+  return {
+    ...saved,
+    args: ['-c', command + ' ' + paths.join(' ')],
+    candidateTests: paths,
+    selectionDigest,
+    onlyNewTests,
+  }
+}
+
+// A selection is an invocation receipt, not a claim about individual assertions.
+// A durable completion can arrive after an asynchronous launch or restart.
+export async function unverifiedNewTests(
+  session: NativeCodingSession,
+  changes: readonly CodingFileOperation[],
+  digest: string,
+  runner: Pick<CodingCommandRunner, 'get'>,
+) {
+  const binding = session.binding
+  if (!binding?.includeNewTests || session.parent || session.privateAcceptanceFor) return false
+  const original = testSelection(binding.context.project.testCommand)
+  if (!original) return true
+  const added = changes
+    .filter(
+      (item) => item.kind === 'create' && suite.test(item.path.trimEnd()) && !original.files.includes(item.path),
+    )
+    .map((item) => item.path)
+    .sort()
+  if (!added.length) return false
+  for (const item of completed(session).reverse()) {
+    const receipt = row(item.result)
+    if (
+      !isPlan(item) ||
+      item.error ||
+      receipt?.id !== session.id + ':' + item.id ||
+      receipt.startRevision !== digest
+    )
+      continue
+    const cmd = await runner.get(receipt.id)
+    if (cmd?.id !== receipt.id || cmd.plan.startRevision !== digest) continue
+    if (receipt.stableCandidate === false) return true
+    return !(
+      cmd.status === 'passed' &&
+      cmd.exitCode === 0 &&
+      cmd.plan.selectionDigest &&
+      JSON.stringify(cmd.plan.candidateTests) === JSON.stringify(added)
+    )
+  }
+  return true
+}

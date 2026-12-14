@@ -19,6 +19,27 @@ const pairing: DesktopPairingCredential = {
 }
 
 describe('Coding Context authority', () => {
+  it('binds the optional experience probe to the same user, original intents, and paired scope', async () => {
+    let credential = pairing
+    const store: CodingMemoryStore = { getDesktopPairingCredential: async () => credential }
+    const fact = { ...projectMemoryIdentity({ id: 'incident' }, '旧响应覆盖新结果'), citedOnPass:true as const }
+    const recall = vi.fn(async () => ({ items: [fact], degraded: false }))
+    registerProjectMemoryRecall(store, { recall, assertCurrent: async () => {} })
+    const input = { store, run, codingRunId: 'coding-1', userId: run.creatorId, query: run.request,
+      intents: ['如何展示建议列表'], experience: '搜索故障与修复', now }
+    const value = await recallCodingMemory(input)
+    expect(recall).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: run.projectId, userId: run.creatorId, query: input.query, intents: input.intents, experience: input.experience,
+    }))
+    expect(value.memories).toMatchObject([{ id: fact.id, contentDigest: fact.contentDigest }])
+    expect(value.context[0]?.citedOnPass).toBe(true)
+    recall.mockImplementationOnce(async () => {
+      credential = { ...credential, tokenId: 'changed' }
+      return { items: [fact], degraded: false }
+    })
+    await expect(recallCodingMemory(input)).rejects.toThrow(/pairing changed/u)
+  })
+
   it('keeps the best query hit when the short conventions page competes for a small budget', async () => {
     const store: CodingMemoryStore = { getDesktopPairingCredential: async () => pairing }
     const hits = ['strong', 'other'].map(id => projectMemoryIdentity({ id }, id))

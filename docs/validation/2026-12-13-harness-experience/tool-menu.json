@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "digest": "6b8faa50ed3cfc16d6003e52c237d327da166e70c19d9bc9793f3a4a93232f21",
+  "metric": "Initial public catalog on exposed runs only. No extra model calls or timing estimate.",
+  "repository": {
+    "sessions": 10,
+    "bytesBefore": 180350,
+    "bytesAfter": 127960,
+    "toolsBefore": 360,
+    "toolsAfter": 230,
+    "receipts": 44,
+    "missing": 0
+  },
+  "development": {
+    "sessions": 12,
+    "bytesBefore": 216420,
+    "bytesAfter": 156600,
+    "toolsBefore": 432,
+    "toolsAfter": 290,
+    "receipts": 45,
+    "missing": 0
+  }
+}

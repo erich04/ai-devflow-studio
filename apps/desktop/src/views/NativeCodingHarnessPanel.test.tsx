@@ -432,3 +432,91 @@ it('displays the host-directed recovery step without claiming completion', async
   expect((await screen.findByLabelText('开发建议')).textContent).toContain('追踪失败断言对应的调用')
   expect(screen.getByLabelText('开发建议').textContent).toContain('1 个边界场景')
 })
+
+
+it.each([true,false])('authorizes new test discovery with optional offline replay %s only after explicit consent', async (verify) => {
+  const snapshot: CodingHarnessSnapshot = {
+    protocolVersion: 2, codingRunId: 'coding', sessionId: 'session', status: 'waiting_permission', version: 1, objectiveVersion: 1,
+    steps: 0, activeMilliseconds: 0, messages: [], evidence: [], children: [],
+    cost: {inputTokens:0,outputTokens:0,costUsd:0,unknownAttempts:0,pendingSettlements:0},
+    execution: { testCommand: 'node --test base.test.mjs', baseline: 'base', canIncludeNewTests:true, canVerifyRegression:true,
+      profiles: [{kind:'os_sandbox',available:true,reason:'默认断网'}, {kind:'trusted_local',available:true,reason:'没有隔离'}] },
+  }
+  const command = vi.fn(async () => snapshot)
+  render(<NativeCodingHarnessPanel codingRunId="coding" api={{codingHarness:command}} />)
+  const get = () => screen.queryByRole('checkbox',{name:/追加本次新建的测试文件/})
+  const proof = () => screen.queryByRole('checkbox',{name:/提交前复现原问题/})
+  await waitFor(() => expect(get()).not.toBeNull())
+  expect(proof()).toBeNull()
+  expect(get()).not.toBeChecked()
+  fireEvent.click(get()!)
+  expect(proof()).not.toBeChecked()
+  fireEvent.click(proof()!)
+  fireEvent.change(screen.getByLabelText('命令执行方式'), {target:{value:'trusted_local'}})
+  expect(get()).toBeNull()
+  fireEvent.change(screen.getByLabelText('命令执行方式'), {target:{value:'os_sandbox'}})
+  expect(get()).not.toBeChecked()
+  fireEvent.click(get()!)
+  expect(proof()).not.toBeChecked()
+  fireEvent.click(proof()!)
+  fireEvent.click(screen.getByRole('checkbox', {name:/允许本任务沙箱命令联网/}))
+  expect(get()).toBeNull()
+  expect(proof()).toBeNull()
+  fireEvent.click(screen.getByRole('checkbox', {name:/允许本任务沙箱命令联网/}))
+  expect(get()).not.toBeChecked()
+  fireEvent.click(get()!)
+  expect(proof()).not.toBeChecked()
+  if(verify) fireEvent.click(proof()!)
+  fireEvent.click(screen.getByRole('button',{name:'授权并开始'}))
+  await waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({type:'authorize', network:'none', includeNewTests:true})))
+  if (verify) expect(command).toHaveBeenCalledWith(expect.objectContaining({verifyRegression:true}))
+  else expect(command).not.toHaveBeenCalledWith(expect.objectContaining({verifyRegression:expect.anything()}))
+})
+
+
+it('separates a matching historical scenario from code reads and the strength of observed tests',async()=>{
+ const snapshot: CodingHarnessSnapshot = {
+  protocolVersion:2,codingRunId:'coding',sessionId:'session',status:'running',version:3,objectiveVersion:1,
+  steps:5,activeMilliseconds:2500,messages:[],evidence:[],children:[],
+  cost:{inputTokens:123,outputTokens:212,costUsd:0,unknownAttempts:0,pendingSettlements:0},
+  experience:{probes:[{risk:'out_of_order',read:true,observedPath:'src/results.ts',incident:true,mitigation:true,experiment:'让第一次请求晚返回，核对新结果。'}],
+   selectedTests:['test/race.test.ts'],check:'same_tests_passed',proof:{before:'message-1',after:'message-6'},action:'核对断言确实覆盖反例。'},
+ }
+ const api=vi.fn(async (cmd:CodingHarnessCommand)=>cmd.type==='get'&&cmd.detail?
+  {...snapshot,detail:{...cmd.detail,previous:null,next:null,total:8,text:'记录 '+cmd.detail.id}}:snapshot)
+ render(<NativeCodingHarnessPanel codingRunId="coding" api={{codingHarness:api}}/>)
+ const section=await screen.findByRole('region',{name:'历史经验与本次核对'})
+ expect(section).toHaveTextContent('旧请求晚返回')
+ expect(section).toHaveTextContent('有故障记录')
+ expect(section).toHaveTextContent('有处理经验')
+ expect(section).toHaveTextContent('已读相关代码')
+ expect(section).toHaveTextContent('让第一次请求晚返回')
+ expect(section).toHaveTextContent('同一组新增测试')
+ expect(section).toHaveTextContent('src/results.ts')
+ expect(section).toHaveTextContent('test/race.test.ts')
+ expect(section).toHaveTextContent('仍需独立验收')
+ expect(section).not.toHaveTextContent('修复已验证')
+ for(const [name,id] of [['查看原版失败记录','message-1'],['查看修改后通过记录','message-6']] as const) {
+  fireEvent.click(screen.getByRole('button',{name}))
+  await waitFor(()=>expect(section).toHaveTextContent('记录 '+id))
+  expect(screen.getAllByRole('region',{name:'完整内容分页'})).toHaveLength(1)
+  expect(api).toHaveBeenLastCalledWith(expect.objectContaining({type:'get',detail:{kind:'message',id,offset:0}}))
+ }
+})
+
+it('shows the exact comparison result on this revision while keeping approval separate',async()=>{
+ const snapshot:CodingHarnessSnapshot={
+  protocolVersion:2,codingRunId:'coding',sessionId:'session',status:'review',version:4,objectiveVersion:1,
+  steps:7,activeMilliseconds:200,messages:[],evidence:[],children:[],
+  cost:{inputTokens:0,outputTokens:0,costUsd:0,unknownAttempts:0,pendingSettlements:0},
+  revision:{id:'r1',digest:'a'.repeat(64),summary:'修复',files:[],regression:{runner:'node',runs:4,controls:4,newTests:3,failedBefore:2,
+   caseDigest:'b'.repeat(64),failuresDigest:'c'.repeat(64),selectionDigest:'d'.repeat(64),commandDigest:'e'.repeat(64)}}
+ }
+ render(<NativeCodingHarnessPanel codingRunId="coding" api={{ codingHarness:async()=>snapshot }}/>)
+ const view=await screen.findByLabelText('提交前回归对照')
+ expect(view).toHaveTextContent('4 项原有测试')
+ expect(view).toHaveTextContent('新增 3 项')
+ expect(view).toHaveTextContent('2 项')
+ expect(view).toHaveTextContent('仍需审批')
+ expect(view).toHaveTextContent('b'.repeat(64))
+})

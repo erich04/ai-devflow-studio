@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "image": "devflow-hindsight:1.0.0-multilingual-e5-small",
+  "imageId": "sha256:77e776a17b02b571500a193fa34a9f006fa5f15284303f3b616bd23a734ec525",
+  "platform": "arm64",
+  "api": "1.0.0",
+  "embedding": "intfloat/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "extraction": "chunks",
+  "llm": false,
+  "network": "none",
+  "reranking": false,
+  "graph": false,
+  "synthetic": true,
+  "documents": 7,
+  "ranking": [
+    {
+      "id": "search",
+      "rank": 1,
+      "top": [
+        "search",
+        "submit",
+        "duration"
+      ],
+      "risks": [
+        "out_of_order"
+      ]
+    },
+    {
+      "id": "tenant",
+      "rank": 1,
+      "top": [
+        "tenant",
+        "submit",
+        "duration"
+      ],
+      "risks": [
+        "scope_mixup"
+      ]
+    },
+    {
+      "id": "submit",
+      "rank": 1,
+      "top": [
+        "submit",
+        "tenant",
+        "duration"
+      ],
+      "risks": [
+        "duplicate_effect"
+      ]
+    },
+    {
+      "id": "duration",
+      "rank": 1,
+      "top": [
+        "duration",
+        "search",
+        "submit"
+      ],
+      "risks": [
+        "symbol_regression"
+      ]
+    }
+  ],
+  "english": "How can the autocomplete results revert to a previous query when a network call finishes late?",
+  "translated": [
+    "search",
+    "submit",
+    "style",
+    "release",
+    "duration",
+    "print",
+    "tenant"
+  ],
+  "afterDelete": [
+    "submit",
+    "duration",
+    "tenant",
+    "style",
+    "release",
+    "print"
+  ],
+  "otherAfterDelete": [
+    "foreign"
+  ]
+}

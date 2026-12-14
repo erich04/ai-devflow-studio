@@ -7,6 +7,7 @@ import {
   type CodingAgentRun,
   type CodingPermissionRequest,
 } from '@ai-devflow/shared'
+import { needsImplementation } from './harness/deliverables'
 import { realpathSync, statSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, relative, resolve } from 'node:path'
@@ -44,7 +45,7 @@ import { createOpencodeProcessManager, type ManagedOpencodeServer } from './open
 import { OpencodeTaskScope } from './opencode-task-scope.js'
 import { CodingEngineTaskLimitError } from './coding-engine-lifecycle.js'
 import type { OpencodeTaskPolicy } from './opencode-task-guard.js'
-import { buildOpenCodeManagedPrompt, classifyOpenCodePermission, isAutomaticOpenCodeRead } from './opencode-permission-policy.js'
+import { buildOpenCodeManagedPrompt, classifyOpenCodePermission, isAutomaticOpenCodeRead, managedCorrection } from './opencode-permission-policy.js'
 import {
   assertOpenCodeGitBoundary,
   captureOpenCodeGitBoundary,
@@ -314,9 +315,9 @@ export function createOpencodeHttpCodingEngineAdapter(
       const acknowledged = await replyOpencodePermission({
         baseUrl: session.baseUrl, directory: session.directory, requestId: outcome.permission.id,
         reply: decision === 'approved' ? 'once' : 'reject',
-        message: decision === 'approved'
+        message: policy.status === 'allowed'
           ? 'DevFlow permits this bounded read-only repository check under the execution authorization.'
-          : `DevFlow denied this tool call (${policy.code}): ${policy.reason} Use native read/glob/grep tools or one supported local command. Revise the request within these capabilities; do not bypass the denied operation.`,
+          : managedCorrection(request, policy, session.policyRejections),
         ...fetcherOption(session.fetcher ?? config.fetcher),
       })
       if (acknowledged !== true) throw new Error('opencode policy reply was not acknowledged')
@@ -451,10 +452,10 @@ export function createOpencodeHttpCodingEngineAdapter(
       ...fetcherOption(input.session.fetcher ?? config.fetcher),
     })
     remainingSessionMs(input.session)
-    if (!input.messageResult.ok) {
-      const hasNoCapturedDiff =
-        diffSource.changedPaths.length === 0 && diffSource.patch.trim().length === 0
-      if (hasNoCapturedDiff) throw input.messageResult.error
+    if (!diffSource.changedPaths.length && !diffSource.patch.trim()) {
+      if (!input.messageResult.ok) throw input.messageResult.error
+      if (needsImplementation([input.codingRun.userInstruction]))
+        throw new Error('implementation_missing: OpenCode reported completion but the managed Git worktree has no changes for the requested implementation.')
     }
     const diff = sanitizeCodingDiffArtifact({
       id: `coding-diff-${input.codingRun.id}`,

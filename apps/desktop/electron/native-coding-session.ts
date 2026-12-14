@@ -1,3 +1,4 @@
+import { validateRegressionScope } from './harness/regression-scope'
 import { validateComparisonHistory, type TestComparisonRecord } from './native-coding-regression-history'
 import { validateChildScope } from './native-coding-delegation'
 import { validateCapacityEvidence, type CodingCapacityEvidence } from './harness/capacity'
@@ -77,6 +78,8 @@ export type NativeCodingSession = {
     context: Omit<CodingExecutorStartInput['runtimeContext'], 'reportProviderCall' | 'reportPermissionPolicyDecision' | 'assertContextCurrent'>
     workspaceRoot: string
     testPlan: CodingCommandPlan
+    includeNewTests?: true
+    verifyRegression?: true
     testPlanDigest: string
     executionGranted: boolean
     profile: CodingExecutionProfile
@@ -160,6 +163,10 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
   if (session.binding?.independentVerificationVersion !== undefined && ![2, 3, 4, 5].includes(session.binding.independentVerificationVersion)) throw new Error('Invalid independent verification version')
   if (session.binding?.dependencyCacheVersion !== undefined && ![1, 2].includes(session.binding.dependencyCacheVersion)) throw new Error('Invalid dependency cache version')
   if (session.binding?.testInputPolicyVersion !== undefined && session.binding.testInputPolicyVersion !== 1) throw new Error('Invalid test input policy version')
+  if (session.binding?.includeNewTests !== undefined && (session.binding.includeNewTests !== true || !session.binding.executionGranted ||
+      session.parent || session.privateAcceptanceFor || session.binding.manualValidationPlan || session.binding.profile.kind !== 'os_sandbox' ||
+      !['none','npm_registry'].includes(session.binding.profile.network))) throw new Error('Invalid added test scope')
+  if (previous?.binding?.executionGranted && previous.binding.includeNewTests !== session.binding?.includeNewTests) throw new Error('Cannot change granted test scope')
   if (session.binding?.manualValidationPlan !== undefined && (typeof session.binding.manualValidationPlan !== 'string' || !session.binding.manualValidationPlan.trim() || session.binding.manualValidationPlan.length > 8000)) throw new Error('Invalid manual validation plan')
   if (session.rootStepAttempts && (new Set(session.rootStepAttempts).size !== session.rootStepAttempts.length || !session.rootStepAttempts.every(identifier))) throw new Error('Invalid root step reservations')
   const digest = (item: unknown) => typeof item === 'string' && /^[a-f0-9]{64}$/u.test(item)
@@ -208,6 +215,7 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
     validateCapacityEvidence(session.capacityBlock)
     if (!session.capacityBlock.blockedBy) throw new Error('Invalid coding capacity block')
   }
+  validateRegressionScope(session, previous)
   const earlierAttempts = new Set<string>()
   for (const attempt of session.attempts) {
     if (attempt.capacity !== undefined) {

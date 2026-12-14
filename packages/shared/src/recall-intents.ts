@@ -28,9 +28,22 @@ function comparisonSubject(part: string): string {
   return match ? `${match[1]!.trim()}${match[2]}` : part
 }
 
+// Commas inside short code spans or a call signature are not extra questions.
+// Keep malformed and multi-line examples on the ordinary splitting path.
+function recallClauses(text: string) {
+  const parts = ['']
+  const tokens = text.split(/(`[^`\r\n]{1,512}`|[a-zA-Z_$][\w$]{0,127}\([^()\r\n]{0,512}\))/gu)
+  for (const [i, token] of tokens.entries()) {
+    const [first, ...rest] = i % 2 ? [token] : token.split(CLAUSE_SEPARATORS)
+    parts[parts.length - 1] += first ?? ''
+    for (const next of rest) parts.push(next)
+  }
+  return parts
+}
+
 /** The clauses of `text`, or none when it is a single ask. Only the user's own words should be split. */
 export function splitRecallIntents(text: string): string[] {
-  const parts = text.split(CLAUSE_SEPARATORS)
+  const parts = recallClauses(text)
     // A full stop splits only Chinese sentences: in English it is also part of paths and numbers.
     .map((part) => part.replace(/^[\s:：、]+|[\s:：、.]+$/gu, '').trim())
     .filter((part) => [...part].length >= MIN_INTENT_CHARACTERS && !isFileScopeOnly(part))

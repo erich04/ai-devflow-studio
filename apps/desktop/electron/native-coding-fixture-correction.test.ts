@@ -116,7 +116,7 @@ it('retains a valid private variation while correcting its sibling and freezes o
   expect(broken.feedback).toMatch(/case-1.*declared fail.*observed pass/i)
 })
 
-it('uses the retained cases through the normal governed plan-authoring loop', async () => {
+it.each(['resubmit', 'amend', 'restart', 'field'])('corrects cases through the governed plan-authoring loop (%s)', async (mode) => {
   const deps = await import('./coding-dependency-preparation')
   const { symlink, rm } = await import('node:fs/promises')
   const path = await import('node:path')
@@ -142,15 +142,77 @@ it('uses the retained cases through the normal governed plan-authoring loop', as
         baseline: 'fail',
         edits: [{ line: 2, deleteCount: 1, insert: " const value='changed'" }],
       }
+      if (mode === 'field') {
+        if (cases === 1)
+          return codingToolReply('wrong-field', 'submit_fixture_cases', {
+            cases: [
+              changed,
+              {
+                scenario: 's2',
+                baseline: 'fail',
+                edits: [
+                  {
+                    line: 2,
+                    deleteCount: 1,
+                    insert:
+                      " const target={id:'changed'};const value=readOrder({orders:[{orderId:target.id,amount:2,kind:'ready'}]})",
+                  },
+                ],
+              },
+            ],
+          })
+        expect(request.messages.map((m) => m.role)).toEqual(['user'])
+        expect(form).toEqual({
+          fieldRepairs: [
+            {
+              scenario: 's2',
+              baseline: 'fail',
+              property: 'orders',
+              unrecognizedField: 'orderId',
+              missingRequiredField: 'id',
+            },
+          ],
+        })
+        return codingToolReply('key', 'submit_fixture_cases', {
+          cases: [{ scenario: 's2', baseline: 'fail', amend: { before: 'orderId', after: 'id' } }],
+        })
+      }
+      if (mode === 'restart') {
+        expect(form.changeWitness).toMatchObject({ declared: [], lastBatch: true })
+        if (cases < 3) {
+          expect(request.messages.length).toBe(cases === 1 ? 1 : 4)
+          return codingToolReply('invalid-' + cases, 'submit_fixture_cases', {
+            cases: [{ scenario: 's1', baseline: 'fail', edits: [{ line: 61, deleteCount: 1, insert: 'bad' }] }],
+          })
+        }
+        expect(request.messages.map(m => m.role)).toEqual(['user'])
+        expect(form.amendableScenarios).toBeUndefined()
+        expect(form.retry).toMatch(/failed twice/)
+        expect(form.correction).toMatch(/out of bounds/)
+        expect(form.fixtures).toHaveLength(1)
+        return codingToolReply('revised', 'submit_fixture_cases', { cases: [changed, { ...changed, scenario: 's2' }] })
+      }
       if (cases === 1)
         return codingToolReply('partial', 'submit_fixture_cases', {
           cases: [
             changed,
-            { scenario: 's2', baseline: 'fail', edits: [{ line: 3, deleteCount: 1, insert: ' expect(true).toBe(true)' }] },
+            mode === 'amend'
+              ? { scenario: 's2', baseline: 'fail', edits: [{ line: 2, deleteCount: 1, insert: " const value=='changed'" }] }
+              : { scenario: 's2', baseline: 'fail', edits: [{ line: 3, deleteCount: 1, insert: ' expect(true).toBe(true)' }] },
           ],
         })
       expect(form.scenarios.map((s: { id: string }) => s.id)).toEqual(['s2'])
       expect(form.retainedScenarios).toEqual(['s1'])
+      if (mode === 'amend') {
+        expect(form.amendableScenarios).toEqual(['s2'])
+        expect(request.messages.map(m => m.role)).toEqual(['user','assistant','tool','user'])
+        expect(request.tools[0]?.function.parameters).toMatchObject({
+          properties: { cases: { items: { properties: { amend: { required: ['before', 'after'] } } } } },
+        })
+        return codingToolReply('correct', 'submit_fixture_cases', {
+          cases: [{ scenario: 's2', baseline: 'fail', amend: { before: '==', after: '=' } }],
+        })
+      }
       return codingToolReply('correct', 'submit_fixture_cases', { cases: [{ ...changed, scenario: 's2' }] })
     },
     {
@@ -160,7 +222,12 @@ it('uses the retained cases through the normal governed plan-authoring loop', as
         'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
         'vitest.config.mjs': "export default {test:{environment:'node',include:['*.test.ts']}}",
         'value.test.ts':
+          (mode === 'field' ? "import { readOrder } from './value'\n" : '') +
           "import {it,expect} from 'vitest'\nit('accepts original',()=>{\n const value='original'\n expect(value).toBe('original')\n})",
+        ...(mode === 'field' && {
+          'value.ts':
+            'export interface Input { orders: {id:string,amount:number,kind:string}[] }\nexport function readOrder(v:Input){ return v.orders[0]!.id }',
+        }),
       },
     },
   )
@@ -176,8 +243,13 @@ it('uses the retained cases through the normal governed plan-authoring loop', as
     await fixture.authorize()
     await fixture.executor.settled('coding')
     const state = (await fixture.store.getNativeCodingSession('native-coding'))!.independentVerification!
-    expect(cases).toBe(2)
-    expect(state.drafts?.find((d) => d.partial)?.partial?.cases.map((c) => c.scenario)).toEqual(['s1'])
+    expect(cases).toBe(mode === 'restart' ? 3 : 2)
+    expect(state.plans[0]?.checks[0]?.body).toContain("const value='changed'")
+    expect(state.plans[0]?.checks[1]?.body).toContain(
+      mode === 'field' ? 'readOrder({orders:[{id:target.id' : "const value='changed'",
+    )
+    if (mode === 'restart') expect(state.drafts?.filter(d => d.feedback.includes('out of bounds'))).toHaveLength(2)
+    else expect(state.drafts?.find((d) => d.partial)?.partial?.cases.map((c) => c.scenario)).toEqual(['s1'])
     expect(state.plans[0]?.checks.map((c) => c.criterionId)).toEqual(['case-1', 'case-2'])
     validateIndependentVerification(JSON.parse(JSON.stringify(state)))
   } finally {

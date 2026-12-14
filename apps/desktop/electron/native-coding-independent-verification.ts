@@ -1,8 +1,12 @@
 import { boundedCodingPaths, codingIdentifiers, privateCodingPath, rankCodingPaths } from './coding-repository-focus'
 import { focusFixtureEvidence } from './native-coding-acceptance-context'
+import { resolveVariation, type Variation } from './harness/case-amendment'
+import { assembleSelection } from './harness/coverage-repair'
 import { validPrivateAuthorTurn, type PrivateAuthorTurn } from './native-coding-author-continuation'
 import { requestsTimeBoundary, hasClockStimulus } from './native-coding-clock-fixtures'
 import { hasCommitThenLostReply, lostReplyHelper, requestsLostAcknowledgement } from './harness/lost-reply'
+import { checkFieldRepair } from './harness/field-repair'
+import { checkFixtureInputs } from './harness/fixture-inputs'
 import { checkObservedResultFields } from './native-coding-output-assertions'
 import { scopedPublicFixture } from './native-coding-fixture-cases'
 import { requestsDurableRoundTrip, requestsStoredRecovery, variantHasStoreRoundTrip } from './native-coding-storage-fixtures'
@@ -296,7 +300,7 @@ function planToolValue(response: NativeConversationResponse, tool: string): unkn
   return JSON.parse(response.toolCalls[0]!.function.arguments)
 }
 export function fixtureSelectionFromResponse(planning: AcceptancePlanning, response: NativeConversationResponse) {
-  const selection = readFixtureSelection(planning.source.criteria, planning.fixtures!, planToolValue(response, 'select_behavior_contract'))
+  const selection = readFixtureSelection(planning.source.criteria, planning.fixtures!, assembleSelection(planToolValue(response, 'select_behavior_contract'), planning.repair))
   requireOperationalSelection(planning.source.criteria, planning.fixtures!, planning.requiredSubjects ?? [], selection)
   requireStoredSelection(planning.source.criteria, planning.fixtures!, selection)
   requireReplySelection(planning.source.criteria, planning.fixtures!, selection)
@@ -312,7 +316,7 @@ export function fixtureChecksFromResponse(
   planning: AcceptancePlanning, response: NativeConversationResponse, now: string, collectProgress = false,
 ): FrozenIndependentChecks | PartialFixtureCases {
   const draft = planToolValue(response, 'submit_fixture_cases') as {
-    cases?: Array<{ scenario: string; edits: unknown; baseline: string; contrast?: unknown; throughLine?: number }>
+    cases?: Variation[]
   } | null
   const selection = planning.selection!
   const selectionDigest = codingDigest(JSON.stringify(selection))
@@ -361,6 +365,7 @@ export function fixtureChecksFromResponse(
         const control = scopedPublicFixture(fixture.path, anchor.control, item.throughLine)
         validateReply(fixture.path, item.body, scenario.units, !!anchor?.replySeam, !!item.contrast)
         checkObservedResultFields(fixture.path,control,item.body,approvedFor(scenario.units))
+        checkFixtureInputs(planning.inputContracts,control,item.body,approvedFor(scenario.units))
         checkOwnedFixtureInputs(fixture.path, control, item.body, ownership, approvedFor(scenario.units))
         if (planning.requireWitness && item.baseline === 'fail' && !item.contrast) fixtureWitness(fixture.path,item.body,control)
       } catch (error) {
@@ -371,7 +376,9 @@ export function fixtureChecksFromResponse(
     }
   for (const id of collectProgress ? draft.cases.map((c) => c.scenario) : pending) {
     try {
-      const reply = draft.cases.find((c) => c.scenario === id)
+      const supplied = draft.cases.find((c) => c.scenario === id)
+      if (supplied) checkFieldRepair(planning.fieldRepairs, supplied)
+      const reply = supplied && resolveVariation(supplied, planning.amendments)
       if (!reply || (reply.baseline !== 'pass' && reply.baseline !== 'fail'))
         throw new InvalidFixtureDraft('Missing variation or baseline expectation')
       const selected = selection.scenarios[Number(id.slice(1)) - 1]!
@@ -379,9 +386,18 @@ export function fixtureChecksFromResponse(
       const anchor = fixture?.anchors.find((a) => a.id === selected.anchor)
       if (anchor?.control === undefined) throw new InvalidFixtureDraft('Missing public control')
       const control = scopedPublicFixture(fixture!.path, anchor.control, reply.throughLine)
-      const body = varyPublicFixture(control, reply.edits, fixture!.path)
+      const extension = Object.hasOwn(reply, 'append')
+      if (extension && (Object.hasOwn(reply, 'edits') || typeof reply.append !== 'string' || !reply.append.trim()))
+        throw new InvalidFixtureDraft('Specify either append with a new exercise or numbered edits, never both')
+      // Translate only an explicit append. Run all the normal variation, witness
+      // and preflight checks. Never infer an append from malformed coordinates.
+      const edits = extension
+        ? [{ line: control.split('\n').length + 1, deleteCount: 0, insert: reply.append }]
+        : reply.edits
+      const body = varyPublicFixture(control, edits, fixture!.path)
       validateReply(fixture!.path, body, selected.units, !!anchor?.replySeam, reply.contrast !== undefined)
       checkObservedResultFields(fixture!.path,control,body,approvedFor(selected.units))
+      checkFixtureInputs(planning.inputContracts,control,body,approvedFor(selected.units))
       checkOwnedFixtureInputs(fixture!.path, control, body, ownership, approvedFor(selected.units))
       const contrast = bindFixtureContrast(reply.contrast, body, planning.namedInputs ?? [], planning.inputExamples)
       if (planning.requireWitness && reply.baseline === 'fail' && !contrast) fixtureWitness(fixture!.path,body,control)

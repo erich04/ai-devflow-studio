@@ -83,3 +83,42 @@ it('keeps historical plans unchanged and copies only a baseline dependency store
   const fresh = path.join(root, 'fresh'); await workspace.materialize(workspace.identity.base, fresh)
   await expect(restoreCodingDependencySeed({ workspace, directory: fresh, plan })).rejects.toThrow('identity or bytes changed')
 }, 15000)
+
+it('preserves the v1 digest and removes a cancelled partial restore before retry', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-cancel-seed-')); roots.push(root)
+  const delivery = path.join(root, 'delivery'); await mkdir(delivery)
+  await writeFile(path.join(delivery, 'package.json'), '{"packageManager":"pnpm@9.15.0","private":true}')
+  await writeFile(path.join(delivery, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n')
+  const workspace = await CodingCandidateWorkspace.create({ root: path.join(root, 'workspace'), delivery, baseCommitSha: 'a'.repeat(40), excludedPaths: ['node_modules', '.cache'] })
+  const plan = await codingDependencyPlan(delivery, {kind:'trusted_local'}, workspace.identity.base.excludedPaths, {isolatedStore:true})
+  const baseline = path.join(root, 'baseline'); await workspace.materialize(workspace.identity.base, baseline)
+  const cache = '.cache/devflow-pnpm-store'
+  const files = []
+  const {codingDigest} = await import('./coding-candidate-workspace')
+  const {captureCodingDependencySeed,restoreCodingDependencySeed}=await import('./coding-dependency-seed')
+  for (let i=0;i<40;i++) {
+    const relative = 'v3/shared/'+String(i).padStart(2,'0')
+    const file = path.join(baseline,cache,relative)
+    await mkdir(path.dirname(file),{recursive:true})
+    const bytes = Buffer.alloc(i === 1 ? 65537 : i,i)
+    await writeFile(file, bytes)
+    files.push({path:relative,hash:codingDigest(bytes),mode:0o644,size:bytes.length})
+  }
+  const manifestDigest = codingDigest(JSON.stringify({schemaVersion:1,files,excludedPaths:[]}))
+  const link=path.join(baseline,cache,'v3/link')
+  await symlink(path.join(delivery,'package.json'),link)
+  await expect(captureCodingDependencySeed({ workspace, plan, directory:baseline, preparationLogId:'test' })).rejects.toThrow('Unsupported dependency')
+  await rm(link)
+  expect(await captureCodingDependencySeed({ workspace, plan, directory:baseline, preparationLogId:'test' })).toEqual({status:'captured',manifestDigest})
+  const input = {workspace,plan,directory:workspace.candidatePath}
+  const {existsSync}=await import('node:fs')
+  const controller = new AbortController()
+  const check = controller.signal.throwIfAborted.bind(controller.signal)
+  controller.signal.throwIfAborted=()=>{
+    if(existsSync(path.join(input.directory,cache,'v3/shared/00'))) controller.abort(new Error('cancel during copy'))
+    check()
+  }
+  await expect(restoreCodingDependencySeed({...input,signal:controller.signal})).rejects.toThrow('cancel during copy')
+  expect(existsSync(path.join(input.directory,cache))).toBe(false)
+  expect(await restoreCodingDependencySeed(input)).toEqual({status:'restored',manifestDigest})
+})

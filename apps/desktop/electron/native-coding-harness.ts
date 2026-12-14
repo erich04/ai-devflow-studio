@@ -1,3 +1,5 @@
+import { comparisonRunner } from './harness/regression-scope'
+import { testSelection } from './harness/extra-tests'
 import { cleanComparison, compareFrozenTests } from './native-coding-regression-runner'
 import { finishComparison, settleComparison, visibleComparison } from './native-coding-regression-history'
 import { activeDelegation, childWriteAllowed } from './native-coding-delegation'
@@ -318,7 +320,17 @@ function createHarnessService(host: HarnessHost): Harness {
     if (!unresolvedWorker && (root.pendingInput.length || ['paused', 'reconciling'].includes(root.status))) return
     if (terminal(root) || (!unresolvedWorker && (currentIndependentChecks(root) || root.objectiveVersion !== owner.objectiveVersion ||
         independentCheckSourceDigest(root) !== owner.sourceDigest))) return
-    const unknown = uncertainModel(root) || (await codingAcceptanceWorkers(host.store, root)).some(uncertainModel)
+    const workerUnknown = (await codingAcceptanceWorkers(host.store, root)).some(uncertainModel)
+    const core = cores.get(id)
+    if (core && !workerUnknown && !unresolvedWorker) {
+      const paused = await core.loop.pauseForAcceptance(root.id, worker.pauseReason ?? 'independent_verification_plan_invalid',
+        draft => !draft.pendingInput.length && !['paused', 'reconciling'].includes(draft.status) &&
+          !currentIndependentChecks(draft) && draft.objectiveVersion === owner.objectiveVersion &&
+          independentCheckSourceDigest(draft) === owner.sourceDigest)
+      if (paused) await core.commands.cancelAll()
+      return
+    }
+    const unknown = uncertainModel(root) || workerUnknown
     const reason = unknown ? 'model_delivery_unknown' : worker.pauseReason ?? 'independent_verification_plan_invalid'
     await cores.get(id)?.loop.pause(root.id, reason)
     await cores.get(id)?.commands.cancelAll()
@@ -677,9 +689,13 @@ function createHarnessService(host: HarnessHost): Harness {
       const command = evidence.result ? await core.commands.read(evidence.result.logId, 0, 16000, { publicLog: true }) : undefined
       const tree = await computeSourceTreeDigest(binding.context.workspace.worktreePath)
       const independent = await independentReceipt(session, evidence)
+      const proof = revision.regression
+      const comparison = proof && revision.digest === evidence.revisionDigest
+        ? ` 提交前四轮回归对照（${proof.runner}）使用相同测试。原版两次均有 ${proof.failedBefore}/${proof.newTests} 项新增测试断言失败，候选两次全部通过，原有 ${proof.controls} 项始终通过。再次修改时需要重新验证。`
+        : ''
       const testEvidence: TestEvidence = { id: evidence.id, runId: session.workflowRunId, nodeId: session.nodeId, projectId: session.localProjectId,
         command: binding.context.project.testCommand, cwd: evidence.verificationDirectory!, status: 'passed', exitCode: 0,
-        durationMs: Date.parse(evidence.completedAt) - Date.parse(evidence.startedAt), stdout: command?.output ?? '', stderr: '', summary: `批准修订 ${revision.digest} 已在独立验证目录通过；交付内容一致。`,
+        durationMs: Date.parse(evidence.completedAt) - Date.parse(evidence.startedAt), stdout: command?.output ?? '', stderr: '', summary: `批准修订 ${revision.digest} 已在独立验证目录通过，交付内容一致。${comparison}`,
         ...(evidence.result?.execution ? { execution: evidence.result.execution } : {}),
         redacted: true, createdAt: evidence.completedAt, ...(tree ? { sourceTree: { digest: tree.full, workspaceId: binding.context.workspace.id } } : {}),
         codingVerification: { ...(independent && { independent }), schemaVersion: 1, executionLocation: 'private_verification', revisionDigest: revision.digest, productDigest: evidence.targetDigest, testPlanDigest: revision.testPlanDigest, verificationBefore: evidence.verificationBefore!, verificationAfter: evidence.verificationAfter!, deliveryAfter: evidence.deliveryAfter!, environmentDigest: evidence.environmentDigest! } }
@@ -746,6 +762,12 @@ function createHarnessService(host: HarnessHost): Harness {
       if (profile.kind === 'os_sandbox' && profile.network === 'npm_registry' && process.platform !== 'darwin') {
         throw new Error('只读 npm 代理仅适用于 macOS 系统沙箱。')
       }
+      if (command.verifyRegression !== undefined && (command.verifyRegression !== true || !command.includeNewTests ||
+          profile.kind !== 'os_sandbox' || profile.network !== 'none' || !comparisonRunner(session.binding!.context.project.testCommand)))
+        throw new Error('回归复现需要离线系统沙箱、明确的 Node 或 Vitest 文件和追加测试授权')
+      if (command.includeNewTests && (command.includeNewTests !== true || command.manualValidationPlan || session.parent ||
+          session.privateAcceptanceFor || profile.kind !== 'os_sandbox' || !['none','npm_registry'].includes(profile.network) ||
+          !testSelection(session.binding!.context.project.testCommand))) throw new Error('新增测试需要保存明确的文件列表，并在受限系统沙箱中运行')
       await baseAcceptanceFor(session, profile, !!command.manualValidationPlan)
       if (profile.kind === 'os_sandbox' && !(await codingSandboxAvailability()).available) throw new Error('系统沙箱不可用，任务未启动；不会自动回退为本机可信执行。')
       const input = await inspectCodingInput(session.binding!.context.workspace.worktreePath, session.binding!.context.workspace.baseCommitSha!)
@@ -779,6 +801,8 @@ function createHarnessService(host: HarnessHost): Harness {
       session = await mutate(id, draft => {
         const binding = draft.binding!
         binding.permissionPolicy = { version: 1, mode: command.permissionMode ?? 'ask', rules: binding.permissionPolicy?.rules ?? parseCodingCommandRules(host.commandRules ?? []) }
+        if (command.includeNewTests) binding.includeNewTests = true
+        if (command.verifyRegression) binding.verifyRegression = true
         binding.executionGranted = true
         binding.profile = profile
         binding.dependencyPlan = dependencyPlan

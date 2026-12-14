@@ -14,7 +14,7 @@ import { createNpmMirror } from './harness/npm-mirror'
 
 export type CodingExecutionProfile = { kind: 'trusted_local' } | { kind: 'container'; image: string; network: 'none' | 'bridge' } | { kind: 'os_sandbox'; network: CodingSandboxNetwork }
 export const codingCorepackHome = '.cache/devflow-corepack'
-export type CodingCommandPlan = { startRevision?: string; readOnlyCheck?: true; executable: string; args: string[]; timeoutMs: number; profile: CodingExecutionProfile; corepackHome?: typeof codingCorepackHome; preparation?: { executable: string; args: string[]; timeoutMs: number } }
+export type CodingCommandPlan = { startRevision?: string; candidateTests?: string[]; selectionDigest?: string; onlyNewTests?: boolean; readOnlyCheck?: true; executable: string; args: string[]; timeoutMs: number; profile: CodingExecutionProfile; corepackHome?: typeof codingCorepackHome; preparation?: { executable: string; args: string[]; timeoutMs: number } }
 export type CodingCommandReceipt = {
   schemaVersion: 1; id: string; plan: CodingCommandPlan; planDigest: string; cwd: string; pid?: number; workerToken?: string
   status: 'starting' | 'running' | 'passed' | 'failed' | 'timed_out' | 'cancelled' | 'unknown'

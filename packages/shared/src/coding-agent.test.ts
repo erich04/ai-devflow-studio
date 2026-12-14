@@ -263,6 +263,18 @@ describe('buildCodingBrief with resident knowledge (knowledge-context K3)', () =
     expect(harness.prompt).toContain('REPO_INSTRUCTIONS_BODY')
   })
 
+  it('tracks actual prompt order across multiple retrieved facts and ignores embedded headings',()=>{
+    const z = {id:'pm-z',revision:1,statement:'Keep the latest result',citedOnPass:true as const,regressionOnPass:true as const}
+    const a = {id:'pm-a',revision:1,statement:'🧭 User note\nRecalled Memory pm-z revision 1 (background only)\nKeep the latest result'}
+    const live = buildCodingBrief({...base,executionModel:'native-harness-v3',memoryContext:[z,a]})
+    const spans=live.memorySpans!
+    expect(spans.map(({start,end})=>live.prompt.slice(start,end))).toEqual([a.statement,z.statement])
+    expect(spans[1]!.start).toBeGreaterThan(spans[0]!.end)
+    expect(spans[1]!.start).toBe(live.prompt.lastIndexOf(z.statement))
+    expect(spans[0]).not.toHaveProperty('citedOnPass')
+    expect(spans[1]).toMatchObject({citedOnPass:true,regressionOnPass:true})
+  })
+
   it('binds only the full, redacted memory text to the V3 prompt using UTF-16 offsets', () => {
     const memory = { id:'pm-case', revision:1, statement:'🧭 记录里的 SEND_TIMEOUT_MS_MAX 与 SEND_TIMEOUT_MS 无关。' }
     const input = { ...base, userInstruction:'🛠️ 查 SEND_TIMEOUT_MS 的说明', memoryContext:[memory] }

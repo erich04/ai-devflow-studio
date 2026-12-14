@@ -53,6 +53,8 @@ export async function prepareCodingAcceptanceWorker(store: Store, rootId: string
       objective: root.objective, now: new Date().toISOString() })
     created.objectiveVersion = root.objectiveVersion
     created.binding = structuredClone(root.binding)
+    delete created.binding.includeNewTests
+    delete created.binding.verifyRegression
     created.limits = structuredClone(root.limits)
     created.operatorDeadlineAt = root.operatorDeadlineAt
     created.acceptance = structuredClone(root.acceptance)

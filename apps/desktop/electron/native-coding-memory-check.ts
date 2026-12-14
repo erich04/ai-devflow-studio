@@ -1,3 +1,4 @@
+import {toolMessageIndexes} from './harness/tool-messages'
 import { redactSensitiveText, type CodingBrief, type CodingHarnessSnapshot } from '@ai-devflow/shared'
 import type { NativeCodingSession } from './native-coding-session'
 import { codeLiterals } from './project-memory-recall'
@@ -84,10 +85,7 @@ export function projectMemoryChecks(session: Pick<NativeCodingSession, 'parent' 
   if (session.parent || session.privateAcceptanceFor || !session.toolReceipts.some(item =>
         item.name === 'read_file' && item.objectiveVersion === session.objectiveVersion &&
         (item.result as { initialMemoryCheck?:unknown } | undefined)?.initialMemoryCheck)) return
-  const locations = new Map<string, number>()
-  session.transcript.forEach((m,i) => {
-    if (m.role === 'tool') locations.set(m.tool_call_id, locations.has(m.tool_call_id) ? -1 : i)
-  })
+  const locations = toolMessageIndexes(session)
   const unique = new Map<string, NonNullable<CodingHarnessSnapshot['memoryChecks']>['items'][number]>()
   for (const receipt of session.toolReceipts) {
     if (receipt.status !== 'completed' || receipt.name !== 'read_file' || receipt.error ||

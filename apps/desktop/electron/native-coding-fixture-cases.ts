@@ -13,6 +13,13 @@ import { codingSourceDiagnostics } from './coding-source-diagnostics'
 import { codingDigest } from './coding-candidate-workspace'
 
 export class InvalidFixtureDraft extends Error {}
+// Raised only after every submitted scenario and background note has passed
+// structural validation. This exception never represents an accepted selection.
+export class MissingFixtureCoverage extends InvalidFixtureDraft {
+  constructor(message: string, readonly missing: string[], readonly untested: string[]) {
+    super(message)
+  }
+}
 export class NoFixtureChangeWitness extends InvalidFixtureDraft {
   constructor() {
     super(
@@ -285,6 +292,31 @@ export function protectedAssertionLines(fileName: string, body: string): Array<[
   ])
 }
 
+// Keep the first assertion ending on each line, matching persisted plans.
+// Only a suffix consisting entirely of further assertions may be omitted.
+function observationBoundaries(fileName: string, body: string) {
+  const { tree } = publicStatements(fileName, body)
+  const positions = new Map<number, number>()
+  const seen = new Set<number>()
+  for (const node of tree.statements) {
+    if (!protectedPublicAssertion(node, tree)) {
+      positions.clear()
+      continue
+    }
+    const line = tree.getLineAndCharacterOfPosition(node.end - 1).line + 1
+    if (!seen.has(line)) positions.set(line, node.end)
+    seen.add(line)
+  }
+  const options = [...positions.keys()].filter(line => positions.get(line) !== tree.statements.at(-1)?.end)
+  return { positions, options }
+}
+
+// A redundant final boundary remains readable in old plans. Give the author
+// only useful cuts, not an invitation to echo every callback's last line.
+export function fixtureScopeOptions(fileName: string, body: string) {
+  return observationBoundaries(fileName, body).options
+}
+
 function validThroughLine(value: unknown): boolean {
   return value === undefined || (Number.isSafeInteger(value) && Number(value) > 0)
 }
@@ -296,13 +328,14 @@ function validThroughLine(value: unknown): boolean {
 export function scopedPublicFixture(fileName: string, body: string, throughLine?: number): string {
   if (throughLine === undefined) return body
   if (!validThroughLine(throughLine)) throw new InvalidFixtureDraft('Invalid fixture observation boundary')
-  const { tree } = publicStatements(fileName, body)
-  const boundary = tree.statements.findIndex((node) =>
-    protectedPublicAssertion(node, tree) && tree.getLineAndCharacterOfPosition(node.end - 1).line + 1 === throughLine,
-  )
-  if (boundary < 0 || tree.statements.slice(boundary + 1).some((node) => !protectedPublicAssertion(node, tree)))
-    throw new InvalidFixtureDraft('throughLine must end a complete top-level assertion; the omitted suffix may contain only further assertions, never setup, actions, or cleanup')
-  return body.slice(0, tree.statements[boundary]!.end)
+  const { positions, options } = observationBoundaries(fileName, body)
+  const end = positions.get(throughLine)
+  if (end === undefined)
+    throw new InvalidFixtureDraft(
+      'throughLine must end a complete top-level assertion; the omitted suffix may contain only further assertions, never setup, actions, or cleanup. ' +
+      'For the full body omit throughLine' + (options.length ? ' or choose a prefix ending on line ' + options.slice(0, 24).join(', ') : '') + '.',
+    )
+  return body.slice(0, end)
 }
 
 /** A compound test can fail during setup on both the baseline and a correct
@@ -624,7 +657,8 @@ export function bindFixtureCases(sources: AcceptanceCriterion[], fixtures: Fixtu
       claims.some((claim) => !claim || claim.criterionId !== first.criterionId) ||
       new Set(item.units).size !== item.units.length
     )
-      throw new InvalidFixtureDraft('Invalid sourced case coverage')
+      throw new InvalidFixtureDraft('Invalid sourced case coverage in scenario ' + (i + 1) +
+        '. Use distinct listed IDs from one criterion per scenario (e.g. r1.1 and r1.2). Split other criteria into separate scenarios.')
     const id = `case-${i + 1}`
     criteria.push({ id, text: claims.map((claim) => claim!.text).join('\n'), sourceRef: first.sourceRef })
     for (const unit of item.units) covered.add(unit)
@@ -668,8 +702,19 @@ export function bindFixtureCases(sources: AcceptanceCriterion[], fixtures: Fixtu
     covered.add(note.unit)
     return { unit: note.unit, reason: note.reason }
   })
-  if (covered.size !== units.length || sources.some((criterion) => !exercised.has(criterion.id)))
-    throw new InvalidFixtureDraft('Incomplete independent behavior coverage')
+  const missing = units.filter(unit => !covered.has(unit.id)).map(unit => unit.id)
+  const untested = sources.flatMap((criterion, index) => exercised.has(criterion.id) ? [] : ['r' + (index + 1)])
+  if (missing.length || untested.length) {
+    // Only host-generated coordinates belong in the next stateless correction.
+    // Do not forward arbitrary source clauses, fixture code or agent comments.
+    const describe = (ids: string[]) => ids.slice(0, 64).join(', ') + (ids.length > 64 ? ' (more in units)' : '')
+    throw new MissingFixtureCoverage([
+      'Incomplete independent behavior coverage.',
+      ...(missing.length ? ['Unassigned: ' + describe(missing) + '.'] : []),
+      ...(untested.length ? ['No scenario for: ' + describe(untested) + '. Each criterion needs an exercised unit.'] : []),
+      'Map each missing requirement to a real scenario. Use contextOnly solely for background with a reason.',
+    ].join(' '), missing, untested)
+  }
   return { criteria, checks, coverage: { sources, contextOnly } }
 }
 
@@ -905,7 +950,11 @@ export function varyPublicFixture(control: string, edits: unknown, fileName = 'f
         const start = Number(edit.line) - 1,
           count = Number(edit.deleteCount)
         if (start < 0 || start > lines.length || count < 0 || start + count > lines.length)
-          throw new InvalidFixtureDraft('Fixture edit out of bounds')
+          throw new InvalidFixtureDraft(
+            'Fixture edit out of bounds: line ' + edit.line + ', deleteCount ' + count +
+            '. Edit the numbered body only, lines 1 through ' + lines.length + '; append at ' +
+            (lines.length + 1) + ' with deleteCount 0. Coordinates refer to the original body after any throughLine cut.',
+          )
         return { start, count, insert: edit.insert }
       })
       .sort((a, b) => b.start - a.start)

@@ -51,6 +51,10 @@ export type ProjectMemoryReview = {
   retired: string[]
 }
 export type ProjectMemoryFeedback = {
+  /** Scope-bound hash of the cited id and statement. Old receipts do not have one. */
+  citation?: string
+  /** Local association only. The same revision had a four-run regression proof. */
+  regressionOnPass?: true
   usage: string
   outcome: 'passed' | 'failed'
   recordedAt: string

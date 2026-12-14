@@ -102,3 +102,19 @@ describe('project memory documents', () => {
     expect(projectMemoryPairingMatches({ projectId: 'p', ownerUserId: 'u1' }, pairing)).toBe(false)
   })
 })
+
+it('links host test results only to their coding run even when the build node overlaps',()=>{
+ const run: CodingAgentRun={id:'coding',runId:'flow',nodeId:'code',projectId:'project',requestedBy:'user',providerId:'local',
+   status:'completed',engine:'native',branchName:'dev',userInstruction:'Fix response ordering',prompt:'',summary:'',changedPaths:['feature.mjs'],
+   redacted:true,startedAt:now,completedAt:now,testEvidenceId:'exact',harness:{protocolVersion:2,sessionId:'native-coding',status:'completed',version:7}}
+ const test={id:'exact',runId:'flow',projectId:'project',nodeId:'code',command:'node --test',cwd:'checkout',createdAt:now,
+    exitCode:0,durationMs:1,status:'passed' as const,stdout:'',stderr:'',summary:'same tests passed on candidate',redacted:true}
+ const input={run,workflow:{title:'search',request:'Fix search',nodes:[]},events:[],testEvidence:[{...test,id:'other',summary:'other run'},{...test,projectId:'other',summary:'other project'},test]}
+ const actual=buildCodingRunMemoryDocument(input)!
+ expect(actual.hostTests).toEqual({passed:1,failed:0})
+ expect(actual.payload).toContain('same tests passed on candidate')
+ expect(actual.payload).not.toMatch(/other run|other project/)
+ const manual={...run};delete manual.testEvidenceId
+ expect(buildCodingRunMemoryDocument({...input,run:manual})!.hostTests).toBeUndefined()
+ expect(buildCodingRunMemoryDocument({...input,run:{...run,testEvidenceId:'missing'}})!.hostTests).toBeUndefined()
+})

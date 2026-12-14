@@ -18,14 +18,18 @@ const manualAcceptance = process.argv.includes('--manual-acceptance')
 const liveRoot = process.env.DEVFLOW_CODING_CLOSURE_ROUND
 let liveRelay, liveEvidence, livePage, liveCodingRunId, livePassed = false
 const legacyFixture = buildTestSmoke || process.argv.includes('--legacy-approval')
-const nativeMode = (liveRoot || process.argv.includes('--harness-v3') || manualAcceptance) ? 'agent'
+const desktopMemory = process.argv.includes('--experience') ? await import('./studio-cases/memory-desktop.mjs') : undefined
+const nativeMode = (desktopMemory || liveRoot || process.argv.includes('--harness-v3') || manualAcceptance) ? 'agent'
   : process.argv.includes('--fast') ? 'fast' : 'auto'
+if (!desktopMemory && process.argv.includes('--vector-index')) throw new Error('The isolated index requires --experience')
 if (liveRoot && legacyFixture) throw new Error('A compatibility fixture cannot use a live provider')
 let legacyDir
 const fast = nativeMode === 'fast'
 const auto = nativeMode === 'auto'
 const comparing = process.argv.includes('--compare-tests')
 const weak = process.argv.includes('--weak-regression')
+if (desktopMemory && (comparing || liveRoot || legacyFixture || manualAcceptance || process.argv.includes('--fast')))
+  throw new Error('Experience smoke requires an isolated native fixture')
 if (
   (weak && !comparing) ||
   (comparing &&
@@ -169,6 +173,7 @@ function repositoryReviewContent(body) {
 
 const modelServer = createServer(async (request, response) => {
   try {
+    if (desktopMemory && request.url !== '/v1/chat/completions') return await desktopMemory.memoryEndpoint(request, response, readRequestBody)
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
       response.writeHead(404).end()
       return
@@ -191,7 +196,7 @@ const modelServer = createServer(async (request, response) => {
     }
     if (!legacyFixture && body.tools?.some(tool => tool.function.name === 'submit_independent_checks')) {
       const input = JSON.parse(body.messages.find(message => message.role === 'user').content)
-      const tool_calls = [{ id: `acceptance-${modelRequests.length}`, type: 'function', function: { name: 'submit_independent_checks', arguments: JSON.stringify({ checks: input.source.criteria.map(criterion => ({ criterionId: criterion.id, ...(input.source.nodeBaseline && {baselineExpectation:'fail'}), body: 'const { message } = await import("./src/message.js"); check(message === "new");' })) }) } }]
+      const tool_calls = [{ id: `acceptance-${modelRequests.length}`, type: 'function', function: { name: 'submit_independent_checks', arguments: JSON.stringify({ checks: input.source.criteria.map(criterion => ({ criterionId: criterion.id, ...(input.source.nodeBaseline && {baselineExpectation:'fail'}), body: desktopMemory?.acceptance ?? 'const { message } = await import("./src/message.js"); check(message === "new");' })) }) } }]
       response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: null, reasoning_content: 'Freeze behavioral acceptance before implementation.', tool_calls }, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 120, completion_tokens: 30, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 120 } }))
       return
     }
@@ -200,7 +205,7 @@ const modelServer = createServer(async (request, response) => {
       const results = body.messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content))
       const read = ['read_file', { path: 'src/message.js' }]
       const write = ['write_file', { path: 'src/message.js', expectedHash: results[auto || fast ? 0 : 1]?.hash, content: 'export const message = "new"\n' }]
-      const operations = peer ? [
+      const operations = desktopMemory?.operationsFor(results) ?? (peer ? [
         ['inspect_diff', { path: 'src/message.js' }],
         ...(comparing ? [['inspect_diff', { path: addedTest }]] : []),
         ['report_findings', { summary: '已查看消息导出，修改与确认的目标一致。', verdict: 'ready', sources: comparing ? ['src/message.js', addedTest] : ['src/message.js'] }],
@@ -212,7 +217,7 @@ const modelServer = createServer(async (request, response) => {
         ...(comparing ? [['write_file', { path: addedTest, expectedHash: '', content: testSource }]] : []),
         ['update_plan', { objectiveVersion: 1, expectedVersion: 1, id: 'edit-message', status: 'done', evidenceRefs: ['native-tool-4'] }],
         ['propose_changeset', { summary: 'Updated the human-confirmed message using source evidence.' }],
-      ]
+      ])
       if (results.some(result => result.error) || results.length >= operations.length) throw new Error(`Unexpected tool history: ${JSON.stringify(results)}`)
       if (peer && results.length) {
         expect(results[0].content).toContain('old')
@@ -409,6 +414,7 @@ async function launchDesktop(entry) {
     cwd: desktopDir,
     env: isolatedElectronEnv(process.env, {
       DEVFLOW_NATIVE_SMOKE_MODEL_URL: modelUrl,
+      ...(desktopMemory && await desktopMemory.environment()),
       DEVFLOW_USER_DATA_DIR: userDataDir,
       DEVFLOW_DATA_PROFILE_REGISTRY_PATH: path.join(userDataDir, 'data-profiles.json'),
       DEVFLOW_API_BASE_URL: apiUrl,
@@ -434,7 +440,8 @@ async function launchDesktop(entry) {
 const watchdog = setTimeout(() => {
   console.error('Native smoke timed out; closing only its isolated Electron application.', { modelRequests: modelRequests.length })
   void app?.close()
-}, liveRoot ? 480_000 : 180_000)
+// The isolated index does a cold vector build and two distinct desktop workflows.
+}, liveRoot ? 480_000 : desktopMemory && process.argv.includes('--vector-index') ? 360_000 : 180_000)
 try {
   await mkdir(path.join(repositoryPath, 'src'), { recursive: true })
   await writeFile(path.join(repositoryPath, '.gitignore'), 'node_modules\n', 'utf8')
@@ -462,6 +469,7 @@ try {
   await runCommand('git', ['config', 'user.name', 'DevFlow Native Smoke'], { cwd: repositoryPath })
   await runCommand('git', ['add', '.'], { cwd: repositoryPath })
   await runCommand('git', ['commit', '-m', 'baseline'], { cwd: repositoryPath })
+  if (desktopMemory) await desktopMemory.setup(repositoryPath, runCommand)
 
   if (!process.argv.includes('--built-desktop')) {
     await runCommand(corepack, ['pnpm', '--filter', '@ai-devflow/desktop', 'build'])
@@ -546,15 +554,16 @@ try {
   }, project.id)
   expect(policy).toMatchObject({ enabled: true, monthlyLimitUsd: 5, warningThresholdUsd: 2.5 })
 
-  const createdRun = await page.evaluate(async (projectId) => {
+  if (desktopMemory) await desktopMemory.enable(page, project.id, modelUrl)
+  const createdRun = await page.evaluate(async ({projectId,request}) => {
     return window.aiDevFlowDesktop.createRun({
       title: 'DevFlow Native Electron smoke',
-      request: 'Change the bounded message from old to new and keep the saved test passing.',
+      request: request ?? 'Change the bounded message from old to new and keep the saved test passing.',
       projectId,
       creatorId: 'u-erich',
       branchName: 'devflow/native-coding-electron-smoke',
     })
-  }, project.id)
+  }, {projectId:project.id,request:desktopMemory?.requirement})
   const preBuildReadiness = await page.evaluate(async ({ run, projectId }) => window.aiDevFlowDesktop.getCodingRuntimeReadiness({
     runId: run.id, nodeId: run.currentNodeId, projectId, requestedBy: 'u-erich',
   }), { run: createdRun, projectId: project.id })
@@ -578,7 +587,9 @@ try {
     configVersion: 1,
   })
 
-  if (buildTestSmoke) {
+  if (desktopMemory) {
+    await desktopMemory.run({page,project,run,buildNode,modelRequests,repositoryPath,completePreBuildWorkflow})
+  } else if (buildTestSmoke) {
     await runBuildTestScenario({ page, run, buildNode, project, modelRequests, repositoryPath, testCounterPath })
   } else {
   let livePrompt
@@ -867,6 +878,7 @@ try {
     stopNativeSmokeProcess(viteProcess),
     stopNativeSmokeProcess(apiProcess),
     closeModelServer(),
+    desktopMemory?.close(),
   ])
   await rm(tempRoot, { recursive: true, force: true })
   if (legacyDir) await rm(legacyDir, { recursive: true, force: true })

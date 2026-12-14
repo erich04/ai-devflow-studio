@@ -326,3 +326,40 @@ it('discards a late old-objective plan and prepares the changed objective from t
     expect(await readFile(path.join(fixture.delivery, 'value.ts'), 'utf8')).toBe('export const value = 3\n')
   } finally { releaseOld() }
 })
+
+
+it.each(['returned', 'lost'] as const)('drains a sent coding request when the private plan is exhausted and its response is %s', async outcome => {
+  let release!: () => void, started!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const running = new Promise<void>(resolve => { started = resolve })
+  let aborted = false
+  const author = vi.fn(async () => {
+    await running
+    return codingToolReply('bad-' + author.mock.calls.length, 'submit_independent_checks', { checks: [] })
+  })
+  const fixture = await codingHarnessFixture(async request => {
+    request.signal!.addEventListener('abort', () => { aborted = true }, { once: true })
+    started()
+    await gate
+    if (outcome === 'lost') throw new AgentProviderRequestError({ code: 'connection_reset', deliveryState: 'possibly_delivered', billingState: 'unknown', retryable: false, sanitizedCause: 'response_stream_reset' })
+    return codingToolReply('discard', 'write_file', { path: 'value.ts', expectedHash: codingDigest(original), content: changed })
+  }, undefined, {}, author)
+  fixtures.push(fixture)
+  await timebox(fixture)
+  await fixture.authorize()
+  try {
+    await vi.waitFor(async () => {
+      expect(author).toHaveBeenCalledTimes(3)
+      const root = (await fixture.store.getNativeCodingSession('native-coding'))!
+      expect(['paused','reconciling']).toContain(root.status)
+    })
+    expect(aborted).toBe(false)
+  } finally { release() }
+  await fixture.executor.settled('coding')
+  const root = (await fixture.store.getNativeCodingSession('native-coding'))!
+  expect(root.toolReceipts).toHaveLength(0)
+  expect(root.attempts.map(attempt => attempt.status)).toEqual([outcome === 'returned' ? 'completed' : 'unknown'])
+  expect(root).toMatchObject(outcome === 'returned'
+    ? { status: 'paused', pauseReason: 'independent_verification_plan_invalid' }
+    : { status: 'reconciling', pauseReason: 'model_delivery_unknown' })
+})

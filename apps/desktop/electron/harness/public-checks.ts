@@ -18,6 +18,7 @@ function classify(command: Row, output: unknown): DevelopmentFailure {
   if (command.status !== 'failed') return 'interrupted'
   const log = typeof output === 'string' ? output.slice(0, 8192) : ''
   if (/SyntaxError|Unexpected token|\bTS1\d{3}\b/u.test(log)) return 'syntax'
+  if (/\b(?:ModuleNotFoundError|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|LoadError|Errno::(?:EPERM|EACCES))\b|^PermissionError: \[Errno (?:1|13)\]/mu.test(log)) return 'environment'
   if (/AssertionError|ERR_ASSERTION|Expected:|assertion failed/iu.test(log)) return 'assertion'
   return 'command'
 }
@@ -51,16 +52,19 @@ export function checks(session: NativeCodingSession, receipts: CodingToolReceipt
 /** An inconclusive retry cannot erase a known failure on these exact bytes.
  * Non-blocking calls may have settled off-transcript. Consult the host record
  * instead of requiring an agent to explicitly fetch the log. */
-export async function failedCurrentCheck(session: NativeCodingSession, digest: string, runner?: Pick<CodingCommandRunner, 'get'>) {
+export async function currentPublicCheck(session: NativeCodingSession, digest: string, runner?: Pick<CodingCommandRunner, 'get'>) {
   for (const result of checks(session, completed(session)).reverse()) {
     if (result.digest !== digest) continue
-    if (result.passed) return false
-    if (result.status === 'failed' && result.failure !== 'preparation') return true
+    if (result.passed) return 'passed'
+    if (result.status === 'failed' && result.failure !== 'preparation') return 'failed'
     if (result.failure !== 'interrupted' || !runner) continue
     const durable = await runner.get(result.id)
     if (durable?.id !== result.id || durable.plan.startRevision !== digest) continue
-    if (durable.status === 'passed' && durable.exitCode === 0) return false
-    if (durable.status === 'failed' && durable.phase !== 'preparation') return true
+    if (durable.status === 'passed' && durable.exitCode === 0) return 'passed'
+    if (durable.status === 'failed' && durable.phase !== 'preparation') return 'failed'
   }
-  return false
+  return 'unverified'
+}
+export async function failedCurrentCheck(...args:Parameters<typeof currentPublicCheck>) {
+  return (await currentPublicCheck(...args))==='failed'
 }

@@ -1,3 +1,4 @@
+import { experienceEvidence } from './experience'
 import type { NativeToolMessage } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
 import type { CodingCapacityEvidence } from './capacity'
@@ -50,19 +51,26 @@ export function preserveCodingResults(session: NativeCodingSession, messages: Na
     if (r.error) return true
     if (!r.result || typeof r.result !== 'object') return false
     const data = r.result as Record<string, unknown>
-    return Boolean(data.error || data.status === 'failed' || (typeof data.exitCode === 'number' && data.exitCode !== 0))
+    return Boolean(
+      data.error || data.status === 'failed' || (typeof data.exitCode === 'number' && data.exitCode !== 0),
+    )
   })
   if (failed) selected.add(failed.id)
-  const edit = recent.find((r) => r.effect === 'write' && ['write_file', 'apply_patch'].includes(r.name) && !r.error)
+  const edit = recent.find(
+    (r) => r.effect === 'write' && ['write_file', 'apply_patch'].includes(r.name) && !r.error,
+  )
   if (edit) {
     selected.add(edit.id)
     const read = recent.slice(0, recent.indexOf(edit)).find((r) => {
       if (r.name !== 'read_file' || !r.result || typeof r.result !== 'object') return false
       const result = r.result as Record<string, unknown>
-      return typeof result.path === 'string' && result.path === edit.input.path && typeof result.content === 'string'
+      return (
+        typeof result.path === 'string' && result.path === edit.input.path && typeof result.content === 'string'
+      )
     })
     if (read) selected.add(read.id)
   }
+  for (const id of experienceEvidence(session)) selected.add(id)
   if (!selected.size) return keep
   let remaining = 24 * 1024
   for (let i = messages.length - 1; i >= 0; i--) {

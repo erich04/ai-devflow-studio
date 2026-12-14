@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { constants, createReadStream } from 'node:fs'
-import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { forEachDependencyFile } from './harness/dependency-files'
+import { constants } from 'node:fs'
+import { copyFile, lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { codingDigest, codingFilePath, codingRelativePath, snapshotCodingTree, type CodingCandidateWorkspace, type CodingManifest } from './coding-candidate-workspace'
 import { codingDependencyStoreDirectory, type CodingDependencyPlan } from './coding-dependency-preparation'
@@ -8,9 +9,10 @@ import { codingCorepackHome } from './coding-command-runner'
 
 type SeedInput = { workspace: CodingCandidateWorkspace; directory: string; plan: CodingDependencyPlan; signal?: AbortSignal }
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
-/** Registry artifacts can exceed the source-file limit. Hash them as streams;
+/** Registry artifacts can exceed the source-file limit. Stream large files and bound concurrent reads;
  * retain independent bounds of 512 MiB/file, 2 GiB total and 200k files. */
 async function storeManifest(root: string, signal?: AbortSignal): Promise<CodingManifest> {
+  const paths: string[] = []
   const files: CodingManifest['files'] = [], seen = new Set<string>(); let total = 0
   const walk = async (prefix: string) => {
     signal?.throwIfAborted()
@@ -23,16 +25,46 @@ async function storeManifest(root: string, signal?: AbortSignal): Promise<Coding
       seen.add(folded)
       if (entry.isDirectory()) { await walk(relative); continue }
       if (!entry.isFile() || entry.isSymbolicLink()) throw new Error('Unsupported dependency store entry')
-      const full = await codingFilePath(root, relative), before = await lstat(full)
-      if (before.size > 512 * 1024 ** 2 || files.length >= 200000 || (total += before.size) > 2 * 1024 ** 3) throw new Error('Dependency store capacity exceeded')
-      const hash = createHash('sha256')
-      for await (const chunk of createReadStream(full)) { signal?.throwIfAborted(); hash.update(chunk) }
-      const after = await lstat(full)
-      if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ino !== after.ino || before.mode !== after.mode) throw new Error('Dependency store changed during hashing')
-      files.push({ path: relative, hash: hash.digest('hex'), mode: before.mode & 0o111 ? 0o755 : 0o644, size: before.size })
+      if (paths.length >= 200000) throw new Error('Dependency store capacity exceeded')
+      paths.push(relative)
     }
   }
-  await walk(''); files.sort((a, b) => a.path < b.path ? -1 : 1)
+  await walk('')
+  await forEachDependencyFile(paths, async relative => {
+    signal?.throwIfAborted()
+    const full = await codingFilePath(root, relative)
+    const handle = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const before = await handle.stat()
+      if (!before.isFile()) throw new Error('Unsupported dependency store entry')
+      if (before.size > 512 * 1024 ** 2 || (total += before.size) > 2 * 1024 ** 3) throw new Error('Dependency store capacity exceeded')
+      const hash = createHash('sha256')
+      let bytes = 0
+      if (before.size <= 64 * 1024) {
+        const buffer = Buffer.allocUnsafe(before.size)
+        while (bytes < before.size) {
+          signal?.throwIfAborted()
+          const { bytesRead } = await handle.read(buffer, bytes, before.size - bytes, bytes)
+          if (!bytesRead) break
+          bytes += bytesRead
+        }
+        hash.update(buffer.subarray(0, bytes))
+      } else {
+        for await (const chunk of handle.createReadStream({autoClose: false, end:before.size - 1})) {
+          signal?.throwIfAborted()
+          bytes += chunk.length
+          hash.update(chunk)
+        }
+      }
+      const after = await lstat(full)
+      if (bytes !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs ||
+          before.ctimeMs !== after.ctimeMs || before.dev !== after.dev || before.ino !== after.ino ||
+          before.mode !== after.mode) throw new Error('Dependency store changed during hashing')
+      files.push({ path: relative, hash: hash.digest('hex'), mode: before.mode & 0o111 ? 0o755 : 0o644, size: before.size })
+    } finally { await handle.close() }
+  })
+  signal?.throwIfAborted()
+  files.sort((a, b) => a.path < b.path ? -1 : 1)
   const manifest = { schemaVersion: 1 as const, files, excludedPaths: [] }
   return { ...manifest, digest: codingDigest(JSON.stringify(manifest)) }
 }
@@ -60,11 +92,22 @@ async function readSeed(input: SeedInput) {
   return { root, manifest, corepack }
 }
 async function copyStore(source: string, destination: string, manifest: CodingManifest, signal?: AbortSignal) {
+  // Create shared parents once, serially. Recheck both paths for each copy.
+  const parents = new Set<string>()
   for (const file of manifest.files) {
     signal?.throwIfAborted()
-    // A byte copy, never a hard link or symlink into the immutable seed.
-    await copyFile(await codingFilePath(source, file.path), await codingFilePath(destination, file.path, true), constants.COPYFILE_EXCL)
+    const parent = path.posix.dirname(file.path)
+    if (parents.has(parent)) continue
+    await codingFilePath(destination, file.path, true)
+    parents.add(parent)
   }
+  await forEachDependencyFile(manifest.files, async file => {
+    signal?.throwIfAborted()
+    const from = await codingFilePath(source, file.path)
+    const to = await codingFilePath(destination, file.path)
+    // A private copy (copy-on-write where supported), never a link into the seed.
+    await copyFile(from, to, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
+  })
   if ((await storeManifest(destination, signal)).digest !== manifest.digest) throw new Error('Dependency store copy mismatch')
 }
 
