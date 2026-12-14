@@ -175,7 +175,10 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
     {syntax && <div className="syntax-finding" role="note" aria-label="写入时的语法诊断">
       <div><strong>写入时发现语法错误</strong><code>TS{syntax.code}</code></div>
       <div><code>{syntax.path}</code><span>第 {syntax.line} 行第 {syntax.column} 列</span></div>
-      {syntax.repeats > 1 && <p>连续 {syntax.repeats} 次写入都在附近报错，请检查这一行和前后的代码。</p>}
+      {syntax.pendingFiles !== undefined && syntax.pendingFiles > 1 && <p>
+        还有 {syntax.pendingFiles} 个文件存在语法错误。{syntax.repeats > 1 ? '优先显示重复报错最多的文件。' : '当前显示最近报错的文件。'}
+      </p>}
+      {syntax.repeats > 1 && <p>该文件连续 {syntax.repeats} 次写入都在附近报错，请检查这一行和前后的代码。</p>}
     </div>}
     {snapshot.experience && <CodingExperience data={snapshot.experience} completed={finished}
       active={viewingExperience ? snapshot.detail?.id : undefined} inspect={id => void detail({kind:'message',id,offset:0})}>

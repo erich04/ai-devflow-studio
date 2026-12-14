@@ -108,6 +108,7 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
         ...(advice.syntax && { syntax: {
           path: redactSensitiveText(advice.syntax.path).value, line: advice.syntax.line, column: advice.syntax.column,
           code: advice.syntax.code, repeats: advice.syntax.repeats,
+          ...(advice.syntax.pendingFiles && { pendingFiles: advice.syntax.pendingFiles }),
         } }),
       } }),
       ...(memoryChecks && { memoryChecks }),

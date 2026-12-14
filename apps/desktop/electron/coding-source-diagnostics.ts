@@ -32,7 +32,7 @@ function parseSource(path: string, bytes: Buffer, hash: string, transformers?: t
     source = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch { return { ...identity, status: 'not_checked', reason: 'binary_or_non_utf8' } }
   try {
-    const result = ts.transpileModule(source, { fileName: path, reportDiagnostics: true, transformers,
+    const result = ts.transpileModule(source, { fileName: path, reportDiagnostics: true, ...(transformers && { transformers }),
       compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.Preserve, experimentalDecorators: true } })
     const errors = (result.diagnostics ?? []).filter(item => item.category === ts.DiagnosticCategory.Error)
     // Raw parser messages can contain source text. Only host-produced locations

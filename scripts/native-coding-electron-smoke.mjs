@@ -215,10 +215,10 @@ const modelServer = createServer(async (request, response) => {
         ['report_findings', { summary: '已查看消息导出，修改与确认的目标一致。', verdict: 'ready', sources: comparing ? ['src/message.js', addedTest] : ['src/message.js'] }],
       ] : fast ? [read, write] : [
         ...(auto ? [read, ['request_agent', { reason: 'more_context' }]] : [['glob_files', { pattern: 'src/**' }], read]),
-        ['update_plan', { objectiveVersion: 1, expectedVersion: 0, id: 'edit-message', kind: 'implement', title: '更新消息导出', status: 'in_progress', writeScope: ['src/message.js'] }],
+        ['update_plan', { objectiveVersion: 1, expectedVersion: 0, id: 'edit-message', kind: 'implement', title: '更新消息导出', status: 'in_progress', writeScope: syntaxRepair?.writeScope ?? ['src/message.js'] }],
         ...(syntaxRepair?.edits(results, read) ?? []),
         ['request_user_input', { text: 'Should the message become new?', options: ['Yes'] }],
-        ...(syntaxRepair ? [read] : []),
+        ...(syntaxRepair ? [syntaxRepair.cleanup(results), read] : []),
         write,
         ...(comparing ? [['write_file', { path: addedTest, expectedHash: '', content: testSource }]] : []),
         ['update_plan', { objectiveVersion: 1, expectedVersion: 1, id: 'edit-message', status: 'done', evidenceRefs: [editEvidence] }],
@@ -231,6 +231,7 @@ const modelServer = createServer(async (request, response) => {
         expect(body.tools.map((tool) => tool.function.name)).not.toContain('write_file')
       }
       const [name, input] = operations[results.length]
+      if (syntaxRepair) syntaxRepair.checkTurn(results, name, body.tools)
       const args = JSON.stringify(input), half = Math.floor(args.length / 2)
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       for (const delta of [

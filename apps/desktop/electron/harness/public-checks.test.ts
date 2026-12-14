@@ -488,9 +488,11 @@ it('prioritizes recurring diagnostics over new ones across files and hands advic
   write('two', 'a.ts', 267)
   expect(write('third', 'b.ts', 9)).toMatchObject({
     next: 'replan',
-    syntax: { path: 'a.ts', line: 267, repeats: 2 },
+    syntax: { path: 'a.ts', line: 267, repeats: 2, pendingFiles: 2 },
   })
-  expect(write('fixed', 'a.ts')).toMatchObject({
+  const remaining = write('fixed', 'a.ts')
+  expect(remaining.syntax).not.toHaveProperty('pendingFiles')
+  expect(remaining).toMatchObject({
     next: 'repair_syntax',
     syntax: { path: 'b.ts', line: 9, repeats: 1 },
   })

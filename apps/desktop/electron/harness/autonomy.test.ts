@@ -10,7 +10,7 @@ const propose = (id: string) => call(id, 'propose_changeset', { summary: 'Comple
 const write = (id: string, path: string, content: string, prior = '') =>
   call(id, 'write_file', { path, content, expectedHash: prior ? codingDigest(prior) : '' })
 
-async function exercise(userInstruction: string, calls: ReturnType<typeof call>[], command?: string, baselineFiles?: Record<string, string>) {
+async function exercise(userInstruction: string, calls: ReturnType<typeof call>[], command?: string, baselineFiles: Record<string, string> = {}) {
   const inputs: string[] = []
   const fixture = await codingHarnessFixture(async request => {
     inputs.push(JSON.stringify(request.messages))

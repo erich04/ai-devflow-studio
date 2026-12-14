@@ -168,7 +168,7 @@ export type CodingHarnessSnapshot = CodingHarnessSummary & {
     changedFiles: number
     risks: number
     /** Parser observation at write time, independent of test execution. */
-    syntax?: { path: string; line: number; column: number; code: number; repeats: number }
+    syntax?: { path: string; line: number; column: number; code: number; repeats: number; pendingFiles?: number }
   }
   plan?: CodingPlanRevision
   controlUnavailableReason?: string

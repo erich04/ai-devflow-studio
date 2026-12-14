@@ -34,6 +34,10 @@ type Finding = { location: SyntaxLocation; repeats: number }
 
 export class SyntaxHistory {
   private readonly byPath = new Map<string, Finding>()
+  get pendingFiles() {
+    return this.byPath.size
+  }
+
   update(paths: unknown, reports: unknown) {
     // Accept reports only for files this completed write actually replaced.
     // A path can disappear or become unparseable. Never reapply stale evidence.
