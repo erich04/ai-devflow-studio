@@ -32,7 +32,7 @@ import { reconcileComparison } from './harness/regression-proof'
 import { prepareComparison, verifiedComparison, type PreparedComparison } from './harness/submission-comparison'
 import { checkProtectedEdits, inspectProposal, ProposalRepair } from './harness/proposal'
 import { nearbyLines } from './harness/nearby-lines'
-import { editReference, expectedFileDigest } from './harness/edit-reference'
+import { editReference, expectedFileDigest, retryEditReference } from './harness/edit-reference'
 import { baselineCallWarning } from './harness/baseline-calls'
 import { publicEntryPoints } from './harness/entry-points'
 import { suggestReadingRanges } from './harness/reading-ranges'
@@ -371,9 +371,12 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       }
       const beforeHash = expectedFileDigest(ctx.session, name, relative, String(input.expectedHash)) || null
       const currentHash = await fileHash(relative)
-      if (currentHash !== beforeHash) throw new CodingEditPreconditionError('hash', currentHash)
+      const mismatch = (hash: string | null) => new CodingEditPreconditionError({
+        currentHash: hash, retryRef: retryEditReference(ctx.session, name, input, hash),
+      })
+      if (currentHash !== beforeHash) throw mismatch(currentHash)
       const existing = beforeHash ? await workspace.read(relative) : null
-      if (existing && existing.hash !== beforeHash) throw new CodingEditPreconditionError('hash', existing.hash)
+      if (existing && existing.hash !== beforeHash) throw mismatch(existing.hash)
       let content = String(input.content ?? '')
       if (name === 'apply_patch') {
         if (!existing) throw new CodingEditPreconditionError('empty')

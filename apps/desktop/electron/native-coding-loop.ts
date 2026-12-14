@@ -2,6 +2,7 @@ import { testScope } from './harness/extra-tests'
 import { canRepairDraft } from './harness/case-amendment'
 import { focusReviewTurn } from './native-coding-peer-review'
 import { agentGuidance } from './harness/profiles'
+import { retryEditReference } from './harness/edit-reference'
 import { childPrompt, childRole, focusDelegatedEdit } from './native-coding-delegation'
 import { nextHarnessTurn, requestInputTokenBound } from '@ai-devflow/shared'
 import { deferCodingSummary, preserveCodingResults, warmCodingPrefix } from './harness/context-priority'
@@ -826,6 +827,7 @@ export class NativeCodingLoop {
     return this.executeBatch(session, [submission], signal, true)
   }
   private async executeBatch(session: NativeCodingSession, pending: NativeToolCall[], signal: AbortSignal, hostSubmission = false): Promise<NativeCodingSession> {
+    let editRetry: {callId:string;ref:string} | undefined
     const controls = ['request_agent', 'request_user_input', 'report_blocked', 'update_plan', 'propose_changeset', 'report_findings', 'await_task']
     try {
       const definitions = [...this.host.tools.definitions, ...sessionControlTools(session)]
@@ -836,7 +838,13 @@ export class NativeCodingLoop {
         let args: unknown
         try { args = JSON.parse(call.function.arguments) } catch { throw new Error(`Invalid tool batch: ${call.function.name} arguments must be valid JSON`) }
         const problem = nativeToolValueProblem(definition.function.parameters as NativeToolJsonSchema, args)
-        if (problem) throw new Error(`Invalid tool batch: ${call.function.name} ${problem}`)
+        if (problem) {
+          if (problem.startsWith('$.expectedHash ')) {
+            const ref = retryEditReference(session, call.function.name, args)
+            if (ref) editRetry = { callId: call.id, ref }
+          }
+          throw new Error(`Invalid tool batch: ${call.function.name} ${problem}`)
+        }
         if (call.function.name === 'report_blocked') {
           const reason = (args as { reason: string }).reason.trim()
           if (!reason || /^(?:placeholder|todo|tbd|待补充|占位符?)[.。!！…]*$/iu.test(reason))
@@ -848,7 +856,13 @@ export class NativeCodingLoop {
     } catch (error) {
       if (hostSubmission) throw error
       return this.change(session.id, draft => {
-        for (const call of pending) draft.transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid tool batch', executed: false }) })
+        for (const call of pending) {
+          const ref = editRetry?.callId === call.id ? editRetry.ref : undefined
+          draft.transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({
+            error: error instanceof Error ? error.message : 'Invalid tool batch', executed: false,
+            ...(ref && { retry: { expectedHash: ref, instruction: '对这个文件重试时，直接使用 retry.expectedHash 中的短引用。宿主仍会核对文件版本。' } }),
+          }) })
+        }
         // These error results are the explanation; a second invalid batch in a row pauses.
         draft.invalidToolBatches = (draft.invalidToolBatches ?? 0) + 1
         if (draft.invalidToolBatches >= 2 && draft.status === 'running') { draft.status = 'paused'; draft.pauseReason = 'invalid_tool_batch' }

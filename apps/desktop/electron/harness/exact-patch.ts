@@ -16,7 +16,7 @@ export const patchFields = {
   },
 } satisfies Record<string, NativeToolJsonSchema>
 
-// Only host-authored messages and a numeric fragment index can cross the safe error boundary.
+// Only host-authored messages, hashes, confirmed read references and fragment indices may cross this boundary.
 const reasons = {
   missing_context: 'was not found. Re-read the affected lines and use their exact text.',
   ambiguous_context: 'matched more than once. Use a longer unique before fragment.',
@@ -25,10 +25,13 @@ const reasons = {
   size: 'exceeds the limit of 8 fragments or 60000 characters per side.',
 }
 export class CodingEditPreconditionError extends Error {
-  constructor(kind: 'hash' | keyof typeof reasons, currentHash?: string | null, index?: number) {
+  constructor(kind: { currentHash: string | null; retryRef: string | undefined } | keyof typeof reasons, index?: number) {
     super(
-      kind === 'hash'
-        ? `File hash mismatch; current file hash is ${currentHash ?? 'missing'}. Re-read the file and use its complete hash, not the workspace revision. No edit was applied.`
+      typeof kind === 'object'
+        ? `File hash mismatch; current file hash is ${kind.currentHash ?? 'missing'}. No edit was applied. ` +
+            (kind.retryRef && /^r:[a-f0-9]{12}$/u.test(kind.retryRef)
+              ? `Retry this edit with expectedHash="${kind.retryRef}" from the confirmed read.`
+              : 'Read the file again. Set expectedHash to its current hash.')
         : `Patch context ${reasons[kind]}${index === undefined ? '' : ' Fragment ' + (index + 1) + '.'} No edit was applied.`,
     )
   }
@@ -50,7 +53,7 @@ export function applyExactPatch(bytes: Buffer, patch: Patch) {
     .map(({ before, after }, index) => {
       const needle = lines(before)
       function reject(kind: keyof typeof reasons): never {
-        throw new CodingEditPreconditionError(kind, undefined, parts.length > 1 ? index : undefined)
+        throw new CodingEditPreconditionError(kind, parts.length > 1 ? index : undefined)
       }
       if (!needle) reject('empty')
       const start = text.indexOf(needle)
@@ -62,7 +65,7 @@ export function applyExactPatch(bytes: Buffer, patch: Patch) {
   let output = '',
     offset = 0
   for (const e of edits) {
-    if (e.start < offset) throw new CodingEditPreconditionError('overlap', undefined, e.index)
+    if (e.start < offset) throw new CodingEditPreconditionError('overlap', e.index)
     output += text.slice(offset, e.start) + e.content
     offset = e.end
   }
