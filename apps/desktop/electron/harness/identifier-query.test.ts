@@ -25,7 +25,9 @@ describe('project-memory tokens across identifier boundaries', () => {
       { id: 'split', statement: 'Wrap the HTTPResponseCache behind the APIClient adapter.' },
       { id: 'other', statement: 'Deploy the docs site.' },
     ]
-    expect(rankMemoryByRelevance(memories, 'api client', statementOf).map((entry) => entry.item.id)).toEqual(['split'])
+    expect(rankMemoryByRelevance(memories, 'api client', statementOf).map((entry) => entry.item.id)).toEqual([
+      'split',
+    ])
     const plain: Memory[] = [{ id: 'plain', statement: 'api client and http response cache notes' }]
     expect(rankMemoryByRelevance(plain, 'HTTPResponseCache', statementOf).map((entry) => entry.item.id)).toEqual([
       'plain',
@@ -81,5 +83,30 @@ describe('zero-hit source hints reuse the same boundaries', () => {
     expect(scan('editor.ts', { 'src/editor.ts': 'export const value = 1' })?.candidates).toEqual([
       { path: 'src/editor.ts', basis: 'filename' },
     ])
+  })
+})
+
+describe('existing retrieval policies', () => {
+  it('still stems English plurals with an es suffix', () => {
+    expect(tokenizeMemoryText('switches boxes fixes')).toEqual(['switch', 'box', 'fix'])
+  })
+
+  it('keeps an ASCII identifier immediately adjacent to Han text', () => {
+    expect(tokenizeMemoryText('调用fetchCache失败')).toEqual(['fetch', 'cache', '调用', '失败'])
+  })
+
+  it('ranks a declaration ahead of a comment mentioning the same declaration', () => {
+    const result = scan('cart total', {
+      'src/main.ts': '// const cartTotal = 1\nexport const cartTotal = 1',
+    })
+    expect(result?.candidates[0]?.line).toBe(2)
+  })
+
+  it('does not penalize a source basename just because it ends in test or spec', () => {
+    const files = {
+      'src/contest.ts': 'const cartTotal = 0',
+      'src/logic.ts': 'const cartTotal = 0',
+    }
+    expect(scan('cart total', files)?.candidates[0]?.path).toBe('src/contest.ts')
   })
 })

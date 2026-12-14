@@ -62,22 +62,16 @@ function stemAsciiWord(word: string): string {
 }
 
 /**
- * Shared identifier boundary splitter: inserts one space at each camelCase, acronym-to-word
- * and digit-to-word boundary so every caller can keep its own token filter. Digits stay glued
- * to the word they follow, so `HTTP2`/`URL2` survive and `HTTP2Response`/`loadURL2` still split.
+ * Separate words without filtering them. Digits belong to the preceding word.
+ * Looking at just the last two capitals in a run keeps long all-caps inputs linear.
  */
 export function splitIdentifierBoundaries(text: string): string {
-  return text
-    .replace(/([A-Z]\d+)(?=[A-Z])/gu, '$1 ')
-    .replace(/([A-Z]+)([A-Z][a-z])/gu, '$1 $2')
-    .replace(/([a-z0-9])([A-Z])/gu, '$1 $2')
+  return text.replace(/([a-z0-9])([A-Z])/gu, '$1 $2').replace(/([A-Z])([A-Z][a-z])/gu, '$1 $2')
 }
 
 /**
- * Exact-match tokens: ASCII words split on identifier boundaries (camelCase, acronym-to-word,
- * digit-to-word) and every non-alphanumeric character
- * (so paths such as `coding-context.ts` yield `coding` and `context`), lower-cased, with
- * stop words removed and a conservative plural fold; Han text yields overlapping bigrams.
+ * Split ASCII text at identifier boundaries and punctuation, then lowercase,
+ * remove stop words and fold plurals. Han text yields overlapping bigrams.
  */
 export function tokenizeMemoryText(text: string): string[] {
   const normalized = text.normalize('NFKC')
