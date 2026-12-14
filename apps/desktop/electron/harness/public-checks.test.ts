@@ -296,7 +296,7 @@ it('replans after a previously new-only failure reaches an unchanged original te
     const second = { ...common, id: 'dev:second', planDigest: 'b'.repeat(64), startRevision: 'v2', ...overrides }
     record('second', 'run_test_plan', { ...second, status: 'running' }, 'command')
     // Real Node output can be paged after the first original assertion.
-    record('page', 'read_command', { receipt: second, output: output(source, 3) })
+    record('page', 'read_command', { receipt: second, output: output(source, 3), nextOffset: 4096 })
     return { session, step: developmentState(session, 8) }
   }
   const { session, step } = attempt()
@@ -316,4 +316,15 @@ it('replans after a previously new-only failure reaches an unchanged original te
     expect(attempt(overrides).step.action).not.toContain('last implementation change')
   expect(attempt({}, 'other/test/second.test.mjs').step.action).not.toContain('last implementation change')
   expect(attempt({}, undefined, false).step.action).not.toContain('last implementation change')
+
+  // The first page can contain a new assertion without showing every
+  // failure. Preserve coverage but do not insist a generated answer is right.
+  const partial = attempt({}, 'test/new.test.mjs')
+  expect(partial.step).toMatchObject({ next: 'repair_behavior', repeats: 1, failure: 'assertion' })
+  expect(partial.step.action).toMatch(/new test.*requirement/i)
+  expect(partial.step.action).not.toMatch(/only|injected label|preserve the failing assertion/i)
+  expect(partial.step.action).toContain('read_command')
+  expect(await failedCurrentCheck(partial.session, 'v2')).toBe(true)
+  expect(attempt({ stableCandidate: false }, 'test/new.test.mjs').step.action).not.toContain('read_command')
+  expect(attempt({}, 'unknown.test.mjs').step.action).not.toContain('read_command')
 })

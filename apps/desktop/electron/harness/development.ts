@@ -72,7 +72,7 @@ export function developmentState(session: NativeCodingSession, remaining: number
   }
   const newFailure = latestCheck && latestCheck.index > issueIndex && failure === 'assertion'
     ? newTestFailure(session, receipts, publicChecks) : undefined
-  if (newFailure) repeats = newFailure.repeats
+  if (newFailure?.repeats !== undefined) repeats = newFailure.repeats
   const outstanding=syntaxHistory.latest()
   if (outstanding && (!failure || failure === 'syntax' || issueIndex <= latestEdit)) {
     failure='syntax'

@@ -13,7 +13,8 @@ function report(receipts: CodingToolReceipt[], run: PublicCheck) {
   if (run.failure !== 'assertion') return
   const terminal = observedSelection(receipts, run)
   const launch = row(receipts[run.index]?.result)
-  const output = row(terminal?.result)?.output
+  const page = row(terminal?.result)
+  const output = page?.output
   if (
     typeof output !== 'string' ||
     !Array.isArray(launch?.candidateTests) ||
@@ -24,7 +25,8 @@ function report(receipts: CodingToolReceipt[], run: PublicCheck) {
   if (!summary?.endsWith('✖ failing tests:\n') || !blocks.length) return
   const count = Number(/^ℹ fail (\d+)$/mu.exec(summary)?.[1])
   if (!Number.isSafeInteger(count) || count < blocks.length) return
-  return { blocks, count, files: launch.candidateTests, selection: launch.selectionDigest }
+  const paged = typeof page?.nextOffset === 'number' && page.nextOffset > 0
+  return { blocks, count, files: launch.candidateTests, selection: launch.selectionDigest, paged }
 }
 
 function assertionFile(location?: string, title?: string, error?: string) {
@@ -93,7 +95,28 @@ export function newTestFailure(session: NativeCodingSession, receipts: CodingToo
   const current = report(receipts, last)
   if (!current) return
   const key = observation(current)
-  if (!key) return originalNowFails(receipts, runs.at(-2), last, suite.files, current)
+  if (!key) {
+    const regression = originalNowFails(receipts, runs.at(-2), last, suite.files, current)
+    if (regression) return regression
+    // Missing pages cannot identify a repeated failure. A visible new
+    // assertion still warrants checking its premise before changing code.
+    if (
+      !current.paged ||
+      !current.blocks.some((block) => {
+        const file = assertionFile(...block.split('\n', 3))
+        return file && current.files.includes(file)
+      })
+    )
+      return
+    return {
+      repeats: undefined,
+      replan: false,
+      action:
+        'A new test assertion failed. Check its inputs and expected result against the exact requirement, including boundary values. ' +
+        'Use read_command for unseen failures. Correct a mistaken expectation in your new test if necessary. ' +
+        'Keep original tests and coverage intact. Rerun the saved tests.',
+    }
+  }
   let repeats = 1
   for (let i = runs.length - 2; i >= 0 && observation(report(receipts, runs[i]!)) === key; i--) repeats++
   // The filename comes from the authorized command. Never copy a test
