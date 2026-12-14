@@ -496,3 +496,52 @@ it('keeps an ordinary diff whole and fits escaped multi-byte pages inside the to
     await close(f)
   }
 }, 30000)
+
+it('projects a repeated reviewer read but preserves the raw transcript and frozen diff authority', async () => {
+  const target = 'value.ts'
+  const next = 'export const value = 2 // ' + 'sample '.repeat(85) + '\n'
+  let id = 0
+  const seen: Record<string, unknown>[] = []
+  const f = await codingHarnessFixture(
+    async (request) => {
+      const send = (name: string, args: object) => codingToolReply('fold-' + ++id, name, args)
+      const reads = request.messages.filter((m) => m.role === 'tool').map((m) => JSON.parse(m.content))
+      if (!request.messages[0]?.content?.includes('rootObjectiveVersion')) {
+        if (!reads.length) return send('read_file', { path: target })
+        if (reads.length === 1)
+          return send('write_file', { path: target, expectedHash: reads[0].hash, content: next })
+        return send('propose_changeset', { summary: 'Export 2' })
+      }
+      if (!reads.length) return send('inspect_diff', { path: target })
+      if (reads.length < 3) return send('read_file', { path: target })
+      seen.push(...reads)
+      return send('report_findings', { summary: 'The export changed.', verdict: 'ready', sources: [target] })
+    },
+    undefined,
+    {},
+    undefined,
+    { userInstruction: 'Change value to two.' },
+  )
+  try {
+    await f.authorize()
+    await f.executor.settled('coding')
+    const before = (await f.get()).snapshot
+    const result = await collect(f, before)
+    expect(result.peerReview?.verdict).toBe('ready')
+    expect(seen[0]).toMatchObject({
+      revisionDigest: before.revision!.digest,
+      content: expect.stringContaining('value = 2'),
+    })
+    expect(seen[1]?.content).toContain('sample sample')
+    expect(seen[2]?.repeatedRead).toMatchObject({ firstLine: 1 })
+    expect(seen[2]).not.toHaveProperty('content')
+    const root = (await f.store.getNativeCodingSession(before.sessionId))!
+    const child = (await f.store.getNativeCodingSession(root.children[0]!.sessionId))!
+    const raw = child.transcript.filter((m) => m.role === 'tool').map((m) => JSON.parse(m.content))
+    expect(raw[1].content).toBe(raw[2].content)
+    expect(raw[2].content).toContain('sample sample')
+    expect(raw[2]).not.toHaveProperty('repeatedRead')
+  } finally {
+    await close(f)
+  }
+}, 20000)
