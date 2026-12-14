@@ -124,6 +124,12 @@ function bindCanonicalProjectId<T extends { projectId: string }>(
   return { ...payload, projectId: scope.teamProjectId }
 }
 
+// A queued summary keeps the run version it started under. Its own entity version
+// orders uploads even if the workflow has since advanced to another node.
+function isSummaryRunVersion(source: number, current: number): boolean {
+  return Number.isSafeInteger(source) && source > 0 && Number.isSafeInteger(current) && source <= current
+}
+
 /** The scope of one canonical operation, plus the user whose credential authenticates it. */
 type FrozenCanonicalScope = ProjectBoundRemoteSyncScope & { uploaderUserId?: string }
 
@@ -396,7 +402,7 @@ export function createProjectBoundRemoteSync(input: {
         runtime.scope.projectId !== scope.teamProjectId ||
         runtime.scope.localProjectId !== scope.localProjectId ||
         canonicalRun.projectId !== scope.localProjectId ||
-        runtime.authority.runVersion !== canonicalRun.version ||
+        !isSummaryRunVersion(runtime.authority.runVersion, canonicalRun.version) ||
         !canonicalRun.nodes.some((node) => node.id === runtime.authority.nodeId)
       ) {
         throw new CanonicalRemoteSyncEntityError('scope_mismatch', 'agent_runtime')
@@ -454,7 +460,7 @@ export function createProjectBoundRemoteSync(input: {
       if (
         source.session.localProjectId !== scope.localProjectId ||
         canonicalRun.projectId !== scope.localProjectId ||
-        source.session.runVersion !== canonicalRun.version ||
+        !isSummaryRunVersion(source.session.runVersion, canonicalRun.version) ||
         !canonicalRun.nodes.some((node) => node.id === source.session.nodeId)
       ) {
         throw new CanonicalRemoteSyncEntityError('scope_mismatch', 'agent_coordination')

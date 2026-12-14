@@ -1947,6 +1947,71 @@ try {
   assert(accepted.run.status === 'completed', 'Packaged Acceptance did not complete the Run.')
   const completedConversation = await probeCompletedWorkflow({ page: secondLaunch.page, run: accepted.run, projectId: localProject.id })
 
+  // The first cold restart can interrupt an upload. Allow its 60s claim to
+  // expire and the next 15s scheduler poll to recover it without manual retry.
+  const syncOperations = await waitFor('completed run outbox', async () => {
+    const state = await callDesktop(secondLaunch.page, 'loadState')
+    const operations = state.remoteSyncOperations.filter((op) => op.runId === accepted.run.id)
+    const failed = operations.find((op) => op.status === 'terminal')
+    if (failed) {
+      const error = new Error(`Team sync failed for ${failed.kind}: ${failed.lastErrorCode}`)
+      error.packagedSmokeFatal = true
+      throw error
+    }
+    return operations.length && operations.every((op) => op.status === 'completed')
+      ? operations
+      : false
+  }, 90_000)
+  const { body: team } = await requestJson(internalApiUrl, '/api/team/overview', {
+    headers: browserHeaders,
+  })
+  const teamRun = team.runs.find((run) => run.id === accepted.run.id)
+  assert(
+    teamRun?.version === accepted.run.version && teamRun.status === accepted.run.status,
+    'Team did not persist the final accepted run.',
+  )
+  const summariesByKind = {
+    'test-evidence-summary': [team.testEvidenceSummaries, 'id'],
+    'agent-review-summary': [team.agentReviews, 'id'],
+    'coding-agent-summary': [team.codingAgentSummaries, 'id'],
+    'agent-runtime-summary': [team.agentRuntimeSummaries, 'runtimeId'],
+    'agent-memory-summary': [team.agentMemorySummaries, 'memoryId'],
+    'agent-coordination-summary': [team.agentCoordinationSummaries, 'coordinationId'],
+  }
+  for (const op of syncOperations) {
+    if (op.kind === 'run-summary') continue
+    const [summaries, idKey] = summariesByKind[op.kind]
+    assert(
+      summaries.some((row) => row.runId === teamRun.id && row[idKey] === op.entityId),
+      `Team is missing a completed ${op.kind}.`,
+    )
+  }
+  const teamRuntimes = team.agentRuntimeSummaries.filter((row) => row.runId === accepted.run.id)
+  const specialist = teamRuntimes.find((row) => row.runtimeId === runningCoordinationTask.runtimeId)
+  const coordination = team.agentCoordinationSummaries.find(
+    (row) => row.runId === accepted.run.id && row.coordinationId === coordinationId,
+  )
+  assert(
+    teamRuntimes.length === 2 &&
+      specialist?.nodeId === coordinationNode.id &&
+      specialist.runtimeVersion === cancelledCoordinationEffects.runtimes[0].version &&
+      specialist.status === 'terminal' && specialist.stopReason === 'cancelled',
+    'Team did not persist the original node runtimes and cancelled specialist.',
+  )
+  assert(
+    coordination?.nodeId === coordinationNode.id &&
+      coordination.coordinationVersion === cancelledCoordination.session.version &&
+      coordination.status === 'terminal' && coordination.stopReason === 'cancelled',
+    'Team did not persist the cancelled coordination after the run advanced.',
+  )
+  const teamSync = {
+    runVersion: teamRun.version,
+    completedOperations: syncOperations.length,
+    runtimeSummaries: teamRuntimes.length,
+    specialistVersion: specialist.runtimeVersion,
+    coordinationVersion: coordination.coordinationVersion,
+  }
+
   const revocation = await requestJson(
     internalApiUrl,
     '/api/team/projects/p-payments/github-repository-binding/revoke',
@@ -2131,6 +2196,7 @@ try {
     coordinationCancellation: 'passed',
     acceptance: 'completed',
     completedConversation,
+    teamSync,
     bindingRevocation: 'passed',
     typedOutcomes: {
       preparation: prepared.status,

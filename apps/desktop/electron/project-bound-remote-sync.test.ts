@@ -481,7 +481,7 @@ describe('project-bound Electron remote sync', () => {
     expect('uploadCodingAgentSummary' in boundRemoteSync).toBe(false)
   })
 
-  it('uploads an exact metadata-only Team Agent Coordination projection', async () => {
+  it.each([localRun.version, 11])('uploads only Coordination metadata at run v%i', async (version) => {
     const snapshot = canonicalCoordinationSnapshot()
     const uploadAgentCoordinationSummary = vi.fn(async () => ({
       accepted: true,
@@ -494,7 +494,7 @@ describe('project-bound Electron remote sync', () => {
         getDesktopPairingCredential: async () => pairingCredential,
         getAgentCoordinationTeamProjectionInput: async (coordinationId) =>
           coordinationId === snapshot.session.coordinationId ? snapshot : null,
-        listRuns: async () => [localRun],
+        listRuns: async () => [{ ...localRun, version }],
         listTestEvidence: async () => [],
         listAgentReviews: async () => [],
         listCodingAgentRuns: async () => [],
@@ -524,7 +524,7 @@ describe('project-bound Electron remote sync', () => {
     )
   })
 
-  it('uploads an exact metadata-only Team Agent Runtime projection', async () => {
+  it.each([localRun.version, 11])('uploads only Runtime metadata at run v%i', async (version) => {
     const runtime = canonicalAgentRuntime()
     const uploadAgentRuntimeSummary = vi.fn(async () => ({
       accepted: true,
@@ -536,7 +536,7 @@ describe('project-bound Electron remote sync', () => {
       credentialSource: {
         getDesktopPairingCredential: async () => pairingCredential,
         getAgentRuntime: async (runtimeId) => runtimeId === runtime.id ? runtime : null,
-        listRuns: async () => [localRun],
+        listRuns: async () => [{ ...localRun, version }],
         listTestEvidence: async () => [],
         listAgentReviews: async () => [],
         listCodingAgentRuns: async () => [],
@@ -570,6 +570,43 @@ describe('project-bound Electron remote sync', () => {
     expect(JSON.stringify(uploadAgentRuntimeSummary.mock.calls)).not.toMatch(
       /localProjectId|userId|sessionId|source|path|output|checkpointData/i,
     )
+  })
+
+  it.each([
+    { scenario: 'future run version', version: localRun.version + 1, run: localRun },
+    { scenario: 'invalid run version', version: 0, run: localRun },
+    { scenario: 'missing original node', version: 1, run: { ...localRun, nodes: [] } },
+    { scenario: 'other project', version: 1, run: { ...localRun, projectId: 'other' } },
+  ])('rejects delayed agent summaries for $scenario', async ({ version, run }) => {
+    const runtime = canonicalAgentRuntime()
+    const snapshot = canonicalCoordinationSnapshot()
+    runtime.authority.runVersion = version
+    snapshot.session.runVersion = version
+    const uploadAgentRuntimeSummary = vi.fn()
+    const uploadAgentCoordinationSummary = vi.fn()
+    const sync = createProjectBoundRemoteSync({
+      remoteSync: {
+        uploadAgentRuntimeSummary,
+        uploadAgentCoordinationSummary,
+      } as unknown as RemoteSyncClient,
+      credentialSource: {
+        getDesktopPairingCredential: async () => pairingCredential,
+        getAgentRuntime: async () => runtime,
+        getAgentCoordinationTeamProjectionInput: async () => snapshot,
+        listRuns: async () => [run],
+        listTestEvidence: async () => [],
+        listAgentReviews: async () => [],
+        listCodingAgentRuns: async () => [],
+        listCodingDiffArtifacts: async () => [],
+      },
+    })
+
+    await expect(sync.uploadCanonicalAgentRuntimeSummary(runtime.id))
+      .rejects.toMatchObject({ code: 'scope_mismatch', entityKind: 'agent_runtime' })
+    await expect(sync.uploadCanonicalAgentCoordinationSummary(snapshot.session.coordinationId))
+      .rejects.toMatchObject({ code: 'scope_mismatch', entityKind: 'agent_coordination' })
+    expect(uploadAgentRuntimeSummary).not.toHaveBeenCalled()
+    expect(uploadAgentCoordinationSummary).not.toHaveBeenCalled()
   })
 
   it('rejects a mismatched Agent Runtime scope before remote upload', async () => {
