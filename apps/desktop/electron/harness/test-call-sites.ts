@@ -62,6 +62,20 @@ function assertionInput(call: ts.CallExpression, bindings: ReturnType<typeof ass
   return { owner, node: actual.expression }
 }
 
+function declaredName(n: ts.Node) {
+  if (
+    (ts.isParameter(n) ||
+      ts.isBindingElement(n) ||
+      ts.isVariableDeclaration(n) ||
+      ts.isFunctionDeclaration(n) ||
+      ts.isFunctionExpression(n) ||
+      ts.isClassLike(n)) &&
+    n.name &&
+    ts.isIdentifier(n.name)
+  )
+    return n.name.text
+}
+
 // Match an actual call through an imported binding. A local with the same
 // name anywhere in this small file is enough to abstain from the hint.
 export function namedCalls(source: ts.SourceFile, mode: 'all' | 'compared' = 'all') {
@@ -87,17 +101,8 @@ export function namedCalls(source: ts.SourceFile, mode: 'all' | 'compared' = 'al
         members.set(local, methods)
       }
     }
-    if (
-      (ts.isParameter(n) ||
-        ts.isBindingElement(n) ||
-        ts.isVariableDeclaration(n) ||
-        ts.isFunctionDeclaration(n) ||
-        ts.isFunctionExpression(n) ||
-        ts.isClassLike(n)) &&
-      n.name &&
-      ts.isIdentifier(n.name)
-    )
-      shadowed.add(n.name.text)
+    const name = declaredName(n)
+    if (name) shadowed.add(name)
     ts.forEachChild(n, visit)
   }
   visit(source)
@@ -140,27 +145,55 @@ export function namedCalls(source: ts.SourceFile, mode: 'all' | 'compared' = 'al
   }
 }
 
-// Only offer a location, never source or an assertion. The saved test and the
-// disputed call must import the same module. Even a real syntactic call is
-// not proof that a branch ran or that the replacement would test the bug.
-export function hasFunction(source: ts.SourceFile, symbol: string) {
-  return source.statements.some((s) => {
-    if (!ts.isFunctionDeclaration(s) && !ts.isVariableStatement(s)) return false
+function exportedValue(source: ts.SourceFile, symbol: string) {
+  for (const s of source.statements) {
+    if (!ts.isFunctionDeclaration(s) && !ts.isVariableStatement(s)) continue
     if (
       !s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ||
       s.modifiers.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)
     )
-      return false
-    if (ts.isFunctionDeclaration(s)) return !!s.body && s.name?.text === symbol
-    return (
-      !!(s.declarationList.flags & ts.NodeFlags.Const) &&
-      s.declarationList.declarations.some(
-        (d) =>
-          ts.isIdentifier(d.name) &&
-          d.name.text === symbol &&
-          !!d.initializer &&
-          (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer)),
-      )
+      continue
+    if (ts.isFunctionDeclaration(s)) {
+      if (s.body && s.name?.text === symbol) return s
+    } else if (s.declarationList.flags & ts.NodeFlags.Const) {
+      for (const d of s.declarationList.declarations)
+        if (ts.isIdentifier(d.name) && d.name.text === symbol) return d.initializer
+    }
+  }
+}
+
+function callable(value: ReturnType<typeof exportedValue>) {
+  return (
+    !!value && (ts.isFunctionDeclaration(value) || ts.isArrowFunction(value) || ts.isFunctionExpression(value))
+  )
+}
+
+// Only offer a location, never source or an assertion. In a module defining
+// the new helper, unrelated utilities can consume both slots before a caller.
+export function publicCaller(previous: ts.SourceFile, current: ts.SourceFile, symbol: string, helper?: string) {
+  const fn = exportedValue(current, symbol)
+  if (!callable(fn) || !callable(exportedValue(previous, symbol))) return false
+  // A re-exporting facade does not define the implementation locally.
+  if (!helper) return true
+  const added = exportedValue(current, helper)
+  if (added && ts.isIdentifier(added)) return added.text === symbol
+  if (!callable(added)) return false
+  let called = false
+  const pending: ts.Node[] = [fn]
+  while (pending.length) {
+    const node = pending.pop()!
+    if (declaredName(node) === helper) return false
+    if (node !== fn && (ts.isFunctionLike(node) || ts.isClassLike(node))) continue
+    if (
+      ts.isCallExpression(node) &&
+      !node.questionDotToken &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === helper
     )
-  })
+      called = true
+    ts.forEachChild(node, (child) => {
+      pending.push(child)
+    })
+  }
+  return called
 }

@@ -67,6 +67,20 @@ it('links a newly introduced helper to a call in an unchanged saved test, withou
   expect(JSON.stringify(warning)).not.toMatch(/NEVER_SHARE|SALE|calculate/)
 })
 
+it('does not let unrelated exports in the same module crowd out a direct caller', async () => {
+  const others = 'export const shipped = () => 0, available = () => 1\n'
+  const base = {
+    [source]: others + original[source],
+    [control]: `import {shipped, available, total} from '../basket/cart.mjs'
+import check from 'node:assert/strict'
+check.equal(shipped(), 0)
+check.equal(available(), 1)
+check.equal(total(), 2)`,
+  }
+  const { warning } = await hints(base, { ...updated, [source]: others + updated[source] }, [control])
+  expect(warning?.publicExamples).toEqual([{ helper: 'discount', symbol: 'total', test: control, line: 5 }])
+})
+
 it('matches the imported facade even if an existing wrapper exposes the helper namespace', async () => {
   const facade = 'basket/api.mjs',
     impl = 'basket/private-cart.mjs'
@@ -81,6 +95,28 @@ it('matches the imported facade even if an existing wrapper exposes the helper n
     symbols: ['discount'],
     publicExamples: [{ helper: 'discount', test: control, line: 1, symbol: 'checkout' }],
   })
+})
+
+it('requires a callable or an explicit alias, and follows only the aliased export', async () => {
+  const extra = 'export const shipping = () => 2;'
+  const base = {
+    [source]: extra + original[source],
+    [control]: `import assert from 'node:assert/strict'
+import {shipping, total} from '../basket/cart.mjs'
+assert.equal(shipping(), 2)
+assert.equal(total(), 2)`,
+  }
+  const alias = { ...updated, [source]: base[source] + ';export const discount=total' }
+  expect((await hints(base, alias, [control])).warning?.publicExamples).toEqual([
+    { helper: 'discount', symbol: 'total', test: control, line: 4 },
+  ])
+  const invalid = {
+    ...updated,
+    [source]: extra + 'export function total(f){return f ? discount(f) : 2}; export const discount=0',
+  }
+  const { warning } = await hints(base, invalid, [control])
+  expect(warning?.symbols).toEqual(['discount'])
+  expect(warning).not.toHaveProperty('publicExamples')
 })
 
 it('does not use unrelated test suites, denied files or tests changed after the plan', async () => {
@@ -169,13 +205,35 @@ check.equal(x(),z())
 check.strictEqual(y(),3)
 check.equal(z(),4)`,
   }
-  const result = await hints(base, { [source]: all + ';export const discount=()=>3', [test]: updated[test] }, [
+  const unrelated = await hints(base, { [source]: all + ';export const discount=()=>3', [test]: updated[test] }, [
     control,
   ])
+  expect(unrelated.warning?.symbols).toEqual(['discount'])
+  expect(unrelated.warning).not.toHaveProperty('publicExamples')
+  const related =
+    'export const x=()=>discount(2), y=()=>discount(3), z=()=>discount(4); export const discount=v=>v'
+  const result = await hints(base, { [source]: related, [test]: updated[test] }, [control])
   expect(result.warning?.publicExamples).toEqual([
     { helper: 'discount', symbol: 'x', line: 4, test: control },
     { helper: 'discount', symbol: 'y', line: 6, test: control },
   ])
+})
+
+it.each([
+  'export function total(discount){return discount(2)}',
+  'export function total({fn:discount}){return discount(2)}',
+  'export const total = function discount(){return discount(2)}',
+  'export const total = () => {const discount=x=>x; return discount(2)}',
+  'export function total(){function discount(x){return x}; return discount(2)}',
+  'export const total = () => {const defer=()=>discount(2); return 1}',
+  'export const total = () => ({discount(){return 1}}).discount(2)',
+  'export const total = () => discount?.(2)',
+  'export function total(){try{return 1}catch(discount){return discount(2)}}',
+])('does not use a shadowed or indirect reference to a new local helper %#', async (declaration) => {
+  const candidate = { ...updated, [source]: declaration + '; export function discount(x){return x}' }
+  const { warning } = await hints(original, candidate, [control])
+  expect(warning?.symbols).toEqual(['discount'])
+  expect(warning).not.toHaveProperty('publicExamples')
 })
 
 it('does not attribute ambiguous helpers to either of two caller modules', async () => {

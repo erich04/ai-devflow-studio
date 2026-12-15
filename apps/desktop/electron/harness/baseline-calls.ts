@@ -3,7 +3,7 @@ import { isCodingTestInput } from '../coding-test-inputs'
 import type { CodingFileEntry } from '../coding-candidate-workspace'
 import { resolveFile } from './impact'
 import { exportsOf, type Baseline } from './entry-points'
-import { hasFunction, namedCalls, type ImportedUse } from './test-call-sites'
+import { publicCaller, namedCalls, type ImportedUse } from './test-call-sites'
 
 type Read = (path: string) => Promise<{ hash: string; bytes: Buffer }>
 
@@ -127,6 +127,7 @@ export async function baselineCallWarning(
     )
   }
   const symbols = new Set<string>()
+  const localHelpers = new Set<string>()
   // Track even unresolved or unreadable imports. A second use must not make
   // the first module look unique just because we ran out of parse budget.
   const origins = new Map<string, string | undefined>()
@@ -140,6 +141,7 @@ export async function baselineCallWarning(
     if (!name || isCodingTestInput(name)) return
     if (!forwardedExport && (await introduced(name, symbol))) {
       symbols.add(symbol)
+      localHelpers.add(symbol)
       return
     }
     if (forwardedExport && added(name)) return
@@ -199,7 +201,12 @@ export async function baselineCallWarning(
         continue
       const current = cached.get('new:' + path)
       const previous = added(path) ? await parse(path, true).catch(() => undefined) : current
-      if (!current || !previous || !hasFunction(current, symbol) || !hasFunction(previous, symbol)) continue
+      if (
+        !current ||
+        !previous ||
+        !publicCaller(previous, current, symbol, localHelpers.has(helper) ? helper : undefined)
+      )
+        continue
       publicExamples.push({ helper, test, line, symbol })
       if (publicExamples.length === 2) break
     }
