@@ -6,16 +6,37 @@ import { resolveFile } from './impact'
 import { exportsOf, type Baseline } from './entry-points'
 
 type Read = (path: string) => Promise<{ hash: string; bytes: Buffer }>
+
+type ImportedUse = { localModule: string; symbol: string; namespace?: string }
+
+// Match an actual call through an imported binding. A local with the same
+// name anywhere in this small file is enough to abstain from the hint.
 function namedCalls(source: ts.SourceFile) {
   const called = new Set<string>(),
     shadowed = new Set<string>()
+  const members = new Map<string, Set<string>>()
   function visit(n: ts.Node) {
-    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) called.add(n.expression.text)
+    if (ts.isCallExpression(n) && !n.questionDotToken) {
+      const callee = n.expression
+      if (ts.isIdentifier(callee)) called.add(callee.text)
+      if (
+        ts.isPropertyAccessExpression(callee) &&
+        !callee.questionDotToken &&
+        ts.isIdentifier(callee.expression)
+      ) {
+        const local = callee.expression.text
+        const methods = members.get(local) ?? new Set()
+        methods.add(callee.name.text)
+        members.set(local, methods)
+      }
+    }
     if (
       (ts.isParameter(n) ||
         ts.isBindingElement(n) ||
         ts.isVariableDeclaration(n) ||
-        ts.isFunctionDeclaration(n)) &&
+        ts.isFunctionDeclaration(n) ||
+        ts.isFunctionExpression(n) ||
+        ts.isClassLike(n)) &&
       n.name &&
       ts.isIdentifier(n.name)
     )
@@ -23,26 +44,76 @@ function namedCalls(source: ts.SourceFile) {
     ts.forEachChild(n, visit)
   }
   visit(source)
-  const uses: { localModule: string; symbol: string }[] = []
+  const uses: ImportedUse[] = [],
+    methods: ImportedUse[] = []
+  const limit = 16
+  const safe = (name: string) => /^[a-zA-Z_]\w{0,63}$/u.test(name) && !redactSecrets(name).redacted
   for (const n of source.statements) {
     if (!ts.isImportDeclaration(n) || !ts.isStringLiteral(n.moduleSpecifier) || n.importClause?.isTypeOnly)
       continue
     const names = n.importClause?.namedBindings
-    if (!names || !ts.isNamedImports(names)) continue
-    for (const item of names.elements) {
-      const local = item.name.text,
-        symbol = (item.propertyName ?? item.name).text
-      if (
-        !item.isTypeOnly &&
-        called.has(local) &&
-        !shadowed.has(local) &&
-        /^[a-zA-Z_]\w{0,63}$/u.test(symbol) &&
-        !redactSecrets(symbol).redacted
-      )
-        uses.push({ localModule: n.moduleSpecifier.text, symbol })
+    if (!names) continue
+    const localModule = n.moduleSpecifier.text
+    for (const item of ts.isNamedImports(names) ? names.elements : [names]) {
+      const local = item.name.text
+      if (shadowed.has(local)) continue
+      let namespace: string | undefined
+      if (ts.isImportSpecifier(item)) {
+        if (item.isTypeOnly) continue
+        namespace = (item.propertyName ?? item.name).text
+        if (!namespace) continue
+        if (called.has(local) && safe(namespace)) uses.push({ localModule, symbol: namespace })
+        if (uses.length === limit) return uses
+      }
+      for (const symbol of members.get(local) ?? []) {
+        if (methods.length === limit) break
+        if (safe(symbol)) methods.push({ localModule, symbol, ...(namespace && { namespace }) })
+      }
     }
   }
-  return uses
+  // Reserve the existing direct-import hints before trying forwarded methods.
+  return [...uses, ...methods].slice(0, limit)
+}
+
+// Recognize one unchanged public facade. Never run an import or guess the
+// module from a property name, a computed expression or a mutable binding.
+function forwardedNamespace(file: ts.SourceFile, name: string) {
+  for (const s of file.statements) {
+    if (
+      ts.isExportDeclaration(s) &&
+      !s.isTypeOnly &&
+      s.moduleSpecifier &&
+      ts.isStringLiteral(s.moduleSpecifier) &&
+      s.exportClause &&
+      ts.isNamespaceExport(s.exportClause) &&
+      s.exportClause.name.text === name
+    )
+      return s.moduleSpecifier.text
+    if (
+      !ts.isVariableStatement(s) ||
+      !(s.declarationList.flags & ts.NodeFlags.Const) ||
+      !s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+    )
+      continue
+    for (const d of s.declarationList.declarations) {
+      if (
+        !ts.isIdentifier(d.name) ||
+        d.name.text !== name ||
+        !d.initializer ||
+        !ts.isAwaitExpression(d.initializer)
+      )
+        continue
+      const call = d.initializer.expression
+      if (
+        !ts.isCallExpression(call) ||
+        call.expression.kind !== ts.SyntaxKind.ImportKeyword ||
+        call.arguments.length !== 1
+      )
+        continue
+      const path = call.arguments[0]!
+      if (ts.isStringLiteral(path)) return path.text
+    }
+  }
 }
 
 // Fresh test files often invoke a new helper directly. A crash on the original
@@ -98,9 +169,17 @@ export async function baselineCallWarning(
     if (before.has(file)) continue
     const tree = await parse(file)
     if (!tree) continue
-    for (const { localModule, symbol } of namedCalls(tree).slice(0, 16)) {
+    for (const { localModule, symbol, namespace } of namedCalls(tree)) {
       const name = resolveFile(after, file, localModule)
       if (!name || isCodingTestInput(name)) continue
+      if (namespace) {
+        if (added(name)) continue
+        const entry = await parse(name)
+        const specifier = entry && forwardedNamespace(entry, namespace)
+        const target = specifier && resolveFile(after, name, specifier)
+        if (target && (await introduced(target, symbol))) symbols.add(symbol)
+        continue
+      }
       if (await introduced(name, symbol)) {
         symbols.add(symbol)
         continue
@@ -132,6 +211,6 @@ export async function baselineCallWarning(
     return {
       symbols: [...symbols].slice(0, 4),
       action:
-        'A new test calls a newly exported helper. On the original implementation this may throw before the assertion. Prefer a public caller that already exists. Check the wrong result on the original and the correct result after the fix. A missing function alone does not show the bug. Keep separate API coverage if required.',
+        'A new test calls a newly exported helper. On the original implementation this may throw before the assertion. Exercise an existing public caller on both versions. Assert the required behavior without catching setup errors or branching on API availability.',
     }
 }

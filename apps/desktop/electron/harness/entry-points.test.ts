@@ -92,10 +92,16 @@ it('skips nonliteral commands, invalid imports and blocked suites, never running
   expect(await publicEntryPoints(missing, allow, command, 'ghost', signal)).toBeUndefined()
 })
 
-function warning(source: string, imports: string, denied = '', target = 'test/new.test.ts') {
-  const b = workspace({ 'lib/index.ts': "export * from './order'", 'lib/order.ts': source })
+function warning(
+  source: string,
+  imports: string,
+  denied = '',
+  target = 'test/new.test.ts',
+  entry = "export * from './order'",
+) {
+  const b = workspace({ 'lib/index.ts': entry, 'lib/order.ts': source })
   const after = workspace({
-    'lib/index.ts': "export * from './order'",
+    'lib/index.ts': entry,
     'lib/order.ts': source + '\nexport const cancel=()=>true',
     [target]: imports,
   })
@@ -128,6 +134,67 @@ it('warns about calling a newly introduced export in new tests, including one ba
     expect(JSON.stringify(hint)).not.toMatch(/NEVER_EMIT|test\/|lib\//)
   }
 })
+it('traces a namespace method to the changed module, including aliases and one public forwarder', async () => {
+  const cases = [
+    ["import * as orders from '../lib/order'; orders.cancel()", ''],
+    ["import { api as orders } from '../lib/index'; orders.cancel()", "export * as api from './order.ts'"],
+    [
+      "import { api } from '../lib/index'; function run(){ return api.cancel() }",
+      "export const api = await import('./order.ts')",
+    ],
+  ]
+  for (const [source, entry] of cases) {
+    const result = warning('export function existing(){} // NEVER_EMIT', source!, undefined, undefined, entry)
+    const hint = await result.check()
+    expect(hint?.symbols).toEqual(['cancel'])
+    expect(JSON.stringify(hint)).not.toMatch(/NEVER_EMIT|test\/|lib\//)
+  }
+})
+it('retains direct import warnings when a preceding namespace has many unrelated calls', async () => {
+  const input =
+    "import * as api from '../lib/index'; import { cancel } from '../lib/order';\n" +
+    Array.from({ length: 22 }, (_, i) => 'api.extra' + i + '();').join('\n') +
+    '\ncancel()'
+  expect(await warning('', input).check()).toMatchObject({ symbols: ['cancel'] })
+})
+
+it('ignores unrelated properties, shadowed imports, unresolved forwarding and optional calls', async () => {
+  const bridge = "export const api = await import('./order.ts')"
+  for (const source of [
+    "import * as api from '../lib/order'; const other={cancel(){}};other.cancel()",
+    "import * as api from '../lib/order'; function run(api){api.cancel()}",
+    "import {api} from '../lib/index'; const run=({api})=>api.cancel()",
+    "import type * as api from '../lib/order';api.cancel()",
+    "import * as api from '../lib/order';api.cancel?.()",
+    "import {api} from '../lib/index';api[fn]()",
+    "import {api} from '../lib/index';void api.cancel",
+    "import {api} from '../lib/index';api.existing()",
+    "import {api} from '../lib/index';api.orders.cancel()",
+    "import {api} from '../lib/index';api?.cancel()",
+  ])
+    expect(
+      await warning('export function existing(){}', source, undefined, undefined, bridge).check(),
+    ).toBeUndefined()
+  const call = "import {api} from '../lib/index';api.cancel()"
+  for (const entry of [
+    'export const api={cancel(){}}',
+    'export const api=await import(moduleName)',
+    "const api=await import('./order.ts')",
+    "export const other=await import('./order.ts')",
+    "export let api=await import('./order.ts')",
+    "export const api=import('./order.ts')",
+    "export const api=await import('not-local')",
+    "export type * as api from './order'",
+  ])
+    expect(await warning('', call, undefined, undefined, entry).check()).toBeUndefined()
+  for (const path of ['lib/index.ts', 'lib/order.ts']) {
+    const restricted = warning('', call, path, undefined, bridge)
+    expect(await restricted.check()).toBeUndefined()
+    expect(restricted.reads).not.toContain(path)
+    expect(restricted.base.reads).not.toContain(path)
+  }
+})
+
 it('leaves established imports, type references, shadows, non-tests, and restricted files alone', async () => {
   const uses = "import {cancel} from '../lib/order';cancel()"
   const base = 'export const saved=true'

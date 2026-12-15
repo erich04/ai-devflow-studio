@@ -1,4 +1,4 @@
-import { newTestGaps, pendingTestPage } from './harness/node-test-reach'
+import { reviewNodeTests, pendingTestPage } from './harness/node-test-reach'
 import { testUsage } from './harness/test-types'
 import { isolatedTypes } from './harness/type-preview'
 import { nodeImportEdit, nodeImportHint } from './harness/node-import-repair'
@@ -150,9 +150,9 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     const stableCandidate = result.startRevision === revision.digest
     const importHint = output && stableCandidate
       ? await nodeImportHint(receipt, output, revision, readable, path => workspace.read(path)) : undefined
-    const newTestGap = session && stableCandidate && !host.child
-      ? await newTestGaps(session, receipt, revision, workspace, readable) : undefined
-    return { ...result, stableCandidate, ...(importHint && { importHint }), ...(newTestGap && { newTestGap }) }
+    const review = session && stableCandidate && !host.child
+      ? await reviewNodeTests(session, receipt, revision, workspace, readable) : undefined
+    return { ...result, stableCandidate, ...(importHint && { importHint }), ...review }
   }
   const storageDir = path.join(workspace.root, 'tool-outputs')
   const completedResult = (result: unknown) => ({ state: 'completed' as const, result: redactSensitiveValue(result).value })
