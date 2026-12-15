@@ -1,3 +1,4 @@
+import { testUsage } from './harness/test-types'
 import { isolatedTypes } from './harness/type-preview'
 import { nodeImportHint } from './harness/node-import-repair'
 import { retryWrite, directEdits } from './harness/file-edits'
@@ -25,7 +26,7 @@ import { createNativeToolRegistry, digestNativeToolValue, NativeToolExecutionErr
 import { CodingCandidateWorkspace, atomicCodingFile, codingDigest, isBinaryContent, codingFilePath, codingRelativePath, codingManifestChanges, snapshotCodingTree } from './coding-candidate-workspace'
 import { CodingCommandRunner, type CodingCommandPlan, type CodingCommandReceipt } from './coding-command-runner'
 import type { LocalStore } from './local-store'
-import { mutateNativeCodingSession, type CodingToolReceipt } from './native-coding-session'
+import { mutateNativeCodingSession, type CodingToolReceipt, type NativeCodingSession } from './native-coding-session'
 import type { CodingLoopTools } from './native-coding-loop'
 import { codingCommandWithDependencyCache, codingDependencyCacheOptions, codingDependencyPlan } from './coding-dependency-preparation'
 import { restoreCodingDependencySeed } from './coding-dependency-seed'
@@ -211,9 +212,11 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   const fileHash = async (relative: string) => { try { return (await workspace.read(relative)).hash } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error } }
   const saveEffect = (effect: Effect) => atomicCodingFile(effectFile(effect.id), Buffer.from(JSON.stringify(effect)))
   const finishEffect = async (effect: Effect, signal?: AbortSignal): Promise<unknown> => {
+    let owner: NativeCodingSession | undefined
     for (const edit of effect.edits) {
       signal?.throwIfAborted()
       const session = await host.store.getNativeCodingSession(host.sessionId)
+      owner = session ?? undefined
       if (session?.binding && (session.status !== 'running' || session.objectiveVersion !== effect.objectiveVersion)) throw new Error('Candidate writer was revoked')
       readable(edit.path)
       if (host.child && !childWriteAllowed(host.child, edit.path, workspace.identity.base)) throw new Error('Recovery write outside delegated paths')
@@ -256,8 +259,11 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       : undefined
     const typePreview = nextPatch && edit?.content && !host.child && host.includeNewTests && !duplicateMethods.length &&
       sourceDiagnostics[0]?.status === 'no_syntax_errors'
-      ? await isolatedTypes(edit.path, edit.content, nextPatch.hash, workspace.identity.base.files.find(f => f.path === edit.path),
-        hash => workspace.blob(hash), signal) : undefined
+      ? edit.path.endsWith('.mjs')
+        ? await testUsage({ path: edit.path, content: edit.content, afterHash: nextPatch.hash }, owner, workspace, current, readable, signal)
+        : await isolatedTypes(edit.path, edit.content, nextPatch.hash, workspace.identity.base.files.find(f => f.path === edit.path),
+          hash => workspace.blob(hash), signal)
+      : undefined
     effect.result = { changedPaths, revision: current.digest, ...(nextPatch && { nextPatch }), ...(typePreview && { typePreview }),
       ...(!changedPaths.length && { unchanged: 'No file changed. Content and mode were identical. Do not repeat the edit. Check the failing case and compare the current file with the intended change.' }),
       ...(duplicateMethods.length ? { duplicateMethods } : {}),

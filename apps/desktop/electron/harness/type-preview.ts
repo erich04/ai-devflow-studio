@@ -37,13 +37,18 @@ function standalone(source: string) {
 
 let standard: string | undefined
 type Location = { code: number; line: number; column: number }
-async function locations(source: string, baseline: string | undefined, signal?: AbortSignal) {
+async function locations(
+  source: string,
+  baseline: string | undefined,
+  signal?: AbortSignal,
+  test?: { source: string; specifier: string },
+) {
   const script = fileURLToPath(import.meta.url)
   const dev = extname(script) === '.ts'
   const dir = dirname(script)
   standard ??= dev ? es2022Library() : readFileSync(join(dir, 'typescript-es2022.d.ts'), 'utf8')
   const worker = new Worker(join(dir, dev ? 'type-preview-worker.ts' : 'type-preview-worker.mjs'), {
-    workerData: { source, baseline, standard },
+    workerData: { source, baseline, standard, test },
     execArgv: [],
     env: {},
     resourceLimits: { maxOldGenerationSizeMb: 112, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 },
@@ -98,6 +103,17 @@ export async function isolatedTypes(
   }
 }
 
+export async function compareTestTypes(
+  source: string,
+  baseline: string,
+  test: { source: string; specifier: string },
+  signal?: AbortSignal,
+) {
+  if (signal?.aborted || !standalone(source) || !standalone(baseline)) return
+  const issues = await locations(source, baseline, signal, test)
+  if (!signal?.aborted && issues.length && issues.every((issue) => advice.has(issue.code))) return issues
+}
+
 export function typeReview(session: NativeCodingSession, receipt: CodingToolReceipt | undefined) {
   if (!receipt || typeof receipt.input.path !== 'string') return
   const path = receipt.input.path
@@ -105,7 +121,7 @@ export function typeReview(session: NativeCodingSession, receipt: CodingToolRece
   const preview = row(result?.typePreview)
   if (
     !preview ||
-    preview.scope !== 'isolated_strict' ||
+    (preview.scope !== 'isolated_strict' && preview.scope !== 'test_usage') ||
     !Array.isArray(preview.issues) ||
     !Array.isArray(result?.changedPaths) ||
     result.changedPaths.length !== 1 ||
@@ -134,7 +150,9 @@ export function typeReview(session: NativeCodingSession, receipt: CodingToolRece
   return {
     next: 'inspect_types' as const,
     action:
-      'Isolated TypeScript preview (strict ES2022, file only) flagged TS' +
+      (preview.scope === 'test_usage'
+        ? 'Your new test disagrees with both the original and edited API in an isolated check. Verify the call site against the public examples. TS'
+        : 'Isolated TypeScript preview (strict ES2022, file only) flagged TS') +
       code +
       ' at ' +
       redactSensitiveText(path).value +
@@ -144,6 +162,8 @@ export function typeReview(session: NativeCodingSession, receipt: CodingToolRece
       column +
       '. ' +
       advice.get(code) +
-      ' Preserve the public contract and run the saved checks.',
+      (preview.scope === 'test_usage'
+        ? ' Keep the intended assertion and its coverage. Do not change a public contract just to satisfy the test. Rerun the saved tests.'
+        : ' Preserve the public contract and run the saved checks.'),
   }
 }

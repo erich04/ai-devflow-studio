@@ -6,6 +6,7 @@ import { decideDevelopment, redactSensitiveText, type DevelopmentFailure, type N
 import type { NativeCodingSession } from '../native-coding-session'
 import { testDelivery, needsRegression, relevantProbes } from './instructions'
 import { nextCheck } from './next-check'
+import { failedTestAdvice } from './test-types'
 import { typeReview } from './type-preview'
 import { importRepair } from './node-import-repair'
 import { newTestFailure } from './new-test-failure'
@@ -127,6 +128,8 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const suggested = inspectTypes ?? repair ?? step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
   const experience = experienceAdvice(session,destination)
   const counterexamples = relevantProbes(session)
+  const callerAdvice = failure === 'assertion' && latestCheck && latestCheck.index > issueIndex
+    ? failedTestAdvice(session,receipts,latestCheck,latestEdit) : undefined
   const failedEdit = receipts[issueIndex]
   const repeatedContext = failure === 'stale' && issue === failure && repeats > 1 &&
     failedEdit?.name === 'apply_patch' && String(failedEdit.error || row(failedEdit.result)?.error || '').startsWith('Patch context ')
@@ -135,7 +138,7 @@ export function developmentState(session: NativeCodingSession, remaining: number
     : undefined
   return { ...suggested, ...method, ...(repeatedContext && {
     action: 'Stop repeating the unmatched fragment. Read just the intended lines with read_ranges. For one visible unique range, use apply_patch with before="" and beforeRange={startLine,limit}, the current expectedHash and after. Keep all other lines. Never replace the whole file with a fragment.',
-  }), ...(missingImport && { action: missingImport.action }), ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(outstanding && { syntax: {
+  }), ...(missingImport && { action: missingImport.action }), ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(callerAdvice && { action: callerAdvice + ' ' + (newFailure?.action ?? suggested.action) }), ...(outstanding && { syntax: {
       ...outstanding.location, repeats: outstanding.repeats,
       ...(syntaxHistory.pendingFiles > 1 && { pendingFiles: syntaxHistory.pendingFiles }),
     } }), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {
