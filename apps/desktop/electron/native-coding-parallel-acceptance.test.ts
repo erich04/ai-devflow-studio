@@ -13,7 +13,18 @@ import { restoreCodingDependencySeed } from './coding-dependency-seed'
 import { CodingCommandRunner } from './coding-command-runner'
 
 const fixtures: Awaited<ReturnType<typeof codingHarnessFixture>>[] = []
+const releases: (() => void)[] = []
+function heldResponse() {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  releases.push(release)
+  return { gate, release }
+}
+
 afterEach(async () => {
+  // A timed-out test may still be inside its try block. Never ask a worker
+  // to drain a provider response that this test is still holding.
+  for (const release of releases.splice(0)) release()
   for (const fixture of fixtures.splice(0)) {
     await fixture.executor.shutdown()
     await fixture.store.close()
@@ -21,6 +32,37 @@ afterEach(async () => {
   }
   vi.restoreAllMocks()
 })
+// Neither worker runs on a wall-clock schedule. Observe the private request
+// and the committed root receipt while their gates are still closed.
+function parallelReadiness(tool: 'propose_changeset' | 'run_test_plan') {
+  let authorStarted!: () => void
+  let toolStarted!: () => void
+  const planning = new Promise<void>(resolve => { authorStarted = resolve })
+  const started = new Promise<void>(resolve => { toolStarted = resolve })
+  return {
+    authorStarted,
+    onToolStarted(name: string) {
+      if (name === tool) toolStarted()
+    },
+    async wait(fixture: Awaited<ReturnType<typeof codingHarnessFixture>>) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          Promise.all([planning, started]),
+          fixture.executor.settled('coding').then(() => {
+            throw new Error('Coding stopped before private planning overlapped ' + tool)
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Missing parallel checkpoint for ' + tool)), 4000)
+          }),
+        ])
+      } finally { clearTimeout(timer) }
+      const root = (await fixture.store.getNativeCodingSession('native-coding'))!
+      expect(root.toolReceipts).toContainEqual(expect.objectContaining({ name: tool, status: 'started' }))
+    },
+  }
+}
+
 const original = 'export const value = 1\n'
 const changed = 'export const value = 2\n'
 const privateBody = "const fs=await import('node:fs/promises'); /* PRIVATE-CASE-ONLY */ check((await fs.readFile('value.ts','utf8')) === 'export const value = 2\\n');"
@@ -37,8 +79,7 @@ const timebox = async (fixture: Awaited<ReturnType<typeof codingHarnessFixture>>
 it.each(['complete', 'pause'] as const)('overlaps baseline preparation with authoring and coding, waits before candidate tests and drains on %s', async (outcome) => {
   let markPreparing!: () => void
   const preparing = new Promise<void>(resolve => { markPreparing = resolve })
-  let releaseDependencies!: () => void
-  const gate = new Promise<void>(resolve => { releaseDependencies = resolve })
+  const { gate, release: releaseDependencies } = heldResponse()
   const packageFile = '.cache/devflow-pnpm-store/v3/files/ab/package-content'
   const managerFile = '.cache/devflow-corepack/v1/pnpm/9.15.0/bin/pnpm.cjs'
   const prepare = vi.spyOn(dependencies, 'prepareCodingDependencies').mockImplementation(async input => {
@@ -63,7 +104,11 @@ it.each(['complete', 'pause'] as const)('overlaps baseline preparation with auth
     return startCommand.call(this, id, readyCommand, directory, signal)
   })
   let turn = 0
-  const author = vi.fn(async () => plan())
+  const ready = parallelReadiness('run_test_plan')
+  const author = vi.fn(async () => {
+    ready.authorStarted()
+    return plan()
+  })
   const fixture = await codingHarnessFixture(async () => {
     turn++
     if (turn === 1) return codingToolReply('edit', 'write_file', { path: 'value.ts', expectedHash: codingDigest(original), content: changed })
@@ -71,6 +116,7 @@ it.each(['complete', 'pause'] as const)('overlaps baseline preparation with auth
     if (turn === 3) return codingToolReply('test-result', 'read_command', { id: 'native-coding:tests', waitMs: 30000 })
     return codingToolReply(`submit-${turn}`, 'propose_changeset', { summary: 'Review' })
   }, undefined, {}, author, {
+      onToolStarted: ready.onToolStarted,
       baselineFiles: { 'package.json': '{"private":true,"packageManager":"pnpm@9.15.0"}', 'pnpm-lock.yaml': 'lockfileVersion: 9.0\n' },
     })
   fixtures.push(fixture)
@@ -82,12 +128,9 @@ it.each(['complete', 'pause'] as const)('overlaps baseline preparation with auth
     await Promise.race([preparing, fixture.executor.settled('coding').then(() => {
       throw new Error('Coding stopped before baseline dependency preparation')
     })])
-    await vi.waitFor(async () => {
-      expect(prepare).toHaveBeenCalledTimes(1)
-      expect(author).toHaveBeenCalledTimes(1)
-      const root = (await fixture.store.getNativeCodingSession('native-coding'))!
-      expect(root.toolReceipts.some(receipt => receipt.name === 'run_test_plan' && receipt.status === 'started')).toBe(true)
-    })
+    await ready.wait(fixture)
+    expect(prepare).toHaveBeenCalledTimes(1)
+    expect(author).toHaveBeenCalledTimes(1)
     expect(started).not.toHaveBeenCalled()
     const pending = await fixture.get()
     expect(pending.snapshot.status).toBe('running')
@@ -113,10 +156,11 @@ it.each(['complete', 'pause'] as const)('overlaps baseline preparation with auth
 })
 
 it('codes against C while the private author sees B, then waits for its frozen plan before review and delivery', async () => {
-  let releaseAuthor!: () => void
-  const gate = new Promise<void>(resolve => { releaseAuthor = resolve })
+  const { gate, release: releaseAuthor } = heldResponse()
   let authorRequest: NativeConversationRequest | undefined
+  const ready = parallelReadiness('propose_changeset')
   const author = vi.fn(async (request: NativeConversationRequest) => {
+    ready.authorStarted()
     authorRequest = request
     await gate
     return plan()
@@ -127,12 +171,14 @@ it('codes against C while the private author sees B, then waits for its frozen p
     return ++turn === 1
       ? codingToolReply('edit', 'write_file', { path: 'value.ts', expectedHash: codingDigest(original), content: changed })
       : codingToolReply('submit', 'propose_changeset', { summary: 'Changed the requested value' })
-  }, undefined, {}, author)
+  }, undefined, {}, author, { onToolStarted: ready.onToolStarted })
   fixtures.push(fixture)
   await timebox(fixture)
   await fixture.authorize()
   try {
-    await vi.waitFor(() => { expect(turn).toBe(2); expect(author).toHaveBeenCalledTimes(1) })
+    await ready.wait(fixture)
+    expect(turn).toBe(2)
+    expect(author).toHaveBeenCalledTimes(1)
     const pending = (await fixture.store.getNativeCodingSession('native-coding'))!
     expect(await readFile(path.join(pending.binding!.workspaceRoot, 'candidate/value.ts'), 'utf8')).toBe(changed)
     expect(await readFile(path.join(fixture.delivery, 'value.ts'), 'utf8')).toBe(original)
@@ -165,9 +211,10 @@ it('codes against C while the private author sees B, then waits for its frozen p
 })
 
 it.each(['current', 'legacy-pause'])('stops on a %s unknown private request until root retry', async checkpoint => {
-  let releaseAuthor!: () => void
-  const gate = new Promise<void>(resolve => { releaseAuthor = resolve })
+  const { gate, release: releaseAuthor } = heldResponse()
+  const ready = parallelReadiness('propose_changeset')
   const author = vi.fn(async () => {
+    ready.authorStarted()
     if (author.mock.calls.length === 1) {
       await gate
       throw new AgentProviderRequestError({ code: 'connection_reset', deliveryState: 'possibly_delivered', billingState: 'unknown', retryable: false, sanitizedCause: 'response_stream_reset' })
@@ -177,13 +224,15 @@ it.each(['current', 'legacy-pause'])('stops on a %s unknown private request unti
   let turn = 0
   const fixture = await codingHarnessFixture(async () => ++turn === 1
     ? codingToolReply('edit', 'write_file', { path: 'value.ts', expectedHash: codingDigest(original), content: changed })
-    : codingToolReply(`submit-${turn}`, 'propose_changeset', { summary: 'Review' }), undefined, {}, author)
+    : codingToolReply(`submit-${turn}`, 'propose_changeset', { summary: 'Review' }), undefined, {}, author, { onToolStarted: ready.onToolStarted })
   fixtures.push(fixture)
   let restarted: ReturnType<typeof createNativeCodingExecutorV3> | undefined
   await timebox(fixture)
   await fixture.authorize()
   try {
-    await vi.waitFor(() => { expect(turn).toBe(2); expect(author).toHaveBeenCalledTimes(1) })
+    await ready.wait(fixture)
+    expect(turn).toBe(2)
+    expect(author).toHaveBeenCalledTimes(1)
     releaseAuthor()
     await fixture.executor.settled('coding')
     const blocked = await fixture.get()
@@ -220,7 +269,9 @@ it.each(['current', 'legacy-pause'])('stops on a %s unknown private request unti
 })
 
 it('pauses both workers during a pending submission and resumes a definitively unsent author request', async () => {
+  const ready = parallelReadiness('propose_changeset')
   const author = vi.fn(async (request: NativeConversationRequest) => {
+    ready.authorStarted()
     if (author.mock.calls.length === 1) await new Promise<never>((_, reject) => {
       request.signal!.addEventListener('abort', () => reject(new AgentProviderRequestError({ code: 'cancelled_by_user', deliveryState: 'not_sent', billingState: 'not_incurred', retryable: false, sanitizedCause: 'caller_abort_signal' })), { once: true })
     })
@@ -229,15 +280,12 @@ it('pauses both workers during a pending submission and resumes a definitively u
   let turn = 0
   const fixture = await codingHarnessFixture(async () => ++turn === 1
     ? codingToolReply('edit', 'write_file', { path: 'value.ts', expectedHash: codingDigest(original), content: changed })
-    : codingToolReply(`submit-${turn}`, 'propose_changeset', { summary: 'Review' }), undefined, {}, author)
+    : codingToolReply(`submit-${turn}`, 'propose_changeset', { summary: 'Review' }), undefined, {}, author, { onToolStarted: ready.onToolStarted })
   fixtures.push(fixture)
   await timebox(fixture)
   await fixture.authorize()
-  await vi.waitFor(async () => {
-    expect(author).toHaveBeenCalledTimes(1)
-    const root = (await fixture.store.getNativeCodingSession('native-coding'))!
-    expect(root.toolReceipts.some(receipt => receipt.name === 'propose_changeset' && receipt.status === 'started')).toBe(true)
-  })
+  await ready.wait(fixture)
+  expect(author).toHaveBeenCalledTimes(1)
   const running = await fixture.get()
   await fixture.executor.harness!.command({ protocolVersion: 2, type: 'pause', codingRunId: 'coding', commandId: 'pause', expectedVersion: running.snapshot.version }, async () => {})
   const paused = await fixture.get()
@@ -255,9 +303,9 @@ it('pauses both workers during a pending submission and resumes a definitively u
 })
 
 it('reserves a single shared step ceiling for coding and private preparation', async () => {
-  let authorStarted!: () => void, releaseAuthor!: () => void
+  let authorStarted!: () => void
   const started = new Promise<void>(resolve => { authorStarted = resolve })
-  const gate = new Promise<void>(resolve => { releaseAuthor = resolve })
+  const { gate, release: releaseAuthor } = heldResponse()
   const author = vi.fn(async (request: NativeConversationRequest) => {
     request.signal!.addEventListener('abort', releaseAuthor, { once: true })
     authorStarted(); await gate; return plan()
@@ -279,10 +327,12 @@ it('reserves a single shared step ceiling for coding and private preparation', a
 })
 
 it('discards a late old-objective plan and prepares the changed objective from the original baseline', async () => {
-  let releaseOld!: () => void, noticeAbort!: () => void
-  const oldGate = new Promise<void>(resolve => { releaseOld = resolve })
+  let noticeAbort!: () => void
+  const { gate: oldGate, release: releaseOld } = heldResponse()
   const aborted = new Promise<void>(resolve => { noticeAbort = resolve })
+  const ready = parallelReadiness('propose_changeset')
   const author = vi.fn(async (request: NativeConversationRequest) => {
+    ready.authorStarted()
     const brief = JSON.parse(request.messages[0]!.content as string)
     expect(brief.files.find((file: { path: string }) => file.path === 'value.ts').content).toBe(original)
     if (author.mock.calls.length === 1) {
@@ -305,16 +355,13 @@ it('discards a late old-objective plan and prepares the changed objective from t
       return codingToolReply('edit-new', 'write_file', { path: 'value.ts', expectedHash: codingDigest(changed), content: 'export const value = 3\n' })
     }
     return codingToolReply(`submit-${turn}`, 'propose_changeset', { summary: 'Review current objective' })
-  }, undefined, {}, author)
+  }, undefined, {}, author, { onToolStarted: ready.onToolStarted })
   fixtures.push(fixture)
   await timebox(fixture)
   await fixture.authorize()
   try {
-    await vi.waitFor(async () => {
-      expect(author).toHaveBeenCalledTimes(1)
-      const root = (await fixture.store.getNativeCodingSession('native-coding'))!
-      expect(root.toolReceipts.some(receipt => receipt.name === 'propose_changeset' && receipt.status === 'started')).toBe(true)
-    })
+    await ready.wait(fixture)
+    expect(author).toHaveBeenCalledTimes(1)
     const running = await fixture.get()
     const steering = fixture.executor.harness!.command({ protocolVersion: 2, type: 'steer', codingRunId: 'coding', commandId: 'steer', expectedVersion: running.snapshot.version, text: 'Change target to 3' }, async () => {})
     await aborted
@@ -338,8 +385,8 @@ it('discards a late old-objective plan and prepares the changed objective from t
 
 
 it.each(['returned', 'lost'] as const)('drains a sent coding request when the private plan is exhausted and its response is %s', async outcome => {
-  let release!: () => void, started!: () => void
-  const gate = new Promise<void>(resolve => { release = resolve })
+  let started!: () => void
+  const { gate, release } = heldResponse()
   const running = new Promise<void>(resolve => { started = resolve })
   let aborted = false
   const author = vi.fn(async () => {
@@ -381,7 +428,9 @@ it.each(['returned', 'lost'] as const)('drains a sent coding request when the pr
 
 
 it('preserves an interrupted private request on shutdown while the lead waits to submit', async () => {
+  const ready = parallelReadiness('propose_changeset')
   const author = vi.fn(async (request: NativeConversationRequest) => {
+    ready.authorStarted()
     if (author.mock.calls.length === 1) await new Promise<never>((_, reject) => {
       const interrupted = () => reject(new AgentProviderRequestError({
         code: 'connection_reset', deliveryState: 'possibly_delivered', billingState: 'unknown',
@@ -395,15 +444,12 @@ it('preserves an interrupted private request on shutdown while the lead waits to
   let turn = 0
   const fixture = await codingHarnessFixture(async () => ++turn === 1
     ? codingToolReply('edit', 'write_file', { path: 'value.ts', expectedHash: codingDigest(original), content: changed })
-    : codingToolReply('submit-' + turn, 'propose_changeset', { summary: 'Review' }), undefined, {}, author)
+    : codingToolReply('submit-' + turn, 'propose_changeset', { summary: 'Review' }), undefined, {}, author, { onToolStarted: ready.onToolStarted })
   fixtures.push(fixture)
   await timebox(fixture)
   await fixture.authorize()
-  await vi.waitFor(async () => {
-    const before = (await fixture.store.getNativeCodingSession('native-coding'))!
-    expect(author).toHaveBeenCalledTimes(1)
-    expect(before.toolReceipts).toContainEqual(expect.objectContaining({ name: 'propose_changeset', status: 'started' }))
-  }, { timeout: 5000 })
+  await ready.wait(fixture)
+  expect(author).toHaveBeenCalledTimes(1)
   await fixture.executor.shutdown()
   const checkpoint = await fixture.get()
   expect(checkpoint.snapshot).toMatchObject({ status: 'reconciling', pauseReason: 'model_delivery_unknown' })
