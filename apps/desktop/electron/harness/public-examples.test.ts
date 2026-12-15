@@ -22,6 +22,7 @@ async function hints(
   changed: Record<string, string>,
   controls: string[],
   deny: string[] = [],
+  selected: string[] = [test],
 ) {
   const next = { ...base, ...changed }
   const manifest = (data: Record<string, string>) =>
@@ -51,7 +52,7 @@ async function hints(
     (file) => {
       if (deny.includes(file)) throw Error('Denied')
     },
-    [test],
+    selected,
     controls,
   )
   return { reads, warning }
@@ -192,6 +193,108 @@ it('does not attribute ambiguous helpers to either of two caller modules', async
 it('ignores functions with only a default export', async () => {
   const base = { ...original, [source]: 'export default function total(){return 0}' }
   const { warning } = await hints(base, updated, [control])
+  expect(warning?.symbols).toEqual(['discount'])
+  expect(warning).not.toHaveProperty('publicExamples')
+})
+
+it('does not assign an example to the first of several new helpers on the same module', async () => {
+  const changes = {
+    [source]: updated[source] + ';export const tax=()=>0',
+    [test]: "import {discount,tax} from './cart.mjs'; discount(2); tax()",
+  }
+  const { warning } = await hints(original, changes, [control])
+  expect(warning?.symbols).toEqual(['discount', 'tax'])
+  expect(warning).not.toHaveProperty('publicExamples')
+})
+
+it('can still verify a stable old export on an edited module with a new forwarded helper', async () => {
+  const target = 'basket/tools.mjs'
+  const base = { ...original, [target]: 'export const convert=()=>2' }
+  const changes = {
+    [source]: original[source] + ";export {discount} from './tools.mjs'",
+    [target]: 'export const discount=()=>0',
+    [test]: updated[test],
+  }
+  const { warning } = await hints(base, changes, [control])
+  expect(warning?.publicExamples).toEqual([{ helper: 'discount', test: control, symbol: 'total', line: 3 }])
+})
+
+it('does not assume a sole origin if a same-named call targets an unreadable or oversized module', async () => {
+  const extra = 'basket/unseen.mjs'
+  const other = updated[test] + ";import {discount as next} from './unseen.mjs';next()"
+  const base = { ...original, [extra]: original[source] }
+  for (const [content, deny] of [
+    [updated[source], [extra]],
+    [' '.repeat(768 * 1024) + updated[source], []],
+  ] as const) {
+    const { warning, reads } = await hints(
+      base,
+      { ...updated, [test]: other, [extra]: content },
+      [control],
+      [...deny],
+    )
+    expect(warning?.symbols).toEqual(['discount'])
+    expect(warning).not.toHaveProperty('publicExamples')
+    expect(reads).not.toContain(extra)
+  }
+})
+
+it.each(['?', '#', '%2f', '\\'])('does not treat a URL delimiter as a path segment %#', async (delimiter) => {
+  const module = '../other.mjs' + delimiter + 'x/../basket/cart.mjs'
+  const bad = original[control].replace('../basket/cart.mjs', module)
+  const { warning } = await hints({ ...original, [control]: bad, 'other.mjs': original[source] }, updated, [
+    control,
+  ])
+  expect(warning).not.toHaveProperty('publicExamples')
+  const badTest = updated[test].replace('./cart.mjs', './other.mjs' + delimiter + 'x/../cart.mjs')
+  const second = await hints(
+    { ...original, 'basket/other.mjs': original[source] },
+    { ...updated, [test]: badTest },
+    [control],
+  )
+  expect(second.warning?.publicExamples).toBeUndefined()
+})
+
+it.each([
+  ["import {strictEqual as compare} from 'node:assert/strict'", 'compare'],
+  ["import {strict as compare} from 'node:assert'", 'compare.equal'],
+  ["import {deepEqual} from 'node:assert'", 'deepEqual'],
+])('recognizes aliased or named equality assertions %#', async (declaration, name) => {
+  const body = declaration + ";import {total as t} from '../basket/cart.mjs';" + name + '(t(),2)'
+  const { warning } = await hints({ ...original, [control]: body }, updated, [control])
+  expect(warning?.publicExamples).toEqual([{ symbol: 'total', helper: 'discount', test: control, line: 1 }])
+})
+
+it.each([
+  "import {strictEqual as eq} from 'node:assert';function run(eq){eq(total(),2)}",
+  "import {strictEqual as eq} from './checks.mjs';eq(total(),2)",
+  "import type {deepEqual} from 'node:assert';deepEqual(total(),2)",
+  "import {type deepEqual} from 'node:assert';deepEqual(total(),2)",
+  "import {notEqual as eq} from 'node:assert';eq(total(),2)",
+])('does not follow a shadowed, type-only or unrelated comparison %#', async (suffix) => {
+  const body = "import {total} from '../basket/cart.mjs';" + suffix
+  const { warning } = await hints({ ...original, [control]: body }, updated, [control])
+  expect(warning).not.toHaveProperty('publicExamples')
+})
+
+it('keeps the warning but drops examples when another selected test cannot be inspected', async () => {
+  const second = 'basket/other.test.mjs'
+  const { reads, warning } = await hints(
+    original,
+    { ...updated, [second]: "import {discount} from './different';discount()" },
+    [control],
+    [second],
+    [test, second],
+  )
+  expect(warning?.symbols).toEqual(['discount'])
+  expect(warning).not.toHaveProperty('publicExamples')
+  expect(reads).not.toContain(control)
+})
+
+it('does not infer uniqueness from an incomplete scan of imported calls', async () => {
+  const imports = Array.from({ length: 15 }, (_, i) => 'import {x' + i + "} from './lib.mjs';x" + i + '()')
+  const content = [updated[test], ...imports, "import {discount as deal} from './other.mjs'; deal()"].join(';\n')
+  const { warning } = await hints(original, { ...updated, [test]: content }, [control])
   expect(warning?.symbols).toEqual(['discount'])
   expect(warning).not.toHaveProperty('publicExamples')
 })
