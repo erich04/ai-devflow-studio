@@ -52,3 +52,22 @@ it('reserves the adjacent block only once even when it ranks first', () => {
     { startLine: 133, limit: 32 },
   ])
 })
+
+it('keeps the coordinates of the block next to the cursor when an earlier match repeats it', () => {
+  const lines = ['cacheKey', 'cache', 'setup', 'setup', 'cacheKey', 'cursor']
+    .flatMap((text) => [text, ...Array<string>(31).fill('')])
+  expect(suggestReadingRanges(lines, { startLine: 161, limit: 32 }, 'cacheKey')).toEqual([
+    { startLine: 129, limit: 32 },
+    { startLine: 33, limit: 32 },
+  ])
+})
+
+it('deduplicates exact text before limiting the result and leaves similar text available', () => {
+  const lines = ['read', 'refreshTask', 'refreshTask', 'refreshTask', 'refreshTask ', 'refresh']
+    .flatMap((text) => [text, ...Array<string>(31).fill('')])
+  expect(suggestReadingRanges(lines, { startLine: 1, limit: 32 }, 'refreshTask')).toEqual([
+    { startLine: 33, limit: 32 },
+    { startLine: 129, limit: 32 },
+    { startLine: 161, limit: 32 },
+  ])
+})

@@ -111,9 +111,8 @@ export type RankedMemory<T> = {
  * at least `minMatchedTerms` distinct non-stop-word query tokens (default 1). Ties keep
  * the input order, so callers decide the tie-break (for example newest first).
  *
- * `distinctBy` optionally collapses near-duplicate winners: scoring, filtering and ordering
- * still run over the complete input, then only the first result for each exact key is kept.
- * The winning item keeps its identity, score and matchedTerms; the empty string is a key.
+ * With distinctBy, score and sort the full input before keeping the first match
+ * for each exact key, including the empty string. Duplicates still contribute to BM25.
  */
 export function rankMemoryByRelevance<T>(
   items: readonly T[],
@@ -149,18 +148,16 @@ export function rankMemoryByRelevance<T>(
     if (matchedTerms >= minMatchedTerms) ranked.push({ item: document.item, score, matchedTerms, order })
   })
   ranked.sort((left, right) => right.score - left.score || left.order - right.order)
+  const results = ranked.map(({ item, score, matchedTerms }) => ({ item, score, matchedTerms }))
   const { distinctBy } = options
-  const seenKeys = new Set<string>()
-  const results: RankedMemory<T>[] = []
-  for (const { item, score, matchedTerms } of ranked) {
-    if (distinctBy) {
-      const key = distinctBy(item)
-      if (seenKeys.has(key)) continue
-      seenKeys.add(key)
-    }
-    results.push({ item, score, matchedTerms })
-  }
-  return results
+  if (!distinctBy) return results
+  const seen = new Set<string>()
+  return results.filter(({ item }) => {
+    const key = distinctBy(item)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 export function memoryStatementBytes(statement: string): number {

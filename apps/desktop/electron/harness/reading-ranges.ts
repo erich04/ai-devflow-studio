@@ -1,12 +1,14 @@
 import { rankMemoryByRelevance } from '@ai-devflow/shared'
 
 type Page = { startLine: number; limit: number }
+type SourcePage = Page & { text: string }
 const linesPerPage = 32
+const pageText = (page: SourcePage) => page.text
 
 // Return only input coordinates for a future read_ranges, never a read receipt or a citation.
 export function suggestReadingRanges(lines: readonly string[], read: Page, objective: string): Page[] {
   if (lines.length <= 120 || lines.length > 12_000 || read.startLine > lines.length) return []
-  const pages: (Page & { text: string })[] = []
+  const pages: SourcePage[] = []
   const next = read.startLine + read.limit
   for (const [first, last] of [
     [next, lines.length],
@@ -19,18 +21,17 @@ export function suggestReadingRanges(lines: readonly string[], read: Page, objec
       if (Buffer.byteLength(JSON.stringify(text)) <= 39_900) pages.push({ startLine, limit, text })
     }
   }
-  // Repeated source blocks must not consume every slot, so keep the best page per exact text.
-  const matches = rankMemoryByRelevance(pages, objective.slice(0, 2048), (p) => p.text, {
-    distinctBy: (p) => p.text,
+  const matches = rankMemoryByRelevance(pages, objective.slice(0, 2048), pageText, {
+    distinctBy: pageText,
   }).map(({ item }) => item)
   if (!matches.length) return []
   const adjacent =
     pages.find((page) => page.startLine === next) ??
     pages.find((page) => page.startLine + page.limit === read.startLine)
-  // The adjacent page keeps its exact coordinates even when a higher-ranked page repeats its text.
+  // A duplicate above the cursor can win the tie. Keep the adjacent page's actual coordinates.
   const chosen =
     pages.length > 3 && adjacent
-      ? [adjacent, ...matches.filter((page) => page !== adjacent && page.text !== adjacent.text)]
+      ? [adjacent, ...matches.filter((page) => page.text !== adjacent.text)]
       : matches
   return chosen.slice(0, 3).map(({ startLine, limit }) => ({ startLine, limit }))
 }
