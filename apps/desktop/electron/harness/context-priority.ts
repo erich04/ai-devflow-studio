@@ -1,5 +1,6 @@
 import { textEdits } from './file-edits'
 import { experienceEvidence } from './experience'
+import { latestContextFailure } from './public-checks'
 import type { NativeToolMessage } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
 import type { CodingCapacityEvidence } from './capacity'
@@ -48,15 +49,8 @@ export function preserveCodingResults(session: NativeCodingSession, messages: Na
     .reverse()
   const keep = new Set<string>()
   const selected = new Set<string>()
-  const failed = recent.find((r) => {
-    if (r.error) return true
-    if (!r.result || typeof r.result !== 'object') return false
-    const data = r.result as Record<string, unknown>
-    return Boolean(
-      data.error || data.status === 'failed' || (typeof data.exitCode === 'number' && data.exitCode !== 0),
-    )
-  })
-  if (failed) selected.add(failed.id)
+  const failed = latestContextFailure(session)
+  if (failed) selected.add(failed)
   const edit = recent.find(
     (r) => r.effect === 'write' && textEdits.has(r.name) && !r.error,
   )

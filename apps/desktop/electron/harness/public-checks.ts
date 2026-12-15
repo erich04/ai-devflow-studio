@@ -28,6 +28,39 @@ export function completed(session: NativeCodingSession) {
   return session.toolReceipts.filter(r => r.objectiveVersion === session.objectiveVersion && r.status === 'completed')
 }
 
+export function latestContextFailure(session: NativeCodingSession): string | undefined {
+  const receipts = session.toolReceipts
+    .slice(-96)
+    .filter(r => r.objectiveVersion === session.objectiveVersion && r.status === 'completed')
+  for (let i = receipts.length - 1; i >= 0; i--) {
+    const r = receipts[i]!
+    const data = row(r.result)
+    if (r.error || (data && (data.error || data.status === 'failed' || data.status === 'timed_out' ||
+        (typeof data.exitCode === 'number' && data.exitCode !== 0)))) return r.id
+    if (r.name !== 'read_command' || !data || data.error || data.denied || data.executed === false) continue
+    const pageId = row(r.input)?.id
+    const receipt = row(data.receipt)
+    if (typeof pageId !== 'string' || typeof receipt?.id !== 'string' || receipt.id !== pageId) continue
+    const pageDigest = receipt.planDigest
+    if (typeof pageDigest !== 'string' || !pageDigest) continue
+    let matched = false
+    for (let j = i - 1; j >= 0; j--) {
+      const launch = receipts[j]!
+      if (launch.error || (launch.name !== 'run_command' && launch.name !== 'run_test_plan')) continue
+      const launchData = row(launch.result)
+      if (!launchData || launchData.error || launchData.denied || launchData.executed === false) continue
+      if (launchData.id !== session.id + ':' + launch.id || launchData.id !== pageId) continue
+      if (typeof launchData.planDigest !== 'string' || !launchData.planDigest || launchData.planDigest !== pageDigest) continue
+      matched = true
+      break
+    }
+    if (!matched) continue
+    if (receipt.status === 'failed' || receipt.status === 'timed_out' ||
+        (typeof receipt.exitCode === 'number' && receipt.exitCode !== 0)) return r.id
+  }
+  return undefined
+}
+
 /** Link late pages to the producing command. Re-reading an old log cannot
  * override the most recent launch or create another failed attempt. */
 export function checks(session: NativeCodingSession, receipts: CodingToolReceipt[]) {
