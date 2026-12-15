@@ -132,6 +132,15 @@ Agent 改完文件后可以查看写入回执。以下提示只使用当前开�
 
 详见[本机对照与失败记录](../validation/2026-12-14-native-field-repair/README.md)。
 
+### 精确修改自己新写的测试
+
+主开发者有执行权限、测试计划采用 Node 且允许新增测试时，刚写入的 `.mjs` 测试可能收到 `nextPatch.diagnosticEdit`。只适用于本次新增、不超过 32 KiB 的文件。先核对测试意图，再选择是否调用 `apply_patch`。路径和 `expectedHash` 用回执对应的值，`before`、`after` 和 `diagnosticCount` 一起照用。
+
+- 连写的右圆括号多了一个。解析检查确认只删一处就能通过，且调用分组满足限制，才提供删除建议。只修正语法，断言仍可能写错。
+- 同一个字段读错了 2 到 8 次。仅在受支持的 Node 相等断言中，实际值直接读错一层属性，预期值是字面量，已有用法能说明正确路径，两版公开类型都能验证改法时才给出建议。不会替换文件里所有同名字符。
+
+这一步由开发者显式决定。不能附带 `beforeRange` 或其他修改。宿主会重查任务、完整修订、可见回执、文件摘要和位置。若文件已变，重新读取再编辑。改好后仍须运行保存的测试，检查断言是否捕获真实差异。见[从失败点开始的两组对照](../validation/2026-12-14-native-targeted-edit/README.md)。
+
 ## 暂停与恢复
 
 - 读取 `pauseReason`、`question`、`permission` 和 `children`。主任务的 `development.next` 给出下一步建议。若 `development.syntax` 存在，可查看上次写入时未解决错误的路径、行列、编号和出现次数。
