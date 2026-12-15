@@ -84,7 +84,12 @@
       ],
       "externalSha256": "b75b7fdb694458e5450fbeca4cbdef076433c06ba9396792143b4ce628add9bf",
       "callerCheckSha256": null,
-      "originalNativeLockSha256": "2df4509c7b0cff524f6115a3f8ef26e43978e2c731ab5e0a8cc5fd066bfa5872"
+      "originalNativeLockSha256": "2df4509c7b0cff524f6115a3f8ef26e43978e2c731ab5e0a8cc5fd066bfa5872",
+      "baselineCaller": {
+        "file": "packages/shared/src/recall-intents.test.ts",
+        "sha256": "393a52dd6a868951af69771a66a661f923bf0710cf1eb78182bae5437846e6d8",
+        "source": "Existing suite from the frozen input repository. The copied suite and seven passing checks are for the unchanged baseline. SHA-256 verified retrospectively. No separately pinned caller oracle."
+      }
     }
   },
   "native": {
@@ -296,78 +301,68 @@
       "operations": [
         {
           "finish": "tool_calls",
-          "inputs": [
-            0,
-            6866
-          ],
-          "outputs": 269,
-          "peak": 0.015884,
           "durationMs": 939,
           "requestBytes": 34551,
           "sentBytes": 29780,
           "screenedFiles": 0,
           "withheld": 0,
-          "beforeDispatchUsd": 0.022653299999999998
+          "beforeDispatchUsd": 0.022653299999999998,
+          "cacheHitTokens": 0,
+          "cacheMissTokens": 6866,
+          "outputTokens": 269,
+          "peakCny": 0.015884
         },
         {
           "finish": "tool_calls",
-          "inputs": [
-            7040,
-            3709
-          ],
-          "outputs": 136,
-          "peak": 0.0087876,
           "durationMs": 813,
           "requestBytes": 48144,
           "sentBytes": 43016,
           "screenedFiles": 2,
           "withheld": 2,
-          "beforeDispatchUsd": 0.026731199999999997
+          "beforeDispatchUsd": 0.026731199999999997,
+          "cacheHitTokens": 7040,
+          "cacheMissTokens": 3709,
+          "outputTokens": 136,
+          "peakCny": 0.0087876
         },
         {
           "finish": "tool_calls",
-          "inputs": [
-            10752,
-            170
-          ],
-          "outputs": 148,
-          "peak": 0.00195408,
           "durationMs": 929,
           "requestBytes": 49089,
           "sentBytes": 43919,
           "screenedFiles": 2,
           "withheld": 7,
-          "beforeDispatchUsd": 0.027014699999999996
+          "beforeDispatchUsd": 0.027014699999999996,
+          "cacheHitTokens": 10752,
+          "cacheMissTokens": 170,
+          "outputTokens": 148,
+          "peakCny": 0.00195408
         },
         {
           "finish": "tool_calls",
-          "inputs": [
-            11008,
-            439
-          ],
-          "outputs": 2566,
-          "peak": 0.02184632,
           "durationMs": 8623,
           "requestBytes": 51167,
           "sentBytes": 45826,
           "screenedFiles": 3,
           "withheld": 4,
-          "beforeDispatchUsd": 0.0276381
+          "beforeDispatchUsd": 0.0276381,
+          "cacheHitTokens": 11008,
+          "cacheMissTokens": 439,
+          "outputTokens": 2566,
+          "peakCny": 0.02184632
         },
         {
           "finish": "stop",
-          "inputs": [
-            13824,
-            237
-          ],
-          "outputs": 432,
-          "peak": 0.00448296,
           "durationMs": 2044,
           "requestBytes": 61584,
           "sentBytes": 56246,
           "screenedFiles": 3,
           "withheld": 4,
-          "beforeDispatchUsd": 0.030763199999999997
+          "beforeDispatchUsd": 0.030763199999999997,
+          "cacheHitTokens": 13824,
+          "cacheMissTokens": 237,
+          "outputTokens": 432,
+          "peakCny": 0.00448296
         }
       ],
       "behavior": {
@@ -474,7 +469,12 @@
         "sha256": "08137cb76e527bbd9cba1974a3ddde07b653fda4809c883ae19ff834791263a1",
         "bytes": 4643,
         "applies": true
-      }
+      },
+      "afterToolError": {
+        "continued": true,
+        "delivered": true
+      },
+      "afterFailedTests": "no failed saved test observed"
     },
     {
       "id": "TO",
@@ -579,108 +579,94 @@
       "operations": [
         {
           "finish": "tool_calls",
-          "inputs": [
-            1664,
-            5018
-          ],
-          "outputs": 403,
-          "peak": 0.01332656,
           "durationMs": 1308,
           "requestBytes": 33578,
           "sentBytes": 28807,
           "screenedFiles": 0,
           "withheld": 0,
-          "beforeDispatchUsd": 0.0223614
+          "beforeDispatchUsd": 0.0223614,
+          "cacheHitTokens": 1664,
+          "cacheMissTokens": 5018,
+          "outputTokens": 403,
+          "peakCny": 0.01332656
         },
         {
           "finish": "tool_calls",
-          "inputs": [
-            7040,
-            4259
-          ],
-          "outputs": 697,
-          "peak": 0.0143756,
           "durationMs": 2814,
           "requestBytes": 51646,
           "sentBytes": 46167,
           "screenedFiles": 4,
           "withheld": 0,
-          "beforeDispatchUsd": 0.027781799999999995
+          "beforeDispatchUsd": 0.027781799999999995,
+          "cacheHitTokens": 7040,
+          "cacheMissTokens": 4259,
+          "outputTokens": 697,
+          "peakCny": 0.0143756
         },
         {
           "finish": "tool_calls",
-          "inputs": [
-            11776,
-            235
-          ],
-          "outputs": 444,
-          "peak": 0.00449304,
           "durationMs": 1321,
           "requestBytes": 54658,
           "sentBytes": 49165,
           "screenedFiles": 4,
           "withheld": 2,
-          "beforeDispatchUsd": 0.0286854
+          "beforeDispatchUsd": 0.0286854,
+          "cacheHitTokens": 11776,
+          "cacheMissTokens": 235,
+          "outputTokens": 444,
+          "peakCny": 0.00449304
         },
         {
           "finish": "tool_calls",
-          "inputs": [
-            12288,
-            193
-          ],
-          "outputs": 1447,
-          "peak": 0.012453520000000001,
           "durationMs": 4674,
           "requestBytes": 56404,
           "sentBytes": 50911,
           "screenedFiles": 4,
           "withheld": 1,
-          "beforeDispatchUsd": 0.029209199999999998
+          "beforeDispatchUsd": 0.029209199999999998,
+          "cacheHitTokens": 12288,
+          "cacheMissTokens": 193,
+          "outputTokens": 1447,
+          "peakCny": 0.012453520000000001
         },
         {
           "finish": "tool_calls",
-          "inputs": [
-            13696,
-            247
-          ],
-          "outputs": 335,
-          "peak": 0.00372184,
           "durationMs": 1662,
           "requestBytes": 62220,
           "sentBytes": 56730,
           "screenedFiles": 4,
           "withheld": 1,
-          "beforeDispatchUsd": 0.030954
+          "beforeDispatchUsd": 0.030954,
+          "cacheHitTokens": 13696,
+          "cacheMissTokens": 247,
+          "outputTokens": 335,
+          "peakCny": 0.00372184
         },
         {
           "finish": "tool_calls",
-          "inputs": [
-            14080,
-            213
-          ],
-          "outputs": 610,
-          "peak": 0.0058692,
           "durationMs": 2673,
           "requestBytes": 63547,
           "sentBytes": 58057,
           "screenedFiles": 4,
           "withheld": 1,
-          "beforeDispatchUsd": 0.0313521
+          "beforeDispatchUsd": 0.0313521,
+          "cacheHitTokens": 14080,
+          "cacheMissTokens": 213,
+          "outputTokens": 610,
+          "peakCny": 0.0058692
         },
         {
           "finish": "stop",
-          "inputs": [
-            14848,
-            222
-          ],
-          "outputs": 182,
-          "peak": 0.00249392,
           "durationMs": 1223,
           "requestBytes": 66824,
           "sentBytes": 61163,
           "screenedFiles": 4,
           "withheld": 1,
-          "beforeDispatchUsd": 0.032335199999999995
+          "beforeDispatchUsd": 0.032335199999999995,
+          "cacheHitTokens": 14848,
+          "cacheMissTokens": 222,
+          "outputTokens": 182,
+          "peakCny": 0.00249392
         }
       ],
       "behavior": {
@@ -787,7 +773,12 @@
         "sha256": "25ce08c627fa6168890a82eb3beb8ae611e4fb15a9a9aad18e64b4197a1a2dc1",
         "bytes": 5218,
         "applies": true
-      }
+      },
+      "afterToolError": {
+        "continued": true,
+        "delivered": true
+      },
+      "afterFailedTests": "no failed saved test observed"
     },
     {
       "id": "GO",
@@ -869,78 +860,68 @@
       "operations": [
         {
           "finish": "tool_calls",
-          "inputs": [
-            1664,
-            4975
-          ],
-          "outputs": 151,
-          "peak": 0.01122456,
           "durationMs": 689,
           "requestBytes": 33449,
           "sentBytes": 28657,
           "screenedFiles": 0,
           "withheld": 0,
-          "beforeDispatchUsd": 0.022322699999999997
+          "beforeDispatchUsd": 0.022322699999999997,
+          "cacheHitTokens": 1664,
+          "cacheMissTokens": 4975,
+          "outputTokens": 151,
+          "peakCny": 0.01122456
         },
         {
           "finish": "tool_calls",
-          "inputs": [
-            6784,
-            1445
-          ],
-          "outputs": 162,
-          "peak": 0.0044573600000000005,
           "durationMs": 842,
           "requestBytes": 38992,
           "sentBytes": 34008,
           "screenedFiles": 1,
           "withheld": 2,
-          "beforeDispatchUsd": 0.0239856
+          "beforeDispatchUsd": 0.0239856,
+          "cacheHitTokens": 6784,
+          "cacheMissTokens": 1445,
+          "outputTokens": 162,
+          "peakCny": 0.0044573600000000005
         },
         {
           "finish": "tool_calls",
-          "inputs": [
-            8320,
-            563
-          ],
-          "outputs": 211,
-          "peak": 0.0031468000000000004,
           "durationMs": 1143,
           "requestBytes": 41831,
           "sentBytes": 36655,
           "screenedFiles": 2,
           "withheld": 3,
-          "beforeDispatchUsd": 0.0248373
+          "beforeDispatchUsd": 0.0248373,
+          "cacheHitTokens": 8320,
+          "cacheMissTokens": 563,
+          "outputTokens": 211,
+          "peakCny": 0.0031468000000000004
         },
         {
           "finish": "tool_calls",
-          "inputs": [
-            8960,
-            160
-          ],
-          "outputs": 111,
-          "peak": 0.0015664000000000001,
           "durationMs": 775,
           "requestBytes": 59546,
           "sentBytes": 37573,
           "screenedFiles": 2,
           "withheld": 6,
-          "beforeDispatchUsd": 0.030151799999999996
+          "beforeDispatchUsd": 0.030151799999999996,
+          "cacheHitTokens": 8960,
+          "cacheMissTokens": 160,
+          "outputTokens": 111,
+          "peakCny": 0.0015664000000000001
         },
         {
           "finish": "length",
-          "inputs": [
-            9088,
-            169
-          ],
-          "outputs": 8192,
-          "peak": 0.06623752000000001,
           "durationMs": 34189,
           "requestBytes": 60402,
           "sentBytes": 38293,
           "screenedFiles": 2,
           "withheld": 7,
-          "beforeDispatchUsd": 0.030408599999999997
+          "beforeDispatchUsd": 0.030408599999999997,
+          "cacheHitTokens": 9088,
+          "cacheMissTokens": 169,
+          "outputTokens": 8192,
+          "peakCny": 0.06623752000000001
         }
       ],
       "behavior": {
@@ -980,7 +961,12 @@
       },
       "regressions": null,
       "files": {},
-      "patch": null
+      "patch": null,
+      "afterToolError": {
+        "continued": true,
+        "delivered": false
+      },
+      "afterFailedTests": "no failed saved test observed"
     }
   ],
   "totals": {
@@ -989,5 +975,167 @@
     "upperCny": 0.19632128,
     "heldCny": 0,
     "accountedWithPrecedingGroupsCny": 2.24324824
+  },
+  "regressionSets": {
+    "basis": "One-based positions in each unchanged, uniquely named TAP suite. before and original are the two original executions, after and again the candidate. both is the original failure intersection. correct is a correct reference, wrongRule is a deliberately incorrect implementation. These are first runs only.",
+    "trials": {
+      "HA": {
+        "failures": {
+          "before": [
+            1,
+            3,
+            4,
+            5
+          ],
+          "after": [],
+          "again": [],
+          "original": [
+            1,
+            3,
+            4,
+            5
+          ],
+          "correct": [],
+          "wrongRule": [
+            1,
+            4,
+            5
+          ],
+          "both": [
+            1,
+            3,
+            4,
+            5
+          ]
+        },
+        "suite": "b0129c7109e3f94640190f0aee075b581e651ce6216922b592daae290c76dba1"
+      },
+      "HB": {
+        "failures": {
+          "before": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "after": [],
+          "again": [],
+          "original": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "correct": [],
+          "wrongRule": [
+            3,
+            4,
+            5,
+            8
+          ],
+          "both": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        },
+        "suite": "888a4e74663984ab13764dd4b951e1097b34163a39b7c61567ce403f536f3188"
+      },
+      "TA": {
+        "failures": {
+          "before": [
+            2,
+            4,
+            5
+          ],
+          "after": [],
+          "again": [],
+          "original": [
+            2,
+            4,
+            5
+          ],
+          "correct": [],
+          "wrongRule": [],
+          "both": [
+            2,
+            4,
+            5
+          ]
+        },
+        "suite": "8d6ae84844d37dd01fd41c6b68e2659a4615280e09d44410485bca3744458cce"
+      },
+      "TB": {
+        "failures": {
+          "before": [
+            2
+          ],
+          "after": [],
+          "again": [],
+          "original": [
+            2
+          ],
+          "correct": [],
+          "wrongRule": [
+            3,
+            5
+          ],
+          "both": [
+            2
+          ]
+        },
+        "suite": "c8cc719f6879eecac6be3d57056e52eca304a39f756e39499e7d0ea089f25d64"
+      },
+      "HO": {
+        "failures": {
+          "before": [
+            1,
+            2
+          ],
+          "after": [],
+          "again": [],
+          "original": [
+            1,
+            2
+          ],
+          "correct": [],
+          "wrongRule": [
+            1
+          ],
+          "both": [
+            1,
+            2
+          ]
+        },
+        "suite": "e22ff74e7efbb4c9a65014fa64a730d011c5fec5465424e50c894d2265092e1b"
+      },
+      "TO": {
+        "failures": {
+          "before": [
+            2,
+            5
+          ],
+          "after": [],
+          "again": [],
+          "original": [
+            2,
+            5
+          ],
+          "correct": [],
+          "wrongRule": [
+            3
+          ],
+          "both": [
+            2,
+            5
+          ]
+        },
+        "suite": "397e9e8b4d3666ef6c75ae34152b1fe27d57dbdc8d343d73ef82f92fe86df776"
+      }
+    }
   }
 }
