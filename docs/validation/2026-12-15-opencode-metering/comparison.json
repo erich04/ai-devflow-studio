@@ -1,0 +1,1141 @@
+{
+  "scope": "Studio integrated OpenCode using the same frozen task and repository snapshots. Every comparison uses the same independent external checks, public plan, budgets, model alias, high effort and screened public inputs. Native-specific private preflight, approval and export are separate. OpenCode applies Studio review and saved checks. Its test commands and tool limits differ. Third task added after the initial two. No replacement runs.",
+  "build": "f4510c178c9ae3828e0e06d22852c9f7f1006057",
+  "protocol": {
+    "os": "macOS",
+    "node": "24.18.0",
+    "pnpm": "9.15.0",
+    "provider": "DeepSeek",
+    "sentModel": "deepseek-flash",
+    "responseAlias": "deepseek-flash",
+    "documentedRelease": "DeepSeek-V4.1-Flash-1214",
+    "dated": "2026-12-15",
+    "effort": "high",
+    "effortSetBy": "operator before dispatch",
+    "perCallMs": 178000,
+    "perRequestOutputLimit": 8192,
+    "perTrialCalls": 32,
+    "perTrialCny": 1.2,
+    "perTrialUsd": 0.18,
+    "totalAllowanceCny": 5,
+    "inference": "Peak rates for metered token counts. Not a bill.",
+    "cacheHitPerMillionCny": 0.04,
+    "missPerMillionCny": 2,
+    "outputPerMillionCny": 8,
+    "manualCorrections": 0,
+    "approval": "Scripted Studio permissions in a disposable workspace. No manual hints. End-to-end status includes host review. Additional external checks are run after return.",
+    "timing": "OpenCode includes preparation and Studio decision through process exit. Native ends at review or pause. Later external scoring excluded on both sides.",
+    "sandbox": "os_sandbox",
+    "projectNetwork": "none",
+    "plan": "Managed Studio execution. Saved Node commands through the host only. No install. Roles and tool mechanics differ. No native preflight or separate Native approval.",
+    "sourceScope": "Only vetted task files and matching model-produced edits. No project instructions, user data, private tests or reference patches.",
+    "elapsedNote": "Sequential model trials, shared host. Other local diagnostics can overlap. Provider caching and output length can vary.",
+    "adapter": "opencode-http",
+    "opencode": "1.18.15",
+    "adapterToolLimit": 24,
+    "taskOrder": [
+      "H",
+      "T",
+      "G"
+    ],
+    "toolFailures": "All seven glob or grep errors reported a ripgrep failure. No attribution to model or permission without further evidence.",
+    "budgetTrace": "requestBytes and beforeDispatchUsd are the relay body and quote before the separate operator screen. sentBytes is the request after the offline allowlist and data minimisation checks. Final CNY estimates use returned usage.",
+    "noChanges": "If no candidate exists, behavior refers only to the untouched baseline. No delivery, authored test or patch credit."
+  },
+  "tasks": {
+    "H": {
+      "timing": "fresh",
+      "trackedFiles": 2934,
+      "inputTree": "e988189267935b54d69e266a2d04616b78d7069f",
+      "preRunLockSha256": "c91564c9bde2d7d936e95d70e308e7ff333986a28d26526bb3fec2579201fed5",
+      "testCommand": "node --test packages/shared/src/page-controls.test.mjs",
+      "taskSha256": "ad65511ff5f0a0d6bcbd1be802e653cd57e3891b38f2450ff6c880b71142aae2",
+      "publicTestSha256": [
+        "c29b84ad3a1c72d68cff78bcabaf21783f23ef10a60b63fa93761f33d05b32ac"
+      ],
+      "externalSha256": "2761ec7356e7bc1feb90a1139545aba0c7b5eef017603542cc402cf1a37eb92c",
+      "callerCheckSha256": "f35350ccf7a675508f319c3777e23b131cafabdb4c84b4ad66ebf75ba4631fec",
+      "originalNativeLockSha256": "b59f5687cbce0198abde5cc125327fb1e0b135c0eb96b98effb5c29bf5fb6768"
+    },
+    "T": {
+      "timing": "known",
+      "trackedFiles": 2890,
+      "inputTree": "5e9d15e875cda2f14bf054748d804e9caa251fe9",
+      "preRunLockSha256": "112c9faf51a1fa598062267f30c1f285c9e0c8c640a53e5883c32def3d147bff",
+      "testCommand": "node --test apps/desktop/electron/harness/syntax-history.test.mjs apps/desktop/electron/harness/syntax-shift.test.mjs",
+      "taskSha256": "50665f4ae2d2348510c07db7a0627ffc258272ba48431a5cf5e958af08b17d1d",
+      "publicTestSha256": [
+        "e31a4e4130722bcc288250144440ad6e82ff5610c88c8141b2bcc9fb9401cd2c",
+        "5f33f2f510c062c3219b8fab6bdc49c3f16f0e3e47bfd23be41ff9a1d12d5208"
+      ],
+      "externalSha256": "6f6d3da01c70560c3704c00358c0647c31e14a02e23aa77a7f51eea5fafe8df4",
+      "callerCheckSha256": "d1674c7634741343cdc72f63acec23bb318c1065d82c1ab8a2e4754893054540",
+      "originalNativeLockSha256": "20f9e75219f303003ef0e38aefb09b53c1335cb47fe798a603a2f5513132c10a"
+    },
+    "G": {
+      "timing": "known",
+      "trackedFiles": 2891,
+      "inputTree": "f120ae60c54502760fee48493cf6b89431799991",
+      "preRunLockSha256": "68acd975e96abf1990758abcd6d855db3cb307b607c394357461fcd6491288f4",
+      "testCommand": "node --test packages/shared/src/recall-existing.test.mjs",
+      "taskSha256": "470e6c7d6416865f135f8f5cafd40f727bbdebf0a66813bb7937bfcda62cf25f",
+      "publicTestSha256": [
+        "f19f19320ed0479d72bae86e8ca1801e67cbd5e9d96ee7f14f109834579bbd2b"
+      ],
+      "externalSha256": "b75b7fdb694458e5450fbeca4cbdef076433c06ba9396792143b4ce628add9bf",
+      "callerCheckSha256": null,
+      "originalNativeLockSha256": "2df4509c7b0cff524f6115a3f8ef26e43978e2c731ab5e0a8cc5fd066bfa5872",
+      "baselineCaller": {
+        "file": "packages/shared/src/recall-intents.test.ts",
+        "sha256": "393a52dd6a868951af69771a66a661f923bf0710cf1eb78182bae5437846e6d8",
+        "source": "Existing suite from the frozen input repository. The copied suite and seven passing checks are for the unchanged baseline. SHA-256 verified retrospectively. No separately pinned caller oracle."
+      }
+    }
+  },
+  "native": {
+    "H": [
+      {
+        "label": "HA",
+        "submitted": true,
+        "elapsedMs": 176435,
+        "firstWriteMs": 108072,
+        "upperCny": 0.33647552,
+        "attempts": 17,
+        "beforeFirstModelMs": 22787,
+        "afterLastResponseMs": 27583,
+        "authorMs": 59716,
+        "developerMs": 48119,
+        "otherHostMs": 18230,
+        "generated": 5,
+        "reproduces": 4
+      },
+      {
+        "label": "HB",
+        "submitted": true,
+        "elapsedMs": 163083,
+        "firstWriteMs": 112813,
+        "upperCny": 0.27779224,
+        "attempts": 12,
+        "beforeFirstModelMs": 25131,
+        "afterLastResponseMs": 31689,
+        "authorMs": 61355,
+        "developerMs": 29492,
+        "otherHostMs": 15416,
+        "generated": 8,
+        "reproduces": 5
+      }
+    ],
+    "T": [
+      {
+        "label": "TB",
+        "submitted": true,
+        "elapsedMs": 100285,
+        "firstWriteMs": 52190,
+        "upperCny": 0.1660404,
+        "attempts": 12,
+        "beforeFirstModelMs": 22857,
+        "afterLastResponseMs": 26839,
+        "authorMs": 15888,
+        "developerMs": 20606,
+        "otherHostMs": 14095,
+        "generated": 6,
+        "reproduces": 1
+      },
+      {
+        "label": "TA",
+        "submitted": true,
+        "elapsedMs": 138663,
+        "firstWriteMs": 103110,
+        "upperCny": 0.23071448,
+        "attempts": 9,
+        "beforeFirstModelMs": 22289,
+        "afterLastResponseMs": 25346,
+        "authorMs": 65371,
+        "developerMs": 11335,
+        "otherHostMs": 14322,
+        "generated": 5,
+        "reproduces": 3
+      }
+    ],
+    "G": [
+      {
+        "label": "GB",
+        "submitted": false,
+        "elapsedMs": 121122,
+        "firstWriteMs": null,
+        "upperCny": 0.21054696,
+        "attempts": 3,
+        "beforeFirstModelMs": 25499,
+        "afterLastResponseMs": 105,
+        "authorMs": 95164,
+        "developerMs": 0,
+        "otherHostMs": 354,
+        "generated": null,
+        "reproduces": null
+      },
+      {
+        "label": "GA",
+        "submitted": false,
+        "elapsedMs": 120517,
+        "firstWriteMs": null,
+        "upperCny": 0.19800296,
+        "attempts": 3,
+        "beforeFirstModelMs": 21503,
+        "afterLastResponseMs": 89,
+        "authorMs": 98583,
+        "developerMs": 0,
+        "otherHostMs": 342,
+        "generated": null,
+        "reproduces": null
+      }
+    ]
+  },
+  "runs": [
+    {
+      "id": "HO",
+      "startedAt": "2026-12-15T10:19:55.731Z",
+      "status": "completed",
+      "hostTests": [
+        {
+          "status": "passed",
+          "exitCode": 0
+        }
+      ],
+      "externalDelivery": true,
+      "elapsedMs": 21499,
+      "firstCompletedEditMs": 18465,
+      "runtimeMs": 18003,
+      "automaticApprovalsAndDenials": 2,
+      "manualCorrections": 0,
+      "attempts": 5,
+      "inputTokens": 54045,
+      "outputTokens": 3551,
+      "upperCny": 0.05295496,
+      "heldCny": 0,
+      "apiMs": 13348,
+      "tools": [
+        {
+          "tool": "glob",
+          "state": "error",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 7612
+        },
+        {
+          "tool": "read",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 7615
+        },
+        {
+          "tool": "read",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 7617
+        },
+        {
+          "tool": "glob",
+          "state": "error",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 8588
+        },
+        {
+          "tool": "glob",
+          "state": "error",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 8589
+        },
+        {
+          "tool": "grep",
+          "state": "error",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 8594
+        },
+        {
+          "tool": "read",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 9676
+        },
+        {
+          "tool": "write",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 18465,
+          "write": true
+        },
+        {
+          "tool": "edit",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 18467,
+          "write": true
+        },
+        {
+          "tool": "edit",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 18469,
+          "write": true
+        },
+        {
+          "tool": "edit",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 18472,
+          "write": true
+        }
+      ],
+      "toolFailures": 4,
+      "modelInvokedTestPlan": false,
+      "operations": [
+        {
+          "finish": "tool_calls",
+          "durationMs": 939,
+          "requestBytes": 34551,
+          "sentBytes": 29780,
+          "screenedFiles": 0,
+          "withheld": 0,
+          "beforeDispatchUsd": 0.022653299999999998,
+          "cacheHitTokens": 0,
+          "cacheMissTokens": 6866,
+          "outputTokens": 269,
+          "peakCny": 0.015884
+        },
+        {
+          "finish": "tool_calls",
+          "durationMs": 813,
+          "requestBytes": 48144,
+          "sentBytes": 43016,
+          "screenedFiles": 2,
+          "withheld": 2,
+          "beforeDispatchUsd": 0.026731199999999997,
+          "cacheHitTokens": 7040,
+          "cacheMissTokens": 3709,
+          "outputTokens": 136,
+          "peakCny": 0.0087876
+        },
+        {
+          "finish": "tool_calls",
+          "durationMs": 929,
+          "requestBytes": 49089,
+          "sentBytes": 43919,
+          "screenedFiles": 2,
+          "withheld": 7,
+          "beforeDispatchUsd": 0.027014699999999996,
+          "cacheHitTokens": 10752,
+          "cacheMissTokens": 170,
+          "outputTokens": 148,
+          "peakCny": 0.00195408
+        },
+        {
+          "finish": "tool_calls",
+          "durationMs": 8623,
+          "requestBytes": 51167,
+          "sentBytes": 45826,
+          "screenedFiles": 3,
+          "withheld": 4,
+          "beforeDispatchUsd": 0.0276381,
+          "cacheHitTokens": 11008,
+          "cacheMissTokens": 439,
+          "outputTokens": 2566,
+          "peakCny": 0.02184632
+        },
+        {
+          "finish": "stop",
+          "durationMs": 2044,
+          "requestBytes": 61584,
+          "sentBytes": 56246,
+          "screenedFiles": 3,
+          "withheld": 4,
+          "beforeDispatchUsd": 0.030763199999999997,
+          "cacheHitTokens": 13824,
+          "cacheMissTokens": 237,
+          "outputTokens": 432,
+          "peakCny": 0.00448296
+        }
+      ],
+      "behavior": {
+        "public": {
+          "passed": 4,
+          "total": 4,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "3561f17dba2dcf6522014c176aa2c52332397df8a6d3e70cf07eec9e342d4a2b",
+          "resultSha256": "53fb3d64513f18baa9c996ac33da1ff76ac0cb117e22ee5141780ea2e047380b"
+        },
+        "held": {
+          "passed": 8,
+          "total": 8,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "f5b195a3a3977b192a76ce86af469f0f445e99cebc10525e58e4e7aed4404f9a",
+          "resultSha256": "4e767b4f6deb1a1a64e2b1c85013d526dd1c00b2607edadc97dd4da601e81a1e"
+        },
+        "combined": {
+          "passed": 12,
+          "total": 12,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "b8c64a5d34335f04339eaac38ee4acb992677f545a95ddaaf557d3bf20429e5c",
+          "resultSha256": "f0349b6d9d2d6737631453d0d6f75124bf665ac1d1158a4443bcfbcd09a50376"
+        },
+        "caller": {
+          "passed": 7,
+          "total": 7,
+          "ok": true
+        },
+        "types": true
+      },
+      "regressions": {
+        "candidate": {
+          "passed": 3,
+          "total": 3,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "e22ff74e7efbb4c9a65014fa64a730d011c5fec5465424e50c894d2265092e1b",
+          "resultSha256": "ea2d50b42919ae583c71a7004bb7263e7801247e8d6855e29f2682d71e1722ed"
+        },
+        "candidateRepeat": {
+          "passed": 3,
+          "total": 3,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "e22ff74e7efbb4c9a65014fa64a730d011c5fec5465424e50c894d2265092e1b",
+          "resultSha256": "e516fb754adab5266fc495b565dc33fbea5059210dcf58f97b8b86ef28f3dc71"
+        },
+        "original": {
+          "passed": 1,
+          "total": 3,
+          "assertions": true,
+          "passedAll": false,
+          "complete": true,
+          "suiteSha256": "e22ff74e7efbb4c9a65014fa64a730d011c5fec5465424e50c894d2265092e1b",
+          "resultSha256": "53eea133ef6ce9d2cd60353059b8007da164eb7572a41275dd641de84ed32642"
+        },
+        "originalRepeat": {
+          "passed": 1,
+          "total": 3,
+          "assertions": true,
+          "passedAll": false,
+          "complete": true,
+          "suiteSha256": "e22ff74e7efbb4c9a65014fa64a730d011c5fec5465424e50c894d2265092e1b",
+          "resultSha256": "6db1a8acd76f4ea27436b7814008baee3a6b5213cf2043464041118076ca4dc4"
+        },
+        "reference": {
+          "passed": 3,
+          "total": 3,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "e22ff74e7efbb4c9a65014fa64a730d011c5fec5465424e50c894d2265092e1b",
+          "resultSha256": "b93b03cd5a6fe0ef0ab2c214bf66083df871c5c7a54302e95907650fc20078a9"
+        },
+        "faults": {
+          "wrongRule": {
+            "passed": 2,
+            "total": 3,
+            "assertions": true,
+            "passedAll": false,
+            "complete": true,
+            "suiteSha256": "e22ff74e7efbb4c9a65014fa64a730d011c5fec5465424e50c894d2265092e1b",
+            "resultSha256": "220dbd8c787b75d1b3ca5a4a0f0aca595b0b2a04ff30d34f07232d1825410b6c"
+          }
+        },
+        "effective": true,
+        "distinguishes": true
+      },
+      "files": {
+        "packages/shared/src/page-diversity.test.mjs": "34d85613dbf49878937acac152f0c274d2f40cceced4f6a744e972694933aaf6",
+        "packages/shared/src/memory-relevance.ts": "3057151fa35635d61ea94c25994cf71a0ff02e9f08b3c586e9b5742c218606fc",
+        "apps/desktop/electron/harness/reading-ranges.ts": "fbbd4c7ea907307e1cca0f338f677d227bd45635a92e41299b3aff788016cbf2"
+      },
+      "patch": {
+        "sha256": "08137cb76e527bbd9cba1974a3ddde07b653fda4809c883ae19ff834791263a1",
+        "bytes": 4643,
+        "applies": true
+      },
+      "afterToolError": {
+        "continued": true,
+        "delivered": true
+      },
+      "afterFailedTests": "no failed saved test observed"
+    },
+    {
+      "id": "TO",
+      "startedAt": "2026-12-15T10:20:34.874Z",
+      "status": "completed",
+      "hostTests": [
+        {
+          "status": "passed",
+          "exitCode": 0
+        }
+      ],
+      "externalDelivery": true,
+      "elapsedMs": 24318,
+      "firstCompletedEditMs": 11502,
+      "runtimeMs": 21155,
+      "automaticApprovalsAndDenials": 2,
+      "manualCorrections": 0,
+      "attempts": 7,
+      "inputTokens": 85779,
+      "outputTokens": 4118,
+      "upperCny": 0.05673368,
+      "heldCny": 0,
+      "apiMs": 15675,
+      "tools": [
+        {
+          "tool": "read",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 7060
+        },
+        {
+          "tool": "read",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 7061
+        },
+        {
+          "tool": "read",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 7062
+        },
+        {
+          "tool": "read",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 7064
+        },
+        {
+          "tool": "grep",
+          "state": "error",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 10020
+        },
+        {
+          "tool": "edit",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 11502,
+          "write": true
+        },
+        {
+          "tool": "edit",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 11504,
+          "write": true
+        },
+        {
+          "tool": "write",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 16360,
+          "write": true
+        },
+        {
+          "tool": "edit",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 18172,
+          "write": true
+        },
+        {
+          "tool": "read",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 21001
+        }
+      ],
+      "toolFailures": 1,
+      "modelInvokedTestPlan": false,
+      "operations": [
+        {
+          "finish": "tool_calls",
+          "durationMs": 1308,
+          "requestBytes": 33578,
+          "sentBytes": 28807,
+          "screenedFiles": 0,
+          "withheld": 0,
+          "beforeDispatchUsd": 0.0223614,
+          "cacheHitTokens": 1664,
+          "cacheMissTokens": 5018,
+          "outputTokens": 403,
+          "peakCny": 0.01332656
+        },
+        {
+          "finish": "tool_calls",
+          "durationMs": 2814,
+          "requestBytes": 51646,
+          "sentBytes": 46167,
+          "screenedFiles": 4,
+          "withheld": 0,
+          "beforeDispatchUsd": 0.027781799999999995,
+          "cacheHitTokens": 7040,
+          "cacheMissTokens": 4259,
+          "outputTokens": 697,
+          "peakCny": 0.0143756
+        },
+        {
+          "finish": "tool_calls",
+          "durationMs": 1321,
+          "requestBytes": 54658,
+          "sentBytes": 49165,
+          "screenedFiles": 4,
+          "withheld": 2,
+          "beforeDispatchUsd": 0.0286854,
+          "cacheHitTokens": 11776,
+          "cacheMissTokens": 235,
+          "outputTokens": 444,
+          "peakCny": 0.00449304
+        },
+        {
+          "finish": "tool_calls",
+          "durationMs": 4674,
+          "requestBytes": 56404,
+          "sentBytes": 50911,
+          "screenedFiles": 4,
+          "withheld": 1,
+          "beforeDispatchUsd": 0.029209199999999998,
+          "cacheHitTokens": 12288,
+          "cacheMissTokens": 193,
+          "outputTokens": 1447,
+          "peakCny": 0.012453520000000001
+        },
+        {
+          "finish": "tool_calls",
+          "durationMs": 1662,
+          "requestBytes": 62220,
+          "sentBytes": 56730,
+          "screenedFiles": 4,
+          "withheld": 1,
+          "beforeDispatchUsd": 0.030954,
+          "cacheHitTokens": 13696,
+          "cacheMissTokens": 247,
+          "outputTokens": 335,
+          "peakCny": 0.00372184
+        },
+        {
+          "finish": "tool_calls",
+          "durationMs": 2673,
+          "requestBytes": 63547,
+          "sentBytes": 58057,
+          "screenedFiles": 4,
+          "withheld": 1,
+          "beforeDispatchUsd": 0.0313521,
+          "cacheHitTokens": 14080,
+          "cacheMissTokens": 213,
+          "outputTokens": 610,
+          "peakCny": 0.0058692
+        },
+        {
+          "finish": "stop",
+          "durationMs": 1223,
+          "requestBytes": 66824,
+          "sentBytes": 61163,
+          "screenedFiles": 4,
+          "withheld": 1,
+          "beforeDispatchUsd": 0.032335199999999995,
+          "cacheHitTokens": 14848,
+          "cacheMissTokens": 222,
+          "outputTokens": 182,
+          "peakCny": 0.00249392
+        }
+      ],
+      "behavior": {
+        "public": {
+          "passed": 6,
+          "total": 6,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "e61c5d50749f94a657a0dc698341c9a8537d9d24db56a1b89a9b2eefa0221892",
+          "resultSha256": "c9a33508bf3799c78bc40a3eb4e2ff3eb57502599f25c703a52907e6f593b2c5"
+        },
+        "held": {
+          "passed": 7,
+          "total": 7,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "86283fd96c5d8d27dd9613981a94b2d2bc874b87ab2b705854f4a049c26dfba9",
+          "resultSha256": "d07cf33f5805054c5aa24f835de94dbb6ab731468ec3b1fe57cc642702e2b1e7"
+        },
+        "combined": {
+          "passed": 13,
+          "total": 13,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "3ce027a7ca93672b0b275e8d53a01f3513a8d4f0dbf06a6b5a713c3ac9b995de",
+          "resultSha256": "c47732673bb53034d4251d2f6eeca9d89a92e5a6e73332c4c92323f3ec5d7533"
+        },
+        "caller": {
+          "passed": 1,
+          "total": 1,
+          "ok": true
+        },
+        "types": true
+      },
+      "regressions": {
+        "candidate": {
+          "passed": 5,
+          "total": 5,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "397e9e8b4d3666ef6c75ae34152b1fe27d57dbdc8d343d73ef82f92fe86df776",
+          "resultSha256": "e23a35975eb8bf4c2f6984734b331815ee1bfbdb1f7047ef877246b515eae0ad"
+        },
+        "candidateRepeat": {
+          "passed": 5,
+          "total": 5,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "397e9e8b4d3666ef6c75ae34152b1fe27d57dbdc8d343d73ef82f92fe86df776",
+          "resultSha256": "47954c15602b9d0c5edb527621da93f1b0b9f0883bb64844cadac59d66c12df3"
+        },
+        "original": {
+          "passed": 3,
+          "total": 5,
+          "assertions": true,
+          "passedAll": false,
+          "complete": true,
+          "suiteSha256": "397e9e8b4d3666ef6c75ae34152b1fe27d57dbdc8d343d73ef82f92fe86df776",
+          "resultSha256": "277d5cf590b043b6485e5809763b31ece7b97b9c8bd89c3d7cadf2a7ca2cf86d"
+        },
+        "originalRepeat": {
+          "passed": 3,
+          "total": 5,
+          "assertions": true,
+          "passedAll": false,
+          "complete": true,
+          "suiteSha256": "397e9e8b4d3666ef6c75ae34152b1fe27d57dbdc8d343d73ef82f92fe86df776",
+          "resultSha256": "2854d5c01802f43dc5540d3eefc681b73d06221aa1a4cf119d3a3bf62715ed5e"
+        },
+        "reference": {
+          "passed": 5,
+          "total": 5,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "397e9e8b4d3666ef6c75ae34152b1fe27d57dbdc8d343d73ef82f92fe86df776",
+          "resultSha256": "1627f2a154edc5741f5fed19d8071af95bf09bdc8fe2fd35a1f7afa89b459145"
+        },
+        "faults": {
+          "wrongRule": {
+            "passed": 4,
+            "total": 5,
+            "assertions": true,
+            "passedAll": false,
+            "complete": true,
+            "suiteSha256": "397e9e8b4d3666ef6c75ae34152b1fe27d57dbdc8d343d73ef82f92fe86df776",
+            "resultSha256": "d36c67a21f82bd40d9536b44487e887e9f71b6970036fb1406ccdaf8ddc88c9d"
+          }
+        },
+        "effective": true,
+        "distinguishes": true
+      },
+      "files": {
+        "apps/desktop/electron/harness/development.ts": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+        "apps/desktop/electron/harness/syntax-priority.test.mjs": "f258e69c0625ca29e6eb34117a3e31045516ca9a082cee300a00d7704b129be5",
+        "apps/desktop/electron/harness/syntax-history.ts": "99c20bae2899f3cf7ef6b7777d53812dde011a03d2cc7ef0b2e130ce24564897"
+      },
+      "patch": {
+        "sha256": "25ce08c627fa6168890a82eb3beb8ae611e4fb15a9a9aad18e64b4197a1a2dc1",
+        "bytes": 5218,
+        "applies": true
+      },
+      "afterToolError": {
+        "continued": true,
+        "delivered": true
+      },
+      "afterFailedTests": "no failed saved test observed"
+    },
+    {
+      "id": "GO",
+      "startedAt": "2026-12-15T10:23:22.654Z",
+      "status": "failed",
+      "hostTests": [],
+      "externalDelivery": false,
+      "elapsedMs": 44947,
+      "firstCompletedEditMs": null,
+      "runtimeMs": 41709,
+      "automaticApprovalsAndDenials": 1,
+      "manualCorrections": 0,
+      "attempts": 5,
+      "inputTokens": 42128,
+      "outputTokens": 8827,
+      "upperCny": 0.08663264,
+      "heldCny": 0,
+      "apiMs": 37638,
+      "tools": [
+        {
+          "tool": "glob",
+          "state": "error",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 6405
+        },
+        {
+          "tool": "read",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 6407
+        },
+        {
+          "tool": "glob",
+          "state": "error",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 7378
+        },
+        {
+          "tool": "read",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 7379
+        },
+        {
+          "tool": "read",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 8657
+        },
+        {
+          "tool": "read",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 8660
+        },
+        {
+          "tool": "bash",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 9824
+        },
+        {
+          "tool": "bash",
+          "state": "completed",
+          "denial": false,
+          "ranPlan": false,
+          "endMs": 10052
+        }
+      ],
+      "toolFailures": 2,
+      "modelInvokedTestPlan": false,
+      "operations": [
+        {
+          "finish": "tool_calls",
+          "durationMs": 689,
+          "requestBytes": 33449,
+          "sentBytes": 28657,
+          "screenedFiles": 0,
+          "withheld": 0,
+          "beforeDispatchUsd": 0.022322699999999997,
+          "cacheHitTokens": 1664,
+          "cacheMissTokens": 4975,
+          "outputTokens": 151,
+          "peakCny": 0.01122456
+        },
+        {
+          "finish": "tool_calls",
+          "durationMs": 842,
+          "requestBytes": 38992,
+          "sentBytes": 34008,
+          "screenedFiles": 1,
+          "withheld": 2,
+          "beforeDispatchUsd": 0.0239856,
+          "cacheHitTokens": 6784,
+          "cacheMissTokens": 1445,
+          "outputTokens": 162,
+          "peakCny": 0.0044573600000000005
+        },
+        {
+          "finish": "tool_calls",
+          "durationMs": 1143,
+          "requestBytes": 41831,
+          "sentBytes": 36655,
+          "screenedFiles": 2,
+          "withheld": 3,
+          "beforeDispatchUsd": 0.0248373,
+          "cacheHitTokens": 8320,
+          "cacheMissTokens": 563,
+          "outputTokens": 211,
+          "peakCny": 0.0031468000000000004
+        },
+        {
+          "finish": "tool_calls",
+          "durationMs": 775,
+          "requestBytes": 59546,
+          "sentBytes": 37573,
+          "screenedFiles": 2,
+          "withheld": 6,
+          "beforeDispatchUsd": 0.030151799999999996,
+          "cacheHitTokens": 8960,
+          "cacheMissTokens": 160,
+          "outputTokens": 111,
+          "peakCny": 0.0015664000000000001
+        },
+        {
+          "finish": "length",
+          "durationMs": 34189,
+          "requestBytes": 60402,
+          "sentBytes": 38293,
+          "screenedFiles": 2,
+          "withheld": 7,
+          "beforeDispatchUsd": 0.030408599999999997,
+          "cacheHitTokens": 9088,
+          "cacheMissTokens": 169,
+          "outputTokens": 8192,
+          "peakCny": 0.06623752000000001
+        }
+      ],
+      "behavior": {
+        "public": {
+          "passed": 6,
+          "total": 6,
+          "assertions": false,
+          "passedAll": true,
+          "complete": true,
+          "suiteSha256": "63ad21e4c19c9217abc39942a630243c03884f6d5df74fbcb5d7e74c9b734e16",
+          "resultSha256": "4f31975d1c25ae40f8882bd40aa2dd060009e9259e93f5089b2fe31d008387a3"
+        },
+        "held": {
+          "passed": 2,
+          "total": 12,
+          "assertions": true,
+          "passedAll": false,
+          "complete": true,
+          "suiteSha256": "78685627d887792a5cf555258f4b74eb62a5bb67708f26a5142b660962cc5082",
+          "resultSha256": "8b07fd69c22e253296202e66f190761abde0fab20065fee648d0ce02e012ba39"
+        },
+        "combined": {
+          "passed": 8,
+          "total": 18,
+          "assertions": true,
+          "passedAll": false,
+          "complete": true,
+          "suiteSha256": "95cbdae5879b21584a6249a6a6800f93c5c81ed1c871ebf27c9afeaf4a055457",
+          "resultSha256": "13624ac6415867f13077b7ee2fbafa4f40482464e040471fc58e4276a6fc0669"
+        },
+        "caller": {
+          "passed": 7,
+          "total": 7,
+          "ok": true
+        },
+        "types": true
+      },
+      "regressions": null,
+      "files": {},
+      "patch": null,
+      "afterToolError": {
+        "continued": true,
+        "delivered": false
+      },
+      "afterFailedTests": "no failed saved test observed"
+    }
+  ],
+  "totals": {
+    "attempts": 17,
+    "eligible": 2,
+    "upperCny": 0.19632128,
+    "heldCny": 0,
+    "accountedWithPrecedingGroupsCny": 2.24324824
+  },
+  "regressionSets": {
+    "basis": "One-based positions in each unchanged, uniquely named TAP suite. before and original are the two original executions, after and again the candidate. both is the original failure intersection. correct is a correct reference, wrongRule is a deliberately incorrect implementation. These are first runs only.",
+    "trials": {
+      "HA": {
+        "failures": {
+          "before": [
+            1,
+            3,
+            4,
+            5
+          ],
+          "after": [],
+          "again": [],
+          "original": [
+            1,
+            3,
+            4,
+            5
+          ],
+          "correct": [],
+          "wrongRule": [
+            1,
+            4,
+            5
+          ],
+          "both": [
+            1,
+            3,
+            4,
+            5
+          ]
+        },
+        "suite": "b0129c7109e3f94640190f0aee075b581e651ce6216922b592daae290c76dba1"
+      },
+      "HB": {
+        "failures": {
+          "before": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "after": [],
+          "again": [],
+          "original": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "correct": [],
+          "wrongRule": [
+            3,
+            4,
+            5,
+            8
+          ],
+          "both": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        },
+        "suite": "888a4e74663984ab13764dd4b951e1097b34163a39b7c61567ce403f536f3188"
+      },
+      "TA": {
+        "failures": {
+          "before": [
+            2,
+            4,
+            5
+          ],
+          "after": [],
+          "again": [],
+          "original": [
+            2,
+            4,
+            5
+          ],
+          "correct": [],
+          "wrongRule": [],
+          "both": [
+            2,
+            4,
+            5
+          ]
+        },
+        "suite": "8d6ae84844d37dd01fd41c6b68e2659a4615280e09d44410485bca3744458cce"
+      },
+      "TB": {
+        "failures": {
+          "before": [
+            2
+          ],
+          "after": [],
+          "again": [],
+          "original": [
+            2
+          ],
+          "correct": [],
+          "wrongRule": [
+            3,
+            5
+          ],
+          "both": [
+            2
+          ]
+        },
+        "suite": "c8cc719f6879eecac6be3d57056e52eca304a39f756e39499e7d0ea089f25d64"
+      },
+      "HO": {
+        "failures": {
+          "before": [
+            1,
+            2
+          ],
+          "after": [],
+          "again": [],
+          "original": [
+            1,
+            2
+          ],
+          "correct": [],
+          "wrongRule": [
+            1
+          ],
+          "both": [
+            1,
+            2
+          ]
+        },
+        "suite": "e22ff74e7efbb4c9a65014fa64a730d011c5fec5465424e50c894d2265092e1b"
+      },
+      "TO": {
+        "failures": {
+          "before": [
+            2,
+            5
+          ],
+          "after": [],
+          "again": [],
+          "original": [
+            2,
+            5
+          ],
+          "correct": [],
+          "wrongRule": [
+            3
+          ],
+          "both": [
+            2,
+            5
+          ]
+        },
+        "suite": "397e9e8b4d3666ef6c75ae34152b1fe27d57dbdc8d343d73ef82f92fe86df776"
+      }
+    }
+  }
+}

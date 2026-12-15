@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../../../../', import.meta.url))
 const script = (name: string) => join(root, 'scripts', name + '.mjs')
 const adapterPath = script('eval-deepseek-ablation-adapter')
 const benchmarkPath = script('bench-live-deepseek-cache')
-const frozen: FrozenAblationSuite = JSON.parse(await readFile(join(root, 'docs/evaluation/fixtures/memory-ablation-live-v2.json'), 'utf8'))
+const frozen: FrozenAblationSuite = JSON.parse(await readFile(join(root, 'docs/evaluation/fixtures/memory-ablation-live-v3.json'), 'utf8'))
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 let fixtureRoot = root
 beforeAll(async () => {
@@ -409,7 +409,7 @@ describe('DeepSeek ablation adapter', () => {
     const prepared: FrozenAblationSuite = JSON.parse(await readFile(out, 'utf8'))
     expect(prepared.manifest).toEqual({ ...frozen.manifest, arms: {
       memory_on: { ...spec, model: 'user-selected-model' }, memory_off: { ...spec, model: 'user-selected-model' } } })
-    verifyFrozenAblationSuite(prepared)
+    expect(verifyFrozenAblationSuite(prepared)).not.toBe(frozen.taskManifestSha256)
     const fromEnv = join(dir, 'from-env.json')
     const child = spawnSync(process.execPath, [adapterPath, '--prepare-live-suite', fromEnv, '--input', input],
       { cwd: root, encoding: 'utf8', env: { ...process.env, DEEPSEEK_MODEL: 'deepseek-v4-pro' } })
@@ -426,8 +426,9 @@ describe('DeepSeek ablation adapter', () => {
     const suite: FrozenAblationSuite = JSON.parse(await readFile(file, 'utf8'))
     expect(verifyFrozenAblationSuite(suite)).toBe(prepare.stdout.trim())
     expect(suite).not.toHaveProperty('observations')
-    expect(suite.manifest).toEqual({ ...frozen.manifest, arms: { memory_on: spec, memory_off: spec } })
-    expect(suite.taskManifestSha256).not.toBe(frozen.taskManifestSha256)
+    expect(suite.manifest.arms.memory_on.model).toBe('deepseek-flash')
+    expect(suite.manifest).toEqual(frozen.manifest)
+    expect(suite.taskManifestSha256).toBe(frozen.taskManifestSha256)
     // Node preload replaces the only network entrypoint before either CLI module executes.
     const mock = 'globalThis.fetch = async () => Response.json(' + JSON.stringify({
       choices: [{ message: { role: 'assistant', content: '{"answer":"unknown","keySymbols":[],"citedPaths":[]}' } }], usage }) + ')'

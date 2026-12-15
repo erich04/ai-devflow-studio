@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import { request } from 'node:http'
-import type { ModelCallGovernance, ModelCallSettlement } from '@ai-devflow/shared'
-import { createGovernedOpencodeProxy, summarizeRelayedUsage } from './governed-opencode-proxy'
+import { compatibleInputEstimate, MODEL_INPUT_BYTES, requestInputTokenBound, type ModelCallGovernance, type ModelCallSettlement } from '@ai-devflow/shared'
+import { createGovernedOpencodeProxy, summarizeRelayedUsage, type RelayedCodingCallTrace } from './governed-opencode-proxy'
 import { OpencodeMessageResponseError, sendOpencodeMessage } from './opencode-http-adapter'
 import { classifyOpencodeFailure } from './opencode-failure'
 
@@ -67,6 +68,89 @@ describe('OpenCode governed relay', () => {
     expect(upstream).toHaveBeenCalledTimes(1)
     expect(budget.reserve).toHaveBeenCalledTimes(1)
     expect(budget.settle).toHaveBeenCalledTimes(1)
+  })
+  it('rejects a body that only exceeds the byte limit after normalization before it reserves or sends', async () => {
+    const f = await setup()
+    const message = { role: 'user', content: '界' }
+    const request = { model: binding.modelId, messages: [message] }
+    message.content += 'x'.repeat(MODEL_INPUT_BYTES - Buffer.byteLength(JSON.stringify(request)))
+    expect(Buffer.byteLength(JSON.stringify(request))).toBe(MODEL_INPUT_BYTES)
+
+    const response = await f.send(request)
+    expect(response.status).toBe(400)
+    expect(f.proxy.failureForRequest(response.headers.get('x-devflow-relay-request')!, 0)?.code).toBe('input_limit')
+    expect(f.budget.reserve).not.toHaveBeenCalled()
+    expect(f.upstream).not.toHaveBeenCalled()
+    expect(f.proxy.usageAfter(0)).toMatchObject({ inputTokens: 0, outputTokens: 0, missingUsageCount: 0, budgetAttemptIds: [] })
+  })
+  it.each([
+    ['known', binding.baseUrl],
+    ['compatible', 'https://example.org/v1'],
+  ] as const)('traces the %s upstream UTF-8 body on every round while retaining the endpoint pricing policy', async (kind, baseUrl) => {
+    const traces: RelayedCodingCallTrace[] = []
+    const budget = governance()
+    const sent: string[] = []
+    const proxy = await createGovernedOpencodeProxy({
+      binding: { ...binding, baseUrl }, projectId: 'project', governance: budget,
+      resolveCodingCall: async () => ({
+        operation: { id: 'turn', version: 'a'.repeat(64), purpose: 'native-tool' },
+        report: async (trace) => { traces.push(trace) },
+      }),
+      fetcher: async (_, init) => {
+        sent.push(String(init?.body))
+        return Response.json({
+          choices: [], usage: { prompt_tokens: 5, completion_tokens: 2, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 5 },
+        })
+      },
+    })
+    close.push(proxy.close)
+    const messages = [{ role: 'user', content: '核对行号 🧭' }]
+    for (let round = 0; round < 2; round++) {
+      const requestBody = JSON.stringify({ model: binding.modelId, messages, max_completion_tokens: 4096, stream: false })
+      const response = await fetch(proxy.binding.baseUrl + '/chat/completions', {
+        method: 'POST', headers: {
+          authorization: 'Bearer ' + proxy.binding.apiKey, 'content-type': 'application/json',
+          'x-devflow-coding-run': 'run', 'x-devflow-workspace': 'work',
+          'x-devflow-root-session': 'root', 'x-devflow-session': 'root',
+        },
+        body: requestBody,
+      })
+      expect(response.status).toBe(200)
+      await response.text()
+      const body = sent[round]!
+      const pricing = kind === 'known'
+        ? { boundBasis: 'deepseek-request-bytes-v1', inputTokens: requestInputTokenBound(body) }
+        : { billingProvider: 'openai_compatible', inputTokens: compatibleInputEstimate(requestBody) }
+      expect(budget.reserve).toHaveBeenNthCalledWith(round + 1, expect.objectContaining({
+        ...pricing, maxOutputTokens: 4096,
+      }), expect.any(AbortSignal))
+      const trace = traces.filter(t => t.attempt === round + 1)
+      expect(trace.length).toBeGreaterThan(1)
+      for (const event of trace) expect(event).toMatchObject({
+        promptBytes: Buffer.byteLength(body), promptChars: body.length, promptDigest: createHash('sha256').update(body).digest('hex'),
+      })
+      messages.push({ role: 'tool', content: '历史'.repeat(500) })
+    }
+    expect(Buffer.byteLength(sent[1]!)).toBeGreaterThan(Buffer.byteLength(sent[0]!))
+  })
+  it('retains compatible pricing for an unverified endpoint with a familiar model name', async () => {
+    const budget = governance(false)
+    const upstream = vi.fn(async () => Response.json({}))
+    const proxy = await createGovernedOpencodeProxy({
+      binding: { ...binding, baseUrl: 'https://example.org/v1' },
+      projectId: 'project', governance: budget, fetcher: upstream,
+    })
+    close.push(proxy.close)
+    const body = JSON.stringify({ model: binding.modelId, messages: [{ role: 'user', content: '另一家服务' }] })
+    const response = await fetch(proxy.binding.baseUrl + '/chat/completions', {
+      method: 'POST', headers: { authorization: 'Bearer ' + proxy.binding.apiKey, 'content-type': 'application/json' }, body,
+    })
+    expect(response.status).toBe(400)
+    expect(budget.reserve).toHaveBeenCalledWith(expect.objectContaining({
+      billingProvider: 'openai_compatible', inputTokens: compatibleInputEstimate(body),
+    }), expect.any(AbortSignal))
+    expect(budget.reserve).not.toHaveBeenCalledWith(expect.objectContaining({ boundBasis: expect.anything() }), expect.anything())
+    expect(upstream).not.toHaveBeenCalled()
   })
   it('applies an explicit output cap to both admission and the forwarded request', async () => {
     const budget = governance()

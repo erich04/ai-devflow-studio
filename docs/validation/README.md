@@ -4,6 +4,7 @@
 
 | 要验证什么 | 重点读数 | 证据 |
 |---|---|---|
+| 同样的预算下 OpenCode 能否进入开发 | 同一批 Flash 三题，Studio 接入的 OpenCode 和两版 Native 各交付 2 份。独立出题和权限机制不同 | [中继计量与三方对照](2026-12-15-opencode-metering/README.md) |
 | 独立验收被截断后能否继续 | Flash 原题复测，改动版交付 1 份，出题第二次成功，未触发扩额。对照版连续 3 次截断 | [起草限额和自动修正的回归测试](2026-12-15-native-author-recovery/README.md) |
 | 新版在相同模型下能交付更多吗 | Flash 1214 三题中两版 Native 都交付 2 份，1 道新题。两版的私有验收都漏掉了一个调用方反例 | [首次写入、有效测试与补丁](2026-12-15-native-runtime-contracts/README.md) |
 | 哪次交付真的用在了 Studio | 检索改动尝试 5 次，选中的原稿通过 27 项外部检查，新测试能复现旧问题，代码审阅另计 | [检索改动、全部尝试与审阅](2026-12-13-harness-experience/studio/README.md) |

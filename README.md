@@ -443,7 +443,7 @@ corepack pnpm verify
 
 三臂实测需要已启动的 Hindsight（本地部署使用 multilingual E5）和已授权的 DeepSeek 凭据（`DEEPSEEK_API_KEY`，或配套的 `DEVFLOW_PROXY_URL` 与 `DEVFLOW_RUN_TOKEN`）。运行 `node scripts/eval-hindsight-3arm.mjs --max-budget-usd 1.50 --output-json results.json --output-md results.md`。默认对 14 个任务各调用三次，同题使用相同模型与思考设置，两个配对比较共享同一次 OFF 观测。Hindsight 只提升与本题本地文件摘要一致的候选，其余位置按 BM25 补齐。报告给出获得语义命中和完全回退到词法检索的任务数。费用上限约束三个实验臂的 DeepSeek 请求。
 
-默认模型为 `deepseek-chat`，思考模式为 `disabled`。可用 `--fixture`、`--model`、`--thinking` 改选。服务地址取自 `--hindsight-url`、`HINDSIGHT_BASE_URL` 或默认值 `http://127.0.0.1:8890`（按优先级排列）。显式指定服务地址时，只有与 `HINDSIGHT_BASE_URL` 同源或该变量未设置，CLI 才会使用环境中的 `HINDSIGHT_API_KEY`。`--timeout-ms` 可覆盖 `DEVFLOW_EVAL_TIMEOUT_MS` 和 fixture 的请求时限。
+三臂脚本默认模型为 `deepseek-flash`，思考模式为 `disabled`。双臂与三臂脚本默认采用[第 3 版冻结来源清单](docs/evaluation/fixtures/memory-ablation-live-v3.json)，[变更与旧版记录](docs/validation/2026-12-15-opencode-metering/README.md#记忆检索评测的输入版本)可供复核。可用 `--fixture`、`--model`、`--thinking` 改选。服务地址取自 `--hindsight-url`、`HINDSIGHT_BASE_URL` 或默认值 `http://127.0.0.1:8890`（按优先级排列）。显式指定服务地址时，只有与 `HINDSIGHT_BASE_URL` 同源或该变量未设置，CLI 才会使用环境中的 `HINDSIGHT_API_KEY`。`--timeout-ms` 可覆盖 `DEVFLOW_EVAL_TIMEOUT_MS` 和 fixture 的请求时限。
 
 CLI 默认创建随机命名的临时 bank。自定义 `--bank-id` 必须以 `devflow-eval-3arm-` 开头，每次运行独占一个新名称。CLI 检查 bank 列表，并确认该名称的 `/config` 返回 HTTP 404 后才写入。至少一份本地来源通过摘要校验后，CLI 才会建库，以 `chunks` 模式写入并等待异步索引完成。若索引状态未确认，错误信息会保留标识供核查。试验结束后若清理失败，已完成的报告会附上 `cleanupWarning` 和 bank ID；试验本身失败时，清理提示会附在原始错误后。
 

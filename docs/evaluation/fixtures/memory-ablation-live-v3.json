@@ -1,0 +1,497 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "suiteId": "devflow-paired-memory-live-v3",
+    "contextTopK": 5,
+    "arms": {
+      "memory_off": {
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "thinking": "enabled",
+        "reasoningEffort": "high",
+        "maxCostUsd": 1,
+        "maxCalls": 12,
+        "maxSteps": 20,
+        "maxTokens": 32768,
+        "maxOutputTokens": 4096,
+        "timeoutMs": 180000
+      },
+      "memory_on": {
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "thinking": "enabled",
+        "reasoningEffort": "high",
+        "maxCostUsd": 1,
+        "maxCalls": 12,
+        "maxSteps": 20,
+        "maxTokens": 32768,
+        "maxOutputTokens": 4096,
+        "timeoutMs": 180000
+      }
+    },
+    "tasks": [
+      {
+        "id": "organization-membership",
+        "prompt": "Review a team query that joins projects by user ID alone. Bind membership to the active organization and preserve access for a user who belongs to two teams.",
+        "authorizedSources": [
+          {
+            "path": "docs/adr/0023-independent-organizations.md",
+            "digest": "6a9c1d0fc2acd3810c61af213d2e6fe7c4e925999a32e7ca834514a8f53bb880"
+          },
+          {
+            "path": "apps/api/src/repositories/organization-repository.ts",
+            "digest": "f9e5a23eb1c3485303088f2282284af9c50e23a3f7f4a44f72f5651012e75cdd"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "docs/adr/0023-independent-organizations.md",
+          "apps/api/src/repositories/organization-repository.ts"
+        ]
+      },
+      {
+        "id": "delivery-lease",
+        "prompt": "Fence completion of a GitHub delivery attempt. A worker returning after its lease was replaced must not settle the replacement attempt.",
+        "authorizedSources": [
+          {
+            "path": "apps/api/src/repositories/postgres-github-delivery-repository.ts",
+            "digest": "a52835679f16f0382323faf4b2f3b93640a127e18d3057d9dc61a9aca8a86bf3"
+          },
+          {
+            "path": "apps/api/src/db/migrations/0012_github_delivery_attempts.sql",
+            "digest": "8880cc0c6c1caa3ec2571564646dd7dbef507cb1b2985ee678fc1cd1c2a4db28"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "apps/api/src/repositories/postgres-github-delivery-repository.ts",
+          "apps/api/src/db/migrations/0012_github_delivery_attempts.sql"
+        ]
+      },
+      {
+        "id": "hindsight-bank",
+        "prompt": "Scope a Hindsight recall to the selected project bank and skip results whose local source changed after indexing.",
+        "authorizedSources": [
+          {
+            "path": "docs/adr/0030-hindsight-project-memory.md",
+            "digest": "3d7e766b88cfd84405151cf9ef01562a8247b5c63b37173bf7710833077e8b97"
+          },
+          {
+            "path": "apps/desktop/electron/hindsight-service.ts",
+            "digest": "478969b81b2a63303205758de184069bb2614e9955268dc649a47e9ac3385202"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "docs/adr/0030-hindsight-project-memory.md",
+          "apps/desktop/electron/hindsight-service.ts"
+        ]
+      },
+      {
+        "id": "compaction",
+        "prompt": "Keep the exact protected instructions and request in the coding brief during compaction. Fail preparation if the required UTF-8 sections alone exceed the budget.",
+        "authorizedSources": [
+          {
+            "path": "docs/adr/0021-coding-memory-context-and-evidence-evaluation.md",
+            "digest": "450c5c2ac3810b7c899e53a302b44cbc6e870daee2f8b7b66f753738423e0fad"
+          },
+          {
+            "path": "packages/shared/src/prompt-context.ts",
+            "digest": "b3880af2bf42439fd5e6337958174d7c3dd5d90a87f82b7a3a85eff5a5eeda12"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "docs/adr/0021-coding-memory-context-and-evidence-evaluation.md",
+          "packages/shared/src/prompt-context.ts"
+        ]
+      },
+      {
+        "id": "proxy-budget",
+        "prompt": "Review OpenCode proxy request admission. Keep the upstream model and cost scope bound to the approved project for each provider call.",
+        "authorizedSources": [
+          {
+            "path": "apps/desktop/electron/governed-opencode-proxy.ts",
+            "digest": "b3c85c3a52d18386c021db2264b02926655b25f7972a04b85190aac1d25063f1"
+          },
+          {
+            "path": "apps/desktop/electron/runtime-budget-guard.ts",
+            "digest": "e90a546b71eca76bfec82ffc2d4aa325676e28b8433fe4117bc4cc61428332f6"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "apps/desktop/electron/governed-opencode-proxy.ts",
+          "apps/desktop/electron/runtime-budget-guard.ts"
+        ]
+      },
+      {
+        "id": "cost-reconciliation",
+        "prompt": "Make a retried provider cost correction idempotent within a project while preserving the original attempt and its settlement.",
+        "authorizedSources": [
+          {
+            "path": "apps/api/src/repositories/model-call-budget.ts",
+            "digest": "3a35ba4381cd2fef4e5e61c9401f11acdee15a2f2c995c9ec9930481050b669c"
+          },
+          {
+            "path": "apps/api/src/db/migrations/0031_model_cost_recovery.sql",
+            "digest": "d0197e0f6a8291898fb1d6e20318c77b1224ffaa86d7dfa4a3597b2a04b6fab6"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "apps/api/src/repositories/model-call-budget.ts",
+          "apps/api/src/db/migrations/0031_model_cost_recovery.sql"
+        ]
+      },
+      {
+        "id": "clarification-revision",
+        "prompt": "Require the current clarification revision and its digest when approving the desktop review gate. Reject a stale review after an edit.",
+        "authorizedSources": [
+          {
+            "path": "apps/desktop/electron/gate-approval-revision.ts",
+            "digest": "a67ad88cd783e193dcf7f55f401bd5472cc7b97ef3a2c84fb09c42233d9c8a0b"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "apps/desktop/electron/gate-approval-revision.ts"
+        ]
+      },
+      {
+        "id": "sql-path-collation",
+        "prompt": "Review a migration that validates a signed changed-path array. Preserve canonical API ordering regardless of database collation.",
+        "authorizedSources": [
+          {
+            "path": "apps/api/src/db/migrations/0028_github_delivery_path_collation.sql",
+            "digest": "bcbe3929da4ec8366ac91ca7c68132fd3cb113b9d4eef0889669547738a4f9ce"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "apps/api/src/db/migrations/0028_github_delivery_path_collation.sql"
+        ]
+      },
+      {
+        "id": "citation-reread",
+        "prompt": "Recheck the authoritative local document before accepting a retrieval citation. Report changed content when the current digest differs.",
+        "authorizedSources": [
+          {
+            "path": "docs/adr/0017-evaluated-hybrid-retrieval-and-citation.md",
+            "digest": "b6433e3e5ffdeee14e6c6e348fa0862c39d04d06ee833dc9bc4e3297391919fd"
+          },
+          {
+            "path": "packages/shared/src/retrieval-memory.ts",
+            "digest": "f094a2ca095ccceebc093e90dee65c01db2c08062f83760ea7d258dfb07cb93f"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "docs/adr/0017-evaluated-hybrid-retrieval-and-citation.md",
+          "packages/shared/src/retrieval-memory.ts"
+        ]
+      },
+      {
+        "id": "request-recovery",
+        "prompt": "Resume an interrupted conversation only after settling the previous reservation and validating its continuation. Keep original usage intact.",
+        "authorizedSources": [
+          {
+            "path": "docs/adr/0027-request-recovery-and-budget-continuation.md",
+            "digest": "46e3db225f9ee8d974195661d1434b5ffa8f9b527f9f4fb29843b26f1ddd89ef"
+          },
+          {
+            "path": "packages/shared/src/model-budget-continuation.ts",
+            "digest": "7a98e62817c248106109cae22c72c54066ed2eb06a5982f3c97b971f774a3310"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "docs/adr/0027-request-recovery-and-budget-continuation.md",
+          "packages/shared/src/model-budget-continuation.ts"
+        ]
+      },
+      {
+        "id": "ipc-actor",
+        "prompt": "Bind the desktop coding request actor to the persisted run, pairing and local project membership when handling a renderer request.",
+        "authorizedSources": [
+          {
+            "path": "apps/desktop/electron/coding-request-authority.ts",
+            "digest": "5b63f41e8191e7cf7122cb32b16f5ffe0b124f20807ef0a17eb90d5b51d7e23a"
+          },
+          {
+            "path": "packages/shared/src/coding-permission-scope.ts",
+            "digest": "6165cc0eaf0aa9afb6a96717a3b40e5b9e1b26826277f864923be007028d5702"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "apps/desktop/electron/coding-request-authority.ts",
+          "packages/shared/src/coding-permission-scope.ts"
+        ]
+      },
+      {
+        "id": "attempt-limit",
+        "prompt": "Recheck the OpenCode attempt count inside the reservation. Authorize exactly one additional attempt after the default limit.",
+        "authorizedSources": [
+          {
+            "path": "packages/shared/src/coding-attempt-policy.ts",
+            "digest": "9053f7c6411808e07fd3dba0a19a1714eaa584a00e9e406d261b62ed89a64d43"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "packages/shared/src/coding-attempt-policy.ts"
+        ]
+      },
+      {
+        "id": "review-provenance",
+        "prompt": "Project the review subject into team Postgres using only identities, revisions and digests. Keep raw artifact bodies in the desktop store.",
+        "authorizedSources": [
+          {
+            "path": "apps/api/src/db/migrations/0024_agent_review_subject_manifest.sql",
+            "digest": "25a17661e483f112c10b2ceed293dafa26bbf697d9f2fd9fe6ad09b6737202ca"
+          },
+          {
+            "path": "docs/adr/0028-native-conversations-and-proposal-review.md",
+            "digest": "7968713d5e1626c59ddce00490791b1356d3b93cdcabcd132843cbd30c6b4360"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "apps/api/src/db/migrations/0024_agent_review_subject_manifest.sql",
+          "docs/adr/0028-native-conversations-and-proposal-review.md"
+        ]
+      },
+      {
+        "id": "credential-expiry",
+        "prompt": "Review a GitHub credential expiry change. Require provider-confirmed expiry and preserve the existing retry window before marking an attempt expired.",
+        "authorizedSources": [
+          {
+            "path": "apps/api/src/db/migrations/0013_github_credential_provider_expiry.sql",
+            "digest": "b7ca64669a2c367dda7a86a69e15f4aef688fd4eb85ccbd763dfc8a5150bda1a"
+          },
+          {
+            "path": "apps/desktop/electron/github-delivery-revocation-probe.ts",
+            "digest": "50ec71df713fa33437390efbeafc54e37a84c272ed65f77173c6a7a0434faf25"
+          },
+          {
+            "path": "docs/adr/0001-team-platform-electron-client.md",
+            "digest": "2847f6659b9aa6073f6062eb6d35f2882792a51968c30b6c5dd2b635f3658fdb"
+          },
+          {
+            "path": "docs/adr/0006-cross-platform-electron-compatibility.md",
+            "digest": "9da94b483eec2d1de9fbc910eebfe8c86e87172f3f931e8181098677640337fb"
+          },
+          {
+            "path": "docs/adr/0005-v0-2-local-execution-first.md",
+            "digest": "2ceaf9aee9e1df35b9f9e5c8e480dd9a8ec39bc840aa8e831187de214a032ef3"
+          },
+          {
+            "path": "docs/adr/0014-bounded-agent-runtime.md",
+            "digest": "d08e6cbd699820155583f266a5c22b88984a87ce2172db5127d8a63fef4815a3"
+          }
+        ],
+        "goldEvidence": [
+          "apps/api/src/db/migrations/0013_github_credential_provider_expiry.sql",
+          "apps/desktop/electron/github-delivery-revocation-probe.ts"
+        ]
+      }
+    ]
+  },
+  "taskManifestSha256": "8a673cf2599459c99c5e6eea45c41ec08dda35305db8d6b57a2a6b1a55e801be"
+}
