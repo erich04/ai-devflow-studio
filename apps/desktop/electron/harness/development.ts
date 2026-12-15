@@ -9,7 +9,7 @@ import { testDelivery, needsRegression, relevantProbes } from './instructions'
 import { nextCheck } from './next-check'
 import { failedTestAdvice } from './test-types'
 import { typeReview } from './type-preview'
-import { importRepair } from './node-import-repair'
+import { importAdvice, importRepair } from './node-import-repair'
 import { newTestFailure } from './new-test-failure'
 import { checks, completed, isPlan, observedPass, row } from './public-checks'
 
@@ -136,8 +136,11 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const repair = failure ? undefined : delivery?.step
   failure ??= delivery?.failure
   const step = failure ? undefined : nextCheck(session, requested, touched, latestCheck, receipts, stale)
-  const inspectTypes = !failure && !latestCheck && remaining > 2 ? typeReview(session, receipts[latestEdit]) : undefined
-  const suggested = inspectTypes ?? repair ?? step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
+  const preview = !failure && !latestCheck && remaining > 2
+    ? (latestEdit === receipts.length - 1 ? importAdvice(session, receipts[latestEdit]) : undefined) ??
+      typeReview(session, receipts[latestEdit])
+    : undefined
+  const suggested = preview ?? repair ?? step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
   const experience = experienceAdvice(session,destination)
   const counterexamples = relevantProbes(session)
   const callerAdvice = failure === 'assertion' && latestCheck && latestCheck.index > issueIndex

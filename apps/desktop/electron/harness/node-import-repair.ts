@@ -3,7 +3,9 @@ import ts from 'typescript'
 import { redactSensitiveText } from '@ai-devflow/shared'
 import type { CodingCandidateWorkspace, CodingManifest } from '../coding-candidate-workspace'
 import type { CodingCommandReceipt } from '../coding-command-runner'
-import type { CodingToolReceipt } from '../native-coding-session'
+import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
+import { expectedFileDigest, patchReference, visiblePatch } from './edit-reference'
+import { observedSource } from './file-receipt'
 import { testSelection } from './extra-tests'
 import { observedSelection, row, type checks } from './public-checks'
 
@@ -26,6 +28,103 @@ function unresolvedTests(output: string) {
     if (/^[✖✔ℹ﹣]/u.test(line)) missing = false
   }
   return reports
+}
+
+function missingImport(path: string, source: string, tree: Pick<CodingManifest, 'files'>) {
+  const parsed = ts.createSourceFile(path, source, ts.ScriptTarget.Latest)
+  const files = new Set(tree.files.map((file) => file.path))
+  let hint: { line: number; extension: string; target: string; token: string } | undefined
+  for (const stmt of parsed.statements) {
+    if (!ts.isImportDeclaration(stmt) && !ts.isExportDeclaration(stmt)) continue
+    if (ts.isImportDeclaration(stmt) ? stmt.importClause?.isTypeOnly : stmt.isTypeOnly) continue
+    const specifier = stmt.moduleSpecifier
+    if (!specifier) continue
+    if (!ts.isStringLiteral(specifier)) return
+    const name = specifier.text
+    if (!/^\.\.?\//u.test(name)) continue
+    // The reporter names the failed file, not the broken import. Any
+    // second unresolved local import makes this recommendation ambiguous.
+    if (!/^\.\.?\/[\w./-]+$/u.test(name) || name.endsWith('/')) return
+    const local = posix.join(posix.dirname(path), name)
+    if (local === '..' || local.startsWith('../')) return
+    if (files.has(local)) continue
+    if (stmt.attributes || posix.extname(name)) return
+    const siblings = extensions.filter((ext) => files.has(local + ext))
+    const extension = siblings[0]
+    if (!extension || siblings.length !== 1) return
+    if (hint) return
+    const { line } = parsed.getLineAndCharacterOfPosition(specifier.getStart(parsed))
+    hint = { target: local + extension, line: line + 1, extension, token: specifier.getText(parsed) }
+  }
+  return hint
+}
+
+// A first-run hint may reuse a simple filename the developer already saw.
+// It never resolves a package or reads the proposed dependency from disk.
+function simpleImport(before: string, after: string) {
+  return (
+    /^(['"])\.\/[a-zA-Z0-9_][a-zA-Z0-9_-]{0,79}\1$/u.test(before) &&
+    extensions.some((ext) => after === before.slice(0, -1) + ext + before.at(-1)) &&
+    redactSensitiveText(after).value === after
+  )
+}
+
+export function nodeImportEdit(
+  session: NativeCodingSession,
+  path: string,
+  source: string,
+  base: Pick<CodingManifest, 'files'>,
+  tree: Pick<CodingManifest, 'files'>,
+  readable: (path: string) => void,
+) {
+  try {
+    const hint = missingImport(path, source, tree)
+    if (!hint) return
+    const { target, token: before, extension } = hint
+    const after = before.slice(0, -1) + extension + before.at(-1)
+    if (!simpleImport(before, after) || source.indexOf(before) !== source.lastIndexOf(before)) return
+    readable(target)
+    const current = tree.files.find((file) => file.path === target)
+    if (!current) return
+    if (!observedSource(session, target, current.hash)) {
+      // A previous read still identifies a dependency the developer then
+      // edited, but cannot attest to a replacement merged by another task.
+      const original = base.files.find((file) => file.path === target)
+      if (!original || !observedSource(session, target, original.hash)) return
+      const reference = patchReference(session, target, current.hash)
+      if (expectedFileDigest(session, 'apply_patch', target, reference) !== current.hash) return
+    }
+    return { before, after }
+  } catch {
+    // An optional preview cannot turn a persisted edit into a failed write.
+    return
+  }
+}
+
+export function importAdvice(session: NativeCodingSession, receipt: CodingToolReceipt | undefined) {
+  const path = receipt?.input.path
+  if (
+    !receipt ||
+    typeof path !== 'string' ||
+    !session.binding?.executionGranted ||
+    !session.binding.includeNewTests ||
+    session.parent ||
+    session.privateAcceptanceFor ||
+    redactSensitiveText(path).value !== path
+  )
+    return
+  const next = visiblePatch(session, receipt, path)?.next
+  const edit = row(next?.importEdit)
+  if (!next || !edit || typeof edit.before !== 'string' || typeof edit.after !== 'string') return
+  const { before, after } = edit
+  if (!simpleImport(before, after)) return
+  return {
+    next: 'repair_import' as const,
+    action:
+      'Check the missing extension in your new test. If it targets the module you read, call apply_patch with exactly ' +
+      JSON.stringify({ path, expectedHash: next.expectedHash, before, after }) +
+      '. Preserve your assertions. Check the test imports and run the saved tests.',
+  }
 }
 
 // A public spec-reporter line can prompt inspection, never supply a path
@@ -60,33 +159,10 @@ export async function nodeImportHint(
     const { hash, bytes } = await readTest(path)
     if (hash !== test.hash || bytes.length !== test.size || bytes.includes(0)) return
     const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-    const parsed = ts.createSourceFile(path, source, ts.ScriptTarget.Latest)
-    const files = new Set(tree.files.map((file) => file.path))
-    let hint: { index: number; line: number; extension: string } | undefined
-    for (const stmt of parsed.statements) {
-      if (!ts.isImportDeclaration(stmt) && !ts.isExportDeclaration(stmt)) continue
-      if (ts.isImportDeclaration(stmt) ? stmt.importClause?.isTypeOnly : stmt.isTypeOnly) continue
-      const specifier = stmt.moduleSpecifier
-      if (!specifier) continue
-      if (!ts.isStringLiteral(specifier)) return
-      const name = specifier.text
-      if (!/^\.\.?\//u.test(name)) continue
-      // The reporter names the failed file, not the broken import. Any
-      // second unresolved local import makes this recommendation ambiguous.
-      if (!/^\.\.?\/[\w./-]+$/u.test(name) || name.endsWith('/')) return
-      const local = posix.join(posix.dirname(path), name)
-      if (local === '..' || local.startsWith('../')) return
-      if (files.has(local)) continue
-      if (posix.extname(name)) return
-      const siblings = extensions.filter((ext) => files.has(local + ext))
-      const extension = siblings[0]
-      if (!extension || siblings.length !== 1) return
-      readable(local + extension)
-      if (hint) return
-      const { line } = parsed.getLineAndCharacterOfPosition(specifier.getStart(parsed))
-      hint = { index: plan.candidateTests.indexOf(path), line: line + 1, extension }
-    }
-    return hint
+    const hint = missingImport(path, source, tree)
+    if (!hint) return
+    readable(hint.target)
+    return { index: plan.candidateTests.indexOf(path), line: hint.line, extension: hint.extension }
   } catch {
     // An optional hint must never interfere with reporting the failed run.
     return
