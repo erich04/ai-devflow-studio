@@ -28,16 +28,50 @@ function comparisonSubject(part: string): string {
   return match ? `${match[1]!.trim()}${match[2]}` : part
 }
 
-// Commas inside short code spans or a call signature are not extra questions.
-// Keep malformed and multi-line examples on the ordinary splitting path.
+// Keep the inline-code limit in Unicode code points. Peek one more
+// character to allow the closing parenthesis just after the last argument.
+const MAX_CALL_ARGUMENTS_LENGTH = 512
+function callEnd(text: string, start: number) {
+  let depth = 1
+  let end = start
+  let quote: string | undefined
+  let escaped = false
+  for (let count = 0; count <= MAX_CALL_ARGUMENTS_LENGTH && end < text.length; count++) {
+    const ch = text[end]!
+    if (ch === '\n' || ch === '\r') return
+    end += text.codePointAt(end)! > 0xffff ? 2 : 1
+    if (quote) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === quote) quote = undefined
+      continue
+    }
+    if (ch === '"' || ch === "'" || ch === '`') quote = ch
+    else if (ch === '(') depth++
+    else if (ch === ')' && --depth === 0) return end
+  }
+}
+
+// Split only the prose between complete spans. A failed lookahead leaves
+// the text in the prose, so a later request still gets its own lookup.
 function recallClauses(text: string) {
   const parts = ['']
-  const tokens = text.split(/(`[^`\r\n]{1,512}`|[a-zA-Z_$][\w$]{0,127}\([^()\r\n]{0,512}\))/gu)
-  for (const [i, token] of tokens.entries()) {
-    const [first, ...rest] = i % 2 ? [token] : token.split(CLAUSE_SEPARATORS)
+  let from = 0
+  function prose(until: number) {
+    const [first, ...rest] = text.slice(from, until).split(CLAUSE_SEPARATORS)
     parts[parts.length - 1] += first ?? ''
-    for (const next of rest) parts.push(next)
+    for (const part of rest) parts.push(part)
   }
+  const opener = /`[^`\r\n]{1,512}`|[A-Za-z_$][\w$]{0,127}\(/gu
+  for (let match = opener.exec(text); match; match = opener.exec(text)) {
+    const end = match[0].startsWith('`') ? opener.lastIndex : callEnd(text, opener.lastIndex)
+    if (end === undefined) continue
+    prose(match.index)
+    parts[parts.length - 1] += text.slice(match.index, end)
+    from = end
+    opener.lastIndex = end
+  }
+  prose(text.length)
   return parts
 }
 

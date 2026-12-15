@@ -52,3 +52,55 @@ it('keeps code identifiers and function parameters inside one retrieval clause',
  expect(splitRecallIntents('Check fetch(key, init)')).toEqual([])
  expect(splitRecallIntents('Check fetch(key, init.\nValidate results.')).toContain('Validate results')
 })
+
+
+it('leaves room for the third request after a nested call and keeps requests on each side separate', () => {
+  const middle = '保留 draw(transform(load(items, cache), key), options) 的签名'
+  expect(splitRecallIntents('更新样式。' + middle + '。颜色值用哪个格式？')).toEqual([
+    '更新样式',
+    middle,
+    '颜色值用哪个格式',
+  ])
+  expect(splitRecallIntents(middle)).toEqual([])
+  expect(splitRecallIntents('Read queue(pop(topic, id), limit), then call notify(team, target)')).toEqual([
+    'Read queue(pop(topic, id), limit)',
+    'then call notify(team, target)',
+  ])
+})
+
+it.each([
+  'read(cache("a),b", flags), fallback)',
+  "save(match('what\\'s next?), still here', mode), result)",
+  'send(`a\\`); b`, options)',
+  'show(format("input\\\\", x), "同时；并且，另外")',
+  'emit("(", "；", inner(team, user))',
+])('keeps the entire quoted example %s in the same query', (call) => {
+  const change = '保留 ' + call + ' 的行为'
+  expect(splitRecallIntents(change + '，检查兼容条件')).toEqual([change, '检查兼容条件'])
+})
+
+it('counts the outer arguments in Unicode code points and includes exactly 512', () => {
+  const args = 'f(x), ' + '🧭'.repeat(506)
+  expect([...args]).toHaveLength(512)
+  const within = 'Update draw(' + args + ')'
+  expect(splitRecallIntents(within + ', keep labels')).toEqual([within, 'keep labels'])
+  expect(splitRecallIntents('Update draw(' + args + 'x), keep labels')).toEqual([
+    'Update draw(f(x)',
+    '🧭'.repeat(506) + 'x)',
+    'keep labels',
+  ])
+})
+
+it('keeps malformed calls and ordinary parentheses on the normal splitting path', () => {
+  expect(splitRecallIntents('Review note("unfinished, keep the timeline)')).toContain('keep the timeline)')
+  expect(splitRecallIntents('Review load(keys,\r\nkeep order)')).toContain('keep order)')
+  expect(splitRecallIntents('Check rows(load(a, b), fallback; preserve empty entries')).toContain(
+    'preserve empty entries',
+  )
+  expect(splitRecallIntents('Allow both (verify totals, save the receipt)')).toEqual([
+    'Allow both (verify totals',
+    'save the receipt)',
+  ])
+  const span = 'Keep `show(a,b), refresh()` and write(join(x,y), label)'
+  expect(splitRecallIntents(span + '；keep logs')).toEqual([span, 'keep logs'])
+})
