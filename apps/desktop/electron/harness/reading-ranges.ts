@@ -19,12 +19,18 @@ export function suggestReadingRanges(lines: readonly string[], read: Page, objec
       if (Buffer.byteLength(JSON.stringify(text)) <= 39_900) pages.push({ startLine, limit, text })
     }
   }
-  const matches = rankMemoryByRelevance(pages, objective.slice(0, 2048), (p) => p.text).map(({ item }) => item)
+  // Repeated source blocks must not consume every slot, so keep the best page per exact text.
+  const matches = rankMemoryByRelevance(pages, objective.slice(0, 2048), (p) => p.text, {
+    distinctBy: (p) => p.text,
+  }).map(({ item }) => item)
   if (!matches.length) return []
   const adjacent =
     pages.find((page) => page.startLine === next) ??
     pages.find((page) => page.startLine + page.limit === read.startLine)
+  // The adjacent page keeps its exact coordinates even when a higher-ranked page repeats its text.
   const chosen =
-    pages.length > 3 && adjacent ? [adjacent, ...matches.filter((page) => page !== adjacent)] : matches
+    pages.length > 3 && adjacent
+      ? [adjacent, ...matches.filter((page) => page !== adjacent && page.text !== adjacent.text)]
+      : matches
   return chosen.slice(0, 3).map(({ startLine, limit }) => ({ startLine, limit }))
 }
