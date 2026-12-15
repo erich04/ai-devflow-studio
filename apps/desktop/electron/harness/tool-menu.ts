@@ -69,6 +69,8 @@ export function toolMenu(names: string[], fileCount: number, preferPlan = false)
 // A projected tool result needs an immediately usable reader. Only expose
 // the host-registered reader from the existing menu, never its siblings.
 export const codingOutputProjection = 'coding_output_limit'
+export const taskBudgetProjection = 'coding_task_budget'
+export type ListingReason = typeof codingOutputProjection | typeof taskBudgetProjection
 export function withHistoryReader(
   visible: ReadOnlyFunctionDefinition[],
   registered: readonly ReadOnlyFunctionDefinition[],
@@ -120,7 +122,8 @@ export function offeredTools(session: NativeCodingSession, tools: ReadOnlyFuncti
   const offered = tools.filter((t) => !families.has(t.function.name))
   for (const key of loaded) offered.push(...tools.filter((t) => families.get(t.function.name) === key))
   // executeBatch rebuilds the menu from the saved session, including on resume.
-  return session.compactions?.at(-1)?.projection?.receipt.reason === codingOutputProjection
+  const reason = session.compactions?.at(-1)?.projection?.receipt.reason
+  return reason === codingOutputProjection || reason === taskBudgetProjection
     ? withHistoryReader(offered, tools)
     : offered
 }

@@ -13,11 +13,12 @@ import {
   parseNativeCodingSession,
   updateNativeCodingSession,
 } from '../native-coding-session'
-import { codingHistory, codingProjection, runtimeStateMarker } from '../native-coding-context'
+import { codingHistory, codingProjection, runtimeStateMarker, withRuntimeState } from '../native-coding-context'
 import { codingRequestBudget } from './capacity'
 import { planDelivery } from './delivery-budget'
 import { offeredTools } from './tool-menu'
 import { recoverToolOutput } from './tool-output'
+import { fitTaskBudget } from './task-budget'
 
 const now = '2026-12-15T12:00:00.000Z'
 const model = 'deepseek-flash'
@@ -120,6 +121,147 @@ function scenario() {
   return { provider, session, request, tight, retry }
 }
 afterEach(() => vi.unstubAllEnvs())
+
+function ordinaryTurn() {
+  const { session, request, provider } = scenario()
+  session.transcript.pop()
+  const state = JSON.stringify({ counters: { remaining: 17 } })
+  request.messages = withRuntimeState(session.transcript, state)
+  request.maxOutputTokens = 2048
+  session.attempts.length = 0
+  session.invalidToolBatches = 0
+  const plan = planDelivery(session, [session], clock)
+  const bytes = requestInputTokenBound(JSON.stringify(request))
+  plan.remainingTokens = bytes - 6000
+  const tryFit = (registered = request.tools) =>
+    fitTaskBudget(session, provider, request, plan, {
+      serialized: JSON.stringify(request),
+      originalOutput: 8192,
+      registered,
+    })
+  return { session, request, provider, plan, tryFit, bytes }
+}
+
+it('fits a shortfall on the last call while keeping the latest group, source and dynamic tool state intact', () => {
+  const { session, request, plan, tryFit } = ordinaryTurn()
+  plan.steps = 1
+  const reader = request.tools.pop()!
+  const menu = { ...reader, function: { ...reader.function, name: 'load_tools' } }
+  request.tools.push(menu)
+  const catalog = [...request.tools, reader]
+  const prior = structuredClone({ session, request })
+  expect(tryFit()).toBeUndefined()
+  const next = tryFit(catalog)!
+  expect(next.local.receipt.compactedToolResults).toBe(3)
+  expect(next.request.messages.slice(-3)).toEqual(request.messages.slice(-3))
+  expect(next.request.messages.slice(3, 5)).toEqual(request.messages.slice(3, 5))
+  expect(next.serialized).toBe(
+    JSON.stringify({
+      ...request,
+      tools: catalog,
+      messages: next.request.messages,
+      maxOutputTokens: next.request.maxOutputTokens,
+    }),
+  )
+  expect(requestInputTokenBound(next.serialized) + next.request.maxOutputTokens).toBeLessThanOrEqual(
+    plan.remainingTokens!,
+  )
+  expect({ session, request }).toEqual(prior)
+  session.compactions.push(codingProjection(session, next.local, 'last'))
+  expect(offeredTools(session, catalog)).toEqual(catalog)
+  expect(codingHistory(session).at(-1)).toEqual(session.transcript.at(-1))
+})
+
+it('retains a text-only assistant message with its separate wire-only runtime state', () => {
+  const { session, request, tryFit } = ordinaryTurn()
+  const assistant = { role: 'assistant' as const, content: 'I will check the caller.' }
+  session.transcript.push(assistant)
+  request.messages = withRuntimeState(session.transcript, '{"remaining":2}')
+  const next = tryFit()
+  expect(next?.request.messages.slice(-2)).toEqual(request.messages.slice(-2))
+  expect(next?.local.messages.at(-1)).toEqual(assistant)
+  session.compactions.push(codingProjection(session, next!.local, 'tail'))
+  expect(codingHistory(session).at(-1)).toEqual(assistant)
+})
+
+it('leaves a full request at the exact peak charge unchanged despite inverse rounding', () => {
+  const { request, plan, tryFit } = ordinaryTurn()
+  request.systemPrompt += 'x'.repeat(183616 - Buffer.byteLength(JSON.stringify(request)))
+  expect(requestInputTokenBound(JSON.stringify(request))).toBe(191808)
+  plan.remainingTokens = 400000
+  plan.remainingUsd = 0.06
+  expect(!!tryFit()).toBe(false)
+  plan.remainingUsd -= 0.0000003
+  expect(tryFit()?.local.receipt.compactedToolResults).toBe(3)
+})
+
+it('only shortens an unaffordable minimum, rechecking the reader size and the actual policy', () => {
+  const { plan, bytes, provider, request, tryFit } = ordinaryTurn()
+  plan.remainingTokens = bytes + 2048
+  expect(tryFit()).toBeUndefined()
+  plan.remainingTokens--
+  expect(tryFit()?.request.maxOutputTokens).toBe(8192)
+  const reader = request.tools.pop()!
+  request.tools.push({ ...reader, function: { ...reader.function, name: 'load_tools' } })
+  expect(
+    tryFit([...request.tools, { ...reader, function: { ...reader.function, description: 'x'.repeat(22000) } }]),
+  ).toBeUndefined()
+  request.tools.push(reader)
+  const fit = tryFit()!
+  const bound = requestInputTokenBound(fit.serialized)
+  plan.remainingTokens = bound + 2444
+  expect(tryFit()?.request.maxOutputTokens).toBe(2444)
+  plan.remainingTokens = bound + 2047
+  expect(tryFit()).toBeUndefined()
+  plan.remainingTokens = bytes
+  provider.resolveRequestPolicy = (r) => ({ ...policy(r), capability: 'compatible-unverified' })
+  expect(tryFit()).toBeUndefined()
+  provider.resolveRequestPolicy = (r) => ({
+    ...policy(r),
+    dispatchRemaining: { bytes: 1000, calls: 2, previousBytes: 0 },
+  })
+  expect(tryFit()).toBeUndefined()
+  provider.resolveRequestPolicy = (r) => ({
+    ...policy(r),
+    maxOutputTokens: r.maxOutputTokens === 2048 ? 2048 : 4000,
+  })
+  expect(tryFit()).toBeUndefined()
+})
+
+it('rejects altered tool tails, incomplete accounts and mixed or disabled scopes', () => {
+  const { session, plan, tryFit, request } = ordinaryTurn()
+  const clean = { ...plan }
+  for (const patch of [
+    { pendingSettlement: true },
+    { steps: 0 },
+    { local: true },
+    { remainingTokens: null },
+    { remainingUsd: null },
+    { prices: null },
+  ]) {
+    Object.assign(plan, patch)
+    expect(tryFit()).toBeUndefined()
+    Object.assign(plan, clean)
+  }
+  for (const flag of ['DEVFLOW_LONG_CONTENT_ENABLED', 'DEVFLOW_STEP_RECOVERY_ENABLED']) {
+    vi.stubEnv(flag, '0')
+    expect(tryFit()).toBeUndefined()
+    vi.unstubAllEnvs()
+  }
+  session.mode = 'fast'
+  expect(tryFit()).toBeUndefined()
+  session.mode = 'agent'
+  expect(tryFit()).toBeDefined()
+  const tail = request.messages.at(-1)!
+  if (tail.role !== 'tool') throw Error('Expected a tool result')
+  request.messages[request.messages.length - 1] = { ...tail, tool_call_id: 'other' }
+  expect(tryFit()).toBeUndefined()
+  request.messages[request.messages.length - 1] = {
+    ...tail,
+    content: JSON.stringify({ error: true, devflowRuntimeState: { step: 1 } }),
+  }
+  expect(tryFit()).toBeUndefined()
+})
 
 it('keeps the whole request if the larger response and a follow-up both fit', () => {
   const { session, request, retry } = scenario()

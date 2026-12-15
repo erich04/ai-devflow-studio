@@ -8,9 +8,10 @@ import { childPrompt, childRole, focusDelegatedEdit } from './native-coding-dele
 import { modelExecutionRollout, nextHarnessTurn } from '@ai-devflow/shared'
 import { deferCodingSummary, preserveCodingResults, warmCodingPrefix } from './harness/context-priority'
 import { focusSearchTurn } from './harness/search-turn'
-import { planDelivery, fitWireOutput } from './harness/delivery-budget'
+import { planDelivery } from './harness/delivery-budget'
 import { expandedAuthorRequest } from './harness/author-output'
 import { recoverToolOutput } from './harness/tool-output'
+import { fitTaskBudget, fitTurnOutput } from './harness/task-budget'
 import { pendingCodingPermission } from './harness/permissions'
 import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './harness/policy'
 import { editOutcome, fileEditGroup, isObservation, recordCodingProgress, rereadsUnchangedEdit } from './harness/progress'
@@ -575,7 +576,7 @@ export class NativeCodingLoop {
           { warm, delivery: session.parent || session.privateAcceptanceFor ? undefined : delivery.advice })
         const context: CodingContext = planning ? { request: { ...planning.request, messages: planning.repair || planning.freshCaseDraft ? planning.request.messages : continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions } }
           : recovery ?? prepareCoding()
-        const request: NativeConversationRequest = context.request
+        let request: NativeConversationRequest = context.request
         const maxOutput = provider.resolveRequestPolicy?.(request).maxOutputTokens ?? request.maxOutputTokens ?? 8192
         request.maxOutputTokens = context.compact ? Math.min(maxOutput, request.maxOutputTokens ?? 4096) : maxOutput
         validateNativeHistory(request.messages)
@@ -590,10 +591,14 @@ export class NativeCodingLoop {
         }
         let serialized = expanded?.serialized ?? recovery?.serialized ?? provider.serializeNativeRequest(request)
         if (session.taskBudget && !planning && !recovery && !context.compact) {
-          const output = fitWireOutput(delivery, serialized, request.maxOutputTokens)
-          if (output < request.maxOutputTokens) {
-            request.maxOutputTokens = output
-            serialized = provider.serializeNativeRequest(request)
+          serialized = fitTurnOutput(delivery, provider, request, serialized)
+          const fitted = !context.local && fitTaskBudget(session, provider, request, delivery, {
+            serialized, originalOutput: maxOutput, registered: this.host.tools.definitions,
+          })
+          if (fitted) {
+            request = fitted.request
+            serialized = fitted.serialized
+            context.local = fitted.local
           }
         }
         // The final wire body includes runtime hints, selected strategy, tools and the
