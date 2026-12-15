@@ -129,18 +129,28 @@ function affordableOutput(plan: ReturnType<typeof planDelivery>, inputBound: num
   return Math.floor(Math.min(tokens, cost))
 }
 
+// Used only for the ordinary request after its normal output fit. A missing
+// or incomplete account cannot justify changing the visible coding history.
+export function singleOutputLimit(plan: ReturnType<typeof planDelivery>, wire: string) {
+  if (plan.local || plan.steps < 1 || plan.pendingSettlement) return
+  return affordableOutput(plan, requestInputTokenBound(wire), 1)
+}
+
 // An optional increase needs room for a second call of equal size. Unlike
 // ordinary dispatch, neither a one-turn fallback nor a minimum is appropriate.
 export function pairedOutputLimit(plan: ReturnType<typeof planDelivery>, wire: string) {
-  if (plan.local || plan.steps < 2 || plan.pendingSettlement || (plan.advice && plan.advice.estimatedCalls < 2)) return
+  if (plan.local || plan.steps < 2 || plan.pendingSettlement || (plan.advice && plan.advice.estimatedCalls < 2))
+    return
   return affordableOutput(plan, requestInputTokenBound(wire), 2)
 }
+
+export const minimumCodingOutput = 2048
 
 // Keep room for a subsequent submission when the same wire size would fit
 // twice. This can only lower the requested output; never change a grant or
 // pretend that an unaffordable minimum has been admitted.
 export function fitCodingOutput(plan: ReturnType<typeof planDelivery>, inputBound: number, requested: number) {
-  const minimum = Math.min(2048, requested)
+  const minimum = Math.min(minimumCodingOutput, requested)
   const pair = plan.steps > 1 ? affordableOutput(plan, inputBound, 2) : undefined
   const share = pair !== undefined && pair >= minimum ? pair : affordableOutput(plan, inputBound, 1)
   return share === undefined ? requested : Math.min(requested, Math.max(minimum, share))

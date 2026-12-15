@@ -11,6 +11,7 @@ import { focusSearchTurn } from './harness/search-turn'
 import { planDelivery, fitWireOutput } from './harness/delivery-budget'
 import { expandedAuthorRequest } from './harness/author-output'
 import { recoverToolOutput } from './harness/tool-output'
+import { fitTaskBudget } from './harness/task-budget'
 import { pendingCodingPermission } from './harness/permissions'
 import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './harness/policy'
 import { editOutcome, fileEditGroup, isObservation, recordCodingProgress, rereadsUnchangedEdit } from './harness/progress'
@@ -575,7 +576,7 @@ export class NativeCodingLoop {
           { warm, delivery: session.parent || session.privateAcceptanceFor ? undefined : delivery.advice })
         const context: CodingContext = planning ? { request: { ...planning.request, messages: planning.repair || planning.freshCaseDraft ? planning.request.messages : continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions } }
           : recovery ?? prepareCoding()
-        const request: NativeConversationRequest = context.request
+        let request: NativeConversationRequest = context.request
         const maxOutput = provider.resolveRequestPolicy?.(request).maxOutputTokens ?? request.maxOutputTokens ?? 8192
         request.maxOutputTokens = context.compact ? Math.min(maxOutput, request.maxOutputTokens ?? 4096) : maxOutput
         validateNativeHistory(request.messages)
@@ -594,6 +595,14 @@ export class NativeCodingLoop {
           if (output < request.maxOutputTokens) {
             request.maxOutputTokens = output
             serialized = provider.serializeNativeRequest(request)
+          }
+          const fitted = !context.local && fitTaskBudget(session, provider, request, delivery, {
+            serialized, originalOutput: maxOutput, registered: this.host.tools.definitions,
+          })
+          if (fitted) {
+            request = fitted.request
+            serialized = fitted.serialized
+            context.local = fitted.local
           }
         }
         // The final wire body includes runtime hints, selected strategy, tools and the
