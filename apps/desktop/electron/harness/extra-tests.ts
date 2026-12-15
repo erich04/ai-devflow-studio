@@ -127,7 +127,7 @@ export function testScope(command: string) {
 export function eligibleNewTest(command: string, path: string) {
   const selection = testSelection(command)
   if (!selection || !safePath(path)) return false
-  return patternFor(selection.runner).test(path) && appendable(selection.runner, path)
+  return automaticTest(selection.runner, path) && appendable(selection.runner, path)
 }
 
 // Minitest can ship test_task.rb as build tooling under its load path.
@@ -136,8 +136,11 @@ export function isMinitestLibraryFile(runner: Runner, path: string) {
   return (runner === 'ruby' || runner === 'minitest') && /^vendor\/minitest\/lib\//iu.test(path)
 }
 
+function automaticTest(runner: Runner, path: string) {
+  return patternFor(runner).test(path.trimEnd()) && !isMinitestLibraryFile(runner, path)
+}
+
 function appendable(runner: Runner, path: string) {
-  if (isMinitestLibraryFile(runner, path)) return false
   if (runner === 'unittest') return safePython(path)
   return runner !== 'node' || /\.[cm]?[jt]s$/u.test(path)
 }
@@ -195,7 +198,7 @@ export function extendedTestPlan(
   const seen = new Set(baseline.map((file) => file.path.toLowerCase()))
   const paths: string[] = []
   for (const { path, size } of current) {
-    if (original.has(path) || !patternFor(selection.runner).test(path.trimEnd())) continue
+    if (original.has(path) || !automaticTest(selection.runner, path)) continue
     if (
       !safePath(path) ||
       seen.has(path.toLowerCase()) ||
@@ -239,7 +242,7 @@ export async function unverifiedNewTests(
     .filter(
       (item) =>
         item.kind === 'create' &&
-        patternFor(original.runner).test(item.path.trimEnd()) &&
+        automaticTest(original.runner, item.path) &&
         !original.files.includes(item.path),
     )
     .map((item) => item.path)
