@@ -16,7 +16,7 @@ export const runtimeStateMarker = '[DevFlow runtime state]\n'
 export const runtimeStateKey = 'devflowRuntimeState'
 // Provider prefix caches reuse only an unchanged leading sequence, so per-call state goes after the history.
 // Appending to the final user/tool content avoids opening a new user turn, which would drop Thinking history.
-function withRuntimeState(messages: NativeToolMessage[], state: string | undefined): NativeToolMessage[] {
+export function withRuntimeState(messages: NativeToolMessage[], state: string | undefined): NativeToolMessage[] {
   if (state === undefined) return messages
   const last = messages.at(-1)!
   if (last.role === 'assistant') return [...messages, { role: 'user', content: runtimeStateMarker + state }]

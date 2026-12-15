@@ -624,99 +624,114 @@ it('reserves a larger second turn only for a metered tool cutoff and still stops
   }
 })
 
-it('retrieves an old folded listing after a metered stop through the same registered tool menu', async () => {
-  const { store } = await sessionStore()
-  const lookup = json(200, {
-    choices: [
-      {
-        finish_reason: 'tool_calls',
-        message: {
-          role: 'assistant',
-          content: null,
-          tool_calls: [
-            {
-              type: 'function',
-              id: 'restore',
-              function: { name: 'read_history', arguments: '{"toolCallId":"old"}' },
-            },
-          ],
-        },
-      },
-    ],
-    usage: {
-      prompt_tokens: 500,
-      prompt_cache_hit_tokens: 0,
-      prompt_cache_miss_tokens: 500,
-      completion_tokens: 50,
-      total_tokens: 550,
-    },
-  })
-  const network = scripted([meteredStop(8192), lookup, blocked()])
-  const { provider, reservations } = deepSeek(network.fetcher)
-  const resolve = provider.resolveRequestPolicy!
-  provider.resolveRequestPolicy = (input) => ({
-    ...resolve({ ...input, maxOutputTokens: input.maxOutputTokens ?? 8192 }),
-    // One uncompressed call will fit after the stop, but two will not.
-    dispatchRemaining: {
-      calls: 5 - network.sent.length,
-      bytes: network.sent.length ? 55_000 : 120_000,
-      previousBytes: 0,
-    },
-  })
-  const tools: CodingLoopTools = {
-    definitions: ['write_file', 'load_tools', 'read_history'].map((name) => ({
-      type: 'function',
-      function: {
-        name,
-        description: '',
-        parameters: { type: 'object', properties: { toolCallId: { type: 'string', maxLength: 160 } }, required: [], additionalProperties: false },
-      },
-    })),
-    effects: { write_file: 'write', read_history: 'read', load_tools: 'read' },
-    async execute(name, args, ctx) {
-      if (name !== 'read_history') throw new Error('Unexpected tool')
-      return archivedToolResult(ctx.session.transcript, args.toolCallId, 0, 80)
-    },
-  }
-  try {
-    await mutateNativeCodingSession(store, 'session', (draft) => {
-      draft.taskBudget = meteredGrant
-      for (const id of ['old', 'recent']) {
-        const name = 'glob_files',
-          result = { files: [id === 'old' ? 'source.ts' + 'x'.repeat(32_000) : 'other.ts'] }
-        draft.transcript.push(
-          {
+it.each(['direct', 'deferred'])(
+  'retrieves just the old listing after a metered stop with a %s reader',
+  async (menu) => {
+    const { store } = await sessionStore()
+    const lookup = json(200, {
+      choices: [
+        {
+          finish_reason: 'tool_calls',
+          message: {
             role: 'assistant',
             content: null,
-            tool_calls: [{ type: 'function', id, function: { name, arguments: '{}' } }],
+            tool_calls: [
+              {
+                type: 'function',
+                id: 'restore',
+                function: { name: 'read_history', arguments: '{"toolCallId":"old"}' },
+              },
+            ],
           },
-          { role: 'tool', tool_call_id: id, content: JSON.stringify(result) },
-        )
-        draft.toolReceipts.push({
-          id,
+        },
+      ],
+      usage: {
+        prompt_tokens: 500,
+        prompt_cache_hit_tokens: 0,
+        prompt_cache_miss_tokens: 500,
+        completion_tokens: 50,
+        total_tokens: 550,
+      },
+    })
+    const network = scripted([meteredStop(8192), lookup, blocked()])
+    const { provider, reservations } = deepSeek(network.fetcher)
+    const resolve = provider.resolveRequestPolicy!
+    provider.resolveRequestPolicy = (input) => ({
+      ...resolve({ ...input, maxOutputTokens: input.maxOutputTokens ?? 8192 }),
+      // One uncompressed call will fit after the stop, but two will not.
+      dispatchRemaining: {
+        calls: 5 - network.sent.length,
+        bytes: network.sent.length ? 55_000 : 200_000,
+        previousBytes: 0,
+      },
+    })
+    const tools: CodingLoopTools = {
+      definitions: ['write_file', ...(menu === 'deferred' ? ['load_tools'] : []), 'read_history'].map((name) => ({
+        type: 'function',
+        function: {
           name,
-          objectiveVersion: 1,
-          input: {},
-          inputDigest: 'a'.repeat(64),
-          effect: 'read',
-          status: 'completed',
-          result,
-        })
-      }
-    })
-    const result = await new NativeCodingLoop({ store, provider, tools }).runBatch('session')
-    expect(reservations.slice(0, 2).map((r) => r.maxOutputTokens)).toEqual([8192, 16384])
-    expect(result.compactions.map((c) => c.projection?.receipt.reason)).toEqual(['coding_output_limit'])
-    expect(result.toolReceipts.at(-1)).toMatchObject({
-      id: 'restore',
-      status: 'completed',
-      result: { toolCallId: 'old', content: expect.stringContaining('source.ts') },
-    })
-    expect(result).toMatchObject({ status: 'paused', pauseReason: 'scripted stop', steps: 3 })
-  } finally {
-    await store.close()
-  }
-})
+          description: '',
+          parameters: {
+            type: 'object',
+            properties: { toolCallId: { type: 'string', maxLength: 160 } },
+            required: [],
+            additionalProperties: false,
+          },
+        },
+      })),
+      effects: { write_file: 'write', read_history: 'read', load_tools: 'read' },
+      async execute(name, args, ctx) {
+        if (name !== 'read_history') throw new Error('Unexpected tool')
+        return archivedToolResult(ctx.session.transcript, args.toolCallId, 0, 80)
+      },
+    }
+    try {
+      await mutateNativeCodingSession(store, 'session', (draft) => {
+        draft.taskBudget = meteredGrant
+        for (const id of ['old', 'source', 'recent']) {
+          const name = id === 'source' ? 'read_file' : 'glob_files'
+          const result =
+            id === 'source'
+              ? { path: 'source.ts', content: 'x'.repeat(3600) }
+              : { files: [id === 'old' ? 'source.ts' + 'x'.repeat(32_000) : 'other.ts'] }
+          draft.transcript.push(
+            {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{ type: 'function', id, function: { name, arguments: '{}' } }],
+            },
+            { role: 'tool', tool_call_id: id, content: JSON.stringify(result) },
+          )
+          draft.toolReceipts.push({
+            id,
+            name,
+            objectiveVersion: 1,
+            input: {},
+            inputDigest: 'a'.repeat(64),
+            effect: 'read',
+            status: 'completed',
+            result,
+          })
+        }
+      })
+      const result = await new NativeCodingLoop({ store, provider, tools }).runBatch('session')
+      expect(reservations.slice(0, 2).map((r) => r.maxOutputTokens)).toEqual([8192, 16384])
+      expect(result.compactions[0]?.attemptId).toBe(result.attempts[1]?.id)
+      expect(result.compactions[0]?.projection?.receipt).toMatchObject({
+        reason: 'coding_output_limit',
+        compactedToolResults: 1,
+      })
+      expect(result.toolReceipts.at(-1)).toMatchObject({
+        id: 'restore',
+        status: 'completed',
+        result: { toolCallId: 'old', content: expect.stringContaining('source.ts') },
+      })
+      expect(result).toMatchObject({ status: 'paused', pauseReason: 'scripted stop', steps: 3 })
+    } finally {
+      await store.close()
+    }
+  },
+)
 
 it('does not loop on repeated output stops or attempt to work around a provider filter', async () => {
   const { session, sent } = await runWith([stoppedTool('length'), stoppedTool('length'), blocked()])

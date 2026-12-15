@@ -369,12 +369,13 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
       throw new Error('Model admission cannot be reverted')
     if (previous.attempts.some((attempt, index) => attempt.pendingAdmission && !['started', 'not_sent'].includes(session.attempts[index]!.status)))
       throw new Error('Model response before admission')
-    if (previous.attempts.some((attempt, index) => attempt.status !== 'started' && attempt.unbilledResponse !== session.attempts[index]?.unbilledResponse))
-      throw new Error('Model billing evidence is immutable')
-    if (previous.attempts.some((attempt, index) => attempt.status !== 'started' && attempt.toolOutputTruncated !== session.attempts[index]?.toolOutputTruncated))
-      throw new Error('Cannot change a recorded coding output cutoff')
-    if (previous.attempts.some((attempt, index) => attempt.status !== 'started' && attempt.fastTurn !== session.attempts[index]?.fastTurn))
-      throw new Error('Fast decision is immutable')
+    for (const [index, attempt] of previous.attempts.entries()) {
+      if (attempt.status === 'started') continue
+      const recorded = session.attempts[index]
+      if (attempt.unbilledResponse !== recorded?.unbilledResponse) throw new Error('Model billing evidence is immutable')
+      if (attempt.toolOutputTruncated !== recorded?.toolOutputTruncated) throw new Error('Cannot change a recorded coding output cutoff')
+      if (attempt.fastTurn !== recorded?.fastTurn) throw new Error('Fast decision is immutable')
+    }
     if (['completed', 'cancelled', 'failed'].includes(previous.status)) {
       // A late bill/receipt is still a fact, but cannot revive execution or alter its transcript.
       const execution = (record: NativeCodingSession) => {

@@ -15,7 +15,7 @@ import {
 } from '../native-coding-session'
 import { codingHistory, codingProjection, runtimeStateMarker } from '../native-coding-context'
 import { codingRequestBudget } from './capacity'
-import { fitWireOutput, planDelivery } from './delivery-budget'
+import { planDelivery } from './delivery-budget'
 import { offeredTools } from './tool-menu'
 import { recoverToolOutput } from './tool-output'
 
@@ -116,7 +116,7 @@ function scenario() {
       usage.inputTokens + usage.outputTokens + 2 * (requestInputTokenBound(wire) + 6000)
   }
   const retry = (plan = planDelivery(session, [session], clock)) =>
-    recoverToolOutput(session, provider, request, plan, fitWireOutput(plan, wire, 8192))
+    recoverToolOutput(session, provider, request, plan)
   return { provider, session, request, tight, retry }
 }
 afterEach(() => vi.unstubAllEnvs())
@@ -125,7 +125,7 @@ it('keeps the whole request if the larger response and a follow-up both fit', ()
   const { session, request, retry } = scenario()
   const original = structuredClone({ session, request })
   const next = retry()
-  expect(next?.maxOutputTokens).toBe(16384)
+  expect(next?.request.maxOutputTokens).toBe(16384)
   expect(next?.local).toBeUndefined()
   expect(next?.serialized).toBe(JSON.stringify({ ...request, maxOutputTokens: 16384 }))
   expect({ session, request }).toEqual(original)
@@ -137,19 +137,19 @@ it('folds just the old successful listings and replays the saved projection with
   session.toolReceipts[4]!.result = { denied: true }
   const original = structuredClone({ session, request })
   const next = retry()!
-  expect(next?.maxOutputTokens).toBeGreaterThan(8192)
+  expect(next?.request.maxOutputTokens).toBeGreaterThan(8192)
   expect(next.local?.receipt.compactedToolResults).toBe(2)
-  const folded = next.messages.flatMap((m, i) =>
+  const folded = next.request.messages.flatMap((m, i) =>
     m.role === 'tool' && m.content !== request.messages[i]!.content ? [JSON.parse(m.content).toolCallId] : [],
   )
   expect(folded).toEqual(['t0', 't3'])
-  expect(next.messages.at(-1)).toEqual(request.messages.at(-1))
+  expect(next.request.messages.at(-1)).toEqual(request.messages.at(-1))
   expect({ session, request }).toEqual(original)
   expect(next.serialized).toBe(
-    JSON.stringify({ ...request, messages: next.messages, maxOutputTokens: next.maxOutputTokens }),
+    JSON.stringify({ ...request, messages: next.request.messages, maxOutputTokens: next.request.maxOutputTokens }),
   )
   session.compactions.push(codingProjection(session, next.local!, 'retry'))
-  expect(codingHistory(session)).toEqual([...next.messages.slice(0, -1), session.transcript.at(-1)])
+  expect(codingHistory(session)).toEqual([...next.request.messages.slice(0, -1), session.transcript.at(-1)])
   expect(session.transcript).toEqual(original.session.transcript)
 })
 
@@ -162,15 +162,15 @@ it('prices the existing history reader and restores it on resume without opening
   const catalog = [...request.tools, reader, status]
   expect(offeredTools(session, catalog)).toEqual(request.tools)
   const attempt = (tools: typeof catalog) =>
-    recoverToolOutput(session, provider, request, planDelivery(session, [session], clock), 8192, tools)
-  expect(attempt(catalog)?.tools).toEqual(request.tools)
+    recoverToolOutput(session, provider, request, planDelivery(session, [session], clock), tools)
+  expect(attempt(catalog)?.request.tools).toEqual(request.tools)
   tight()
   expect(attempt(request.tools)).toBeUndefined()
   const expanded = attempt(catalog)!
-  expect(expanded?.tools).toEqual([...request.tools, reader])
-  expect(JSON.parse(expanded.serialized).tools).toEqual(expanded.tools)
+  expect(expanded?.request.tools).toEqual([...request.tools, reader])
+  expect(JSON.parse(expanded.serialized).tools).toEqual(expanded.request.tools)
   session.compactions.push(codingProjection(session, expanded.local!, 'pending'))
-  expect(offeredTools(session, catalog)).toEqual(expanded.tools)
+  expect(offeredTools(session, catalog)).toEqual(expanded.request.tools)
   expect(offeredTools(session, request.tools)).toEqual(request.tools)
 })
 
@@ -179,8 +179,8 @@ it('fits the actual serialized body to both token and peak price limits', () => 
   const plan = planDelivery(session, [session], clock)
   plan.remainingTokens = 2 * (requestInputTokenBound(JSON.stringify(request)) + 12345)
   const next = retry(plan)!
-  expect(next.maxOutputTokens).toBe(12344)
-  expect(requestInputTokenBound(next.serialized) + next.maxOutputTokens).toBe(plan.remainingTokens / 2)
+  expect(next.request.maxOutputTokens).toBe(12344)
+  expect(requestInputTokenBound(next.serialized) + next.request.maxOutputTokens!).toBe(plan.remainingTokens / 2)
   plan.remainingUsd = 0.001
   expect(retry(plan)).toBeUndefined()
 })
@@ -219,6 +219,16 @@ it('keeps the ordinary limit for pending, incomplete or stale cost and time evid
   a.usage!.outputTokens = 8192
   session.objectiveVersion++
   expect(retry()).toBeUndefined()
+})
+
+it('declines growth that would push an otherwise fitting correction over the summary threshold', () => {
+  const { provider, request, retry } = scenario()
+  request.tools.pop()
+  const tokens = codingRequestBudget(provider, request).tokens
+  provider.resolveRequestPolicy = (r) => ({ ...policy(r), contextTokens: 16384 + 8000 + Math.ceil(tokens * 1.1) })
+  expect(codingRequestBudget(provider, request).tokenPressure).toBe('normal')
+  expect(codingRequestBudget(provider, { ...request, maxOutputTokens: 16384 }).tokenPressure).toBe('soft')
+  expect(Boolean(retry())).toBe(false)
 })
 
 it('leaves the fallback intact on a limited provider, changed role or validation error', () => {

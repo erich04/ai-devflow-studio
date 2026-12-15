@@ -28,7 +28,7 @@ import { AgentProviderRequestError, redactSensitiveText, evaluateToolTimeoutDeci
 import type { LocalStore } from './local-store'
 import { codingDigest, type CodingCandidateWorkspace, type CodingRevision } from './coding-candidate-workspace'
 import { unresolvedModelAttempt, updateNativeCodingSession, type NativeCodingSession, type CodingModelAttempt, type CodingModelRetry, type CodingToolReceipt } from './native-coding-session'
-import { codingContext, codingHistory, codingProjection, codingSummaryFallback } from './native-coding-context'
+import { codingContext, codingHistory, codingProjection, codingSummaryFallback, withRuntimeState, type CodingContext } from './native-coding-context'
 import { IndependentCoverageMismatch, fixtureSelectionFromResponse, fixtureChecksFromResponse, independentCheckRequest, independentCheckSourceDigest, independentChecksFromResponse, currentIndependentChecks, currentApprovedVerification, needsIndependentChecks, type FrozenIndependentChecks } from './native-coding-independent-verification'
 import { NoFixtureChangeWitness, FixtureCaseCorrection, InvalidFixtureDraft } from './native-coding-fixture-cases'
 import { selectionProblem } from './harness/coverage-repair'
@@ -548,7 +548,14 @@ export class NativeCodingLoop {
         const idleMs = previousAttempt ? Date.parse(this.now()) - Date.parse(previousAttempt.completedAt ?? previousAttempt.createdAt) : 0
         const cold = idleMs >= (this.host.ttl?.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS)
         const warm = warmCodingPrefix(session, cold)
-        if (!planning && (cold || collapse.enabled)) {
+        // A general transport fold may hide code the failed edit still needs.
+        // Try a listings-only correction before ordinary compaction or summary.
+        const recovery = !planning && session.taskBudget && previousAttempt?.toolOutputTruncated
+          ? recoverToolOutput(session, provider, { ...normalInput,
+              messages: withRuntimeState(codingHistory(session), JSON.stringify({ ...runtimeState, delivery: delivery.advice })),
+            }, delivery, this.host.tools.definitions)
+          : undefined
+        if (!planning && !recovery && (cold || collapse.enabled)) {
           const active = codingHistory(session)
           const budget = collapse.enabled ? codingRequestBudget(provider, { ...normalInput, messages: active }) : undefined
           const atWindow = budget && budget.tokenPressure !== 'normal' && !deferCodingSummary(budget, warm)
@@ -566,8 +573,8 @@ export class NativeCodingLoop {
         }
         const prepareCoding = () => codingContext(session, provider, normalInput, JSON.stringify(runtimeState),
           { warm, delivery: session.parent || session.privateAcceptanceFor ? undefined : delivery.advice })
-        const context = planning ? { request: { ...planning.request, messages: planning.repair || planning.freshCaseDraft ? planning.request.messages : continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions }, compact: undefined, local: undefined }
-          : prepareCoding()
+        const context: CodingContext = planning ? { request: { ...planning.request, messages: planning.repair || planning.freshCaseDraft ? planning.request.messages : continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions } }
+          : recovery ?? prepareCoding()
         const request: NativeConversationRequest = context.request
         const maxOutput = provider.resolveRequestPolicy?.(request).maxOutputTokens ?? request.maxOutputTokens ?? 8192
         request.maxOutputTokens = context.compact ? Math.min(maxOutput, request.maxOutputTokens ?? 4096) : maxOutput
@@ -581,18 +588,10 @@ export class NativeCodingLoop {
           request.maxOutputTokens = expanded.maxOutputTokens
           request.systemPrompt = expanded.systemPrompt
         }
-        let local = context.local
-        let serialized = expanded?.serialized ?? provider.serializeNativeRequest(request)
-        if (session.taskBudget && !planning && !context.compact) {
+        let serialized = expanded?.serialized ?? recovery?.serialized ?? provider.serializeNativeRequest(request)
+        if (session.taskBudget && !planning && !recovery && !context.compact) {
           const output = fitWireOutput(delivery, serialized, request.maxOutputTokens)
-          const recovery = !local && recoverToolOutput(session, provider, request, delivery, output, this.host.tools.definitions)
-          if (recovery) {
-            request.maxOutputTokens = recovery.maxOutputTokens
-            request.messages = recovery.messages
-            request.tools = recovery.tools
-            local = recovery.local
-            serialized = recovery.serialized
-          } else if (output < request.maxOutputTokens) {
+          if (output < request.maxOutputTokens) {
             request.maxOutputTokens = output
             serialized = provider.serializeNativeRequest(request)
           }
@@ -602,8 +601,8 @@ export class NativeCodingLoop {
         const capacity = codingRequestBudget(provider, request, serialized)
         assertCodingCapacity(capacity)
         provider.validateNativeRequest?.(request)
-        if (local) {
-          const projection = codingProjection(session, local, attemptId)
+        if (context.local) {
+          const projection = codingProjection(session, context.local, attemptId)
           session = await this.change(id, draft => {
             if (draft.compactions.length !== session.compactions.length || draft.transcript.length !== session.transcript.length)
               throw new Error('Coding transport projection changed')

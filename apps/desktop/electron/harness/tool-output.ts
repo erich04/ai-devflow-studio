@@ -61,7 +61,6 @@ export function recoverToolOutput(
   provider: AgentProvider,
   request: NativeConversationRequest,
   plan: ReturnType<typeof planDelivery>,
-  fitted: number,
   registered: NativeConversationRequest['tools'] = request.tools,
 ) {
   const last = session.attempts.at(-1)
@@ -90,7 +89,7 @@ export function recoverToolOutput(
     if (policy.thinking.mode !== 'enabled') return
     const larger = expandedOutputAllowance(policy)
     if (!larger) return
-    const minimum = Math.max(previous, fitted)
+    const minimum = Math.max(previous, policy.maxOutputTokens)
     const ceiling = Math.min(larger, previous * 2, 16_384)
     if (ceiling <= minimum) return
     const fit = (
@@ -115,13 +114,14 @@ export function recoverToolOutput(
         const capacity = codingRequestBudget(provider, next, serialized)
         if (
           capacity.blockedBy ||
+          capacity.tokenPressure !== 'normal' ||
           capacity.outputTokens !== actual ||
           (capacity.remainingCalls !== null && capacity.remainingCalls < 2) ||
           (capacity.remainingBytes !== null && capacity.bytes * 2 > capacity.remainingBytes)
         )
           return
         provider.validateNativeRequest?.(next)
-        return { maxOutputTokens: actual, serialized, messages, tools, local }
+        return { request: next, serialized, ...(local ? { local } : {}) }
       }
     }
     const full = fit(request.messages, request.tools)
