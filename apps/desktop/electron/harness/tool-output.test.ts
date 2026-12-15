@@ -1,0 +1,285 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from 'vitest'
+import {
+  createFakeAgentProvider,
+  resolveRequestPolicy,
+  requestInputTokenBound,
+  type AgentProvider,
+  type NativeConversationRequest,
+  type NativeToolMessage,
+} from '@ai-devflow/shared'
+import {
+  createNativeCodingSession,
+  parseNativeCodingSession,
+  updateNativeCodingSession,
+} from '../native-coding-session'
+import { codingHistory, codingProjection, runtimeStateMarker } from '../native-coding-context'
+import { codingRequestBudget } from './capacity'
+import { planDelivery } from './delivery-budget'
+import { offeredTools } from './tool-menu'
+import { recoverToolOutput } from './tool-output'
+
+const now = '2026-12-15T12:00:00.000Z'
+const model = 'deepseek-flash'
+const clock = { now, verified: true, steps: 12, milliseconds: 200_000 }
+const policy: NonNullable<AgentProvider['resolveRequestPolicy']> = (input) =>
+  resolveRequestPolicy({ ...input, model, baseUrl: 'https://api.deepseek.com' })
+
+function scenario() {
+  const provider: AgentProvider = {
+    ...createFakeAgentProvider(),
+    model,
+    id: 'deepseek',
+    serializeNativeRequest: (r) => JSON.stringify(r),
+    resolveRequestPolicy: policy,
+  }
+  const session = createNativeCodingSession({
+    id: 'agent',
+    localProjectId: 'local',
+    codingRunId: 'c',
+    workflowRunId: 'w',
+    nodeId: 'n',
+    objective: 'Keep this user requirement',
+    providerId: provider.id,
+    model,
+    now,
+  })
+  session.taskBudget = {
+    taskId: 'task',
+    rootId: 'root',
+    maxTokens: 1_000_000,
+    rootMaxTokens: 1_000_000,
+    maxCostUsd: 1,
+    rootMaxCostUsd: 1,
+  }
+  session.steps = 1
+  session.invalidToolBatches = 1
+  function batch(...names: string[]) {
+    const calls = names.map((name, i) => ({
+      id: 't' + (session.toolReceipts.length + i),
+      type: 'function' as const,
+      function: { name, arguments: '{}' },
+    }))
+    session.transcript.push({ role: 'assistant', content: null, tool_calls: calls })
+    for (const {
+      id,
+      function: { name },
+    } of calls) {
+      const result = name === 'list_directory' ? { entries: ['a'.repeat(7000)] } : { files: ['a'.repeat(7000)] }
+      session.transcript.push({ role: 'tool', tool_call_id: id, content: JSON.stringify(result) })
+      session.toolReceipts.push({
+        id,
+        name,
+        input: {},
+        inputDigest: 'a'.repeat(64),
+        objectiveVersion: 1,
+        effect: 'read',
+        status: 'completed',
+        result,
+      })
+    }
+  }
+  batch('glob_files', 'read_file', 'search_text')
+  batch('list_directory', 'glob_files')
+  batch('glob_files', 'list_directory')
+  const messages: NativeToolMessage[] = [...session.transcript]
+  const notice = 'Try a smaller action.'
+  session.transcript.push({ role: 'user', content: notice })
+  messages.push({ role: 'user', content: notice + '\n\n' + runtimeStateMarker + '{"step":2}' })
+  const request: NativeConversationRequest = {
+    systemPrompt: 'code',
+    messages,
+    maxOutputTokens: 8192,
+    tools: ['apply_patch', 'read_history'].map((name) => ({
+      type: 'function',
+      function: { name, description: '', parameters: { type: 'object', properties: {} } },
+    })),
+  }
+  const usage = { inputTokens: 4000, outputTokens: 8192 }
+  session.attempts.push({
+    id: 'attempt',
+    operationKey: 'key',
+    step: 1,
+    status: 'completed',
+    createdAt: now,
+    completedAt: now,
+    requestDigest: 'c'.repeat(64),
+    objectiveVersion: 1,
+    capacity: codingRequestBudget(provider, request),
+    usage,
+    error: 'stopped',
+    toolOutputTruncated: true,
+  })
+  const wire = JSON.stringify(request)
+  const tight = () => {
+    session.taskBudget!.maxTokens =
+      usage.inputTokens + usage.outputTokens + 2 * (requestInputTokenBound(wire) + 6000)
+  }
+  const retry = (plan = planDelivery(session, [session], clock)) =>
+    recoverToolOutput(session, provider, request, plan)
+  return { provider, session, request, tight, retry }
+}
+afterEach(() => vi.unstubAllEnvs())
+
+it('keeps the whole request if the larger response and a follow-up both fit', () => {
+  const { session, request, retry } = scenario()
+  const original = structuredClone({ session, request })
+  const next = retry()
+  expect(next?.request.maxOutputTokens).toBe(16384)
+  expect(next?.local).toBeUndefined()
+  expect(next?.serialized).toBe(JSON.stringify({ ...request, maxOutputTokens: 16384 }))
+  expect({ session, request }).toEqual(original)
+})
+
+it('folds just the old successful listings and replays the saved projection without transient state', () => {
+  const { session, request, tight, retry } = scenario()
+  tight()
+  session.toolReceipts[4]!.result = { denied: true }
+  const original = structuredClone({ session, request })
+  const next = retry()!
+  expect(next?.request.maxOutputTokens).toBeGreaterThan(8192)
+  expect(next.local?.receipt.compactedToolResults).toBe(2)
+  const folded = next.request.messages.flatMap((m, i) =>
+    m.role === 'tool' && m.content !== request.messages[i]!.content ? [JSON.parse(m.content).toolCallId] : [],
+  )
+  expect(folded).toEqual(['t0', 't3'])
+  expect(next.request.messages.at(-1)).toEqual(request.messages.at(-1))
+  expect({ session, request }).toEqual(original)
+  expect(next.serialized).toBe(
+    JSON.stringify({ ...request, messages: next.request.messages, maxOutputTokens: next.request.maxOutputTokens }),
+  )
+  session.compactions.push(codingProjection(session, next.local!, 'retry'))
+  expect(codingHistory(session)).toEqual([...next.request.messages.slice(0, -1), session.transcript.at(-1)])
+  expect(session.transcript).toEqual(original.session.transcript)
+})
+
+it('prices the existing history reader and restores it on resume without opening the rest of the menu', () => {
+  const { provider, session, request, tight } = scenario()
+  const reader = request.tools.pop()!
+  const menu = { ...reader, function: { ...reader.function, name: 'load_tools' } }
+  const status = { ...reader, function: { ...reader.function, name: 'repo_status' } }
+  request.tools.push(menu)
+  const catalog = [...request.tools, reader, status]
+  expect(offeredTools(session, catalog)).toEqual(request.tools)
+  const attempt = (tools: typeof catalog) =>
+    recoverToolOutput(session, provider, request, planDelivery(session, [session], clock), tools)
+  expect(attempt(catalog)?.request.tools).toEqual(request.tools)
+  tight()
+  expect(attempt(request.tools)).toBeUndefined()
+  const expanded = attempt(catalog)!
+  expect(expanded?.request.tools).toEqual([...request.tools, reader])
+  expect(JSON.parse(expanded.serialized).tools).toEqual(expanded.request.tools)
+  session.compactions.push(codingProjection(session, expanded.local!, 'pending'))
+  expect(offeredTools(session, catalog)).toEqual(expanded.request.tools)
+  expect(offeredTools(session, request.tools)).toEqual(request.tools)
+})
+
+it('fits the actual serialized body to both token and peak price limits', () => {
+  const { session, request, retry } = scenario()
+  const plan = planDelivery(session, [session], clock)
+  plan.remainingTokens = 2 * (requestInputTokenBound(JSON.stringify(request)) + 12345)
+  const next = retry(plan)!
+  expect(next.request.maxOutputTokens).toBe(12344)
+  expect(requestInputTokenBound(next.serialized) + next.request.maxOutputTokens!).toBe(plan.remainingTokens / 2)
+  plan.remainingUsd = 0.001
+  expect(retry(plan)).toBeUndefined()
+})
+
+it('requires a reversible reader, matched history and completed current read receipts to fold', () => {
+  const { session, request, tight, retry } = scenario()
+  tight()
+  const reader = request.tools.pop()!
+  expect(retry()).toBeUndefined()
+  request.tools.push(reader)
+  request.messages[0] = { role: 'user', content: 'changed' }
+  expect(retry()).toBeUndefined()
+  request.messages[0] = session.transcript[0]!
+  session.toolReceipts[0]!.status = 'unknown'
+  session.toolReceipts[3]!.error = 'failed'
+  session.toolReceipts[4]!.objectiveVersion = 0
+  expect(retry()).toBeUndefined()
+})
+
+it('keeps the ordinary limit for pending, incomplete or stale cost and time evidence', () => {
+  const { session, retry } = scenario()
+  const plan = planDelivery(session, [session], clock)
+  for (const patch of [
+    { pendingSettlement: true },
+    { remainingTokens: null },
+    { prices: null },
+    { steps: 1 },
+    { remainingUsd: null },
+    { advice: { resource: 'time' as const, estimatedCalls: 1, instruction: '' } },
+  ]) {
+    expect(retry({ ...plan, ...patch })).toBeUndefined()
+  }
+  const a = session.attempts[0]!
+  a.usage!.outputTokens = 8191
+  expect(retry()).toBeUndefined()
+  a.usage!.outputTokens = 8192
+  session.objectiveVersion++
+  expect(retry()).toBeUndefined()
+})
+
+it('declines growth that would push an otherwise fitting correction over the summary threshold', () => {
+  const { provider, request, retry } = scenario()
+  request.tools.pop()
+  const tokens = codingRequestBudget(provider, request).tokens
+  provider.resolveRequestPolicy = (r) => ({ ...policy(r), contextTokens: 16384 + 8000 + Math.ceil(tokens * 1.1) })
+  expect(codingRequestBudget(provider, request).tokenPressure).toBe('normal')
+  expect(codingRequestBudget(provider, { ...request, maxOutputTokens: 16384 }).tokenPressure).toBe('soft')
+  expect(Boolean(retry())).toBe(false)
+})
+
+it('leaves the fallback intact on a limited provider, changed role or validation error', () => {
+  const { provider, session, request, retry } = scenario()
+  const control = provider.resolveRequestPolicy!
+  provider.resolveRequestPolicy = (r) => ({
+    ...control(r),
+    dispatchRemaining: { bytes: 999999, calls: 1, previousBytes: 0 },
+  })
+  expect(retry()).toBeUndefined()
+  provider.resolveRequestPolicy = (r) => ({
+    ...control(r),
+    dispatchRemaining: { bytes: 60000, calls: 3, previousBytes: 0 },
+  })
+  expect(retry()).toBeUndefined()
+  provider.resolveRequestPolicy = (r) => ({ ...control(r), capability: 'compatible-unverified' })
+  expect(retry()).toBeUndefined()
+  provider.resolveRequestPolicy = (r) => control({ ...r, maxOutputTokens: 8192 })
+  expect(retry()).toBeUndefined()
+  provider.resolveRequestPolicy = control
+  session.mode = 'fast'
+  expect(retry()).toBeUndefined()
+  session.mode = 'agent'
+  const write = request.tools.shift()!
+  expect(retry()).toBeUndefined()
+  request.tools.push(write)
+  provider.validateNativeRequest = () => {
+    throw new Error('unsupported')
+  }
+  expect(retry()).toBeUndefined()
+})
+
+it.each(['DEVFLOW_STEP_RECOVERY_ENABLED', 'DEVFLOW_LONG_CONTENT_ENABLED'])('respects %s', (flag) => {
+  vi.stubEnv(flag, '0')
+  expect(scenario().retry()).toBeUndefined()
+})
+
+it('does not infer a cutoff from error text or accept a changed completed attempt', () => {
+  const { session, retry } = scenario()
+  session.toolReceipts = []
+  session.transcript = session.transcript.slice(0, 1)
+  const legacy = structuredClone(session)
+  delete legacy.attempts[0]!.toolOutputTruncated
+  expect(() => parseNativeCodingSession(legacy)).not.toThrow()
+  expect(() =>
+    updateNativeCodingSession(legacy, now, (draft) => {
+      draft.attempts[0]!.toolOutputTruncated = true
+    }),
+  ).toThrow(/cutoff/)
+  session.attempts[0]!.unbilledResponse = true
+  expect(() => parseNativeCodingSession(session)).toThrow(/cutoff/)
+  session.attempts = legacy.attempts
+  expect(retry()).toBeUndefined()
+})
