@@ -6,6 +6,7 @@ import ts from 'typescript'
 import { redactSensitiveText } from '@ai-devflow/shared'
 import type { CodingFileEntry } from '../coding-candidate-workspace'
 import { isCodingTestInput } from '../coding-test-inputs'
+import { diagnosticAdvice } from './diagnostic-edit'
 import { textWrite } from './file-receipt'
 import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
 import { row } from './public-checks'
@@ -138,6 +139,7 @@ export function typeReview(session: NativeCodingSession, receipt: CodingToolRece
     column > maxBytes
   )
     return
+  const correction = preview.scope === 'test_usage' && diagnosticAdvice(session, receipt, path)
   return {
     next: 'inspect_types' as const,
     action:
@@ -152,7 +154,7 @@ export function typeReview(session: NativeCodingSession, receipt: CodingToolRece
       ':' +
       column +
       '. ' +
-      advice.get(code) +
+      (correction || advice.get(code)) +
       (preview.scope === 'test_usage'
         ? ' Keep the intended assertion and its coverage. Do not change a public contract just to satisfy the test. Rerun the saved tests.'
         : ' Preserve the public contract and run the saved checks.'),

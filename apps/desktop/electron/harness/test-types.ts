@@ -4,7 +4,7 @@ import type { CodingCandidateWorkspace, CodingManifest } from '../coding-candida
 import { isCodingTestInput } from '../coding-test-inputs'
 import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
 import { expectedFileDigest, patchReference } from './edit-reference'
-import { eligibleNewTest, testSelection } from './extra-tests'
+import { developerTest } from './diagnostic-edit'
 import { observedSource } from './file-receipt'
 import { selectedAssertionFailed } from './new-test-failure'
 import { row, type checks } from './public-checks'
@@ -42,19 +42,7 @@ export async function testUsage(
   signal?: AbortSignal,
 ) {
   try {
-    const binding = session?.binding
-    if (
-      signal?.aborted ||
-      !session ||
-      session.parent ||
-      session.privateAcceptanceFor ||
-      !binding?.executionGranted ||
-      !binding.includeNewTests ||
-      !edit.path.endsWith('.mjs') ||
-      Buffer.byteLength(edit.content) > limit ||
-      testSelection(binding.context.project.testCommand)?.runner !== 'node' ||
-      !eligibleNewTest(binding.context.project.testCommand, edit.path)
-    )
+    if (signal?.aborted || !developerTest(session, edit.path, workspace.identity.base, Buffer.byteLength(edit.content)))
       return
     const specifier = dependencyOf(edit.content)
     if (!specifier) return
@@ -62,7 +50,6 @@ export async function testUsage(
     if (dependency.startsWith('../') || isCodingTestInput(dependency)) return
     readable(dependency)
     const files = workspace.identity.base.files
-    if (files.some((file) => file.path === edit.path)) return
     const before = files.find((file) => file.path === dependency)
     const after = current.files.find((file) => file.path === dependency)
     if (!before || !after || before.size > limit || after.size > limit || before.hash === after.hash) return

@@ -5,7 +5,7 @@ import { sourcePreviews, textRead } from './file-receipt'
 import { row } from './public-checks'
 
 type Current = { hash: string; bytes: Buffer }
-type Range = { startLine: number; limit: number }
+type Range = NonNullable<Patch['beforeRange']>
 type Session = Pick<NativeCodingSession, 'id' | 'objectiveVersion' | 'toolReceipts' | 'transcript'>
 
 function visibleLines(session: Session, path: string, hash: string, { startLine, limit }: Range) {
@@ -57,8 +57,9 @@ export function applyReadPatch(
   session: Session,
   path: string,
   current: Current,
-  patch: Patch & { beforeRange?: Range },
+  patch: Patch,
 ) {
+  if (patch.diagnosticCount !== undefined) throw new CodingEditPreconditionError('diagnostic')
   const range = patch.beforeRange
   if (range === undefined) return applyExactPatch(current.bytes, patch)
   if (

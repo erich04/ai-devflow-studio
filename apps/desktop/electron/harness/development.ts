@@ -1,4 +1,5 @@
 import { fileEdits, textEdits } from './file-edits'
+import { diagnosticAdvice } from './diagnostic-edit'
 import { deliveryAdvice } from './delivery-repair'
 import { SyntaxHistory, type SyntaxLocation } from './syntax-history'
 import { experienceAdvice } from './experience'
@@ -20,13 +21,14 @@ function errorKind(value: string): DevelopmentFailure | undefined {
   if (value.startsWith('failed_current_check')) return 'command'
 }
 
-function omissionHint({ path, line, column, omission }: SyntaxLocation, rethink?: string) {
+function omissionHint({ path, line, column, omission }: SyntaxLocation, rethink?: string, correction?: string) {
   if (!omission) return
   const name = { ')': 'closing parenthesis', ']': 'closing bracket', '}': 'closing brace' }[omission]
   const evidence = 'An in-memory parse succeeded after removing just one ' + name + " '" + omission + "' at " +
     redactSensitiveText(path).value + ':' + line + ':' + column +
     '. The probe did not edit the file.'
   if (rethink) return rethink + ' ' + evidence + ' Inspect the grouping around this location first.'
+  if (correction) return evidence + ' ' + correction
   return evidence + ' Verify the grouping, patch locally and preserve every assertion. Rerun the saved checks.'
 }
 
@@ -140,7 +142,10 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const counterexamples = relevantProbes(session)
   const callerAdvice = failure === 'assertion' && latestCheck && latestCheck.index > issueIndex
     ? failedTestAdvice(session,receipts,latestCheck,latestEdit) : undefined
-  const omission = failure === 'syntax' && outstanding ? omissionHint(outstanding.location, suggested.next === 'replan' ? suggested.action : undefined) : undefined
+  const omission = failure === 'syntax' && outstanding
+    ? omissionHint(outstanding.location, suggested.next === 'replan' ? suggested.action : undefined,
+        diagnosticAdvice(session, receipts[latestEdit], outstanding.location.path))
+    : undefined
   const failedEdit = receipts[issueIndex]
   const repeatedContext = failure === 'stale' && issue === failure && repeats > 1 &&
     failedEdit?.name === 'apply_patch' && String(failedEdit.error || row(failedEdit.result)?.error || '').startsWith('Patch context ')
