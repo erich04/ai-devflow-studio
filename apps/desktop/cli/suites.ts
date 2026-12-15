@@ -1,10 +1,12 @@
-import { testSelection, suiteForLanguage } from '../electron/harness/extra-tests'
+import { isMinitestLibraryFile, testSelection, suiteForLanguage } from '../electron/harness/extra-tests'
 import { privateCodingInput } from '../electron/harness/input-policy'
 
 export function suiteCommand(language: string, tracked: string[]) {
   const suite = suiteForLanguage(language)
   if (!suite) throw new Error('Use --test for this runner')
-  const files = tracked.filter((p) => suite.pattern.test(p.trimEnd())).sort()
+  const files = tracked
+    .filter((p) => suite.pattern.test(p.trimEnd()) && !isMinitestLibraryFile(suite.runner, p))
+    .sort()
   const unique = new Set(files.map((p) => p.toLowerCase()))
   if (
     !files.length ||

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { it, expect } from 'vitest'
-import { testSelection } from '../electron/harness/extra-tests'
+import { eligibleNewTest, testSelection } from '../electron/harness/extra-tests'
 import { suiteCommand } from './suites'
 it('only constructs literal test commands for supported tracked suites', () => {
   const data = [
@@ -32,3 +32,17 @@ it('only constructs literal test commands for supported tracked suites', () => {
   expect(() => suiteCommand('python', [])).toThrow()
   expect(() => suiteCommand('go', data)).toThrow()
 })
+
+it.each(['minitest', 'ruby'])(
+  'keeps the Minitest runtime outside %s test discovery and automatic additions',
+  (language) => {
+    const helper = 'vendor/minitest/lib/minitest/test_task.rb'
+    const neighboring = 'vendor/minitest/library/test_task.rb'
+    const project = 'test/test_task.rb'
+    const command = suiteCommand(language, [helper, project, neighboring])
+    expect(testSelection(command)?.files).toEqual([project, neighboring])
+    expect(eligibleNewTest(command, helper)).toBe(false)
+    expect(eligibleNewTest(command, 'test/added_test.rb')).toBe(true)
+    expect(() => suiteCommand(language, [helper])).toThrow()
+  },
+)

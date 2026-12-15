@@ -32,6 +32,7 @@ DEVFLOW_TEST_BUILT_CLI=1 corepack pnpm exec vitest run --maxWorkers=1 apps/deskt
 - Node、Python unittest、纯 Ruby 以及带项目内依赖的 Minitest 都走过单独的 CLI 流程。CLI 语言选择器负责找测试和准备命令。它不能证明模型擅长这些语言，也不会在机器上自动安装解释器。
 - Python 和 Minitest 通过[测试框架适配](../../../apps/desktop/electron/harness/interpreter-observer.ts)检查用例身份和结果。把同一套新增测试分别放回原版和改动版，各跑两次。初始化、收尾、跳过和运行环境失败不能代替新增业务断言。原有对照必须保留。支持范围与限制见[选择测试](../../guides/devflow-headless-and-team.md#选测试和执行边界)。
 - 同一份 Python 源文件 `clock.py` 和回归文件 `test_clock.py` 在普通安装与免安装模式下均通过。旧版的文件名规则会把两者识别为锁文件。对旧会话的两种输入摘要分别保留[恢复测试](../../../apps/desktop/electron/coding-dependency-preparation.test.ts)。
+- macOS CI 用到的 Minitest 多了构建助手 `vendor/minitest/lib/minitest/test_task.rb`。旧版按名称把它加入测试命令，独立 CLI 卡在提审前。在临时 Git 项目中保留同名文件，让它只要被误载就抛错。核对测试命令只含项目测试，新增测试也不能放入运行库。项目自己的 `test/test_task.rb` 仍会运行。
 - 纯 Ruby 脚本可以跑公开和独立检查，没有 Minitest 用例身份时不能声称通过框架级四轮复现。Minitest 专项需要可用的本地库，验证夹具将它放到临时项目内，关闭全局插件加载。此模式与断网容器中的固定命令验证是两条路径。
 
 ## 在 Studio 大小的仓库运行

@@ -93,6 +93,8 @@ git -C "$repo" apply --check "$patch_file"
 | `--no-install` | 适合无外部依赖的内置语言套件和显式 Node 文件列表。锁定依赖输入，跳过安装，输入变化会中止。不能配合 `--registry`。 |
 | `--image NAME@sha256:DIGEST` | 使用已有的固定摘要镜像隔离命令。容器禁网，不接受动态新增测试或安装联网选项。默认使用系统沙箱。 |
 
+Ruby 和 Minitest 按语言发现测试时会跳过 `vendor/minitest/lib/` 内的运行库。新增回归请放在该目录之外，例如 `test/order_test.rb`。构建助手 `vendor/minitest/lib/minitest/test_task.rb` 可以保留在 Git 中。
+
 Python 用标准库 `unittest.TestCase`，测试路径要能按模块导入。Ruby 的 Minitest 用具名的 `Minitest::Test` 类和普通 `test_*` 方法。请让项目在断网、无宿主 gem 的环境下能加载源码。测试文件无需再 `require 'minitest/autorun'`，部分版本的这个入口会尝试读取沙箱外的 gem 目录。普通 Ruby 脚本不提供逐用例报告，不适用四轮复现。
 
 四轮复现保留每个文件的用例标识摘要。跳过、初始化失败、清理失败、加载错误和没有完整报告的执行不能充当断言失败。unittest 的子测试和预期失败、Minitest 的零断言用例暂不支持。四轮结果仍来自项目自己的测试，独立验收和人工批准照常执行。

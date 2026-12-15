@@ -218,7 +218,12 @@ it.skipIf(process.platform !== 'darwin').each(executions)(
       }
       await writeFile(join(repo, item.file), item.start)
       await writeFile(join(repo, item.test), item.body)
-      if (item.language === 'minitest') await installMinitestFixture(repo)
+      if (item.language === 'minitest') {
+        await installMinitestFixture(repo)
+        // Some installed versions ship this build helper next to the runtime.
+        // It must stay tracked but never run as a project test.
+        await writeFile(join(repo, 'vendor/minitest/lib/minitest/test_task.rb'), "raise 'loaded build helper'\n")
+      }
       await git('init', '-b', 'main')
       await git('add', '.')
       await git('-c', 'user.name=CLI', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'start')
@@ -276,6 +281,7 @@ it.skipIf(process.platform !== 'darwin').each(executions)(
       )
       expect(fetches).toEqual([])
       expect(initial.status).toBe('waiting_permission')
+      if (item.language === 'minitest') expect(initial).toMatchObject({ execution: { testCommand: item.command } })
       expect(initial.privateLanguage).toBe(privateLanguage)
       expect(initial.noInstall).toBe(noInstall ? true : undefined)
       if (noInstall) {

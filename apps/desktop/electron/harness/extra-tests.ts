@@ -130,7 +130,14 @@ export function eligibleNewTest(command: string, path: string) {
   return patternFor(selection.runner).test(path) && appendable(selection.runner, path)
 }
 
+// Minitest can ship test_task.rb as build tooling under its load path.
+// Never auto-load a runtime file as an application test by name alone.
+export function isMinitestLibraryFile(runner: Runner, path: string) {
+  return (runner === 'ruby' || runner === 'minitest') && /^vendor\/minitest\/lib\//iu.test(path)
+}
+
 function appendable(runner: Runner, path: string) {
+  if (isMinitestLibraryFile(runner, path)) return false
   if (runner === 'unittest') return safePython(path)
   return runner !== 'node' || /\.[cm]?[jt]s$/u.test(path)
 }
