@@ -4,7 +4,8 @@ import { expect, it } from 'vitest'
 import { codingDigest } from '../coding-candidate-workspace'
 import { codingHarnessFixture, codingToolReply as call } from '../native-coding-test-fixture'
 import { developmentState } from './development'
-import { applyDiagnosticEdit } from './diagnostic-edit'
+import { codingSourceDiagnostics } from '../coding-source-diagnostics'
+import { applyDiagnosticEdit, diagnosticEdit } from './diagnostic-edit'
 import type { Patch } from './exact-patch'
 import { compareTestTypes } from './type-preview'
 
@@ -109,10 +110,12 @@ it.runIf(process.platform === 'darwin')(
       ])
         expect(() => attempt(other)).toThrow(/diagnosticCount/)
       const binding = active.binding!
+      const withoutTests = { ...binding }
+      delete withoutTests.includeNewTests
       for (const changed of [
         { ...active, objectiveVersion: active.objectiveVersion + 1 },
         { ...active, id: 'other' },
-        { ...active, binding: { ...binding, includeNewTests: false } },
+        { ...active, binding: withoutTests },
         { ...active, binding: { ...binding, executionGranted: false } },
         { ...active, transcript: [] },
       ])
@@ -180,3 +183,38 @@ it('preserves old-only argument diagnostics when the test intentionally exercise
     'memberSpan',
   )
 }, 20000)
+
+it.each(['other value', 'ambiguous return', 'same value on both sides', 'ambiguous on the baseline'])(
+  'withholds an unsafe assertion change (%s)',
+  async (condition) => {
+    const another = (module: string) => module.replace('detail:', 'total: { amount: 0 }, detail:')
+    let source = updated,
+      baseline = original,
+      text = clean
+    if (condition === 'other value') {
+      text = clean
+        .replace('sample?.detail.amount', 'other.detail.amount')
+        .replace('  const sample', '  const other = { detail: { amount: 2 } }\n  const sample')
+    } else if (condition === 'same value on both sides') {
+      text = clean.replaceAll('sample?.amount, 2', 'sample?.amount, sample?.detail.amount')
+    } else {
+      baseline = another(original)
+      if (condition === 'ambiguous return') source = another(updated)
+    }
+    const issues = await compareTestTypes(source, baseline, { source: text, specifier: './catalog.ts' })
+    expect(issues).toMatchObject([{ code: 2339 }, { code: 2339 }])
+    expect(issues?.[0]).not.toHaveProperty('memberSpan')
+  },
+  10000,
+)
+
+it.each([
+  'assert.equal(actual), expected)',
+  'assert.equal(actual), transform(expected))',
+  'assert.equal(actual),\n  transform(expected))',
+])('withholds a repair that could detach an expected value from its assertion in %s', (text) => {
+  const hash = codingDigest(text)
+  const syntax = codingSourceDiagnostics(path, Buffer.from(text), hash)
+  expect(syntax).toMatchObject({ status: 'syntax_error' })
+  expect(diagnosticEdit(path, hash, text, syntax, undefined)).toBeUndefined()
+})

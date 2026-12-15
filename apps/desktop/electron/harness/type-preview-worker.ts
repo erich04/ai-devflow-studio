@@ -71,7 +71,13 @@ function inspect(code: string | undefined, caller = test?.source, propose = fals
     return { code: item.code, line: line + 1, column: character + 1 }
   })
   const relevant = issues.filter((d) => d.code === 2339 || d.code === 2554)
-  const suggestion = propose ? memberProposal(file, program.getTypeChecker(), relevant) : undefined
+  const suggestion = propose
+    ? memberProposal(
+        file,
+        program.getTypeChecker(),
+        relevant.filter((d) => d.code === 2339),
+      )
+    : undefined
   return { issues, relevant, suggestion }
 }
 
@@ -79,10 +85,36 @@ function inspect(code: string | undefined, caller = test?.source, propose = fals
 // unambiguous spelling in the developer's own test is the only source of
 // replacement text. Do not infer property names from the implementation.
 type Site = { line: number; column: number; code: number }
+function assertedValue(node: ts.Node, checker: ts.TypeChecker, imports: Set<ts.Symbol>) {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isExpressionStatement(node.parent) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    !ts.isIdentifier(node.expression.expression) ||
+    !/^(?:equal|strictEqual|deepEqual|deepStrictEqual)$/u.test(node.expression.name.text)
+  )
+    return
+  const binding = checker.getSymbolAtLocation(node.expression.expression)
+  if (!binding || !imports.has(binding)) return
+  const [actual, expected] = node.arguments
+  // In particular, never turn a comparison into x.field === x.field.
+  if (
+    !expected ||
+    !(
+      ts.isStringLiteralLike(expected) ||
+      ts.isNumericLiteral(expected) ||
+      expected.kind === ts.SyntaxKind.TrueKeyword ||
+      expected.kind === ts.SyntaxKind.FalseKeyword ||
+      expected.kind === ts.SyntaxKind.NullKeyword
+    )
+  )
+    return
+  if (actual && ts.isPropertyAccessExpression(actual) && ts.isIdentifier(actual.name)) return actual
+}
+
 function memberProposal(file: ts.SourceFile, checker: ts.TypeChecker, issues: Site[]) {
-  if (issues.length < 2 || issues.length > 8 || issues.some((d) => d.code !== 2339)) return
-  const source = file.text
-  const controls = new Set<ts.Symbol>()
+  if (issues.length < 2 || issues.length > 8) return
+  const imports = new Set<ts.Symbol>()
   for (const node of file.statements) {
     if (
       ts.isImportDeclaration(node) &&
@@ -91,59 +123,58 @@ function memberProposal(file: ts.SourceFile, checker: ts.TypeChecker, issues: Si
       /^node:assert(?:\/strict)?$/u.test(node.moduleSpecifier.text)
     ) {
       const binding = checker.getSymbolAtLocation(node.importClause.name)
-      if (binding) controls.add(binding)
+      if (binding) imports.add(binding)
     }
   }
-  if (!controls.size) return
+  if (!imports.size) return
   const locations = new Set(issues.map((d) => file.getPositionOfLineAndCharacter(d.line - 1, d.column - 1)))
-  const seen: number[] = []
-  const examples = new Map<string, Map<string, number>>()
-  const names = new Set<string>()
+  const sites: ts.PropertyAccessExpression[] = []
+  const examples: ts.PropertyAccessExpression[] = []
   function visit(node: ts.Node) {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isExpressionStatement(node.parent) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      ts.isIdentifier(node.expression.expression) &&
-      controls.has(checker.getSymbolAtLocation(node.expression.expression)!) &&
-      /^(?:equal|strictEqual|deepEqual|deepStrictEqual)$/u.test(node.expression.name.text)
-    ) {
-      const value = node.arguments[0]
-      if (value && ts.isPropertyAccessExpression(value) && ts.isIdentifier(value.name)) {
-        const start = value.name.getStart(file)
-        const name = value.name.getText(file)
-        if (ts.isIdentifier(value.expression) && locations.has(start)) {
-          seen.push(start)
-          names.add(name)
-        } else if (
-          ts.isPropertyAccessExpression(value.expression) &&
-          ts.isIdentifier(value.expression.expression)
-        ) {
-          const forms = examples.get(name) ?? new Map<string, number>()
-          const offset = value.expression.name.getStart(file)
-          forms.set(source.slice(offset, value.name.end), offset)
-          examples.set(name, forms)
-        }
-      }
+    const actual = assertedValue(node, checker, imports)
+    if (actual) {
+      if (ts.isIdentifier(actual.expression) && locations.has(actual.name.getStart(file))) sites.push(actual)
+      else if (ts.isPropertyAccessExpression(actual.expression)) examples.push(actual)
     }
     ts.forEachChild(node, visit)
   }
   visit(file)
-  const [before] = names
-  if (
-    seen.length !== issues.length ||
-    names.size !== 1 ||
-    !before ||
-    !/^[A-Za-z_][A-Za-z0-9_]{0,31}$/u.test(before)
-  )
-    return
-  const forms = examples.get(before)
-  if (forms?.size !== 1) return
-  const [after] = forms.keys()
-  if (!after || !/^[A-Za-z_][A-Za-z0-9_]{0,31}\.[A-Za-z_][A-Za-z0-9_]{0,31}$/u.test(after)) return
-  let fixed = source
-  for (const pos of seen.reverse()) fixed = fixed.slice(0, pos) + after + fixed.slice(pos + before.length)
-  return { memberSpan: { start: forms.get(after)!, length: after.length }, fixed }
+  const first = sites[0]
+  if (!first || sites.length !== issues.length) return
+  const before = first.name.getText(file)
+  const typeOf = (value: ts.Node) => checker.getNonNullableType(checker.getTypeAtLocation(value))
+  const receiver = typeOf(first.expression)
+  if (sites.some((site) => site.name.getText(file) !== before || typeOf(site.expression) !== receiver)) return
+  // A different object, or two plausible parent fields (tax.amount and
+  // total.amount), cannot establish what the author meant to assert.
+  const properties = checker.getPropertiesOfType(receiver)
+  if (properties.length > 32) return
+  const containers = properties.filter((field) => {
+    const type = checker.getTypeOfSymbolAtLocation(field, first.expression)
+    return checker.getPropertyOfType(checker.getNonNullableType(type), before)
+  })
+  if (containers.length !== 1) return
+  const after = containers[0]!.getName() + '.' + before
+  let offset: number | undefined
+  for (const example of examples) {
+    if (example.name.getText(file) !== before) continue
+    const access = example.expression
+    if (
+      !ts.isPropertyAccessExpression(access) ||
+      !ts.isIdentifier(access.expression) ||
+      typeOf(access.expression) !== receiver
+    )
+      return
+    offset = access.name.getStart(file)
+    if (file.text.slice(offset, example.name.end) !== after) return
+  }
+  if (offset === undefined) return
+  let fixed = file.text
+  for (const site of sites.reverse()) {
+    const pos = site.name.getStart(file)
+    fixed = fixed.slice(0, pos) + after + fixed.slice(pos + before.length)
+  }
+  return { memberSpan: { start: offset, length: after.length }, fixed }
 }
 
 // A call site is questionable only when it disagrees with BOTH versions
@@ -154,7 +185,8 @@ function atCallSite() {
   const current = inspect(source, test.source, true)
   if (!current || !current.relevant.length || current.relevant.length > 8) return []
   const { relevant, suggestion } = current
-  const original = inspect(baseline)?.issues
+  const prior = inspect(baseline, test.source, !!suggestion)
+  const original = prior?.issues
   const unrelated = inspect(undefined)?.issues
   if (!original || !unrelated) return []
   const shared = relevant.filter(({ code, line, column }) => {
@@ -162,7 +194,14 @@ function atCallSite() {
       issue.code === code && issue.line === line && issue.column === column
     return original.some(same) && !unrelated.some(same)
   })
-  if (!suggestion || shared.length !== relevant.length) return shared
+  if (
+    !suggestion ||
+    !prior?.suggestion ||
+    shared.length !== relevant.length ||
+    suggestion.memberSpan.start !== prior.suggestion.memberSpan.start ||
+    suggestion.fixed !== prior.suggestion.fixed
+  )
+    return shared
   // A test for a new option can have an argument-count diagnostic on
   // the old API only. Preserve it at exactly the same location, along
   // with the missing Node declaration files. No new errors may appear.

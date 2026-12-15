@@ -1,3 +1,4 @@
+import ts from 'typescript'
 import { redactSensitiveText } from '@ai-devflow/shared'
 import { codingDigest, type CodingManifest } from '../coding-candidate-workspace'
 import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
@@ -33,6 +34,34 @@ export function developerTest(
   )
 }
 
+// The parse probe can succeed even when removing a parenthesis detaches
+// an expected value: assert.equal(actual), expected). Only offer a patch
+// for an adjacent duplicate in a call statement, with no earlier closing
+// group that could change which call owns an argument.
+function duplicateCloser(text: string, pos: number) {
+  if (text[pos - 1] !== ')' || text[pos] !== ')') return false
+  const fixed = text.slice(0, pos) + text.slice(pos + 1)
+  const file = ts.createSourceFile('test.mjs', fixed, ts.ScriptTarget.Latest)
+  let node: ts.Node | undefined = file
+  let statement: ts.ExpressionStatement | undefined
+  let closed = false
+  while (node) {
+    if (ts.isExpressionStatement(node)) statement = node
+    if (ts.isCallExpression(node) && node.end === pos) closed = true
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken) return false
+    node = ts.forEachChild<ts.Node>(node, (child) => (child.pos < pos && child.end >= pos ? child : undefined))
+  }
+  if (!closed || !statement || !ts.isCallExpression(statement.expression)) return false
+  let start = pos - 1
+  while (text[start - 1] === ')') start--
+  return !text.slice(statement.getStart(file), start).includes(')')
+}
+
+function leaf(after: string) {
+  if (redactSensitiveText(after).value !== after) return
+  return /^[A-Za-z_][A-Za-z0-9_]{0,31}\.([A-Za-z_][A-Za-z0-9_]{0,31})$/u.exec(after)?.[1]
+}
+
 function memberEdit(text: string, issues: unknown[]): Edit | undefined {
   const span = row(row(issues[0])?.memberSpan)
   const start = span?.start
@@ -52,8 +81,8 @@ function memberEdit(text: string, issues: unknown[]): Edit | undefined {
   )
     return
   const after = text.slice(start, start + length)
-  const before = /^[A-Za-z_][A-Za-z0-9_]{0,31}\.([A-Za-z_][A-Za-z0-9_]{0,31})$/u.exec(after)?.[1]
-  if (!before || redactSensitiveText(after).value !== after) return
+  const before = leaf(after)
+  if (!before) return
   return { diagnosticCount: issues.length, before, after }
 }
 
@@ -68,7 +97,7 @@ function plan(path: string, hash: string, text: string, syntax: unknown, types: 
   if (report.status === 'syntax_error' && Array.isArray(report.diagnostics)) {
     const first = row(report.diagnostics[0])
     const token = first?.omission
-    if (token !== ')' && token !== ']' && token !== '}') return
+    if (token !== ')') return
     sites = [first]
     edit = { diagnosticCount: 1, before: token, after: '' }
     if (text.startsWith('\uFEFF')) offset = 1
@@ -106,11 +135,17 @@ function plan(path: string, hash: string, text: string, syntax: unknown, types: 
     positions.push(pos)
     end = pos + edit.before.length
   }
+  if (edit.diagnosticCount === 1 && !duplicateCloser(text, positions[0]!)) return
   return { edit, positions }
 }
 
 export function diagnosticEdit(path: string, hash: string, text: string, syntax: unknown, types: unknown) {
-  return plan(path, hash, text, syntax, types)?.edit
+  try {
+    return plan(path, hash, text, syntax, types)?.edit
+  } catch {
+    // A failed optional preview must not invalidate a completed write.
+    return
+  }
 }
 
 function matches(input: unknown, edit: Edit) {
@@ -165,15 +200,7 @@ export function diagnosticAdvice(session: Session, receipt: CodingToolReceipt | 
     redactSensitiveText(path).value !== path
   )
     return
-  if (
-    diagnosticCount === 1
-      ? !/^[)\]}]$/u.test(before) || after !== ''
-      : !/^[A-Za-z_][A-Za-z0-9_]{0,31}$/u.test(before) ||
-        !/^[A-Za-z_][A-Za-z0-9_]{0,31}\.[A-Za-z_][A-Za-z0-9_]{0,31}$/u.test(after) ||
-        !after.endsWith('.' + before) ||
-        redactSensitiveText(after).value !== after
-  )
-    return
+  if (diagnosticCount === 1 ? before !== ')' || after !== '' : leaf(after) !== before) return
   return (
     'If this matches the intended test, call apply_patch with exactly ' +
     JSON.stringify({ path, expectedHash: next.expectedHash, before, after, diagnosticCount }) +
