@@ -2,10 +2,9 @@ import ts from 'typescript'
 import { redactSensitiveText } from '@ai-devflow/shared'
 import { codingDigest, type CodingManifest } from '../coding-candidate-workspace'
 import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
-import { patchReference } from './edit-reference'
+import { visiblePatch } from './edit-reference'
 import { CodingEditPreconditionError, type Patch } from './exact-patch'
 import { eligibleNewTest, testSelection } from './extra-tests'
-import { textWrite } from './file-receipt'
 import { row } from './public-checks'
 
 type Session = NativeCodingSession
@@ -153,42 +152,9 @@ function matches(input: unknown, edit: Edit) {
   return item?.diagnosticCount === edit.diagnosticCount && item.before === edit.before && item.after === edit.after
 }
 
-function confirmed(session: Session, receipt: CodingToolReceipt, path: string) {
-  const data = textWrite(session, receipt, path)
-  const next = row(data?.nextPatch)
-  if (
-    !data ||
-    !next ||
-    !Array.isArray(data.changedPaths) ||
-    data.changedPaths.length !== 1 ||
-    data.changedPaths[0] !== path ||
-    typeof next.hash !== 'string' ||
-    !/^[a-f0-9]{64}$/u.test(next.hash) ||
-    next.expectedHash !== patchReference(session, path, next.hash)
-  )
-    return
-  // A durable receipt alone does not establish that the developer saw it.
-  const message = session.transcript.find((m) => m.role === 'tool' && m.tool_call_id === receipt.id)
-  if (message?.role !== 'tool') return
-  try {
-    const shown = row(JSON.parse(message.content))
-    if (
-      !shown ||
-      shown.revision !== data.revision ||
-      JSON.stringify(shown.nextPatch) !== JSON.stringify(next) ||
-      JSON.stringify(shown.sourceDiagnostics) !== JSON.stringify(data.sourceDiagnostics) ||
-      JSON.stringify(shown.typePreview) !== JSON.stringify(data.typePreview)
-    )
-      return
-  } catch {
-    return
-  }
-  return { data, next }
-}
-
 export function diagnosticAdvice(session: Session, receipt: CodingToolReceipt | undefined, path: string) {
   if (!receipt) return
-  const next = confirmed(session, receipt, path)?.next
+  const next = visiblePatch(session, receipt, path)?.next
   const edit = row(next?.diagnosticEdit)
   if (!next || !edit || typeof edit.before !== 'string' || typeof edit.after !== 'string') return
   const { before, after, diagnosticCount } = edit
@@ -236,7 +202,7 @@ export function applyDiagnosticEdit(
       return r.effect === 'write' && Array.isArray(changed) && changed.length > 0
     })
   if (!last) return reject()
-  const result = confirmed(session, last, path)
+  const result = visiblePatch(session, last, path)
   if (!result || result.next.hash !== current.hash || result.data.revision !== revision) return reject()
   const { sourceDiagnostics, typePreview } = result.data
   if (!Array.isArray(sourceDiagnostics) || sourceDiagnostics.length !== 1) return reject()

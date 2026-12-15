@@ -1,5 +1,5 @@
 import { codingDigest } from '../coding-candidate-workspace'
-import type { NativeCodingSession } from '../native-coding-session'
+import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
 import { row } from './public-checks'
 import { textRead, textWrite } from './file-receipt'
 
@@ -33,27 +33,54 @@ export function patchReference(scope: Scope, path: string, hash: string) {
   )
 }
 
+function writtenPatch(session: EditSession, receipt: CodingToolReceipt, path: string) {
+  const data = textWrite(session, receipt, path)
+  const next = row(data?.nextPatch)
+  if (
+    !data ||
+    !next ||
+    !Array.isArray(data.changedPaths) ||
+    data.changedPaths.length !== 1 ||
+    data.changedPaths[0] !== path ||
+    typeof next.hash !== 'string' ||
+    !/^[a-f0-9]{64}$/u.test(next.hash) ||
+    next.expectedHash !== patchReference(session, path, next.hash)
+  )
+    return
+  return { data, next, hash: next.hash }
+}
+
+export function visiblePatch(session: NativeCodingSession, receipt: CodingToolReceipt, path: string) {
+  const patch = writtenPatch(session, receipt, path)
+  if (!patch) return
+  const { data, next } = patch
+  // A durable receipt alone does not establish that the developer saw it.
+  const message = session.transcript.find((m) => m.role === 'tool' && m.tool_call_id === receipt.id)
+  if (message?.role !== 'tool') return
+  try {
+    const shown = row(JSON.parse(message.content))
+    if (
+      !shown ||
+      shown.revision !== data.revision ||
+      JSON.stringify(shown.nextPatch) !== JSON.stringify(next) ||
+      JSON.stringify(shown.sourceDiagnostics) !== JSON.stringify(data.sourceDiagnostics) ||
+      JSON.stringify(shown.typePreview) !== JSON.stringify(data.typePreview)
+    )
+      return
+  } catch {
+    return
+  }
+  return { data, next }
+}
+
 function writtenDigest(
   session: EditSession,
   write: EditSession['toolReceipts'][number],
   path: string,
   expected: string,
 ) {
-  const result = textWrite(session, write, path)
-  const patch = row(result?.nextPatch)
-  const hash = patch?.hash
-  if (
-    !result ||
-    !Array.isArray(result.changedPaths) ||
-    result.changedPaths.length !== 1 ||
-    result.changedPaths[0] !== path ||
-    patch?.expectedHash !== expected ||
-    typeof hash !== 'string' ||
-    !/^[0-9a-f]{64}$/u.test(hash) ||
-    patchReference(session, path, hash) !== expected
-  )
-    return
-  return hash
+  const patch = writtenPatch(session, write, path)
+  if (patch?.next.expectedHash === expected) return patch.hash
 }
 
 export function expectedFileDigest(session: EditSession, tool: string, path: string, expected: string) {

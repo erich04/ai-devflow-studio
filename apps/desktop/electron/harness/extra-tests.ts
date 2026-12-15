@@ -114,13 +114,19 @@ export function privateLanguageFor(command: string) {
 
 const patternFor = (runner: Runner) => ruleFor(runner).pattern
 
+const nodeTestAdvice =
+  " For Node .mjs tests use import { test } from 'node:test' and import assert from 'node:assert/strict'." +
+  " Use assert.equal or assert.deepEqual. There is no expect export from node:test." +
+  " Include the file's real extension in relative imports."
+
 export function testScope(command: string) {
   const runner = testSelection(command)?.runner
   const example = runner ? ruleFor(runner).example : 'regression.test.ts'
   return (
     'For this candidate only, run_test_plan appends up to eight eligible new test files to the saved command. Choose a literal relative test path such as ' +
     example +
-    '. Respect the objective. Check actual coverage. The independent verification command remains unchanged.'
+    '. Respect the objective. Check actual coverage. The independent verification command remains unchanged.' +
+    (runner === 'node' ? nodeTestAdvice : '')
   )
 }
 

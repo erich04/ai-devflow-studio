@@ -11,6 +11,7 @@ import { developmentState } from './development'
 import {
   extendedTestPlan,
   testSelection,
+  testScope,
   nodeTestFiles,
   minitestRunner,
   rubyRunner,
@@ -52,6 +53,20 @@ it('never expands authorization for shell fragments, profiles with general netwo
     'node --test --flag.test.js',
   ]) {
     expect(testSelection(value)).toBeUndefined()
+  }
+})
+
+it('keeps Node test examples out of unrelated and unrecognized plans', () => {
+  for (const saved of [
+    'vitest run public.test.ts',
+    'python3 -B -m unittest test_public.py',
+    rubyRunner + ' public_test.rb',
+    minitestRunner + ' public_test.rb',
+    'pnpm test',
+    'node --test',
+    command + ' && echo',
+  ]) {
+    expect(testScope(saved)).not.toMatch(/node:test|node:assert|assert\.deepEqual/u)
   }
 })
 

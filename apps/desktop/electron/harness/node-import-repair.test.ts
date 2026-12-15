@@ -7,7 +7,7 @@ import { developmentState } from './development'
 import { failedCurrentCheck } from './public-checks'
 import { codingShellPlan } from '../coding-dependency-preparation'
 import type { CodingCommandReceipt } from '../coding-command-runner'
-import { nodeImportHint } from './node-import-repair'
+import { nodeImportEdit, nodeImportHint } from './node-import-repair'
 
 function fixture(input = "import {size} from '../src/box'", files = ['src/box.ts']) {
   const path = 'test/new.test.mjs'
@@ -102,6 +102,8 @@ it('ignores unrelated report lines, other runners, preparation and stale or over
 
 it.each([
   ["import '../src/box'", ['src/box.ts', 'src/box.js']],
+  ["import data from '../src/box' with { type: 'json' }", ['src/box.ts', 'src/box.json']],
+  ["export { default } from '../src/box' with { type: 'json' }", ['src/box.js']],
   ["import '../src/box'", ['src/box', 'src/box.ts']],
   ["import '../src/box'", ['src/other.ts']],
   ["import '../src/box.ts'", ['src/box.ts']],
@@ -116,6 +118,99 @@ it.each([
 ])('does not infer a target for %s among %j', async (source, files) => {
   expect(await fixture(source, files).hint()).toBeUndefined()
 })
+
+it.runIf(process.platform === 'darwin')(
+  'shows an exact import edit only after seeing the sibling, before any test runs',
+  async () => {
+    const path = 'shape.test.mjs'
+    const peerBody = 'export const size: number = 4\n'
+    const original = "import { size } from './box'"
+    const corrected = original.replace('./box', './box.ts')
+    const source = "import assert from 'node:assert/strict'\n" + original + '\nassert.equal(size, 4)\n'
+    const turns: string[] = []
+    const actions = [
+      call('unseen', 'write_file', { path: 'opaque.test.mjs', content: source, expectedHash: '' }),
+      call('observe', 'read_file', { path: 'box.ts' }),
+      call('create', 'write_file', { path, content: source, expectedHash: '' }),
+    ]
+    const harness = await codingHarnessFixture(
+      async (request) => {
+        turns.push(String(request.messages.at(-1)?.content))
+        if (turns.length === 4) {
+          const { expectedHash, importEdit } = JSON.parse(turns[3]!).nextPatch
+          return call('patch', 'apply_patch', { path, expectedHash, ...importEdit })
+        }
+        return actions.shift() ?? call('stop', 'report_blocked', { reason: 'test finished' })
+      },
+      'node --test basic.test.mjs',
+      {},
+      undefined,
+      {
+        mode: 'agent',
+        userInstruction: 'Add coverage for the public size export.',
+        baselineFiles: {
+          'box.ts': peerBody,
+          'basic.test.mjs': "import './box.ts'\n",
+        },
+      },
+    )
+    try {
+      await harness.authorize({ profile: 'os_sandbox', network: 'none', includeNewTests: true })
+      await harness.executor.settled('coding')
+      const session = (await harness.store.getNativeCodingSession('native-coding'))!
+      const result = (id: string) => session.toolReceipts.find((r) => r.id === id)?.result
+      expect(result('unseen')).toMatchObject({ nextPatch: { hash: codingDigest(source) } })
+      expect(result('unseen')).not.toHaveProperty('nextPatch.importEdit')
+      expect(turns[1]).not.toContain('importEdit')
+      const edit = { before: "'./box'", after: "'./box.ts'" }
+      expect(result('create')).toMatchObject({ nextPatch: { hash: codingDigest(source), importEdit: edit } })
+      const snapshot = structuredClone(session)
+      snapshot.toolReceipts = snapshot.toolReceipts.slice(0, 3)
+      const hint = developmentState(snapshot, 6)
+      expect(hint.next).toBe('repair_import')
+      expect(hint.failure).toBeUndefined()
+      const { nextPatch } = result('create') as { nextPatch: { expectedHash: string } }
+      expect(hint.action).toContain(JSON.stringify({ path, expectedHash: nextPatch.expectedHash, ...edit }))
+      expect(JSON.parse(turns[3]!).devflowRuntimeState.development.action).toBe(hint.action)
+      expect(result('patch')).toMatchObject({
+        nextPatch: { hash: codingDigest(source.replace(original, corrected)) },
+      })
+      expect(result('patch')).not.toHaveProperty('nextPatch.importEdit')
+      expect(turns[4]).not.toContain('importEdit')
+      const peer = { path: 'box.ts', hash: codingDigest(peerBody), size: Buffer.byteLength(peerBody), mode: 0o644 }
+      const base = { files: [peer] }
+      const propose = (input: string, files = [peer], readable: (name: string) => void = () => undefined) =>
+        nodeImportEdit(snapshot, path, input, base, { files }, readable)
+      expect(propose(source)).toEqual(edit)
+      expect(propose(source, [{ ...peer, hash: '0'.repeat(64) }])).toBeUndefined()
+      expect(nodeImportEdit(snapshot, path, source, { files: [] }, base, () => undefined)).toEqual(edit)
+      expect(propose(source, [peer, { ...peer, path: 'box.js' }])).toBeUndefined()
+      expect(
+        propose(source, [peer], () => {
+          throw Error('not readable')
+        }),
+      ).toBeUndefined()
+      expect(propose(source + "export * from './missing'")).toBeUndefined()
+      expect(propose(source + "const sample = './box'")).toBeUndefined()
+      expect(propose(source.replace('./box', './\\u0062ox'))).toBeUndefined()
+      expect(propose(source.replace('./box', '../box'))).toBeUndefined()
+      expect(propose(source, [])).toBeUndefined()
+      expect(propose(source, [{ ...peer, path: 'box' }, peer])).toBeUndefined()
+      expect(developmentState(snapshot, 2).next).not.toBe('repair_import')
+      const revoked = structuredClone(snapshot)
+      delete revoked.binding!.includeNewTests
+      expect(developmentState(revoked, 6).next).not.toBe('repair_import')
+      snapshot.transcript = snapshot.transcript.filter(
+        (message) => message.role !== 'tool' || message.tool_call_id !== 'create',
+      )
+      expect(developmentState(snapshot, 6).next).not.toBe('repair_import')
+    } finally {
+      await harness.store.close()
+      await rm(harness.root, { recursive: true, force: true })
+    }
+  },
+  15000,
+)
 
 it.runIf(process.platform === 'darwin').each(['inline', 'paged'])(
   'a missing ESM extension gets a location in the next real turn and remains a failed run (%s)',
