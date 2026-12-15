@@ -5,11 +5,20 @@ import { codingHarnessFixture, codingToolReply } from '../native-coding-test-fix
 import type { NativeCodingSession } from '../native-coding-session'
 
 const terms = ['first', 'next', 'then', 'later', 'finally', 'finished']
-async function explore(mode: 'empty' | 'same' | 'different' | 'no-read') {
+async function explore(mode: 'empty' | 'same' | 'different' | 'no-read' | 'range' | 'empty-range') {
   const turns: Array<{ names: string[]; prompt: string }> = []
   const queries = terms.slice(0, mode === 'same' || mode === 'different' ? 6 : 4)
   const sequence = [
-    ...(mode === 'no-read' ? [] : [codingToolReply('prior', 'read_file', { path: 'entry.txt' })]),
+    ...(mode === 'no-read'
+      ? []
+      : [
+          mode === 'range' || mode === 'empty-range'
+            ? codingToolReply('prior', 'read_ranges', {
+                path: 'entry.txt',
+                ranges: [{ startLine: mode === 'range' ? 1 : 40, limit: 1 }],
+              })
+            : codingToolReply('prior', 'read_file', { path: 'entry.txt' }),
+        ]),
     ...queries.map((query, i) => codingToolReply('q' + i, 'search_text', { query })),
     codingToolReply('inspect', 'read_file', { path: 'entry.txt' }),
     codingToolReply('stop', 'report_blocked', { reason: 'Synthetic stop after checking discovery switch' }),
@@ -46,7 +55,7 @@ async function explore(mode: 'empty' | 'same' | 'different' | 'no-read') {
   }
 }
 
-it.each(['empty', 'same'] as const)(
+it.each(['empty', 'same', 'range'] as const)(
   'reserves exactly one turn for synthesis after successive %s searches with different inputs',
   async (mode) => {
     const { turns, session } = await explore(mode)
@@ -57,13 +66,15 @@ it.each(['empty', 'same'] as const)(
       expect.arrayContaining(['read_file', 'update_plan', 'report_blocked', 'write_file', 'read_history']),
     )
     expect(narrow[0]!.names).not.toContain('glob_files')
+    expect(narrow[0]!.names).not.toContain('list_directory')
+    expect(turns.at(-1)!.names).toContain('list_directory')
     expect(narrow[0]!.prompt).toContain('仅本轮暂停全文搜索')
     expect(narrow[0]!.prompt).not.toMatch(/BODY_PRIVATE|entry\.txt/)
     expect(session.transcript.some((item) => item.content?.includes('仅本轮暂停全文搜索'))).toBe(false)
   },
   25000,
 )
-it.each(['different', 'no-read'] as const)(
+it.each(['different', 'no-read', 'empty-range'] as const)(
   'allows useful investigation (%s)',
   async (mode) => {
     const { turns } = await explore(mode)

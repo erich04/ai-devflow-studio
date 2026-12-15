@@ -1,5 +1,6 @@
 import type { NativeConversationRequest } from '@ai-devflow/shared'
 import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
+import { textRead } from './file-receipt'
 import { codingPolicy } from './policy'
 
 const searches = new Set(['search_text', 'glob_files'])
@@ -50,17 +51,23 @@ export function stalledSearch(session: NativeCodingSession) {
       if (!data || receipt?.name !== call.function.name) return false
       if (!searches.has(receipt.name)) {
         other = true
-        if (
-          receipt.name === 'read_file' &&
-          typeof data.hash === 'string' &&
-          /^[0-9a-f]{64}$/.test(data.hash) &&
-          typeof data.content === 'string' &&
-          data.content.length &&
-          typeof data.path === 'string' &&
-          !data.path.startsWith('.devflow-output/') &&
-          Number.isSafeInteger(data.startLine)
-        )
-          readSource = true
+        const path = data.path
+        if (typeof path === 'string' && !path.startsWith('.devflow-output/') && textRead(session, receipt, path)) {
+          const pages = receipt.name === 'read_ranges' ? data.ranges : [data]
+          if (
+            Array.isArray(pages) &&
+            pages.some(
+              (page) =>
+                object(page) &&
+                typeof page.content === 'string' &&
+                page.content.length > 0 &&
+                typeof page.startLine === 'number' &&
+                Number.isSafeInteger(page.startLine) &&
+                page.startLine > 0,
+            )
+          )
+            readSource = true
+        }
         continue
       }
       // Explicit pagination and incomplete results are not repeated searches.
@@ -147,9 +154,9 @@ export function focusSearchTurn(
   )
     return turn
   return {
-    tools: turn.tools.filter((t) => !searches.has(t.function.name)),
+    tools: turn.tools.filter((t) => !searches.has(t.function.name) && t.function.name !== 'list_directory'),
     systemPrompt:
       turn.systemPrompt +
-      '\n连续检索未发现新路径。仅本轮暂停全文搜索与通配查找。可核对具体文件或历史原文，按证据修订计划。证据充分时按当前文件哈希编辑并预留验证、提交预算。证据不足时说明具体缺口，不要猜测或跳过检查。',
+      '\n连续检索未发现新路径。仅本轮暂停全文搜索、通配查找和列目录。可核对具体文件或历史原文，按证据修订计划。证据充分时按当前文件哈希编辑并预留验证、提交预算。证据不足时说明具体缺口，不要猜测或跳过检查。',
   }
 }
