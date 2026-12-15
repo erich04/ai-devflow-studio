@@ -22,7 +22,9 @@ _系统与进程边界动态拓扑图：动态箭头与脉冲光点表示运行�
 
 **Studio 能独立改好自己的代码吗？** 在[检索修复的五次尝试](docs/validation/2026-12-13-harness-experience/studio/README.md)中，Native 使用 DeepSeek 完成的一份改动经审阅后进入主干。第一版测试在旧代码上还没执行到断言就退出了。收到退回原因后，模型改用原有接口。重跑时，旧版有 4 项断言失败，修复版通过了全部 9 项新测试和 27 项外部检查。
 
-在[四道已知题的 DeepSeek 对照](docs/validation/2026-12-13-harness-experience/deepseek/README.md)中，新版 Native 有 1 份交付符合提 PR 的技术条件。旧版和经 Studio 接入的 OpenCode 都是 0 份。换成本机 Qwen 4B，[10 道新题](docs/validation/2026-12-13-repository-evaluation/README.md)的三种配置都没交付。两组分开统计。[实测索引](docs/validation/README.md)还记录了新测试的导入错误、记忆召回和故障恢复。
+在[DeepSeek V4.1 Flash 的整仓对照](docs/validation/2026-12-15-flash-report/README.md)里，两版 Native 和经 Studio 接入的 OpenCode 各交付 2/3，三题中只有一道新题。Native 写的[长文件阅读改动](docs/validation/2026-12-15-native-reading-ranges/README.md)在审阅后采用。另一道新题要求压缩历史时保留异步测试的错误，只有 OpenCode 完成交付。可用 `corepack pnpm eval:repository-report flash` 离线核对。
+
+[早期四题对照](docs/validation/2026-12-13-harness-experience/deepseek/README.md)和[本机 Qwen 4B 诊断](docs/validation/2026-12-13-repository-evaluation/README.md)分别保留。[实测索引](docs/validation/README.md)还记录了记忆召回、故障恢复和未能交付的草稿。
 
 ## 从需求到验收
 
