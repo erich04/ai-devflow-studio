@@ -62,6 +62,27 @@ it('retains timeouts and numeric nonzero exits from a saved test or a custom com
   ).toBeUndefined()
 })
 
+it('retains the last visible diagnostic page when another read reaches the end of the same failed log', () => {
+  const { start, page, session, priority } = scenario()
+  const diagnostic = { ...page, result: { ...page.result, output: 'expected subtotal 13' } }
+  const end = { ...page, id: 'r1', result: { ...page.result, output: '' } }
+  session.toolReceipts = [start, diagnostic, end]
+  expect(priority(start, diagnostic, end)).toBe('r1')
+  const keep = (from = 0) => [...preserveCodingResults(session, session.transcript.slice(from))].sort()
+  expect(keep()).toEqual(['r0', 's0'])
+  expect(keep(4)).toEqual(['r1', 's1'])
+  session.toolReceipts[1] = { ...diagnostic, input: { id: 'other' } }
+  expect(keep()).toEqual(['r1', 's1'])
+  session.toolReceipts[1] = {
+    ...diagnostic,
+    result: { ...diagnostic.result, receipt: { ...page.result.receipt, planDigest: 'other' } },
+  }
+  expect(keep()).toEqual(['r1', 's1'])
+  session.toolReceipts[1] = diagnostic
+  session.toolReceipts[2] = { ...end, result: { ...end.result, output: 'another diagnostic' } }
+  expect(keep()).toEqual(['r1', 's1'])
+})
+
 it('matches each page to the earlier launch, session, command and plan', () => {
   const { start, page, priority, status } = scenario()
   const other = { ...start, id: 'other', result: { ...start.result, id: 's:other' } }

@@ -1,6 +1,6 @@
 import { textEdits } from './file-edits'
 import { experienceEvidence } from './experience'
-import { latestContextFailure } from './public-checks'
+import { latestContextFailure, recentContextReceipts } from './public-checks'
 import type { NativeToolMessage } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
 import type { CodingCapacityEvidence } from './capacity'
@@ -43,13 +43,12 @@ export function deferCodingSummary(budget: CodingCapacityEvidence, warm: boolean
 // a subsequent read of its path and one failure can each protect a complete
 // parallel exchange. Oversized groups still have the normal archive reader.
 export function preserveCodingResults(session: NativeCodingSession, messages: NativeToolMessage[]) {
-  const recent = session.toolReceipts
-    .slice(-96)
-    .filter((r) => r.objectiveVersion === session.objectiveVersion && r.status === 'completed')
-    .reverse()
+  const recent = recentContextReceipts(session).reverse()
   const keep = new Set<string>()
   const selected = new Set<string>()
-  const failed = latestContextFailure(session)
+  const failed = latestContextFailure(session, (id) =>
+    messages.some((m) => m.role === 'tool' && m.tool_call_id === id && !m.content.startsWith('{"historyTool":')),
+  )
   if (failed) selected.add(failed)
   const edit = recent.find(
     (r) => r.effect === 'write' && textEdits.has(r.name) && !r.error,

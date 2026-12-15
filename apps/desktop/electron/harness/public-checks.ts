@@ -28,37 +28,57 @@ export function completed(session: NativeCodingSession) {
   return session.toolReceipts.filter(r => r.objectiveVersion === session.objectiveVersion && r.status === 'completed')
 }
 
-export function latestContextFailure(session: NativeCodingSession): string | undefined {
-  const receipts = session.toolReceipts
+// Apply the raw window before filtering. Old launches cannot become eligible
+// just because many intervening receipts are incomplete or from another goal.
+export function recentContextReceipts(session: NativeCodingSession) {
+  return session.toolReceipts
     .slice(-96)
     .filter(r => r.objectiveVersion === session.objectiveVersion && r.status === 'completed')
-  for (let i = receipts.length - 1; i >= 0; i--) {
-    const r = receipts[i]!
-    const data = row(r.result)
-    if (r.error || (data && (data.error || data.status === 'failed' || data.status === 'timed_out' ||
-        (typeof data.exitCode === 'number' && data.exitCode !== 0)))) return r.id
-    if (r.name !== 'read_command' || !data || data.error || data.denied || data.executed === false) continue
-    const pageId = row(r.input)?.id
-    const receipt = row(data.receipt)
-    if (typeof pageId !== 'string' || typeof receipt?.id !== 'string' || receipt.id !== pageId) continue
-    const pageDigest = receipt.planDigest
-    if (typeof pageDigest !== 'string' || !pageDigest) continue
-    let matched = false
-    for (let j = i - 1; j >= 0; j--) {
-      const launch = receipts[j]!
-      if (launch.error || (launch.name !== 'run_command' && launch.name !== 'run_test_plan')) continue
-      const launchData = row(launch.result)
-      if (!launchData || launchData.error || launchData.denied || launchData.executed === false) continue
-      if (launchData.id !== session.id + ':' + launch.id || launchData.id !== pageId) continue
-      if (typeof launchData.planDigest !== 'string' || !launchData.planDigest || launchData.planDigest !== pageDigest) continue
-      matched = true
-      break
+}
+
+function failedStatus(command: Row) {
+  return command.status === 'failed' || command.status === 'timed_out' ||
+    (typeof command.exitCode === 'number' && command.exitCode !== 0)
+}
+
+/** Pick one failure for context only. No log text establishes a command
+ * outcome. An empty follow-up page can defer to a still-visible diagnostic. */
+export function latestContextFailure(session: NativeCodingSession, visible?: (id: string) => boolean): string | undefined {
+  const launches = new Map<string, { plan: string; diagnostic: string | undefined }>()
+  let latest: string | undefined
+  let diagnostic: string | undefined
+  for (const receipt of recentContextReceipts(session)) {
+    const data = row(receipt.result)
+    if (receipt.error || data?.error) {
+      latest = receipt.id
+      diagnostic = undefined
+      continue
     }
-    if (!matched) continue
-    if (receipt.status === 'failed' || receipt.status === 'timed_out' ||
-        (typeof receipt.exitCode === 'number' && receipt.exitCode !== 0)) return r.id
+    if (!data) continue
+    const failed = failedStatus(data)
+    if (failed) {
+      latest = receipt.id
+      diagnostic = undefined
+    }
+    if (data.denied || data.executed === false) continue
+    const hasOutput = typeof data.output === 'string' && data.output.length > 0
+    if (receipt.name === 'run_command' || receipt.name === 'run_test_plan') {
+      const id = session.id + ':' + receipt.id
+      if (data.id === id && typeof data.planDigest === 'string' && data.planDigest.trim()) {
+        launches.set(id, { plan: data.planDigest, diagnostic: hasOutput && failed ? receipt.id : undefined })
+      }
+      continue
+    }
+    if (receipt.name !== 'read_command') continue
+    const page = row(data.receipt)
+    if (typeof page?.id !== 'string' || page.id !== row(receipt.input)?.id || !failedStatus(page)) continue
+    const launch = launches.get(page.id)
+    if (!launch || page.planDigest !== launch.plan) continue
+    latest = receipt.id
+    diagnostic = data.output === '' ? launch.diagnostic : undefined
+    if (hasOutput) launch.diagnostic = receipt.id
   }
-  return undefined
+  return diagnostic && visible?.(diagnostic) ? diagnostic : latest
 }
 
 /** Link late pages to the producing command. Re-reading an old log cannot

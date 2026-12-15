@@ -16,10 +16,7 @@ function setup(limit: number, remaining?: { calls: number; bytes: number; previo
   const request: NativeConversationRequest = {
     ...input,
     tools: [
-      {
-        type: 'function',
-        function: { name: 'read_history', description: 'Recover archived results', parameters: {} },
-      },
+      { type: 'function', function: { name: 'read_history', description: 'Recover archived results', parameters: {} } },
     ],
   }
   session.transcript.push({ role: 'user', content: 'Preserve public IDs' })
@@ -102,6 +99,59 @@ it.each([
   }
   expect(messages.slice(-4)).toEqual(original.slice(-4))
   expect(raw).toEqual(original)
+})
+
+it('checks dispatch reserves on the final coding request, including optional hints', () => {
+  const { session, request, provider } = setup(14000)
+  session.toolReceipts.push({
+    id: 'r0',
+    name: 'read_file',
+    effect: 'read',
+    input: {},
+    inputDigest: 'a'.repeat(64),
+    objectiveVersion: session.objectiveVersion,
+    status: 'completed',
+    error: 'failed read',
+  })
+  const resolve = provider.resolveRequestPolicy!
+  const withBudget = (bytes: number, limit = 14000) => {
+    provider.resolveRequestPolicy = (r) => ({
+      ...resolve(r),
+      maxInputBytes: limit,
+      dispatchRemaining: { calls: 3, bytes, previousBytes: 10000 },
+    })
+    return codingContext(session, provider, request, '{}')
+  }
+  const first = codingContext(session, provider, request, '{}')
+  expect(first.request.messages[3]).toEqual(session.transcript[3])
+  const size = codingRequestBudget(provider, first.request).bytes
+  const tight = withBudget(3 * size)
+  expect(tight.request.messages[3]).toEqual(session.transcript[3])
+  expect(codingRequestBudget(provider, tight.request).bytes).toBeLessThanOrEqual(size)
+  const spare = withBudget(3 * size + 5000)
+  expect(codingRequestBudget(provider, spare.request).bytes).toBeGreaterThan(size)
+  // A per-task reserve alone also needs the smaller fallback when it saves a turn.
+  const soft = withBudget(3 * size - 1, 96000)
+  expect(soft.request.messages[3]).toMatchObject({ content: expect.stringContaining('read_history') })
+  expect(codingRequestBudget(provider, soft.request).bytes * 3).toBeLessThan(3 * size)
+})
+
+it('tries a local projection first under combined byte and token pressure', () => {
+  const { session, provider, request } = setup(14000)
+  const resolve = provider.resolveRequestPolicy!
+  const { tokens, outputTokens, safetyTokens } = codingRequestBudget(provider, request)
+  provider.resolveRequestPolicy = (r) => ({
+    ...resolve(r),
+    contextTokens: safetyTokens + outputTokens + Math.ceil(tokens * 1.1),
+  })
+  expect(codingRequestBudget(provider, request)).toMatchObject({
+    tokenPressure: 'soft',
+    blockedBy: 'payload_bytes',
+  })
+  const result = codingContext(session, provider, request, '{}')
+  expect(result.local?.receipt.boundary).toBe('transport_budget')
+  expect(result.compact).toBeUndefined()
+  expect(codingRequestBudget(provider, result.request)).toMatchObject({ tokenPressure: 'normal', blockedBy: null })
 })
 
 it('refuses mandatory oversized bodies and unavailable recovery without sending a summary', () => {
