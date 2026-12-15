@@ -131,9 +131,22 @@ function affordableOutput(plan: ReturnType<typeof planDelivery>, inputBound: num
 
 // Used only for the ordinary request after its normal output fit. A missing
 // or incomplete account cannot justify changing the visible coding history.
-export function singleOutputLimit(plan: ReturnType<typeof planDelivery>, wire: string) {
-  if (plan.local || plan.steps < 1 || plan.pendingSettlement) return
-  return affordableOutput(plan, requestInputTokenBound(wire), 1)
+export function fitsOneCall(plan: ReturnType<typeof planDelivery>, wire: string, output: number) {
+  const { remainingTokens, remainingUsd, prices } = plan
+  if (
+    plan.local ||
+    plan.steps < 1 ||
+    plan.pendingSettlement ||
+    !prices ||
+    remainingTokens === null ||
+    remainingUsd === null
+  )
+    return
+  // Use the forward charge from verifiedModelCallBound. Inverting a price
+  // and flooring it can lose one output token at an exact budget boundary.
+  const input = requestInputTokenBound(wire)
+  const cost = (input * prices.cacheMissInputUsdPerMillion + output * prices.outputUsdPerMillion) / 1e6
+  return input + output <= remainingTokens && cost <= remainingUsd
 }
 
 // An optional increase needs room for a second call of equal size. Unlike

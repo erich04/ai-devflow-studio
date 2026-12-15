@@ -172,6 +172,29 @@ it('fits a shortfall on the last call while keeping the latest group, source and
   expect(codingHistory(session).at(-1)).toEqual(session.transcript.at(-1))
 })
 
+it('retains a text-only assistant message with its separate wire-only runtime state', () => {
+  const { session, request, tryFit } = ordinaryTurn()
+  const assistant = { role: 'assistant' as const, content: 'I will check the caller.' }
+  session.transcript.push(assistant)
+  request.messages = withRuntimeState(session.transcript, '{"remaining":2}')
+  const next = tryFit()
+  expect(next?.request.messages.slice(-2)).toEqual(request.messages.slice(-2))
+  expect(next?.local.messages.at(-1)).toEqual(assistant)
+  session.compactions.push(codingProjection(session, next!.local, 'tail'))
+  expect(codingHistory(session).at(-1)).toEqual(assistant)
+})
+
+it('leaves a full request at the exact peak charge unchanged despite inverse rounding', () => {
+  const { request, plan, tryFit } = ordinaryTurn()
+  request.systemPrompt += 'x'.repeat(183616 - Buffer.byteLength(JSON.stringify(request)))
+  expect(requestInputTokenBound(JSON.stringify(request))).toBe(191808)
+  plan.remainingTokens = 400000
+  plan.remainingUsd = 0.06
+  expect(!!tryFit()).toBe(false)
+  plan.remainingUsd -= 0.0000003
+  expect(tryFit()?.local.receipt.compactedToolResults).toBe(3)
+})
+
 it('only shortens an unaffordable minimum, rechecking the reader size and the actual policy', () => {
   const { plan, bytes, provider, request, tryFit } = ordinaryTurn()
   plan.remainingTokens = bytes + 2048

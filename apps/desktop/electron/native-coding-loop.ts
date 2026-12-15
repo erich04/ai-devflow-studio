@@ -8,10 +8,10 @@ import { childPrompt, childRole, focusDelegatedEdit } from './native-coding-dele
 import { modelExecutionRollout, nextHarnessTurn } from '@ai-devflow/shared'
 import { deferCodingSummary, preserveCodingResults, warmCodingPrefix } from './harness/context-priority'
 import { focusSearchTurn } from './harness/search-turn'
-import { planDelivery, fitWireOutput } from './harness/delivery-budget'
+import { planDelivery } from './harness/delivery-budget'
 import { expandedAuthorRequest } from './harness/author-output'
 import { recoverToolOutput } from './harness/tool-output'
-import { fitTaskBudget } from './harness/task-budget'
+import { fitTaskBudget, fitTurnOutput } from './harness/task-budget'
 import { pendingCodingPermission } from './harness/permissions'
 import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './harness/policy'
 import { editOutcome, fileEditGroup, isObservation, recordCodingProgress, rereadsUnchangedEdit } from './harness/progress'
@@ -591,11 +591,7 @@ export class NativeCodingLoop {
         }
         let serialized = expanded?.serialized ?? recovery?.serialized ?? provider.serializeNativeRequest(request)
         if (session.taskBudget && !planning && !recovery && !context.compact) {
-          const output = fitWireOutput(delivery, serialized, request.maxOutputTokens)
-          if (output < request.maxOutputTokens) {
-            request.maxOutputTokens = output
-            serialized = provider.serializeNativeRequest(request)
-          }
+          serialized = fitTurnOutput(delivery, provider, request, serialized)
           const fitted = !context.local && fitTaskBudget(session, provider, request, delivery, {
             serialized, originalOutput: maxOutput, registered: this.host.tools.definitions,
           })

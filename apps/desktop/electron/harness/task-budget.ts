@@ -6,10 +6,25 @@ import {
 } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
 import { codingRequestBudget } from './capacity'
-import { fitWireOutput, minimumCodingOutput, singleOutputLimit, type planDelivery } from './delivery-budget'
+import { fitWireOutput, minimumCodingOutput, fitsOneCall, type planDelivery } from './delivery-budget'
 import { shortenListings } from './listing-projection'
 import { codingPolicy } from './policy'
 import { taskBudgetProjection } from './tool-menu'
+
+// The loop owns this turn's request. Keep its allowance, wire and quote
+// in sync for both the full attempt and the optional smaller view.
+export function fitTurnOutput(
+  plan: ReturnType<typeof planDelivery>,
+  provider: AgentProvider,
+  request: NativeConversationRequest,
+  serialized: string,
+) {
+  if (!request.maxOutputTokens || !provider.serializeNativeRequest) throw Error('Unresolved coding request')
+  const output = fitWireOutput(plan, serialized, request.maxOutputTokens)
+  if (output === request.maxOutputTokens) return serialized
+  request.maxOutputTokens = output
+  return provider.serializeNativeRequest(request)
+}
 
 // Only replace an ordinary request if even its fitted output does not fit
 // under the task limit. Measurement is local. No reservation or dispatch here.
@@ -37,8 +52,7 @@ export function fitTaskBudget(
     return
   if (!request.maxOutputTokens || request.maxOutputTokens > minimumCodingOutput) return
   try {
-    const available = singleOutputLimit(plan, wire.serialized)
-    if (available === undefined || available >= request.maxOutputTokens) return
+    if (fitsOneCall(plan, wire.serialized, request.maxOutputTokens) !== false) return
     const policy = provider.resolveRequestPolicy(request)
     if (policy.capability !== 'deepseek-2026-10-10' || policy.maxOutputTokens !== request.maxOutputTokens) return
     const reduced = shortenListings(session, request, wire.registered, taskBudgetProjection)
@@ -46,19 +60,13 @@ export function fitTaskBudget(
     const { messages, tools, local } = reduced
     validateNativeHistory(messages)
     const next = { ...request, messages, tools, maxOutputTokens: wire.originalOutput }
-    let serialized = provider.serializeNativeRequest(next)
-    const output = fitWireOutput(plan, serialized, wire.originalOutput)
-    if (output < wire.originalOutput) {
-      next.maxOutputTokens = output
-      serialized = provider.serializeNativeRequest(next)
-    }
-    const limit = singleOutputLimit(plan, serialized)
-    if (limit === undefined || limit < output) return
+    const serialized = fitTurnOutput(plan, provider, next, provider.serializeNativeRequest(next))
+    if (!fitsOneCall(plan, serialized, next.maxOutputTokens)) return
     const capacity = codingRequestBudget(provider, next, serialized)
     if (
       capacity.blockedBy ||
       capacity.tokenPressure !== 'normal' ||
-      capacity.outputTokens !== output ||
+      capacity.outputTokens !== next.maxOutputTokens ||
       capacity.bytes >= Buffer.byteLength(wire.serialized)
     )
       return

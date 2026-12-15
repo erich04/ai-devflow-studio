@@ -9,7 +9,8 @@ import { codingOutputProjection, withHistoryReader, type ListingReason } from '.
 // Runtime counters are appended only on the wire, sometimes inside the last
 // JSON result. Never put them in a saved projection or replace a different turn.
 function matchesTail(last: NativeToolMessage, tail: NativeToolMessage) {
-  if (last.role === 'assistant' || tail.role === 'assistant') return false
+  if (last.role === 'assistant') return tail.role === 'user' && tail.content.startsWith(runtimeStateMarker)
+  if (tail.role === 'assistant') return false
   if (isDeepStrictEqual(last, tail)) return true
   const prefix = last.content + '\n\n' + runtimeStateMarker
   const state = tail.content.startsWith(prefix)
@@ -31,7 +32,10 @@ export function shortenListings(
     tail = request.messages.at(-1)
   if (!last || !tail || !matchesTail(last, tail)) return
   if (reason === codingOutputProjection && last.role !== 'user') return
-  if (!isDeepStrictEqual(active.slice(0, -1), request.messages.slice(0, -1))) return
+  // A text-only response gets a separate runtime user message. Its assistant
+  // text is part of the matched prefix and must not be overwritten.
+  const count = last.role === 'assistant' ? active.length : active.length - 1
+  if (!isDeepStrictEqual(active.slice(0, count), request.messages.slice(0, -1))) return
 
   const keep = preserveCodingResults(session, active)
   const listings = new Map<string, string>()
@@ -59,5 +63,5 @@ export function shortenListings(
   const reduced = compactAtBoundary(active, 'transport_budget', { keepRecentToolResults: 1 }, undefined, keep)
   if (reduced.messages === active) return
   const local = { ...reduced, receipt: { ...reduced.receipt, reason } }
-  return { local, tools, messages: [...local.messages.slice(0, -1), tail] }
+  return { local, tools, messages: [...local.messages.slice(0, count), tail] }
 }
