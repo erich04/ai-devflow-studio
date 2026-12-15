@@ -132,6 +132,14 @@ Agent 改完文件后可以查看写入回执。以下提示只使用当前开�
 
 详见[本机对照与失败记录](../validation/2026-12-14-native-field-repair/README.md)。
 
+### 第一次运行新增的 Node 测试之前
+
+启用追加新测试，且保存的是 `node --test` 加上明确的文件名时，开发者会在可用的测试范围里看到 `.mjs` 的导入和断言写法。相对路径要带实际后缀，例如 `./example.ts`。写好后核对新测试是否调用了项目公开接口，再运行保存的计划。
+
+写入回执中的 `nextPatch.importEdit` 可给出一对带引号的路径。提示只针对当前开发者新增、可追加、语法检查通过且不超过 32 KiB 的 `.mjs` 测试。同目录的简单名称必须只缺一个能确定的后缀，原文只能出现一次。开发者须读过匹配文件的当前版本，或读过原版后亲手改成当前版本。
+
+先确认导入的是预期模块。选择修正时，调用普通的 `apply_patch`，把测试文件的 `path`、`nextPatch.expectedHash` 的值和 `importEdit` 的 `before`、`after` 作为四个并列参数传入。写入仍会核对版本。提示本身不会改文件或运行测试。见[首次写入与补丁复核](../validation/2026-12-14-node-test-authoring/README.md)。
+
 ### 精确修改自己新写的测试
 
 主开发者有执行权限、测试计划采用 Node 且允许新增测试时，刚写入的 `.mjs` 测试可能收到 `nextPatch.diagnosticEdit`。只适用于本次新增、不超过 32 KiB 的文件。先核对测试意图，再选择是否调用 `apply_patch`。路径和 `expectedHash` 用回执对应的值，`before`、`after` 和 `diagnosticCount` 一起照用。

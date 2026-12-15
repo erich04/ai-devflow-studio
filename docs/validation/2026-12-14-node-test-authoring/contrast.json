@@ -1,0 +1,159 @@
+{
+  "scope": "Offline diagnosis on copies of priorityFull/plain after the attempt. These are not submissions or additional attempts. Only two input dimensions changed. No model calls.",
+  "node": "24.18.0",
+  "cliCommit": "5fe202cbac5c2df664d4acac08335b546f681f8a",
+  "projectCommit": "bb8f927d41d020ae80c45393582624cdc3647586",
+  "sourceShape": "Read the original nested property at five assertion sites.",
+  "onePair": "Reverse the first and third line numbers only within test 4. Observation order, repeats and expectations are unchanged.",
+  "noSecondary": "Replace only the comparison between line numbers with true in the copied draft.",
+  "testCount": 8,
+  "caseOrderSha256": "442a93447cc4d384b609d8fdda294b3a63aa28fce8dc14dbce30625d384aa988",
+  "results": {
+    "original": {
+      "testSha256": "68d1b3e1ffeacd629e66b7605d3de3242f78ad46dd14c7bb35cb06e6f27eac55",
+      "runs": {
+        "baseline": {
+          "failedAssertionOrdinals": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "reportSha256": "c66316765276124dd50c0462d86836cf05af59601ae66e0edb45b476a783ce4c"
+        },
+        "candidate": {
+          "failedAssertionOrdinals": [],
+          "reportSha256": "0d3118b6f71fd2cb8a2cca458b7999e8203c25624190bbdd99e4b82da2cde9b7"
+        },
+        "noSecondary": {
+          "failedAssertionOrdinals": [],
+          "reportSha256": "ce915dad9cdd70748fbfbbbed7f333c6942b7e4f14a3d96b99ae10256caac5b6"
+        },
+        "project": {
+          "failedAssertionOrdinals": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "reportSha256": "9411dfc2b9178604adc4da92e352160af5540826fbd235a1de2967c04ead1429"
+        },
+        "olderWrong": {
+          "failedAssertionOrdinals": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "reportSha256": "c476d2c9c5e18fe7bbb7a3ac5c5db880e9933bbce1fccb51c7d630f3fbd33cfa"
+        }
+      }
+    },
+    "sourceShape": {
+      "testSha256": "fa93930f66686f3eb1747c175fd8a881253e63324ba663687dc6b7582167d995",
+      "runs": {
+        "baseline": {
+          "failedAssertionOrdinals": [
+            3
+          ],
+          "reportSha256": "3fe823b6fdab29325a906e379e4192153489661d64c93377d929391c8e530892"
+        },
+        "candidate": {
+          "failedAssertionOrdinals": [],
+          "reportSha256": "58ba419a75c835e4c25534af682ecb5b67ac931e871594ff1fc7bf1467e50c5d"
+        },
+        "noSecondary": {
+          "failedAssertionOrdinals": [],
+          "reportSha256": "bd73db1d790a1a4b47d14fcc1fd85f9e12bc95ed6077bae665c0a08bd99378dd"
+        },
+        "project": {
+          "failedAssertionOrdinals": [],
+          "reportSha256": "6c1639aa95fd1b1b26fcb93ec5623113d7df60470625c4b76d0f964b20fe559b"
+        },
+        "olderWrong": {
+          "failedAssertionOrdinals": [],
+          "reportSha256": "4e8b32c52a8c8f8e867597d90e542747694409e0e90b1cb71c1ce431207fc3b9"
+        }
+      }
+    },
+    "originalOnePair": {
+      "testSha256": "4cd955ee70c6a820c1c382c43ac71fc29cc609205153ca293a5d29c38480403e",
+      "runs": {
+        "baseline": {
+          "failedAssertionOrdinals": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "reportSha256": "7aada89ff702c5beae694e85953837ff55bc622c6d81944467eb04e847e71fd5"
+        },
+        "candidate": {
+          "failedAssertionOrdinals": [
+            4
+          ],
+          "reportSha256": "75ce45885fdcb8f12ded4beff2b1e2018ebcc0a1419e0b013de8add43e94dcdb"
+        },
+        "noSecondary": {
+          "failedAssertionOrdinals": [],
+          "reportSha256": "6edf2043fe4019a24eedad8787aa0f5cd6635706dbfadb42bf215f276fad94f5"
+        },
+        "project": {
+          "failedAssertionOrdinals": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "reportSha256": "72f653127a3c5a8e6a04fed876f99d2561711cbe8b2b75dc7b31697001471070"
+        },
+        "olderWrong": {
+          "failedAssertionOrdinals": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "reportSha256": "84b8d781278535af765426a89525d2d5cce6f04cba9ed0b2b823204f552407c6"
+        }
+      }
+    },
+    "sourceShapeOnePair": {
+      "testSha256": "c58ccf6e011799a6843039a53e344e7e84b2c283ea4ff253786b8f27f778cb59",
+      "runs": {
+        "baseline": {
+          "failedAssertionOrdinals": [
+            3
+          ],
+          "reportSha256": "9c6d60db38b94cbb489a92bdf9130c901929bd7a008e161715c4963b88a4863c"
+        },
+        "candidate": {
+          "failedAssertionOrdinals": [
+            4
+          ],
+          "reportSha256": "dba4f5b3f0e4dc711fa0181daa9d907c9b996d6cf058d5812d74b59b95a8edaa"
+        },
+        "noSecondary": {
+          "failedAssertionOrdinals": [],
+          "reportSha256": "f6957989127a5d0a8d173f11339b7c39c70074e35fe37d2eabf93ad56e5f6e9b"
+        },
+        "project": {
+          "failedAssertionOrdinals": [],
+          "reportSha256": "45c5ef37432536a0e2b95c47f3dd08f6e27882023033c9c7c0ebe8cc9c4c489e"
+        },
+        "olderWrong": {
+          "failedAssertionOrdinals": [
+            4
+          ],
+          "reportSha256": "9454905868391b40c8eaa82c12f0bd20913bdee9c7c15fbd9ed46c1b3ddf86d7"
+        }
+      }
+    }
+  }
+}

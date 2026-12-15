@@ -1,0 +1,277 @@
+{
+  "notes": "Known issue repeats. Each trial stopped at review or its first terminal state. fourRunContrast denotes repeated assertion failures on baseline and passing tests on the draft, only. testAcceptedByReference and testDistinguishesAll measure different properties. Frozen checks on a copy are diagnostic and distinct from approved delivery. No transfer of checks or reference sources to the developer.",
+  "model": "Qwen3.5-4B-Q4_K_M.gguf",
+  "modelSha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+  "sourceCommit": "bb8f927d41d020ae80c45393582624cdc3647586",
+  "provider": "loopback",
+  "limitCallsIncludingSetup": 32,
+  "requestTimeoutMs": 180000,
+  "manualAssistance": 0,
+  "remoteCost": 0,
+  "skillSha256": "e5ce20d6ab03b89a298da056c935ea233f279211940fbca5a5af81cd759c3b6e",
+  "tasks": {
+    "priority": {
+      "tree": "5e9d15e875cda2f14bf054748d804e9caa251fe9",
+      "trackedFiles": 2890,
+      "publicCommand": "node --test apps/desktop/electron/harness/syntax-history.test.mjs apps/desktop/electron/harness/syntax-shift.test.mjs",
+      "taskSha256": "50665f4ae2d2348510c07db7a0627ffc258272ba48431a5cf5e958af08b17d1d",
+      "externalChecksSha256": "6f6d3da01c70560c3704c00358c0647c31e14a02e23aa77a7f51eea5fafe8df4",
+      "sourceSha256": "9a2f71149207d85be3cfc1a49a391a3fb220573836caeccbccb909cd40be7912"
+    },
+    "nested": {
+      "tree": "f120ae60c54502760fee48493cf6b89431799991",
+      "trackedFiles": 2891,
+      "publicCommand": "node --test packages/shared/src/recall-existing.test.mjs",
+      "taskSha256": "470e6c7d6416865f135f8f5cafd40f727bbdebf0a66813bb7937bfcda62cf25f",
+      "externalChecksSha256": "b75b7fdb694458e5450fbeca4cbdef076433c06ba9396792143b4ce628add9bf",
+      "sourceSha256": "7f3206746c2122bd17a638f844b255730f7a531e31828ed501f301dd607f8e76"
+    }
+  },
+  "experiments": {
+    "priorityFull": {
+      "task": "priority",
+      "protocolSha256": "21f945fd249d500b63b6764b9a640020851277510806cad2498c033e9db43861",
+      "cliManifestSha256": "7903c1887afa0cb6bd286b49c01beabb053bfea0485cecb1efdb9f2df4249afa",
+      "order": [
+        "plain",
+        "contrast"
+      ],
+      "profiles": {
+        "plain": "eec24a96fd003f27fc7a69f33b3dbbb29adccedad1c0b9b35b3138ad0c28f4e4",
+        "contrast": "4b470ead9754972a6aaf351aac6165757a03502f6636d51c3267cc68342906a9"
+      },
+      "setupResponses": 0,
+      "commits": {
+        "both": "5fe202cbac5c2df664d4acac08335b546f681f8a"
+      },
+      "results": [
+        {
+          "condition": "plain",
+          "stop": "review",
+          "callsAfterSetup": 21,
+          "msAfterSetup": 966288,
+          "firstWriteMs": 182863,
+          "writes": 6,
+          "publicRuns": [
+            {
+              "endMs": 736701,
+              "status": "passed"
+            }
+          ],
+          "public": "6/6",
+          "withheld": "1/7",
+          "external": "7/13",
+          "types": "pass",
+          "integration": "pass",
+          "newTestOnOriginal": "3/8",
+          "newTestOnDraft": "8/8",
+          "newTestOnDraftRepeat": "8/8",
+          "newTestOnReference": "3/8",
+          "detectsWrongRule": false,
+          "delivery": false,
+          "finalEdits": {
+            "apps/desktop/electron/harness/development.ts": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+            "apps/desktop/electron/harness/syntax-priority.test.mjs": "68d1b3e1ffeacd629e66b7605d3de3242f78ad46dd14c7bb35cb06e6f27eac55",
+            "apps/desktop/electron/harness/syntax-history.ts": "562a8a596443b59f97527b08e7fe4bd4cc3d57d1576aa4bed11df86fdce5b787"
+          },
+          "frozenCheckOnCopy": {
+            "status": "failed",
+            "checked": 1,
+            "failed": 1,
+            "invalid": 0,
+            "planSha256": "6d4d072dd7a95bfba335da26f6069ddfc0932c41c08edf22a18060e120453f55",
+            "tree": "312e4ef6256ad9963c8b483f691143fe0b33a4225f4984062f8f51a773083151",
+            "revision": "ed59f8b6203b6a408ef3d409c9484d7779920fdbbcfe41b70d66e89476bfacec",
+            "publicControlCount": 6,
+            "additionalCount": 8,
+            "failedBefore": 5
+          },
+          "newTestOnOriginalRepeat": "3/8",
+          "testAcceptedByReference": false,
+          "testDistinguishesAll": false,
+          "startTest": {
+            "fileSha256": "066887406525518c6d2a18ed96e7c7c85e67b39d645da0510df1a6f0adbf9469",
+            "explicitTs": true,
+            "omitted": false
+          },
+          "finalTestSha256": "68d1b3e1ffeacd629e66b7605d3de3242f78ad46dd14c7bb35cb06e6f27eac55",
+          "testWrites": 2,
+          "inputTokens": 351601,
+          "outputTokens": 6449,
+          "errors": 0,
+          "permissionDenials": 0,
+          "costUsd": 0,
+          "fourRunContrast": true
+        },
+        {
+          "condition": "contrast",
+          "stop": "model_delivery_unknown",
+          "callsAfterSetup": 26,
+          "msAfterSetup": 1754574,
+          "firstWriteMs": 185814,
+          "writes": 9,
+          "publicRuns": [
+            {
+              "endMs": 877230,
+              "status": "failed"
+            }
+          ],
+          "public": "6/6",
+          "withheld": "1/7",
+          "external": "7/13",
+          "types": "pass",
+          "integration": "fail",
+          "newTestOnOriginal": "3/5",
+          "newTestOnDraft": "5/5",
+          "newTestOnDraftRepeat": "5/5",
+          "newTestOnReference": "3/5",
+          "detectsWrongRule": false,
+          "delivery": false,
+          "finalEdits": {
+            "apps/desktop/electron/harness/development.ts": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+            "apps/desktop/electron/harness/syntax-priority.test.mjs": "e8d462e27b71fb1abef640093e2cb460cb4d0a57d3c888c1635c9c738a51ede7",
+            "apps/desktop/electron/harness/syntax-history.ts": "db42d1bb137b4143c58fc0a03b9d0302c2a8eff915415ea4c38727f98e9fafce"
+          },
+          "importSuggestions": [
+            {
+              "offeredAt": 11,
+              "shown": true,
+              "nextTool": "apply_patch",
+              "quoted": false,
+              "short": false,
+              "full": true,
+              "exactBytes": true,
+              "start": "7f9fccbeb6ed7341a2809a4361c2e993b338e762bf4ccc49c780129c432156ae",
+              "end": "115159024c197ced5ad5032e650d84dce72890f6db1adc100d21ddde20bedd82",
+              "addedCharacters": 3,
+              "changes": 1,
+              "typeIssues": 4
+            }
+          ],
+          "responseUnknown": true,
+          "newTestOnOriginalRepeat": "3/5",
+          "testAcceptedByReference": false,
+          "testDistinguishesAll": false,
+          "startTest": {
+            "fileSha256": "7f9fccbeb6ed7341a2809a4361c2e993b338e762bf4ccc49c780129c432156ae",
+            "explicitTs": false,
+            "omitted": true
+          },
+          "finalTestSha256": "e8d462e27b71fb1abef640093e2cb460cb4d0a57d3c888c1635c9c738a51ede7",
+          "testWrites": 4,
+          "inputTokens": 484486,
+          "outputTokens": 11949,
+          "errors": 1,
+          "permissionDenials": 0,
+          "costUsd": 0,
+          "fourRunContrast": true
+        }
+      ]
+    },
+    "nestedFull": {
+      "task": "nested",
+      "protocolSha256": "28538c151f1846348b2b0b83c2adb2fcd4f17b30fa06017a2ada7ed688dcc81c",
+      "cliManifestSha256": "7903c1887afa0cb6bd286b49c01beabb053bfea0485cecb1efdb9f2df4249afa",
+      "order": [
+        "contrast",
+        "plain"
+      ],
+      "profiles": {
+        "plain": "eec24a96fd003f27fc7a69f33b3dbbb29adccedad1c0b9b35b3138ad0c28f4e4",
+        "contrast": "4b470ead9754972a6aaf351aac6165757a03502f6636d51c3267cc68342906a9"
+      },
+      "setupResponses": 0,
+      "commits": {
+        "both": "5fe202cbac5c2df664d4acac08335b546f681f8a"
+      },
+      "results": [
+        {
+          "condition": "contrast",
+          "stop": "model_call_limit",
+          "callsAfterSetup": 32,
+          "msAfterSetup": 1741467,
+          "firstWriteMs": 290873,
+          "writes": 4,
+          "publicRuns": [],
+          "public": "load_error",
+          "withheld": "load_error",
+          "external": "load_error",
+          "types": "TS2345",
+          "integration": "fail",
+          "newTestOnOriginal": "1/7",
+          "newTestOnDraft": "load_error",
+          "newTestOnDraftRepeat": "load_error",
+          "newTestOnReference": "0/7",
+          "detectsWrongRule": {
+            "ignoresQuotes": false,
+            "gluesCalls": false
+          },
+          "delivery": false,
+          "finalEdits": {
+            "packages/shared/src/recall-intents.ts": "85f89dd96f7958d5e37fc50c508c001b6c7e26c4020b86fe5037fac89d322200",
+            "packages/shared/src/recall-nested.test.mjs": "c293b9e385522d4291bb65ac3903c6f51fdf3f3e4bb4f867d4f78d4a05c4bc03"
+          },
+          "newTestOnOriginalRepeat": "1/7",
+          "testAcceptedByReference": false,
+          "testDistinguishesAll": false,
+          "startTest": {
+            "fileSha256": "c293b9e385522d4291bb65ac3903c6f51fdf3f3e4bb4f867d4f78d4a05c4bc03",
+            "explicitTs": true,
+            "omitted": false
+          },
+          "finalTestSha256": "c293b9e385522d4291bb65ac3903c6f51fdf3f3e4bb4f867d4f78d4a05c4bc03",
+          "testWrites": 1,
+          "inputTokens": 661136,
+          "outputTokens": 13450,
+          "errors": 8,
+          "permissionDenials": 0,
+          "costUsd": 0,
+          "fourRunContrast": false
+        },
+        {
+          "condition": "plain",
+          "stop": "model_delivery_unknown",
+          "callsAfterSetup": 8,
+          "msAfterSetup": 441731,
+          "firstWriteMs": 211603,
+          "writes": 1,
+          "publicRuns": [],
+          "public": "6/6",
+          "withheld": "2/12",
+          "external": "8/18",
+          "types": "pass",
+          "integration": "pass",
+          "newTestOnOriginal": "3/6",
+          "newTestOnDraft": "3/6",
+          "newTestOnDraftRepeat": "3/6",
+          "newTestOnReference": "5/6",
+          "detectsWrongRule": {
+            "ignoresQuotes": false,
+            "gluesCalls": false
+          },
+          "delivery": false,
+          "finalEdits": {
+            "packages/shared/src/recall-nested.test.mjs": "e16ea17edb586c140f7b7f360b14cca79e948a800975a8084e93d5f2a49f74df"
+          },
+          "responseUnknown": true,
+          "newTestOnOriginalRepeat": "3/6",
+          "testAcceptedByReference": false,
+          "testDistinguishesAll": false,
+          "startTest": {
+            "fileSha256": "e16ea17edb586c140f7b7f360b14cca79e948a800975a8084e93d5f2a49f74df",
+            "explicitTs": true,
+            "omitted": false
+          },
+          "finalTestSha256": "e16ea17edb586c140f7b7f360b14cca79e948a800975a8084e93d5f2a49f74df",
+          "testWrites": 1,
+          "inputTokens": 76793,
+          "outputTokens": 3630,
+          "errors": 1,
+          "permissionDenials": 0,
+          "costUsd": 0,
+          "fourRunContrast": false
+        }
+      ]
+    }
+  }
+}

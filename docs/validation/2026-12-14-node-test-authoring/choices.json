@@ -1,0 +1,776 @@
+{
+  "model": "Qwen3.5 4B Q4_K_M",
+  "weightsSha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+  "engine": "llama-server 0.7.0, build 11669, 620d2225c",
+  "node": "24.18.0",
+  "cost": 0,
+  "remoteCalls": 0,
+  "timeoutMs": 180000,
+  "temperature": 0,
+  "source": "bb8f927d41d020ae80c45393582624cdc3647586",
+  "cliCaptureCommit": "4fde78588b64c565a7cf7f1d83be5f0a13e9220b",
+  "isolated": true,
+  "sampling": "one next reply only",
+  "trials": {
+    "paired": {
+      "protocolSha256": "e54892a931cd1e45b6d90f3e48a5f00b0c0696af01baa798c1977d6d917db2ba",
+      "runnerSha256": "aa2a68a960a48288a0593345b03b8c8648c4a71181b0ef2e4855bae434ec9fcb",
+      "requestCount": 12,
+      "modifiedText": {
+        "test": " For Node .mjs tests use import { test } from 'node:test' and import assert from 'node:assert/strict'. Use assert.equal or assert.deepEqual. There is no expect export from node:test. Include the file's real extension in relative imports.",
+        "choice": "If this matches the intended test, use apply_patch once. Supply five separate top-level arguments. Set diagnosticCount to the number <count>, before to \"<before>\", after to \"<after>\", path to \"<path>\" and expectedHash to \"<hash>\". Never put the argument list inside before or after. Change only these sites, then run the saved tests."
+      }
+    },
+    "example": {
+      "protocolSha256": "25717185cac7d090afb4f464f8fef43728bac217c4ec312fe683efeb01b7d793",
+      "runnerSha256": "9957ea712e0f1132cfb2d928e1c64a4e25796453c03c4dff43eeb6da4419b6a0",
+      "requestCount": 2,
+      "modifiedText": {
+        "author": " In a Node .mjs file use import { test } from 'node:test' and import assert from 'node:assert/strict'. Node has no expect export. Use assert.equal or assert.deepEqual. Match the real extension in every relative import, e.g. './parser.ts' for parser.ts and './lexer.js' for lexer.js."
+      }
+    },
+    "control": {
+      "protocolSha256": "bdddaf0cc193630826b9597ab708f68d57e941873623094f3832ef2a3f0fb63c",
+      "runnerSha256": "2b6ebccba172f99f0adb682a5c18c7ad6bc1e434708742cd05b9d6b442f9ff92",
+      "requestCount": 2,
+      "modifiedText": {
+        "author": " For Node .mjs tests use import { test } from 'node:test' and import assert from 'node:assert/strict'. Use assert.equal or assert.deepEqual. There is no expect export from node:test. Include the file's real extension in relative imports. Before writing, use a passing public example to check the return shape and the unchanged behavior. Start with a small control case. In a second case, vary only the condition in the requirement. Verify the expected value from the task. Copy any requested import path exactly."
+      }
+    },
+    "imports": {
+      "protocolSha256": "c105c870eb39eddebce98638b270a82037e94672bc65596174e536714d1c5e71",
+      "runnerSha256": "9c58f82b28c7df6573762eb6860513a3e4547ab3aee2e88db58a56f139a19fbf",
+      "requestCount": 2,
+      "modifiedText": {
+        "action": "Check your new test before running it. Line 3 omits a file extension. The matching file you read ends in .ts. Line 1 imports expect from node:test. In Node 24, use node:assert/strict instead and update the calls. Preserve the cases and expected values, then run the saved tests.",
+        "prior": " For Node .mjs tests use import { test } from 'node:test' and import assert from 'node:assert/strict'. Use assert.equal or assert.deepEqual. There is no expect export from node:test. Include the file's real extension in relative imports."
+      }
+    },
+    "quotes": {
+      "protocolSha256": "d5904f1f6bedd4087f4ee253c56c86ecb04b1b2fddac93cf7f81a60a2fd50611",
+      "runnerSha256": "c259b855acfa227bdecfb0d2ae1a8e63c0f417a45825bb887c97c00225a68a31",
+      "requestCount": 3,
+      "modifiedText": {
+        "action": "Check the missing extension in your new test. If it targets the module you read, call apply_patch with exactly {\"path\":\"<path>\",\"expectedHash\":\"<hash>\",\"before\":\"<literal>\",\"after\":\"<full literal>\"}. Preserve your assertions. Check the test imports and run the saved tests.",
+        "prior": " For Node .mjs tests use import { test } from 'node:test' and import assert from 'node:assert/strict'. Use assert.equal or assert.deepEqual. There is no expect export from node:test. Include the file's real extension in relative imports."
+      }
+    },
+    "structured": {
+      "protocolSha256": "eee0bfec82147e14e2cbdc0574320e5697e3fc614b9921f66cb0fa6a3b7cd040",
+      "runnerSha256": "0b6eef2cc0f1f581074039f5a0d4556c96457083699ec1da1de7a6651278fe75",
+      "requestCount": 4,
+      "modifiedText": {
+        "action": "If the correction matches your test, call apply_patch once. Use suggestedPatch below as the full argument object. Keep diagnosticCount as a separate integer. Only the listed sites will change. Then run the saved tests.",
+        "key": "suggestedPatch"
+      }
+    },
+    "shortcut": {
+      "protocolSha256": "33378b70b8bd163a683ff5eb16545cc7df85bb3de520eec03fe57b0e12b5921b",
+      "runnerSha256": "2a42d2c5433fd9799129323c742f75a1eb876fc210f9ad72959fdce102feeed7",
+      "requestCount": 4,
+      "modifiedText": {
+        "action": "If the displayed field substitution matches your test, choose apply_test_patch once using its path, expectedHash and diagnosticCount. Only the reported sites will change. Then run the saved tests.",
+        "key": "testPatchOffer",
+        "tool": "Apply the latest verified diagnosticEdit to the developer's new test. Copy path, expectedHash and the integer diagnosticCount from the offer. Only the displayed substitution on the reported sites can be applied."
+      }
+    }
+  },
+  "nextActions": [
+    {
+      "batch": "paired",
+      "task": "priority",
+      "point": 9,
+      "arm": "original",
+      "seed": 261217,
+      "requestSha256": "c5f32ac9f4f796754249f0e303fba7f12b93119946f720e1988dc952c27ffcd2",
+      "actionSha256": "89e5608ac5e0507ff1e804f3eb3bf9771b1ab6544ef97ad317f96c83a2793ae6",
+      "status": "received",
+      "ms": 41506,
+      "input": 17882,
+      "output": 66,
+      "tools": [
+        "read_file"
+      ],
+      "sites": 5,
+      "exact": false
+    },
+    {
+      "batch": "paired",
+      "task": "priority",
+      "point": 9,
+      "arm": "alternative",
+      "seed": 261217,
+      "requestSha256": "c22382b6fc69f9046febbbb14cc9650b844df8bd6a9b74f8f00fb5b45a201fd1",
+      "actionSha256": "89e5608ac5e0507ff1e804f3eb3bf9771b1ab6544ef97ad317f96c83a2793ae6",
+      "status": "received",
+      "ms": 30912,
+      "input": 17904,
+      "output": 66,
+      "tools": [
+        "read_file"
+      ],
+      "sites": 5,
+      "exact": false
+    },
+    {
+      "batch": "paired",
+      "task": "priority",
+      "point": 19,
+      "arm": "alternative",
+      "seed": 261227,
+      "requestSha256": "bc27575845527499f51cc522e01368773fb868ff6be7a6437c876d5ffd42207a",
+      "actionSha256": "941284655bcf95e032bea5fcb13162c713637e0be34484d78518878ddcdc6d98",
+      "status": "received",
+      "ms": 53022,
+      "input": 24042,
+      "output": 188,
+      "tools": [
+        "apply_patch"
+      ],
+      "sites": 4,
+      "exact": false,
+      "quotedCount": false,
+      "literalMatches": [
+        0
+      ]
+    },
+    {
+      "batch": "paired",
+      "task": "priority",
+      "point": 19,
+      "arm": "original",
+      "seed": 261227,
+      "requestSha256": "fd751610427b827ba0ad3a4efe1c3fce509a674d11b28281d5d750dd9b7d181f",
+      "actionSha256": "55007a25df6fa6974cef087769062851d60d839b1ff54b69bc4a5fe589eb5b14",
+      "status": "received",
+      "ms": 50643,
+      "input": 24020,
+      "output": 103,
+      "tools": [
+        "read_file"
+      ],
+      "sites": 4,
+      "exact": false
+    },
+    {
+      "batch": "paired",
+      "task": "priority",
+      "point": 22,
+      "arm": "original",
+      "seed": 261230,
+      "requestSha256": "5f271e6c6908fcd305c26a604832489d505613110be0e4522933e1e96a726156",
+      "actionSha256": "1ba1a53e818f295a90a30be9ee63c0a187b17621110b50505ca79bd0edb7e8cb",
+      "status": "received",
+      "ms": 56967,
+      "input": 26502,
+      "output": 137,
+      "tools": [
+        "apply_patch"
+      ],
+      "sites": 3,
+      "exact": false,
+      "quotedCount": true,
+      "literalMatches": [
+        0
+      ]
+    },
+    {
+      "batch": "paired",
+      "task": "priority",
+      "point": 22,
+      "arm": "alternative",
+      "seed": 261230,
+      "requestSha256": "4169229105d0868d1fb5493b2d49bb5fbc0f2e7ede4766caaeee919fb511e761",
+      "actionSha256": "9389bf7a79160fecdd884848cb961f25062821d54e6b7f4055fbfb2da55c5c47",
+      "status": "received",
+      "ms": 58452,
+      "input": 26524,
+      "output": 165,
+      "tools": [
+        "apply_patch"
+      ],
+      "sites": 3,
+      "exact": false,
+      "quotedCount": false,
+      "literalMatches": [
+        1
+      ]
+    },
+    {
+      "batch": "paired",
+      "task": "priority",
+      "point": 26,
+      "arm": "alternative",
+      "seed": 261234,
+      "requestSha256": "dbec7abd862a967fb9c24922ccf2a0861e358cf5dbfbe3677a95138c28ac5a56",
+      "actionSha256": "61232dfdb8fe2d97190f0200696a44f9068f7f1c61467bf9176628bbc13ff168",
+      "status": "received",
+      "ms": 66476,
+      "input": 28641,
+      "output": 135,
+      "tools": [
+        "apply_patch"
+      ],
+      "sites": 2,
+      "exact": false,
+      "quotedCount": true,
+      "literalMatches": [
+        0
+      ]
+    },
+    {
+      "batch": "paired",
+      "task": "priority",
+      "point": 26,
+      "arm": "original",
+      "seed": 261234,
+      "requestSha256": "053b5c6b6e89f04b50c092e1f55e1740107e387dc2249f5dc2485a46fbe0dcf2",
+      "actionSha256": "61232dfdb8fe2d97190f0200696a44f9068f7f1c61467bf9176628bbc13ff168",
+      "status": "received",
+      "ms": 62588,
+      "input": 28619,
+      "output": 135,
+      "tools": [
+        "apply_patch"
+      ],
+      "sites": 2,
+      "exact": false,
+      "quotedCount": true,
+      "literalMatches": [
+        0
+      ]
+    },
+    {
+      "batch": "paired",
+      "task": "nested",
+      "point": 5,
+      "arm": "original",
+      "seed": 261218,
+      "requestSha256": "eadf4821b80a1af9909b182cc17a59a3859f344ac138dbf48c6c19ed9f387e21",
+      "actionSha256": "a2e9b261bfc6fa4d7b21a17b23f5adc408844dfcf8abb7dea24a93bd1cd86a69",
+      "status": "received",
+      "ms": 51890,
+      "input": 11717,
+      "output": 933,
+      "tools": [
+        "write_file"
+      ],
+      "testSha256": "d26f3ccf9c57ea2bf44b295f51b2ec2b9ba68c37e7e2acfedd9e92f79c66b060",
+      "expectedNewFile": true,
+      "score": {
+        "parse": true,
+        "importsWithExtension": false,
+        "testLib": true,
+        "expectCalls": true,
+        "before": "load_error",
+        "after": "load_error",
+        "again": "load_error",
+        "original": "load_error",
+        "correct": "load_error",
+        "ignoresQuotes": "load_error",
+        "gluesCalls": "load_error",
+        "executed": false,
+        "effective": false,
+        "distinguishes": {
+          "ignoresQuotes": false,
+          "gluesCalls": false
+        }
+      }
+    },
+    {
+      "batch": "paired",
+      "task": "nested",
+      "point": 5,
+      "arm": "alternative",
+      "seed": 261218,
+      "requestSha256": "554517e34aecfaa7da2b2b587116cc32eccde974d291c21d12854b44c3c71eb8",
+      "actionSha256": "4a539ed4db4d57b2c6bd84ab094ee85181afe77a813e10fb13646bf9c3170d16",
+      "status": "received",
+      "ms": 40139,
+      "input": 11770,
+      "output": 599,
+      "tools": [
+        "write_file"
+      ],
+      "testSha256": "cce17b4160dd63c490a0954f02375a31450fb8bc3a94a9206f5e116dad332f62",
+      "expectedNewFile": true,
+      "score": {
+        "parse": true,
+        "importsWithExtension": true,
+        "testLib": true,
+        "expectCalls": false,
+        "before": "0/2",
+        "after": "0/2",
+        "again": "0/2",
+        "original": "0/2",
+        "correct": "0/2",
+        "ignoresQuotes": "0/2",
+        "gluesCalls": "0/2",
+        "executed": true,
+        "effective": false,
+        "distinguishes": {
+          "ignoresQuotes": false,
+          "gluesCalls": false
+        }
+      }
+    },
+    {
+      "batch": "paired",
+      "task": "priority",
+      "point": 4,
+      "arm": "alternative",
+      "seed": 261212,
+      "requestSha256": "13a72e48a1987ddeb3bf2e98d8941e3b9c6a476927542cc973b1223dfd833831",
+      "actionSha256": "4b7d1d5f3aa01d57c4a132f26a236e6125c3237e115e0fe417664a371f8d1000",
+      "status": "received",
+      "ms": 60494,
+      "input": 12044,
+      "output": 1123,
+      "tools": [
+        "write_file"
+      ],
+      "testSha256": "e88accb1f62968a8f7bfca33580a9480ed192edc517f2d3795c2b3c3590cbe34",
+      "expectedNewFile": true,
+      "score": {
+        "parse": true,
+        "importsWithExtension": false,
+        "testLib": true,
+        "expectCalls": false,
+        "before": "load_error",
+        "after": "load_error",
+        "again": "load_error",
+        "original": "load_error",
+        "correct": "load_error",
+        "wrongRule": "load_error",
+        "executed": false,
+        "effective": false,
+        "distinguishes": false
+      }
+    },
+    {
+      "batch": "paired",
+      "task": "priority",
+      "point": 4,
+      "arm": "original",
+      "seed": 261212,
+      "requestSha256": "74cc42f8c8cc4a1d9877b960b2f3d4e4346ecb47afe9eda06a4ac7389c92c9f9",
+      "actionSha256": "b0fd3a94da4a699a3c98fe290daa9bc9916915d3cb2455a2969145067dc74ed6",
+      "status": "received",
+      "ms": 63620,
+      "input": 11991,
+      "output": 1162,
+      "tools": [
+        "write_file"
+      ],
+      "testSha256": "c33e859988a1b1f571d92f4c92c161feeade1e061b44965b6b29dd9e1fd2aa37",
+      "expectedNewFile": true,
+      "score": {
+        "parse": true,
+        "importsWithExtension": false,
+        "testLib": true,
+        "expectCalls": false,
+        "before": "load_error",
+        "after": "load_error",
+        "again": "load_error",
+        "original": "load_error",
+        "correct": "load_error",
+        "wrongRule": "load_error",
+        "executed": false,
+        "effective": false,
+        "distinguishes": false
+      }
+    },
+    {
+      "batch": "example",
+      "task": "priority",
+      "point": 4,
+      "arm": "alternative",
+      "seed": 261212,
+      "requestSha256": "f8ce6b75244e31aff4b8c63f01be4978a829027aeafde004deff536e43e71505",
+      "actionSha256": "e1ee959723e7fc556d249f218c0a91f124e4a4b043a37cab5ab6fccbb73f1245",
+      "status": "received",
+      "ms": 58156,
+      "input": 12060,
+      "output": 1111,
+      "tools": [
+        "write_file"
+      ],
+      "testSha256": "9436b2e34623d0205ba2a1b5cc93895fe44fcf00150e31a80982481333d296db",
+      "expectedNewFile": true,
+      "score": {
+        "parse": true,
+        "importsWithExtension": false,
+        "testLib": true,
+        "expectCalls": false,
+        "before": "load_error",
+        "after": "load_error",
+        "again": "load_error",
+        "original": "load_error",
+        "correct": "load_error",
+        "wrongRule": "load_error",
+        "executed": false,
+        "effective": false,
+        "distinguishes": false
+      }
+    },
+    {
+      "batch": "example",
+      "task": "nested",
+      "point": 5,
+      "arm": "alternative",
+      "seed": 261218,
+      "requestSha256": "9dbd11bac2330e946b8157df93e58dd2baf02252f838c41ccc7c039d127cbd4d",
+      "actionSha256": "0390fb458aab17698553eb66c2d9c4a282d70e2cbe4aea0f5720dc75b7c578d4",
+      "status": "received",
+      "ms": 36120,
+      "input": 11786,
+      "output": 480,
+      "tools": [
+        "write_file"
+      ],
+      "testSha256": "3b1d6adc09c6477dbdb0821337642402b665d671e078607c26591126e9657fde",
+      "expectedNewFile": true,
+      "score": {
+        "parse": true,
+        "importsWithExtension": true,
+        "testLib": true,
+        "expectCalls": false,
+        "before": "0/1",
+        "after": "0/1",
+        "again": "0/1",
+        "original": "0/1",
+        "correct": "0/1",
+        "ignoresQuotes": "0/1",
+        "gluesCalls": "0/1",
+        "executed": true,
+        "effective": false,
+        "distinguishes": {
+          "ignoresQuotes": false,
+          "gluesCalls": false
+        }
+      }
+    },
+    {
+      "batch": "control",
+      "task": "priority",
+      "point": 4,
+      "arm": "alternative",
+      "seed": 261212,
+      "requestSha256": "57af51f22388b5465a725aebf9c47f42afbaaacf5153858fc243e862bb93c6be",
+      "actionSha256": "bae6595e46b6f58287c10c4c8c984e1cf59b62c88aee8dec68fa37c53ad1ca4c",
+      "status": "received",
+      "ms": 53182,
+      "input": 12097,
+      "output": 1090,
+      "tools": [
+        "write_file"
+      ],
+      "testSha256": "0d2e099c23032f8a5bceccb3f6594f76d6724c55bccdcf4104878bb0a129edb8",
+      "expectedNewFile": true,
+      "score": {
+        "parse": true,
+        "importsWithExtension": false,
+        "testLib": true,
+        "expectCalls": false,
+        "before": "load_error",
+        "after": "load_error",
+        "again": "load_error",
+        "original": "load_error",
+        "correct": "load_error",
+        "wrongRule": "load_error",
+        "executed": false,
+        "effective": false,
+        "distinguishes": false
+      }
+    },
+    {
+      "batch": "control",
+      "task": "nested",
+      "point": 5,
+      "arm": "alternative",
+      "seed": 261218,
+      "requestSha256": "0b6d185b5e9583743f5ec578a4564e3dabab00527053d08a74e4ba30472d511f",
+      "status": "timeout",
+      "interruption": "request_timeout",
+      "ms": 180003,
+      "expectedNewFile": false
+    },
+    {
+      "batch": "imports",
+      "task": "nested",
+      "point": 7,
+      "arm": "specific",
+      "seed": 261220,
+      "requestSha256": "a3a5fb7d0139d35b81011f2d5c29104bbef674c88b7a812dbb3f6d0b55a9b624",
+      "actionSha256": "732117075f854e143e3dbe73bc0e997dfa624f086fbf01b6dc84734c60f25760",
+      "status": "received",
+      "ms": 52984,
+      "input": 13443,
+      "output": 809,
+      "tools": [
+        "write_file"
+      ],
+      "correctFile": true,
+      "currentHash": false
+    },
+    {
+      "batch": "imports",
+      "task": "nested",
+      "point": 7,
+      "arm": "generic",
+      "seed": 261220,
+      "requestSha256": "f60b2dba17fb99248cf039845cce46f7e9413dd85a604f46e2c9260ef162f9c8",
+      "actionSha256": "39cb333a4c366e6a272f4c9e2206aa785ec83889b6830d01ad9f8a02dbb713a6",
+      "status": "received",
+      "ms": 28022,
+      "input": 13387,
+      "output": 96,
+      "tools": [
+        "run_test_plan"
+      ]
+    },
+    {
+      "batch": "quotes",
+      "task": "priority",
+      "point": 5,
+      "arm": "generic",
+      "seed": 261213,
+      "requestSha256": "850d44046da63a9093d642bff512c301932c39d8364ec4c79be3f72b6dbd8260",
+      "actionSha256": "39cb333a4c366e6a272f4c9e2206aa785ec83889b6830d01ad9f8a02dbb713a6",
+      "status": "received",
+      "ms": 22808,
+      "input": 13805,
+      "output": 53,
+      "tools": [
+        "run_test_plan"
+      ],
+      "exact": false,
+      "intendedTestSha256": "10bf506ac14251a5f1d747367f0d700168429a57c05795f6a18f5d3077d6476d"
+    },
+    {
+      "batch": "quotes",
+      "task": "priority",
+      "point": 5,
+      "arm": "patch",
+      "seed": 261213,
+      "requestSha256": "7c245adb9936fde657f5ad1b4f54274ea4f9af11c673d8aa20058b512f534146",
+      "actionSha256": "c444870215122dbc4a63f037cad5baf7f867f0501864312e73d1c6f29713ed90",
+      "status": "received",
+      "ms": 26929,
+      "input": 13877,
+      "output": 184,
+      "tools": [
+        "apply_patch"
+      ],
+      "correctFile": true,
+      "currentHash": true,
+      "exact": false,
+      "literalMatches": 1,
+      "intendedTestSha256": "10bf506ac14251a5f1d747367f0d700168429a57c05795f6a18f5d3077d6476d",
+      "exactResult": true,
+      "expectedHashMatchesTemplate": false
+    },
+    {
+      "batch": "quotes",
+      "task": "nested",
+      "point": 7,
+      "arm": "patch",
+      "seed": 261220,
+      "requestSha256": "0a6f7905e9468fabb3bd33ec4f382b493189a51d4ab8703240b7915c309317e6",
+      "actionSha256": "721fe4a2b03188d78aefbd0db033bd3f85ca40e21bee4fe3f23c1ff6134f72e5",
+      "status": "received",
+      "ms": 21797,
+      "input": 13459,
+      "output": 56,
+      "tools": [
+        "read_file"
+      ],
+      "exact": false,
+      "intendedTestSha256": "ab89f28d3980980ee9c9fc8ea90a9fe8ef2d6cbe8ff4ce52b40b89029391fb05"
+    },
+    {
+      "batch": "structured",
+      "task": "priority",
+      "point": 9,
+      "arm": "structured",
+      "seed": 261217,
+      "requestSha256": "c944c034bd97a51366c8016fbf4af63ad0d10661b0c9c32bd1300d3ce70cac1f",
+      "actionSha256": "89e5608ac5e0507ff1e804f3eb3bf9771b1ab6544ef97ad317f96c83a2793ae6",
+      "status": "received",
+      "ms": 35185,
+      "input": 17902,
+      "output": 66,
+      "tools": [
+        "read_file"
+      ],
+      "sites": 5,
+      "exact": false
+    },
+    {
+      "batch": "structured",
+      "task": "priority",
+      "point": 19,
+      "arm": "structured",
+      "seed": 261227,
+      "requestSha256": "7b56b99ee474d0dbc19354d84ef56b775cfbc2a9d433f91e38dc760506fdda29",
+      "status": "timeout",
+      "interruption": "host_sleep",
+      "ms": 311117,
+      "sites": 4,
+      "exact": false
+    },
+    {
+      "batch": "structured",
+      "task": "priority",
+      "point": 22,
+      "arm": "structured",
+      "seed": 261230,
+      "requestSha256": "41b9323ffccfc801a6a1fe840f705d88bf1bf3900a99229312d622e5168c883b",
+      "actionSha256": "9389bf7a79160fecdd884848cb961f25062821d54e6b7f4055fbfb2da55c5c47",
+      "status": "received",
+      "ms": 49031,
+      "input": 26522,
+      "output": 166,
+      "tools": [
+        "apply_patch"
+      ],
+      "sites": 3,
+      "exact": false,
+      "quotedCount": false,
+      "literalMatches": [
+        1
+      ]
+    },
+    {
+      "batch": "structured",
+      "task": "priority",
+      "point": 26,
+      "arm": "structured",
+      "seed": 261234,
+      "requestSha256": "48f9622b602f1038f72f8d000e831bad19b67785137f89796b5adb5a703e5918",
+      "actionSha256": "61232dfdb8fe2d97190f0200696a44f9068f7f1c61467bf9176628bbc13ff168",
+      "status": "received",
+      "ms": 54821,
+      "input": 28639,
+      "output": 135,
+      "tools": [
+        "apply_patch"
+      ],
+      "sites": 2,
+      "exact": false,
+      "quotedCount": true,
+      "literalMatches": [
+        0
+      ]
+    },
+    {
+      "batch": "shortcut",
+      "task": "priority",
+      "point": 9,
+      "arm": "shortcut",
+      "seed": 261217,
+      "requestSha256": "24994b6b1406206e482e24753c3b79239159f743b13011a14a0eb296f9811a62",
+      "actionSha256": "89e5608ac5e0507ff1e804f3eb3bf9771b1ab6544ef97ad317f96c83a2793ae6",
+      "status": "received",
+      "ms": 30141,
+      "input": 18048,
+      "output": 66,
+      "tools": [
+        "read_file"
+      ],
+      "sites": 5,
+      "exact": false
+    },
+    {
+      "batch": "shortcut",
+      "task": "priority",
+      "point": 19,
+      "arm": "shortcut",
+      "seed": 261227,
+      "requestSha256": "d9f9c7eee45a8ffc427b93d6183bacbd7480ffe0bd04b57c5109c83b967cb1c6",
+      "actionSha256": "5cb7982453eec00e2c20252b02a3cdf443e7935ad6e687bba5325feeda41013d",
+      "status": "received",
+      "ms": 41426,
+      "input": 24186,
+      "output": 58,
+      "tools": [
+        "run_test_plan"
+      ],
+      "sites": 4,
+      "exact": false
+    },
+    {
+      "batch": "shortcut",
+      "task": "priority",
+      "point": 22,
+      "arm": "shortcut",
+      "seed": 261230,
+      "requestSha256": "87191a2204b6d1f8842a669659e93b5c439a63837c19277f8ebcda54ae25af7f",
+      "actionSha256": "9389bf7a79160fecdd884848cb961f25062821d54e6b7f4055fbfb2da55c5c47",
+      "status": "received",
+      "ms": 51616,
+      "input": 26668,
+      "output": 166,
+      "tools": [
+        "apply_patch"
+      ],
+      "sites": 3,
+      "exact": false
+    },
+    {
+      "batch": "shortcut",
+      "task": "priority",
+      "point": 26,
+      "arm": "shortcut",
+      "seed": 261234,
+      "requestSha256": "cb9f009e4970d214b8c0d3a5c79cf1679472270a165fc18874b832389101d74b",
+      "actionSha256": "61232dfdb8fe2d97190f0200696a44f9068f7f1c61467bf9176628bbc13ff168",
+      "status": "received",
+      "ms": 54993,
+      "input": 28785,
+      "output": 135,
+      "tools": [
+        "apply_patch"
+      ],
+      "sites": 2,
+      "exact": false
+    }
+  ],
+  "attempted": 29,
+  "received": 27,
+  "hostReplay": {
+    "protocolSha256": "5fed57ce4ad0f9749e1c7420ce7f69f2d475a6d3098f75f8546076e2e3c2ad9c",
+    "commit": "5fe202cbac5c2df664d4acac08335b546f681f8a",
+    "cliManifestSha256": "7903c1887afa0cb6bd286b49c01beabb053bfea0485cecb1efdb9f2df4249afa",
+    "actionSha256": "c444870215122dbc4a63f037cad5baf7f867f0501864312e73d1c6f29713ed90",
+    "rawSampleSha256": "8c449adc8807acec604998e64be7abbba157224bb641930df103753114d843f1",
+    "hostStatus": "paused",
+    "modelCalls": 0,
+    "recordedSetupReplies": 6,
+    "observedTest": {
+      "templateCopied": false,
+      "tool": "apply_patch",
+      "pathMatch": true,
+      "hash": "full",
+      "unique": true,
+      "exactResult": true,
+      "unchangedOtherBytes": true,
+      "start": "7157b7318c08d1516c48586af0408d5723af1c9adce02015b74be61422504260",
+      "target": "10bf506ac14251a5f1d747367f0d700168429a57c05795f6a18f5d3077d6476d",
+      "sourceFile": "apps/desktop/electron/harness/syntax-priority.test.mjs"
+    },
+    "applied": {
+      "bytes": "10bf506ac14251a5f1d747367f0d700168429a57c05795f6a18f5d3077d6476d",
+      "revision": "21737e1b35d8507f0bdcc7775017ac1e7cfb68c9cdf482f777dbd5c1c6a6da85",
+      "changed": 1,
+      "ts2339": 5
+    },
+    "rerun": {
+      "revision": "21737e1b35d8507f0bdcc7775017ac1e7cfb68c9cdf482f777dbd5c1c6a6da85",
+      "selection": "a96bfe4bf211752556c2dec7344b5f74a097933ce1470093dd020b47e0421640",
+      "failed": 4,
+      "stable": true,
+      "runtime": "node"
+    }
+  }
+}

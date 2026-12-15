@@ -20,9 +20,9 @@ _系统与进程边界动态拓扑图：动态箭头与脉冲光点表示运行�
 
 第一次体验可跟着[交付演练](docs/guides/devflow-task-lifecycle.zh-CN.md)从工作请求走到回归。想在自己的项目里试用，可以选择[桌面开发与测试](docs/guides/devflow-tested-delivery.md)或[命令行开发与团队交接](docs/guides/devflow-headless-and-team.md)。
 
-想确认 Native 能独立做到哪一步，可以看[它为 Studio 修改检索逻辑的过程](docs/validation/2026-12-13-harness-experience/studio/README.md)。里面保留了第一次被拒的原因、自行改正的测试和审阅后的代码。[整仓对照](docs/validation/2026-12-13-repository-evaluation/README.md)也记录了三种配置在本机小模型下均未交付的 10 道新题。[实测索引](docs/validation/README.md)另列执行器对照、记忆污染、入队压测和故障接管。
+**Studio 能独立改好自己的代码吗？** 在[检索修复的五次尝试](docs/validation/2026-12-13-harness-experience/studio/README.md)中，Native 使用 DeepSeek 完成的一份改动经审阅后进入主干。第一版测试在旧代码上还没执行到断言就退出了。收到退回原因后，模型改用原有接口。重跑时，旧版有 4 项断言失败，修复版通过了全部 9 项新测试和 27 项外部检查。
 
-**Studio 能不能改好自己的代码？** [一次真实的检索修复](docs/validation/2026-12-13-harness-experience/studio/README.md)里，Native 用 DeepSeek 改了记忆和源码搜索。第一版测试在旧代码上连断言都没跑到。它收到拒绝后自己改用原有接口，重跑时旧版 4 项断言失败，修复版 9 项新测试全过，外部检查通过 27 项。记录包含全部五次尝试、采用的原稿和人工审阅改动。另有[四题对照](docs/validation/2026-12-13-harness-experience/deepseek/README.md)和[本地小模型的失败样本](docs/validation/2026-12-13-repository-evaluation/README.md)，用来核对成功案例之外的表现。
+在[四道已知题的 DeepSeek 对照](docs/validation/2026-12-13-harness-experience/deepseek/README.md)中，新版 Native 有 1 份交付符合提 PR 的技术条件。旧版和经 Studio 接入的 OpenCode 都是 0 份。换成本机 Qwen 4B，[10 道新题](docs/validation/2026-12-13-repository-evaluation/README.md)的三种配置都没交付。两组分开统计。[实测索引](docs/validation/README.md)还记录了新测试的导入错误、记忆召回和故障恢复。
 
 ## 从需求到验收
 
