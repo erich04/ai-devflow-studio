@@ -54,6 +54,7 @@ export function planDelivery(session: NativeCodingSession, scope: NativeCodingSe
     rootCost = 0
   const seen = new Set<string>()
   let complete = true
+  let pendingSettlement = false
   const recent = []
   for (const current of scope) {
     if (
@@ -67,6 +68,7 @@ export function planDelivery(session: NativeCodingSession, scope: NativeCodingSe
       continue
     }
     for (const a of current.attempts) {
+      if (a.usage?.settlementStatus === 'pending') pendingSettlement = true
       if (a.status === 'not_sent' || (a.status === 'completed' && a.unbilledResponse)) continue
       if (seen.has(a.id)) {
         complete = false
@@ -113,7 +115,7 @@ export function planDelivery(session: NativeCodingSession, scope: NativeCodingSe
       : undefined
   const local =
     !clock.verified && session.providerId === 'local' && task?.maxCostUsd === 0 && task.rootMaxCostUsd === 0
-  return { remainingTokens, remainingUsd, prices, advice, steps: clock.steps, local }
+  return { remainingTokens, remainingUsd, prices, advice, steps: clock.steps, local, pendingSettlement }
 }
 
 // Keep room for a subsequent submission when the same wire size would fit
