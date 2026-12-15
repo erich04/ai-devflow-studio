@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { chmod, cp, link, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
-import type { BigIntStats } from 'node:fs'
+import { constants, type BigIntStats } from 'node:fs'
 import path from 'node:path'
 import { excludedCodingInput } from './harness/input-policy'
 import os from 'node:os'
@@ -51,10 +51,19 @@ export async function codingFilePath(root: string, relative: string, createParen
   return current
 }
 
+async function writeSyncedFile(file: string, bytes: Uint8Array, mode: number) {
+  const handle = await open(file, 'wx', mode)
+  try { await handle.writeFile(bytes); await handle.sync() } finally { await handle.close() }
+}
+
+async function syncDirectory(folder: string) {
+  try { const directory = await open(folder, 'r'); try { await directory.sync() } finally { await directory.close() } }
+  catch (error) { if (process.platform !== 'win32' || !['EPERM', 'EISDIR', 'EINVAL', 'EBADF'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error }
+}
+
 export async function atomicCodingFile(destination: string, bytes: Uint8Array, mode = 0o600): Promise<void> {
   const temporary = `${destination}.${randomUUID()}.tmp`
-  const handle = await open(temporary, 'wx', mode)
-  try { await handle.writeFile(bytes); await handle.sync() } finally { await handle.close() }
+  await writeSyncedFile(temporary, bytes, mode)
   try {
     for (let attempt = 0; ; attempt++) {
       try { await rename(temporary, destination); break }
@@ -68,8 +77,7 @@ export async function atomicCodingFile(destination: string, bytes: Uint8Array, m
     }
   } finally { await rm(temporary, { force: true }) }
   // Persist the rename as well as the file contents on platforms supporting directory fsync.
-  try { const directory = await open(path.dirname(destination), 'r'); try { await directory.sync() } finally { await directory.close() } }
-  catch (error) { if (process.platform !== 'win32' || !['EPERM', 'EISDIR', 'EINVAL', 'EBADF'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error }
+  await syncDirectory(path.dirname(destination))
 }
 
 export async function removeCodingFile(root: string, relative: string): Promise<void> {
@@ -103,71 +111,133 @@ async function filesystemClock(file: string): Promise<{ dev: bigint; settledBefo
   } catch { return null }
 }
 
+type SaveBlob = (bytes: Buffer, hash: string) => Promise<void>
+
 /** Hashes every byte. Every guarantee (B, frozen revisions, capture, inspect, V, D) uses this. */
-export async function snapshotCodingTree(root: string, excludedPaths: string[], saveBlob?: (bytes: Buffer) => Promise<void>): Promise<CodingManifest> {
+export async function snapshotCodingTree(root: string, excludedPaths: string[], saveBlob?: SaveBlob): Promise<CodingManifest> {
   return scanCodingTree(root, excludedPaths, saveBlob)
 }
 
-async function scanCodingTree(root: string, excludedPaths: string[], saveBlob?: (bytes: Buffer) => Promise<void>, cache?: CodingHashCache): Promise<CodingManifest> {
-  const files: CodingFileEntry[] = [], seen = new Set<string>()
-  let totalBytes = 0, rootChecked = false
-  const capacity = (size: number) => { if (size > 32 * 1024 * 1024 || files.length >= 200_000 || (totalBytes += size) > 2 * 1024 ** 3) throw new Error('Cannot establish complete coding manifest: capacity exceeded') }
-  const clock = cache ? await filesystemClock(cache.clockFile) : null, hashes: CodingHashCache['files'] = new Map()
-  // A blob store writes immutable, content-addressed bytes. Overlap its
-  // file syncs in small batches. Never let cleanup race an unfinished write.
-  const batch: Buffer[] = []
-  let buffered = 0
-  const flush = async () => {
-    if (!saveBlob || !batch.length) return
-    const results = await Promise.allSettled(batch.map(async bytes => saveBlob(bytes)))
-    const failed = results.find(result => result.status === 'rejected')
-    if (failed) throw failed.reason
-    batch.length = 0
-    buffered = 0
+const fileBatchLimit = 4
+const batchByteLimit = 8 * 1024 * 1024
+const maxFileSize = 32 * 1024 * 1024
+
+/** Never leave a pending read or write when the caller starts cleaning the tree. */
+async function mapFileBatch<T, R>(batch: readonly T[], apply: (item: T) => Promise<R>): Promise<R[]> {
+  if (batch.length > fileBatchLimit) throw new Error('Oversized coding file batch')
+  const results = await Promise.allSettled(batch.map(async item => apply(item)))
+  return results.map(result => {
+    if (result.status === 'rejected') throw result.reason
+    return result.value
+  })
+}
+
+/** A single large file gets a batch of its own. */
+function* fileBatches<T extends { size: number }>(files: readonly T[]) {
+  let bytes = 0, batch: T[] = []
+  for (const file of files) {
+    if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > maxFileSize)
+      throw new Error('Cannot establish complete coding manifest: capacity exceeded')
+    if (batch.length && (batch.length === fileBatchLimit || bytes + file.size > batchByteLimit)) {
+      yield batch
+      bytes = 0
+      batch = []
+    }
+    batch.push(file)
+    bytes += file.size
   }
-  const excluded = (relative: string) => excludedCodingInput(relative, excludedPaths)
+  if (batch.length) yield batch
+}
+
+type SnapshotInput = { relative: string; size: number; key: string; stat: BigIntStats }
+
+/** Check the opened inode before allocating. Read only the agreed length,
+ * including for private blobs whose on-disk contents might be corrupt. */
+async function readSnapshotBytes(full: string, expectedSize?: number, sourceKey?: string) {
+  const handle = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const stat = await handle.stat({ bigint: true })
+    const size = Number(stat.size)
+    const changed = sourceKey ? 'Workspace changed during snapshot' : 'Corrupt coding blob'
+    if (!stat.isFile() || (sourceKey && statKey(stat) !== sourceKey)) throw new Error(changed)
+    if (expectedSize !== undefined && size !== expectedSize) throw new Error('Snapshot blob size mismatch')
+    if (size > maxFileSize) throw new Error(changed)
+    const bytes = Buffer.allocUnsafe(size)
+    let offset = 0
+    while (offset < size) {
+      const { bytesRead } = await handle.read(bytes, offset, size - offset, offset)
+      if (!bytesRead) throw new Error(changed)
+      offset += bytesRead
+    }
+    if (sourceKey) {
+      if (statKey(await lstat(full, { bigint: true })) !== sourceKey) throw new Error(changed)
+    } else if ((await handle.stat({ bigint: true })).size !== stat.size) throw new Error(changed)
+    return bytes
+  } finally { await handle.close() }
+}
+
+async function scanCodingTree(root: string, excludedPaths: string[], saveBlob?: SaveBlob, cache?: CodingHashCache): Promise<CodingManifest> {
+  const files: CodingFileEntry[] = [], seen = new Set<string>()
+  let totalBytes = 0
+  const clock = cache ? await filesystemClock(cache.clockFile) : null, hashes: CodingHashCache['files'] = new Map()
+
+  const inspect = async (input: SnapshotInput): Promise<{ file: CodingFileEntry; bytes?: Buffer }> => {
+    const { relative, size, key, stat } = input
+    const known = cache?.files.get(relative)
+    if (known?.key === key) {
+      hashes.set(relative, known)
+      return { file: { ...known.file } }
+    }
+    // Check every path component on a cache miss and on all verified reads.
+    const full = await codingFilePath(root, relative)
+    const bytes = await readSnapshotBytes(full, size, key)
+    const file = { path: relative, hash: codingDigest(bytes), mode: Number(stat.mode) & 0o111 ? 0o755 : 0o644, size }
+    if (clock && stat.dev === clock.dev && stat.mtimeNs < clock.settledBefore && stat.ctimeNs < clock.settledBefore)
+      hashes.set(relative, { key, file: { ...file } })
+    return { file, bytes }
+  }
+
+  const scan = async (paths: string[]) => {
+    const inputs = await mapFileBatch(paths, async relative => {
+      const stat = await lstat(path.join(root, relative), { bigint: true })
+      if (!stat.isFile()) throw new Error('Unsupported coding file type')
+      return { relative, size: Number(stat.size), key: statKey(stat), stat }
+    })
+    totalBytes += inputs.reduce((sum, input) => sum + input.size, 0)
+    if (files.length + inputs.length > 200_000 || totalBytes > 2 * 1024 ** 3)
+      throw new Error('Cannot establish complete coding manifest: capacity exceeded')
+    for (const batch of fileBatches(inputs)) {
+      const loaded = await mapFileBatch(batch, inspect)
+      if (saveBlob) await mapFileBatch(loaded, async ({ bytes, file }) => {
+        if (bytes) await saveBlob(bytes, file.hash)
+      })
+      for (const item of loaded) files.push(item.file)
+    }
+    paths.length = 0
+  }
+
   const walk = async (directory: string, prefix: string): Promise<void> => {
+    if (!(await lstat(directory)).isDirectory()) throw new Error('Unsafe workspace root')
+    const paths: string[] = []
     for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : 1)) {
       const relative = prefix ? `${prefix}/${entry.name}` : entry.name
-      if (excluded(relative)) continue
+      if (excludedCodingInput(relative, excludedPaths)) continue
       codingRelativePath(relative)
       const folded = relative.normalize('NFC').toLowerCase()
       if (seen.has(folded)) throw new Error('Case-colliding coding paths')
       seen.add(folded)
-      if (entry.isDirectory()) { await walk(path.join(directory, entry.name), relative); continue }
-      if (!entry.isFile() || entry.isSymbolicLink()) throw new Error(`Unsupported coding file: ${relative}`)
-      if (cache) {
-        // A hit reads no bytes, so only a miss repeats the per-component symlink checks before reading.
-        // The root check of codingFilePath still runs once, so a replaced root fails as in a full scan.
-        if (!rootChecked) { const stat = await lstat(root); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Unsafe workspace root'); rootChecked = true }
-        const before = await lstat(path.join(directory, entry.name), { bigint: true })
-        capacity(Number(before.size))
-        const key = statKey(before), known = cache.files.get(relative)
-        if (known?.key === key) { hashes.set(relative, known); files.push({ ...known.file }); continue }
-        const fullPath = await codingFilePath(root, relative)
-        const bytes = await readFile(fullPath), after = await lstat(fullPath, { bigint: true })
-        if (before.size !== after.size || before.mtimeNs !== after.mtimeNs || before.ino !== after.ino || before.mode !== after.mode) throw new Error('Workspace changed during snapshot')
-        const file = { path: relative, hash: codingDigest(bytes), mode: Number(before.mode) & 0o111 ? 0o755 : 0o644, size: bytes.length }
-        if (clock && statKey(after) === key && after.dev === clock.dev && after.mtimeNs < clock.settledBefore && after.ctimeNs < clock.settledBefore) hashes.set(relative, { key, file: { ...file } })
-        files.push(file)
+      if (entry.isDirectory()) {
+        if (paths.length) await scan(paths)
+        await walk(path.join(directory, entry.name), relative)
         continue
       }
-      const fullPath = await codingFilePath(root, relative)
-      const before = await lstat(fullPath)
-      capacity(before.size)
-      const bytes = await readFile(fullPath), after = await lstat(fullPath)
-      if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ino !== after.ino || before.mode !== after.mode) throw new Error('Workspace changed during snapshot')
-      if (saveBlob) {
-        if (buffered + bytes.length > 8 * 1024 * 1024) await flush()
-        batch.push(bytes)
-        buffered += bytes.length
-        if (batch.length === 4) await flush()
-      }
-      files.push({ path: relative, hash: codingDigest(bytes), mode: before.mode & 0o111 ? 0o755 : 0o644, size: bytes.length })
+      if (!entry.isFile() || entry.isSymbolicLink()) throw new Error(`Unsupported coding file: ${relative}`)
+      paths.push(relative)
+      if (paths.length === fileBatchLimit) await scan(paths)
     }
+    if (paths.length) await scan(paths)
   }
   await walk(root, '')
-  await flush()
   // Entries for files that disappeared are dropped; a failed scan keeps the previous, still key-checked map.
   if (cache) cache.files = hashes
   files.sort((a, b) => a.path < b.path ? -1 : 1)
@@ -203,10 +273,17 @@ export class CodingCandidateWorkspace {
     const staging = `${input.root}.creating-${randomUUID()}`
     await mkdir(staging, { recursive: false, mode: 0o700 })
     try {
-    await mkdir(path.join(staging, 'blobs'), { mode: 0o700 })
-    const base = await snapshotCodingTree(input.delivery, input.excludedPaths, async bytes => {
-      await atomicCodingFile(path.join(staging, 'blobs', codingDigest(bytes)), bytes)
+    const blobs = path.join(staging, 'blobs')
+    await mkdir(blobs, { mode: 0o700 })
+    // The entire staging tree is private until the final rename. Flush each
+    // unique blob, then persist their directory once before publishing anything.
+    const written = new Set<string>()
+    const base = await snapshotCodingTree(input.delivery, input.excludedPaths, async (bytes, digest) => {
+      if (written.has(digest)) return
+      written.add(digest)
+      await writeSyncedFile(path.join(blobs, digest), bytes, 0o600)
     })
+    await syncDirectory(blobs)
     const workspace = new CodingCandidateWorkspace(staging, { schemaVersion: 1, delivery: input.delivery, baseCommitSha: input.baseCommitSha, base })
     await workspace.materialize(base, workspace.candidatePath)
     await atomicCodingFile(path.join(staging, 'identity.json'), Buffer.from(JSON.stringify(workspace.identity)))
@@ -229,21 +306,21 @@ export class CodingCandidateWorkspace {
     return new CodingCandidateWorkspace(root, identity)
   }
 
-  async blob(hash: string): Promise<Buffer> {
+  async blob(hash: string, expectedSize?: number): Promise<Buffer> {
     if (!/^[a-f0-9]{64}$/u.test(hash)) throw new Error('Invalid blob reference')
-    const bytes = await readFile(path.join(this.root, 'blobs', hash))
+    const bytes = await readSnapshotBytes(path.join(this.root, 'blobs', hash), expectedSize)
     if (codingDigest(bytes) !== hash) throw new Error('Corrupt coding blob')
     return bytes
   }
-  private async storeBlob(bytes: Buffer): Promise<void> {
-    const target = path.join(this.root, 'blobs', codingDigest(bytes))
-    try { await this.blob(codingDigest(bytes)) }
+  private async storeBlob(bytes: Buffer, hash: string): Promise<void> {
+    const target = path.join(this.root, 'blobs', hash)
+    try { await this.blob(hash, bytes.length) }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; await atomicCodingFile(target, bytes) }
   }
   async inspect(): Promise<CodingManifest> { return snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths) }
   /** Same manifest as inspect(), re-hashing only files whose lstat identity changed. For read-only tool results. */
   async inspectCached(): Promise<CodingManifest> { return scanCodingTree(this.candidatePath, this.identity.base.excludedPaths, undefined, this.hashes) }
-  async capture(): Promise<CodingManifest> { return snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths, bytes => this.storeBlob(bytes)) }
+  async capture(): Promise<CodingManifest> { return snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths, (bytes, hash) => this.storeBlob(bytes, hash)) }
   async read(relative: string): Promise<{ hash: string; bytes: Buffer; mode: number }> {
     const full = await codingFilePath(this.candidatePath, relative)
     const bytes = await readFile(full), stat = await lstat(full)
@@ -262,6 +339,34 @@ export class CodingCandidateWorkspace {
     if ((await this.read(relative)).hash !== expectedHash) throw new Error('File changed since observation')
     await removeCodingFile(this.candidatePath, relative)
   }
+  /** Restore verified blobs to a new directory. The caller owns cleanup and must
+   * verify the complete tree before exposing it to a command or publishing it. */
+  async writeSnapshotFiles(files: readonly CodingFileEntry[], directory: string, signal?: AbortSignal) {
+    if (!path.isAbsolute(directory)) throw new Error('Snapshot destination must be absolute')
+    signal?.throwIfAborted()
+    await mkdir(directory, { mode: 0o700 })
+    const created = new Set(['.'])
+    for (const batch of fileBatches(files)) {
+      // Create shared parents serially, then validate every path again before writing.
+      for (const file of batch) {
+        signal?.throwIfAborted()
+        const parent = path.posix.dirname(file.path)
+        if (!created.has(parent)) {
+          await codingFilePath(directory, file.path, true)
+          created.add(parent)
+        }
+      }
+      await mapFileBatch(batch, async file => {
+        signal?.throwIfAborted()
+        const bytes = await this.blob(file.hash, file.size)
+        const target = await codingFilePath(directory, file.path)
+        signal?.throwIfAborted()
+        await writeFile(target, bytes, { flag: 'wx', mode: file.mode })
+        await chmod(target, file.mode)
+      })
+      signal?.throwIfAborted()
+    }
+  }
   async materialize(manifest: CodingManifest, destination: string): Promise<void> {
     if (!path.isAbsolute(destination)) throw new Error('Snapshot destination must be absolute')
     await mkdir(destination, { mode: 0o700 })
@@ -272,12 +377,8 @@ export class CodingCandidateWorkspace {
     const reserved = await lstat(destination, { bigint: true })
     const staging = await mkdtemp(path.join(os.tmpdir(), 'devflow-snapshot-'))
     try {
-      const tree = path.join(staging, 'tree'); await mkdir(tree, { mode: 0o700 })
-      for (const file of manifest.files) {
-        const full = await codingFilePath(tree, file.path, true)
-        await writeFile(full, await this.blob(file.hash), { flag: 'wx', mode: file.mode })
-        await chmod(full, file.mode)
-      }
+      const tree = path.join(staging, 'tree')
+      await this.writeSnapshotFiles(manifest.files, tree)
       const config = path.join(staging, 'empty-gitconfig'); await writeFile(config, '', { mode: 0o600 })
       const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: config,
         GIT_AUTHOR_NAME: 'DevFlow snapshot', GIT_AUTHOR_EMAIL: 'snapshot@devflow.invalid', GIT_COMMITTER_NAME: 'DevFlow snapshot', GIT_COMMITTER_EMAIL: 'snapshot@devflow.invalid', GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z' }
@@ -324,7 +425,7 @@ export class CodingCandidateWorkspace {
   async freeze(input: Pick<CodingRevision, 'sessionId' | 'codingRunId' | 'objectiveVersion' | 'policyVersion' | 'testPlanDigest' | 'summary'> & { now: string; id?: string },
     beforePublish?: (changes: CodingFileOperation[], target: CodingManifest) => Promise<void | CodingRegressionProof>): Promise<CodingRevision> {
     if (input.id && !/^[a-zA-Z0-9_-]{1,160}$/u.test(input.id)) throw new Error('Invalid revision identity')
-    const target = await snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths, bytes => this.storeBlob(bytes))
+    const target = await snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths, (bytes, hash) => this.storeBlob(bytes, hash))
     const operations = codingManifestChanges(this.identity.base, target)
     const regression = await beforePublish?.(operations, target)
     const deletes = operations.filter(operation => operation.kind === 'delete'), creates = operations.filter(operation => operation.kind === 'create')
@@ -342,8 +443,7 @@ export class CodingCandidateWorkspace {
     try {
       // Publish a fully fsynced object without ever replacing an existing ID.
       await link(temporary, destination)
-      try { const directory = await open(path.dirname(destination), 'r'); try { await directory.sync() } finally { await directory.close() } }
-      catch (error) { if (process.platform !== 'win32' || !['EPERM', 'EISDIR', 'EINVAL', 'EBADF'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error }
+      await syncDirectory(path.dirname(destination))
       return revision
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error

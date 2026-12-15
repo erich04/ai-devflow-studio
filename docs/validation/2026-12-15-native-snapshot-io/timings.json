@@ -1,0 +1,285 @@
+{
+  "scope": "Offline scripted CLI to review, macOS 26.5.2, Node 24.18.0. No network or model, no measured approval or export.",
+  "lockSha256": "695bce214e27160df5927f8857f91ed29ec217c7c2cd18bebaeaac23c89050e8",
+  "protocol": {
+    "order": [
+      "A2",
+      "B2",
+      "B3",
+      "A3",
+      "B4",
+      "A4",
+      "A5",
+      "B5"
+    ],
+    "before": "061027095d8b1253217cc5c9b1b67b8b65aded36",
+    "after": "fdfe97dacd0f3fd3e04663913897480ebf610eeb",
+    "cliBefore": "f741b0691e3d704bd4c9fdd9b4299582e931ab07828c43eeee0865a5d5a32254",
+    "cliAfter": "9d9eca6283ecd98ac43cf3b0cc846ccefce444a8f5ea574f807d855e2832b71b",
+    "inputTree": "e988189267935b54d69e266a2d04616b78d7069f",
+    "patch": "1c79207a696ccdd883863858c3f748481f1c8ae847ed33d0757952320e2a9168",
+    "files": {
+      "task.json": "35aac846814bd4434d0c268500c30c955c984a4a339a717bd71398caa545c32e",
+      "shim.mjs": "019c176d05e43ad525821250c12a04fec3600d2664aaa573e786aa512222f91f",
+      "run.mjs": "4ef869e5c9431b5e508a568e0cbbfaf63c5d4c844ea9fa00bb35bb9def3e7305",
+      "before/SHA256SUMS": "f741b0691e3d704bd4c9fdd9b4299582e931ab07828c43eeee0865a5d5a32254",
+      "after/SHA256SUMS": "9d9eca6283ecd98ac43cf3b0cc846ccefce444a8f5ea574f807d855e2832b71b"
+    },
+    "frozen": "2026-12-15T10:59:54.395740+00:00"
+  },
+  "common": {
+    "status": "review",
+    "independent": "frozen",
+    "baselineFailed": 1,
+    "actions": [
+      "submit_independent_checks",
+      "read_file",
+      "read_file",
+      "write_file",
+      "write_file",
+      "write_file",
+      "run_test_plan",
+      "propose_changeset",
+      "exit"
+    ],
+    "afterHashes": [
+      "08548e79ae5c729d3f13b37412ff143f4905016ff0839cc77dc436cb627a88cf",
+      "89da93780b151faa1488376e2b427226f1d063c2e18e05e99565f653fd64a8fe",
+      "d62eae1fc54b8b18d7d065267122a9aca61a9cd82949848241d7f0a2b60bca2d"
+    ],
+    "regression": {
+      "controls": 4,
+      "newTests": 8,
+      "failedBefore": 5,
+      "runner": "node",
+      "runs": 4,
+      "caseDigest": "987c83ed84fe6292871210b72b7b29f07bdb985d305383296d697f4b3e1ff6c2",
+      "failuresDigest": "a68d6e4b4e81d8e6f3de8718d6422afcdd80b3d4e044ee2ca6cccff4a741ac6f",
+      "selectionDigest": "08f30d623aee0cd206945198536e69da501e155a4cfc7273f9bdeb144ccb588c"
+    }
+  },
+  "excludedWarmups": [
+    {
+      "label": "A1",
+      "wallMs": 70740,
+      "manifest": "f741b0691e3d704bd4c9fdd9b4299582e931ab07828c43eeee0865a5d5a32254"
+    },
+    {
+      "label": "B1",
+      "wallMs": 45604,
+      "manifest": "e574b41003bde21c0a2b4bcd7626c1b87023caeeddc60bfb1f5844b064817b27"
+    }
+  ],
+  "records": [
+    {
+      "label": "A2",
+      "wallMs": 60009,
+      "setupMs": 22956,
+      "firstWriteObservedMs": 30306,
+      "finalizationMs": 25933,
+      "intervalsMs": [
+        22956,
+        5569,
+        815,
+        157,
+        809,
+        577,
+        733,
+        2400,
+        25933
+      ],
+      "timingSha256": "feac0eac9c252993993344bea0afd267d39e50933a6b93e2868f75cc4c09b70e",
+      "privateReportSha256": "fac5b5208406fc3d73a2018da7a13e36bbc8aef675d61022f478e5b63d84682e"
+    },
+    {
+      "label": "B2",
+      "wallMs": 44484,
+      "setupMs": 15328,
+      "firstWriteObservedMs": 21287,
+      "finalizationMs": 20546,
+      "intervalsMs": [
+        15328,
+        4513,
+        665,
+        148,
+        633,
+        431,
+        588,
+        1576,
+        20546
+      ],
+      "timingSha256": "6aa98813782aae130fc163689c686a435d9c085bbb4b734473548c1d2aed0633",
+      "privateReportSha256": "558f892afb28b53211bb4f79c9950fd8f12041763e81d9d367c180a13d870350"
+    },
+    {
+      "label": "B3",
+      "wallMs": 45098,
+      "setupMs": 15486,
+      "firstWriteObservedMs": 21562,
+      "finalizationMs": 20821,
+      "intervalsMs": [
+        15486,
+        4564,
+        695,
+        144,
+        673,
+        436,
+        594,
+        1627,
+        20821
+      ],
+      "timingSha256": "d536329fcea07dd7770a2d1d4b60a5c2a8daa6fb523086429aac92ea0e2ea9f7",
+      "privateReportSha256": "47698138059863c6f2be672bb1eee77c0a9f0022055d1029f76c8c91eefa1d6c"
+    },
+    {
+      "label": "A3",
+      "wallMs": 60618,
+      "setupMs": 23509,
+      "firstWriteObservedMs": 30997,
+      "finalizationMs": 25770,
+      "intervalsMs": [
+        23509,
+        5667,
+        853,
+        150,
+        818,
+        589,
+        742,
+        2462,
+        25770
+      ],
+      "timingSha256": "e63dc7edfc877971cb268ecd650744a6b70fb1eb0a96cb13a0ac1bf41f226282",
+      "privateReportSha256": "04db083482f81f84eb2bc3763348369808a98c6f527145958d64d055aad453e6"
+    },
+    {
+      "label": "B4",
+      "wallMs": 44692,
+      "setupMs": 15273,
+      "firstWriteObservedMs": 21385,
+      "finalizationMs": 20632,
+      "intervalsMs": [
+        15273,
+        4634,
+        665,
+        158,
+        655,
+        434,
+        595,
+        1587,
+        20632
+      ],
+      "timingSha256": "616964c4d0337e2380a3242b4d6e02a150de22146d5bddd71568756416173fa2",
+      "privateReportSha256": "3a7c7345916599c51c61ff587a5681b03d890a782c54ed034d16b024847f65b1"
+    },
+    {
+      "label": "A4",
+      "wallMs": 61074,
+      "setupMs": 23472,
+      "firstWriteObservedMs": 30988,
+      "finalizationMs": 26270,
+      "intervalsMs": [
+        23472,
+        5700,
+        838,
+        151,
+        827,
+        590,
+        749,
+        2420,
+        26270
+      ],
+      "timingSha256": "5415d6b034026c56d723a94769064c02267e89da786c8ef63789998be93c411d",
+      "privateReportSha256": "d605b8633d0a89a8f37b980fea1d45e5e02fc3cb2a74d156a26eb2ce0b2e9f7a"
+    },
+    {
+      "label": "A5",
+      "wallMs": 61282,
+      "setupMs": 23580,
+      "firstWriteObservedMs": 31020,
+      "finalizationMs": 26350,
+      "intervalsMs": [
+        23580,
+        5622,
+        867,
+        146,
+        805,
+        606,
+        773,
+        2476,
+        26350
+      ],
+      "timingSha256": "f8d789df5a93ac4ccceee35ced913bbc27a56ce0b2df726ebb055bdfe7074eea",
+      "privateReportSha256": "198c7bf1e8fcffe46548f09f5335dd1a964c746d318a025fac72a38aa70760b9"
+    },
+    {
+      "label": "B5",
+      "wallMs": 45073,
+      "setupMs": 15244,
+      "firstWriteObservedMs": 21622,
+      "finalizationMs": 20788,
+      "intervalsMs": [
+        15244,
+        4883,
+        665,
+        151,
+        679,
+        419,
+        582,
+        1605,
+        20788
+      ],
+      "timingSha256": "fd2fa61a2348f56f10bc4a8a971aa61428d99590948dcd8811297c11ff02c7e5",
+      "privateReportSha256": "c5b2221f5c51d82b989ef2bced67824cc514b5946eccca1b66db0072242de975"
+    }
+  ],
+  "summary": {
+    "wallMs": {
+      "A": {
+        "min": 60009,
+        "median": 60846,
+        "max": 61282
+      },
+      "B": {
+        "min": 44484,
+        "median": 44882.5,
+        "max": 45098
+      }
+    },
+    "setupMs": {
+      "A": {
+        "min": 22956,
+        "median": 23490.5,
+        "max": 23580
+      },
+      "B": {
+        "min": 15244,
+        "median": 15300.5,
+        "max": 15486
+      }
+    },
+    "firstWriteObservedMs": {
+      "A": {
+        "min": 30306,
+        "median": 30992.5,
+        "max": 31020
+      },
+      "B": {
+        "min": 21287,
+        "median": 21473.5,
+        "max": 21622
+      }
+    },
+    "finalizationMs": {
+      "A": {
+        "min": 25770,
+        "median": 26101.5,
+        "max": 26350
+      },
+      "B": {
+        "min": 20546,
+        "median": 20710,
+        "max": 20821
+      }
+    }
+  }
+}

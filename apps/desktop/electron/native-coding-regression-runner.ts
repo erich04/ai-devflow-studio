@@ -1,4 +1,4 @@
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { comparisonOffer, finishComparison } from './native-coding-regression-history'
 import type { NativeCodingSession } from './native-coding-session'
 import { isDeepStrictEqual } from 'node:util'
@@ -101,15 +101,11 @@ async function materialize(
   observer: string,
   signal: AbortSignal,
 ) {
-  await mkdir(directory, { mode: 0o700 })
-  for (const file of files) {
-    signal.throwIfAborted()
-    const target = await codingFilePath(directory, file.path, true)
-    await writeFile(target, await workspace.blob(file.hash), { flag: 'wx', mode: file.mode })
-    await chmod(target, file.mode)
-  }
+  await workspace.writeSnapshotFiles(files, directory, signal)
   const reportPath = await codingFilePath(directory, testObserverFile, true)
+  signal.throwIfAborted()
   await writeFile(reportPath, observer, { flag: 'wx', mode: 0o600 })
+  signal.throwIfAborted()
   const snapshot = await snapshotCodingTree(directory, [])
   const expected = [
     ...files,
