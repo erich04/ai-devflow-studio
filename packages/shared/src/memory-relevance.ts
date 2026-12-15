@@ -110,12 +110,15 @@ export type RankedMemory<T> = {
  * Ranks items by BM25 relevance to `query` and drops items below the minimum relevance:
  * at least `minMatchedTerms` distinct non-stop-word query tokens (default 1). Ties keep
  * the input order, so callers decide the tie-break (for example newest first).
+ *
+ * With distinctBy, score and sort the full input before keeping the first match
+ * for each exact key, including the empty string. Duplicates still contribute to BM25.
  */
 export function rankMemoryByRelevance<T>(
   items: readonly T[],
   query: string,
   textOf: (item: T) => string,
-  options: { minMatchedTerms?: number } = {},
+  options: { minMatchedTerms?: number; distinctBy?: (item: T) => string } = {},
 ): RankedMemory<T>[] {
   const minMatchedTerms = Math.max(1, options.minMatchedTerms ?? 1)
   const queryTerms = [...new Set(tokenizeMemoryText(query))]
@@ -145,7 +148,16 @@ export function rankMemoryByRelevance<T>(
     if (matchedTerms >= minMatchedTerms) ranked.push({ item: document.item, score, matchedTerms, order })
   })
   ranked.sort((left, right) => right.score - left.score || left.order - right.order)
-  return ranked.map(({ item, score, matchedTerms }) => ({ item, score, matchedTerms }))
+  const results = ranked.map(({ item, score, matchedTerms }) => ({ item, score, matchedTerms }))
+  const { distinctBy } = options
+  if (!distinctBy) return results
+  const seen = new Set<string>()
+  return results.filter(({ item }) => {
+    const key = distinctBy(item)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 export function memoryStatementBytes(statement: string): number {

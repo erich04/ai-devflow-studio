@@ -182,6 +182,16 @@ it('traces imports, reexports and indirect consumers from current, authorized so
     expect(await call('read_file', { path:longPath }, 'guide-again')).not.toHaveProperty('suggestedRanges')
     await workspace.write(longPath, guide+'\n', codingDigest(guide), 0o644)
     expect(await call('read_file', { path:longPath }, 'guide-revised')).toHaveProperty('suggestedRanges')
+
+    // Three identical matches used to hide the distant implementation from the next tool call.
+    const segment = ['// findSource', ...Array<string>(31).fill('// body')].join('\n')
+    const repeated = [segment, segment, segment, segment, 'function findSource() {}'].join('\n')
+    await workspace.write(longPath, repeated, codingDigest(guide + '\n'), 0o644)
+    const page = await call('read_file', { path: longPath, limit: 32 }, 'repeat') as { suggestedRanges: unknown }
+    expect(page.suggestedRanges).toEqual([{ startLine: 33, limit: 32 }, { startLine: 129, limit: 1 }])
+    expect(await call('read_ranges', { path: longPath, ranges: page.suggestedRanges }, 'repeat-follow')).toMatchObject({
+      ranges: [{ startLine: 33, content: segment }, { startLine: 129, content: 'function findSource() {}' }],
+    })
   } finally { await store.close() }
 })
 
