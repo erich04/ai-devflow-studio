@@ -33,7 +33,12 @@ export function fitTaskBudget(
   provider: AgentProvider,
   request: NativeConversationRequest,
   plan: ReturnType<typeof planDelivery>,
-  wire: { serialized: string; originalOutput: number; registered: NativeConversationRequest['tools'] },
+  wire: {
+    serialized: string
+    cold?: boolean
+    originalOutput: number
+    registered: NativeConversationRequest['tools']
+  },
 ) {
   if (
     !session.taskBudget ||
@@ -57,6 +62,7 @@ export function fitTaskBudget(
     if (policy.capability !== 'deepseek-2026-10-10' || policy.maxOutputTokens !== request.maxOutputTokens) return
     // Keep searches intact whenever the ordinary listing-only view fits.
     for (const scope of ['listings', 'earlier_searches'] as const) {
+      if (scope === 'earlier_searches' && (wire.cold || session.attempts.at(-1)?.toolOutputTruncated)) return
       const reduced = shortenDiscovery(session, request, wire.registered, taskBudgetProjection, scope)
       if (!reduced) continue
       const { messages, tools, local } = reduced
@@ -65,13 +71,13 @@ export function fitTaskBudget(
       const serialized = fitTurnOutput(plan, provider, next, provider.serializeNativeRequest(next))
       if (!fitsOneCall(plan, serialized, next.maxOutputTokens)) continue
       const capacity = codingRequestBudget(provider, next, serialized)
+      if (capacity.blockedBy === 'task_calls' || capacity.outputTokens !== next.maxOutputTokens) return
       if (
         capacity.blockedBy ||
         capacity.tokenPressure !== 'normal' ||
-        capacity.outputTokens !== next.maxOutputTokens ||
         capacity.bytes >= Buffer.byteLength(wire.serialized)
       )
-        return
+        continue
       provider.validateNativeRequest?.(next)
       return { request: next, serialized, local }
     }

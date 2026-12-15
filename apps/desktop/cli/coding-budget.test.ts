@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { createOpenAiCompatibleAgentProvider, governAgentProvider, type ModelCallQuote } from '@ai-devflow/shared'
+import { savedSearchPage } from '../electron/harness/test-fixtures/search-page'
 import { archivedToolResult } from '../electron/archived-tool-result'
 import { codingHistory, runtimeStateKey } from '../electron/native-coding-context'
 import { NativeCodingLoop, type CodingLoopTools } from '../electron/native-coding-loop'
@@ -69,7 +70,7 @@ it.each([
   }
   if (afterEdit) {
     const page = { revision: 'b'.repeat(64), offset: 0, nextOffset: null, returned: 1, totalMatches: 1 }
-    finished('old', 'search_text', { ...page, matches: [{ path: 'value.ts', text: 'x'.repeat(14000) }] })
+    finished('old', 'search_text', savedSearchPage('value', 'value.ts', page.revision))
     finished('new', 'search_text', { ...page, matches: [{ path: 'value.ts', text: 'recent value' }] })
     finished('edit', 'write_file', { revision: 'c'.repeat(64), changedPaths: ['value.ts'] })
   } else finished('old', 'glob_files', { files: ['value.ts' + 'x'.repeat(42000)] })
@@ -176,7 +177,8 @@ it.each([
       expect(sent[0]).toContain('recent value')
       const pointer = body.messages.find((m: { tool_call_id?: string }) => m.tool_call_id === 'old')
       const page = archivedToolResult(result.transcript, 'old', 0, 16000)
-      expect(page?.content).toContain('x'.repeat(14000))
+      expect(page?.content).toContain('value 16 ' + 'x'.repeat(340))
+      expect(page?.nextOffset).toBeNull()
       expect(JSON.parse(pointer.content)).toMatchObject({ historyTool: 'search_text', sha256: page?.sourceDigest })
     }
     if (reduced) {

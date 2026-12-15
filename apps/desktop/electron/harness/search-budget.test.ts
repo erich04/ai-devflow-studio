@@ -10,6 +10,7 @@ import {
 import { createNativeCodingSession } from '../native-coding-session'
 import { withRuntimeState } from '../native-coding-context'
 import { planDelivery } from './delivery-budget'
+import { savedSearchPage } from './test-fixtures/search-page'
 import { fitTaskBudget } from './task-budget'
 
 function editedSearchTurn() {
@@ -51,11 +52,12 @@ function editedSearchTurn() {
       function: { name, description: '', parameters: { type: 'object', properties: {} } },
     })),
   }
-  const tryFit = () =>
+  const tryFit = (cold = false) =>
     fitTaskBudget(session, provider, request, plan, {
       serialized: JSON.stringify(request),
       registered: request.tools,
       originalOutput: 8192,
+      cold,
     })
   function batch(...turns: [string, Record<string, unknown>][]) {
     const calls = turns.map(([name], i) => ({
@@ -73,21 +75,17 @@ function editedSearchTurn() {
         input: JSON.parse(call.function.arguments),
         inputDigest: 'b'.repeat(64),
         objectiveVersion: 1,
-        effect: name === 'write_file' ? 'write' : 'read',
+        effect: ['write_file', 'rename_file', 'propose_changeset'].includes(name)
+          ? 'write'
+          : name === 'run_test_plan'
+            ? 'command'
+            : 'read',
         status: 'completed',
         result,
       })
     }
   }
-  const page = {
-    offset: 0,
-    returned: 1,
-    totalMatches: 1,
-    revision: 'c'.repeat(64),
-    nextOffset: null,
-    emptyReason: null,
-    matches: [{ path: 'price.ts', line: 1, text: '0'.repeat(11500) }],
-  }
+  const page = savedSearchPage('total', 'price.ts', 'c'.repeat(64))
   batch(['search_text', structuredClone(page)])
   batch(['read_file', { path: 'price.ts', content: 'export const total=20' }])
   batch(['search_text', structuredClone(page)], ['search_text', structuredClone(page)])
@@ -98,7 +96,7 @@ function editedSearchTurn() {
     plan.remainingTokens = requestInputTokenBound(JSON.stringify(request)) - 4000
   }
   refresh()
-  return { session, request, plan, tryFit, refresh, batch }
+  return { session, request, plan, tryFit, refresh, batch, provider, page }
 }
 
 it('can afford another turn by indexing an earlier search after an edit while preserving the newest search batch', () => {
@@ -188,4 +186,59 @@ it('uses only listings when that smaller change fits and does not project an una
   })
   plan.remainingTokens = 100
   expect(tryFit()).toBeUndefined()
+})
+
+it('keeps hits returned after an edit in the same batch, even if a command changed the files', () => {
+  const { session, page, batch, refresh, tryFit } = editedSearchTurn()
+  session.transcript.length = 1
+  session.toolReceipts.length = 0
+  batch(
+    ['rename_file', { changedPaths: ['price.ts'], revision: 'd'.repeat(64) }],
+    ['run_test_plan', { status: 'passed' }],
+    ['search_text', page],
+  )
+  batch(['search_text', structuredClone(page)])
+  refresh()
+  expect(tryFit()).toBeUndefined()
+})
+
+it('does not alter the truncation correction or idle paths when shortening listings alone is insufficient', () => {
+  const { session, tryFit } = editedSearchTurn()
+  expect(tryFit(true)).toBeUndefined()
+  session.attempts.push({
+    id: 'attempt',
+    operationKey: 'cut',
+    requestDigest: 'f'.repeat(64),
+    step: 1,
+    objectiveVersion: 1,
+    status: 'completed',
+    createdAt: '2026-12-15T12:00:00.000Z',
+    toolOutputTruncated: true,
+  })
+  expect(tryFit()).toBeUndefined()
+})
+
+it('does not lose the edit behind an observed no-op or rejected submission', () => {
+  const { session, batch, refresh, tryFit } = editedSearchTurn()
+  batch(['write_file', { changedPaths: [], revision: 'd'.repeat(64) }])
+  batch(['propose_changeset', { error: 'ineffective_regression' }])
+  refresh()
+  expect(tryFit()?.local.receipt.compactedToolResults).toBe(1)
+  session.toolReceipts.at(-1)!.status = 'unknown'
+  expect(tryFit()).toBeUndefined()
+})
+
+it('tries the next smaller body when the listing view fits the price but is still over the payload limit', () => {
+  const { batch, refresh, provider, tryFit } = editedSearchTurn()
+  batch(['glob_files', { files: ['y'.repeat(12000)] }])
+  batch(['run_test_plan', { status: 'passed' }])
+  refresh()
+  const first = tryFit()!
+  expect(first.local.receipt.compactedToolResults).toBe(1)
+  const resolve = provider.resolveRequestPolicy!
+  provider.resolveRequestPolicy = (r) => ({
+    ...resolve(r),
+    maxInputBytes: Buffer.byteLength(first.serialized) - 1,
+  })
+  expect(tryFit()?.local.receipt.compactedToolResults).toBe(2)
 })

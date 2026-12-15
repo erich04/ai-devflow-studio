@@ -26,26 +26,42 @@ const isRevision = (value: unknown): value is string => typeof value === 'string
 function successfulResult(receipt: CodingToolReceipt | undefined, objective: number) {
   if (!receipt || receipt.status !== 'completed' || receipt.objectiveVersion !== objective || receipt.error) return
   const data = row(receipt.result)
-  if (data && !data.error && !data.denied && data.executed !== false && isRevision(data.revision)) return data
+  if (data && !data.error && !data.denied && data.executed !== false) return data
+}
+
+// A known no-op cannot move the edit boundary forward. An uncertain write
+// cannot establish a boundary at all, even if an earlier write succeeded.
+function latestEdit(session: NativeCodingSession, active: NativeToolMessage[]) {
+  const results = new Map<string, number>()
+  active.forEach((m, i) => {
+    if (m.role === 'tool') results.set(m.tool_call_id, i)
+  })
+  let unchanged: string | undefined
+  for (let index = session.toolReceipts.length - 1; index >= 0; index--) {
+    const r = session.toolReceipts[index]!
+    if (r.effect !== 'write') continue
+    if (r.status !== 'completed' || r.objectiveVersion !== session.objectiveVersion) return
+    const at = results.get(r.id)
+    if (at === undefined || active[at]?.content !== JSON.stringify(r.result)) return
+    const reported = row(r.result)
+    if (r.name === 'propose_changeset' && (reported?.error || r.error) && !reported?.changedPaths) continue
+    const data = successfulResult(r, session.objectiveVersion)
+    if (!fileEdits.has(r.name) || !data || !isRevision(data.revision) || !Array.isArray(data.changedPaths)) return
+    if (unchanged && unchanged !== data.revision) return
+    if (data.changedPaths.length) {
+      if (!data.changedPaths.every((p) => typeof p === 'string' && p.length > 0)) return
+      return { at, revision: data.revision }
+    }
+    unchanged = data.revision
+  }
 }
 
 // Only after an observed edit. Never replace the most recent successful
 // search batch, a partial page or a previously projected result.
 function earlierSearches(session: NativeCodingSession, active: NativeToolMessage[]) {
   const eligible = new Map<string, string>()
-  const last = [...session.toolReceipts].reverse().find((r) => r.effect === 'write')
-  const saved = successfulResult(last, session.objectiveVersion)
-  if (
-    !last ||
-    !fileEdits.has(last.name) ||
-    !Array.isArray(saved?.changedPaths) ||
-    !saved.changedPaths.some((path) => typeof path === 'string' && path.length > 0)
-  )
-    return eligible
-  const end = active.findIndex(
-    (m) => m.role === 'tool' && m.tool_call_id === last.id && m.content === JSON.stringify(last.result),
-  )
-  if (end <= 0) return eligible
+  const edit = latestEdit(session, active)
+  if (!edit) return eligible
   const receipts = new Map(session.toolReceipts.map((r) => [r.id, r]))
   let newerSearch = false
   for (let i = active.length - 1; i >= 0; i--) {
@@ -67,6 +83,7 @@ function earlierSearches(session: NativeCodingSession, active: NativeToolMessage
       const data = successfulResult(r, session.objectiveVersion)
       if (
         !data ||
+        !isRevision(data.revision) ||
         !Array.isArray(data.matches) ||
         !data.matches.length ||
         message.content !== JSON.stringify(r.result) ||
@@ -77,8 +94,8 @@ function earlierSearches(session: NativeCodingSession, active: NativeToolMessage
       hit = true
       if (
         newerSearch &&
-        i < end &&
-        data.revision !== saved.revision &&
+        i + index + 1 < edit.at &&
+        data.revision !== edit.revision &&
         data.nextOffset === null &&
         data.offset === 0 &&
         data.matches.length === data.returned &&
@@ -118,15 +135,9 @@ export function shortenDiscovery(
   if (scope === 'earlier_searches' && !eligible.size) return
   for (const r of session.toolReceipts) {
     if (r.name !== 'glob_files' && r.name !== 'list_directory') continue
-    if (
-      r.effect !== 'read' ||
-      r.status !== 'completed' ||
-      r.objectiveVersion !== session.objectiveVersion ||
-      r.error
-    )
-      continue
-    const data = r.result as Record<string, unknown> | undefined
-    if (!data || data.error || data.denied || data.executed === false) continue
+    if (r.effect !== 'read') continue
+    const data = successfulResult(r, session.objectiveVersion)
+    if (!data) continue
     if (!Array.isArray(r.name === 'list_directory' ? data.entries : data.files)) continue
     eligible.set(r.id, r.name)
   }
