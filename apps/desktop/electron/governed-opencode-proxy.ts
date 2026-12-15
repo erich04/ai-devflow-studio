@@ -89,6 +89,15 @@ export async function createGovernedOpencodeProxy(input:{binding:OpencodeProvide
         ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: Math.min(explicit ?? input.maxOutputTokens, input.maxOutputTokens) } : explicit !== undefined ? { maxOutputTokens: explicit } : {}) })
       body.max_tokens = policy.maxOutputTokens
       delete body.max_completion_tokens
+      // Quote exactly what this relay sends, including tool history, the clamped
+      // output limit and usage streaming. Each new round is admitted separately.
+      const upstreamBody = JSON.stringify({
+        ...body,
+        stream: policy.stream,
+        stream_options: policy.stream ? { include_usage: true } : undefined,
+      })
+      const measured = policy.capability === 'deepseek-2026-10-10'
+      const quotedPrompt = measured ? upstreamBody : raw
       if (input.resolveCodingCall) {
         const header = (name: string) => {
           const value = req.headers[name]
@@ -105,7 +114,7 @@ export async function createGovernedOpencodeProxy(input:{binding:OpencodeProvide
         stateVersion: 1, requestId: call.requestId, phase: 'initial', attempt: call.sequence,
         providerId: input.binding.providerId, model: input.binding.modelId, targetHost: new URL(input.binding.baseUrl).hostname,
         status: 'started', startedAt: new Date().toISOString(), timeoutMs: 300_000,
-        promptChars: raw.length, promptBytes: Buffer.byteLength(raw), promptDigest: createHash('sha256').update(raw).digest('hex'),
+        promptChars: quotedPrompt.length, promptBytes: Buffer.byteLength(quotedPrompt), promptDigest: createHash('sha256').update(quotedPrompt).digest('hex'),
         manifestPathCount: 0, excerptCount: 0, maxOutputTokens: policy.maxOutputTokens,
         deliveryState: 'not_sent', billingState: 'not_incurred', retryable: false, redacted: true,
       }
@@ -124,8 +133,9 @@ export async function createGovernedOpencodeProxy(input:{binding:OpencodeProvide
           }
         },
       } : input.governance
-      const result=await governedModelCall({governance,projectId:input.projectId,provider:modelCallMetadata(input.binding),prompt:raw,signal:controller.signal,
-        operation, ...(policy.capability === 'deepseek-2026-10-10' ? { boundBasis: 'deepseek-context-v1' as const } : {}),
+      const result=await governedModelCall({governance,projectId:input.projectId,provider:modelCallMetadata(input.binding),
+        prompt: quotedPrompt, signal: controller.signal,
+        operation, ...(measured ? { boundBasis: 'deepseek-request-bytes-v1' as const } : {}),
         ...(input.approvalId?{approvalId:input.approvalId}:{}),
         ...(typeof body.max_tokens==='number'?{maxOutputTokens:body.max_tokens}:{}),action:async(observe)=>{
           try { await checkContext() }
@@ -137,7 +147,7 @@ export async function createGovernedOpencodeProxy(input:{binding:OpencodeProvide
           try {
             upstream=await (input.fetcher??fetch)(`${input.binding.baseUrl.replace(/\/$/u,'')}/chat/completions`,{
               method:'POST',headers:{authorization:`Bearer ${input.binding.apiKey}`,'content-type':'application/json'},redirect:'error',signal:controller.signal,
-              body:JSON.stringify({...body,stream:policy.stream,stream_options:policy.stream ? { include_usage: true } : undefined})})
+              body:upstreamBody})
           } catch (error) {
             // Cancellation is settled by governedModelCall; a transport failure is classified like
             // the direct Provider path, so a connection that never opened is not billed (#208).
