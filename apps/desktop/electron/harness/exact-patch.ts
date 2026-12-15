@@ -1,6 +1,10 @@
 import type { NativeToolJsonSchema } from '@ai-devflow/shared'
 type Fragment = { before: string; after: string }
-export type Patch = Fragment & { additional?: Fragment[] }
+export type Patch = Fragment & {
+  additional?: Fragment[]
+  beforeRange?: { startLine: number; limit: number }
+  diagnosticCount?: number
+}
 export function redactionMarkers(text: string) {
   return text.matchAll(/\[REDACTED:[a-z0-9_]{1,80}\]/giu)
 }
@@ -12,6 +16,7 @@ const properties = {
 } satisfies Record<string, NativeToolJsonSchema>
 export const patchFields = {
   ...properties,
+  diagnosticCount: { type: 'integer', minimum: 1, maximum: 8 },
   beforeRange: {
     type: 'object',
     properties: {
@@ -30,6 +35,8 @@ export const patchFields = {
 
 // Only host-authored messages, hashes, confirmed read references and fragment indices may cross this boundary.
 const reasons = {
+  diagnostic:
+    'requires the offered diagnosticCount, before and after on the same test and revision, without additional or beforeRange. Otherwise read the file and make a regular exact patch.',
   range:
     'requires a single visible, unmasked range from a read of this file and hash. Use read_ranges first. Set before="" and beforeRange={startLine,limit} for 1 to 200 lines. Omit additional.',
   fragment:
@@ -84,6 +91,7 @@ export class CodingEditPreconditionError extends Error {
 
 /** Match every fragment against the same hash-checked bytes. Never search a generated replacement. */
 export function applyExactPatch(bytes: Buffer, patch: Patch) {
+  if (patch.diagnosticCount !== undefined) throw new CodingEditPreconditionError('diagnostic')
   const parts = [patch, ...(patch.additional ?? [])]
   if (
     parts.length > maxAdditional + 1 ||
