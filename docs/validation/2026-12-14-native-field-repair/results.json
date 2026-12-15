@@ -1,0 +1,416 @@
+{
+  "model": "Qwen3.5-4B-Q4_K_M.gguf",
+  "modelSha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+  "sourceCommit": "bb8f927d41d020ae80c45393582624cdc3647586",
+  "provider": "loopback",
+  "limitCallsIncludingSetup": 32,
+  "requestTimeoutMs": 180000,
+  "manualAssistance": 0,
+  "remoteCost": 0,
+  "skillSha256": "e5ce20d6ab03b89a298da056c935ea233f279211940fbca5a5af81cd759c3b6e",
+  "tasks": {
+    "priority": {
+      "tree": "5e9d15e875cda2f14bf054748d804e9caa251fe9",
+      "trackedFiles": 2890,
+      "publicCommand": "node --test apps/desktop/electron/harness/syntax-history.test.mjs apps/desktop/electron/harness/syntax-shift.test.mjs",
+      "taskSha256": "50665f4ae2d2348510c07db7a0627ffc258272ba48431a5cf5e958af08b17d1d",
+      "externalChecksSha256": "6f6d3da01c70560c3704c00358c0647c31e14a02e23aa77a7f51eea5fafe8df4",
+      "sourceSha256": "9a2f71149207d85be3cfc1a49a391a3fb220573836caeccbccb909cd40be7912"
+    },
+    "nested": {
+      "tree": "f120ae60c54502760fee48493cf6b89431799991",
+      "trackedFiles": 2891,
+      "publicCommand": "node --test packages/shared/src/recall-existing.test.mjs",
+      "taskSha256": "470e6c7d6416865f135f8f5cafd40f727bbdebf0a66813bb7937bfcda62cf25f",
+      "externalChecksSha256": "b75b7fdb694458e5450fbeca4cbdef076433c06ba9396792143b4ce628add9bf",
+      "sourceSha256": "7f3206746c2122bd17a638f844b255730f7a531e31828ed501f301dd607f8e76"
+    }
+  },
+  "experiments": {
+    "priority": {
+      "task": "priority",
+      "protocolSha256": "67f8bf699b6cc595acf6180523d1aefd050e6c20464749b5404072543e690190",
+      "setupResponses": 0,
+      "commits": {
+        "both": "f120b8000a4cb1fdd1ff4d624861294263c7052c"
+      },
+      "results": [
+        {
+          "condition": "plain",
+          "stop": "no_progress",
+          "callsAfterSetup": 23,
+          "msAfterSetup": 843020,
+          "firstWriteMs": 121932,
+          "writes": 3,
+          "publicRuns": [
+            {
+              "endMs": 204944,
+              "status": "failed"
+            },
+            {
+              "endMs": 415780,
+              "status": "failed"
+            }
+          ],
+          "public": "6/6",
+          "withheld": "5/7",
+          "types": "TS2741",
+          "integration": "pass",
+          "newTestOnOriginal": "load_error",
+          "newTestOnDraft": "load_error",
+          "newTestOnDraftRepeat": "load_error",
+          "newTestOnReference": "load_error",
+          "effectiveRegression": false,
+          "detectsWrongRule": false,
+          "delivery": false,
+          "finalEdits": {
+            "apps/desktop/electron/harness/development.ts": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+            "apps/desktop/electron/harness/syntax-priority.test.mjs": "7157b7318c08d1516c48586af0408d5723af1c9adce02015b74be61422504260",
+            "apps/desktop/electron/harness/syntax-history.ts": "b58bc2f5643d75d80729b6749edfdbc845a7e3a482d1ba386bb7ab33e8b8ed9e"
+          }
+        },
+        {
+          "condition": "contrast",
+          "stop": "model_delivery_unknown",
+          "callsAfterSetup": 24,
+          "msAfterSetup": 820214,
+          "firstWriteMs": 125158,
+          "writes": 7,
+          "publicRuns": [
+            {
+              "endMs": 396357,
+              "status": "failed"
+            },
+            {
+              "endMs": 500654,
+              "status": "failed"
+            },
+            {
+              "endMs": 639880,
+              "status": "failed"
+            }
+          ],
+          "public": "6/6",
+          "withheld": "4/7",
+          "types": "TS2339",
+          "integration": "pass",
+          "newTestOnOriginal": "1/6",
+          "newTestOnDraft": "1/6",
+          "newTestOnDraftRepeat": "1/6",
+          "newTestOnReference": "1/6",
+          "effectiveRegression": false,
+          "detectsWrongRule": false,
+          "delivery": false,
+          "finalEdits": {
+            "apps/desktop/electron/harness/development.ts": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+            "apps/desktop/electron/harness/syntax-priority.test.mjs": "2d3d7ce91f37bfc4a9845098da6307bd4d9bad8f99866192a59f81cc4eff5143",
+            "apps/desktop/electron/harness/syntax-history.ts": "3bcbfef65a557e0fbb93967a6819bbccd27d01154c6cefef8bc1ce399a8d34db"
+          }
+        }
+      ]
+    },
+    "nested": {
+      "task": "nested",
+      "protocolSha256": "16b8c0a94bf4833dcd67a65abf1ed9dbcba9fd5e116cdc3560e903e059d8f710",
+      "setupResponses": 0,
+      "commits": {
+        "both": "f120b8000a4cb1fdd1ff4d624861294263c7052c"
+      },
+      "results": [
+        {
+          "condition": "contrast",
+          "stop": "model_call_limit",
+          "callsAfterSetup": 32,
+          "msAfterSetup": 1225276,
+          "firstWriteMs": 192436,
+          "writes": 5,
+          "publicRuns": [
+            {
+              "endMs": 205300,
+              "status": "failed"
+            },
+            {
+              "endMs": 236808,
+              "status": "failed"
+            },
+            {
+              "endMs": 310840,
+              "status": "failed"
+            },
+            {
+              "endMs": 990157,
+              "status": "failed"
+            }
+          ],
+          "public": "load_error",
+          "withheld": "load_error",
+          "types": "TS1005",
+          "integration": "load_error",
+          "newTestOnOriginal": "0/1",
+          "newTestOnDraft": "load_error",
+          "newTestOnDraftRepeat": "load_error",
+          "newTestOnReference": "0/1",
+          "effectiveRegression": false,
+          "detectsWrongRule": {
+            "ignoresQuotes": false,
+            "gluesCalls": false
+          },
+          "delivery": false,
+          "finalEdits": {
+            "packages/shared/src/recall-intents.ts": "dcfc5d8a61ae341fa223778d3c1d419a1c9edca70c7782a4a0276362498928bf",
+            "packages/shared/src/recall-nested.test.mjs": "2f66aff45c58d47766cc2de0262fae19560f500e0009a5aa75ddf9392eddc297"
+          }
+        },
+        {
+          "condition": "plain",
+          "stop": "model_call_limit",
+          "callsAfterSetup": 32,
+          "msAfterSetup": 684676,
+          "firstWriteMs": 344618,
+          "writes": 2,
+          "publicRuns": [
+            {
+              "endMs": 354143,
+              "status": "failed"
+            }
+          ],
+          "public": "load_error",
+          "withheld": "load_error",
+          "types": "TS1005",
+          "integration": "load_error",
+          "newTestOnOriginal": "4/5",
+          "newTestOnDraft": "load_error",
+          "newTestOnDraftRepeat": "load_error",
+          "newTestOnReference": "3/5",
+          "effectiveRegression": false,
+          "detectsWrongRule": {
+            "ignoresQuotes": false,
+            "gluesCalls": false
+          },
+          "delivery": false,
+          "finalEdits": {
+            "packages/shared/src/recall-intents.ts": "4e40bdee12404b60e7308d1f0c264e963b44e065846c61a5ddce06b3091b38ef",
+            "packages/shared/src/recall-nested.test.mjs": "61e7d366a24915e747b9fe3f78e421d2ccaf5f501dbfe77966e778ca173cb2fd"
+          }
+        }
+      ]
+    },
+    "nestedRepeat": {
+      "task": "nested",
+      "protocolSha256": "3271ceb4073ad4e99f70163cd105e7895306b63fcf66f3d7c9753771d75292a3",
+      "setupResponses": 0,
+      "commits": {
+        "both": "c2ad0b8e63511da89f14a48835052f3312a95225"
+      },
+      "results": [
+        {
+          "condition": "contrast",
+          "stop": "model_call_limit",
+          "callsAfterSetup": 32,
+          "msAfterSetup": 1017417,
+          "firstWriteMs": 212751,
+          "writes": 8,
+          "publicRuns": [
+            {
+              "endMs": 972155,
+              "status": "failed"
+            }
+          ],
+          "public": "6/6",
+          "withheld": "2/12",
+          "types": "pass",
+          "integration": "pass",
+          "newTestOnOriginal": "load_error",
+          "newTestOnDraft": "load_error",
+          "newTestOnDraftRepeat": "load_error",
+          "newTestOnReference": "load_error",
+          "effectiveRegression": false,
+          "detectsWrongRule": {
+            "ignoresQuotes": false,
+            "gluesCalls": false
+          },
+          "delivery": false,
+          "finalEdits": {
+            "packages/shared/src/recall-nested.test.mjs": "3f5c600b55e2e63f1d9dfb3361d76b35ee91d505c8e14545664e20a79b66f17e"
+          }
+        },
+        {
+          "condition": "plain",
+          "stop": "model_delivery_unknown",
+          "callsAfterSetup": 25,
+          "msAfterSetup": 1771196,
+          "firstWriteMs": 220048,
+          "writes": 7,
+          "publicRuns": [],
+          "public": "6/6",
+          "withheld": "2/12",
+          "types": "pass",
+          "integration": "pass",
+          "newTestOnOriginal": "load_error",
+          "newTestOnDraft": "load_error",
+          "newTestOnDraftRepeat": "load_error",
+          "newTestOnReference": "load_error",
+          "effectiveRegression": false,
+          "detectsWrongRule": {
+            "ignoresQuotes": false,
+            "gluesCalls": false
+          },
+          "delivery": false,
+          "finalEdits": {
+            "packages/shared/src/recall-nested.test.mjs": "bd826fa45d79f6de630cc73a9d6cd0032ec08dad1cd3398114f0b55300fb39e7"
+          },
+          "durationCaveat": "system_sleep"
+        }
+      ]
+    },
+    "import": {
+      "task": "priority",
+      "protocolSha256": "701d94116610215de99e4c8fd7d505d90335c9618ca7758d5a279a6660abce72",
+      "setupResponses": 7,
+      "seed": 261214,
+      "commits": {
+        "old": "e9b98627c026d2e50bf0bc6d2f2113f8a9a706b0",
+        "new": "6f18d76b98099fa17ee4f99dea4d2a0985a471a5"
+      },
+      "startingRevision": "78725b7743db158e7179426aabf8fc74194f6b5451551726b3ec1e5a92cdeade",
+      "initialSelection": "6616726014b29c663e691e02fdf1507fcbcc18a4c5e542d94a9719e823222908",
+      "results": [
+        {
+          "condition": "new",
+          "stop": "model_delivery_unknown",
+          "callsAfterSetup": 5,
+          "msAfterSetup": 263262,
+          "firstWriteMs": 43510,
+          "writes": 1,
+          "publicRuns": [
+            {
+              "endMs": 62622,
+              "status": "failed"
+            }
+          ],
+          "public": "6/6",
+          "withheld": "5/7",
+          "types": "TS2741",
+          "integration": "pass",
+          "newTestOnOriginal": "2/6",
+          "newTestOnDraft": "2/6",
+          "newTestOnDraftRepeat": "2/6",
+          "newTestOnReference": "2/6",
+          "effectiveRegression": false,
+          "detectsWrongRule": false,
+          "delivery": false,
+          "finalEdits": {
+            "apps/desktop/electron/harness/development.ts": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+            "apps/desktop/electron/harness/syntax-priority.test.mjs": "10bf506ac14251a5f1d747367f0d700168429a57c05795f6a18f5d3077d6476d",
+            "apps/desktop/electron/harness/syntax-history.ts": "b58bc2f5643d75d80729b6749edfdbc845a7e3a482d1ba386bb7ab33e8b8ed9e"
+          },
+          "liveCallToImport": 2,
+          "liveCallToRerun": 3
+        },
+        {
+          "condition": "old",
+          "stop": "model_delivery_unknown",
+          "callsAfterSetup": 8,
+          "msAfterSetup": 366657,
+          "firstWriteMs": 151620,
+          "writes": 1,
+          "publicRuns": [
+            {
+              "endMs": 186452,
+              "status": "failed"
+            }
+          ],
+          "public": "6/6",
+          "withheld": "5/7",
+          "types": "TS2741",
+          "integration": "pass",
+          "newTestOnOriginal": "2/6",
+          "newTestOnDraft": "2/6",
+          "newTestOnDraftRepeat": "2/6",
+          "newTestOnReference": "2/6",
+          "effectiveRegression": false,
+          "detectsWrongRule": false,
+          "delivery": false,
+          "finalEdits": {
+            "apps/desktop/electron/harness/development.ts": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+            "apps/desktop/electron/harness/syntax-priority.test.mjs": "10bf506ac14251a5f1d747367f0d700168429a57c05795f6a18f5d3077d6476d",
+            "apps/desktop/electron/harness/syntax-history.ts": "b58bc2f5643d75d80729b6749edfdbc845a7e3a482d1ba386bb7ab33e8b8ed9e"
+          },
+          "liveCallToImport": 6,
+          "liveCallToRerun": 7
+        }
+      ]
+    },
+    "testMember": {
+      "task": "priority",
+      "protocolSha256": "ed3929cfbee0d48dc4d660266e41f9ce201a9c25d7730c4d96ce009858f4cbd7",
+      "setupResponses": 10,
+      "seed": 261217,
+      "commits": {
+        "old": "33d30d42ffab0927acc9762f339d20c4eef739f4",
+        "new": "9445b5054c7761a814cc08577a7a9dcdd46d9e9c"
+      },
+      "startingRevision": "21737e1b35d8507f0bdcc7775017ac1e7cfb68c9cdf482f777dbd5c1c6a6da85",
+      "initialSelection": "a96bfe4bf211752556c2dec7344b5f74a097933ce1470093dd020b47e0421640",
+      "results": [
+        {
+          "condition": "old",
+          "stop": "model_delivery_unknown",
+          "callsAfterSetup": 5,
+          "msAfterSetup": 352069,
+          "firstWriteMs": null,
+          "writes": 0,
+          "publicRuns": [
+            {
+              "endMs": 170994,
+              "status": "failed"
+            }
+          ],
+          "public": "6/6",
+          "withheld": "5/7",
+          "types": "TS2741",
+          "integration": "pass",
+          "newTestOnOriginal": "2/6",
+          "newTestOnDraft": "2/6",
+          "newTestOnDraftRepeat": "2/6",
+          "newTestOnReference": "2/6",
+          "effectiveRegression": false,
+          "detectsWrongRule": false,
+          "delivery": false,
+          "finalEdits": {
+            "apps/desktop/electron/harness/development.ts": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+            "apps/desktop/electron/harness/syntax-priority.test.mjs": "10bf506ac14251a5f1d747367f0d700168429a57c05795f6a18f5d3077d6476d",
+            "apps/desktop/electron/harness/syntax-history.ts": "b58bc2f5643d75d80729b6749edfdbc845a7e3a482d1ba386bb7ab33e8b8ed9e"
+          },
+          "missingMembersFixed": 0
+        },
+        {
+          "condition": "new",
+          "stop": "model_delivery_unknown",
+          "callsAfterSetup": 3,
+          "msAfterSetup": 247948,
+          "firstWriteMs": null,
+          "writes": 0,
+          "publicRuns": [],
+          "public": "6/6",
+          "withheld": "5/7",
+          "types": "TS2741",
+          "integration": "pass",
+          "newTestOnOriginal": "2/6",
+          "newTestOnDraft": "2/6",
+          "newTestOnDraftRepeat": "2/6",
+          "newTestOnReference": "2/6",
+          "effectiveRegression": false,
+          "detectsWrongRule": false,
+          "delivery": false,
+          "finalEdits": {
+            "apps/desktop/electron/harness/development.ts": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+            "apps/desktop/electron/harness/syntax-priority.test.mjs": "10bf506ac14251a5f1d747367f0d700168429a57c05795f6a18f5d3077d6476d",
+            "apps/desktop/electron/harness/syntax-history.ts": "b58bc2f5643d75d80729b6749edfdbc845a7e3a482d1ba386bb7ab33e8b8ed9e"
+          },
+          "missingMembersFixed": 0
+        }
+      ]
+    }
+  }
+}
