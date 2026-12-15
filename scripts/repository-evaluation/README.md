@@ -1,11 +1,18 @@
-# 用本机模型重做仓库评测
+# 核对仓库评测结果
 
-只想检查已提交的结果时，阅读[判定方法](../../docs/validation/2026-12-13-repository-evaluation/method.md)，在仓库根目录执行以下两条命令。它们读取已提交的 JSON，输出重算结果，文件不匹配时以非零状态退出。
+从仓库根目录执行，每次读取一组已提交的 JSON，文件不匹配时以非零状态退出。命令不发送模型请求，不需要凭证。
 
 ```sh
-corepack pnpm eval:repository-report
-corepack pnpm eval:repository-report paid
+corepack pnpm --silent eval:repository-report flash
+corepack pnpm --silent eval:repository-report local
+corepack pnpm --silent eval:repository-report paid
 ```
+
+- [flash](../../docs/validation/2026-12-15-flash-report/README.md) 核对 DeepSeek Flash 的三方首轮、分句复测、异步失败题和后续诊断。只汇总用量，保留各组交付分数。
+- [local](../../docs/validation/2026-12-13-repository-evaluation/method.md) 是默认值，复算 Qwen 4B 本机诊断。省略参数时行为不变。
+- [paid](../../docs/validation/2026-12-13-repository-evaluation/README.md) 只读早期付费组的三次观察，未完成部分按缺失报告。
+
+## 用本机模型重做仓库评测
 
 以下流程在本机重做实验，会运行历史仓库中的程序。只用于已审查的仓库和开发环境。不要在存有他人数据的共享目录执行，勿将模型凭证、数据库连接、本机 SSH 配置或用户 npm 配置放进缓存。运行目录仅操作者可访问。依赖包、历史源码、模型和 OpenCode 都需要提前准备好。重算已有结果不需要这些资源。
 

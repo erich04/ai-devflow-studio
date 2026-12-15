@@ -1,0 +1,78 @@
+{
+  "retryGB": {
+    "suite": "7d1138fdeca18287e2b646c27b4727750b95bf395c1774358f4b0cb5e8b626a6",
+    "failures": {
+      "before": [1, 2, 4, 5],
+      "after": [],
+      "again": [],
+      "original": [1, 2, 4, 5],
+      "correct": [],
+      "ignoresQuotes": [2],
+      "gluesCalls": [3],
+      "both": [1, 2, 4, 5]
+    }
+  },
+  "PO": {
+    "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b",
+    "failures": {
+      "before": [1, 2, 3, 6],
+      "after": [],
+      "again": [],
+      "original": [1, 2, 3, 6],
+      "correct": [],
+      "wrongRule": [4],
+      "wrongTimeout": [2, 3],
+      "wrongWindow": [],
+      "wrongWiring": [1, 2, 3, 6],
+      "both": [1, 2, 3, 6]
+    }
+  },
+  "diagnosticPA": {
+    "suite": "a7163f3af2323db80bfa6fc78a23432496db3c55ed1f36175e0023c343a3630f",
+    "failures": {
+      "before": [1, 2, 3, 4, 5, 6, 7, 8],
+      "after": [],
+      "again": [],
+      "original": [1, 2, 3, 4, 5, 6, 7, 8],
+      "correct": [],
+      "wrongRule": [4, 6],
+      "wrongTimeout": [2],
+      "wrongWindow": [],
+      "wrongWiring": [1, 7],
+      "both": [1, 2, 3, 4, 5, 6, 7, 8]
+    },
+    "typeErrors": {"before": [2, 3, 4, 5, 6, 7, 8], "original": [2, 3, 4, 5, 6, 7, 8]}
+  },
+  "diagnosticPB": {
+    "suite": "4be4b2c6dcc95f1f30e0d47f14ec22c2c404bbf46e08d686f35fbcbc00f0717b",
+    "failures": {
+      "before": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+      "after": [],
+      "again": [],
+      "original": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+      "correct": [],
+      "wrongRule": [5, 6, 10],
+      "wrongTimeout": [3],
+      "wrongWindow": [],
+      "wrongWiring": [1, 2, 3, 8, 9, 10, 13],
+      "both": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    },
+    "typeErrors": {"before": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], "original": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]}
+  },
+  "last": {
+    "suite": "d70aeb404ed00b00b53bd4210b316b97c8a749434173b86dc23f05fc3deb9c28",
+    "failures": {
+      "before": [1, 5, 6, 7, 9],
+      "after": [],
+      "again": [],
+      "original": [1, 5, 6, 7, 9],
+      "correct": [],
+      "wrongRule": [2, 3, 8],
+      "wrongTimeout": [5],
+      "wrongWindow": [],
+      "wrongWiring": [1, 5, 6, 9],
+      "both": [1, 5, 6, 7, 9]
+    },
+    "typeErrors": {"before": [7], "original": [7]}
+  }
+}

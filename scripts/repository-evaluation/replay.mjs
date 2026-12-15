@@ -1,4 +1,4 @@
-/** Recompute both reports from reviewable files. No Git, credentials, model or network. */
+/** Recompute archived reports from reviewable files. No Git, credentials, model or network. */
 import { fileURLToPath } from 'node:url'
 import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -8,6 +8,7 @@ import { compareCohorts } from './comparison.mjs'
 import { originalScore } from './evidence.mjs'
 import { buildReport } from './report.mjs'
 import { checkFaultReport } from './fault-adapter.mjs'
+import { readFlash, summarizeFlash } from './flash.mjs'
 
 const directory = 'docs/validation/2026-12-13-repository-evaluation'
 const archive = (repository) => join(repository, 'docs/evaluation/native-coding-v3-qualification-20261011.json')
@@ -194,11 +195,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const repository = fileURLToPath(new URL('../../', import.meta.url))
   const data = join(repository, directory)
   const target = process.argv[2] ?? 'local'
-  if (!['local', 'paid'].includes(target) || process.argv.length > 3) throw Error('Expected local or paid')
-  const summary = replayArchive(repository, data, target === 'paid' ? join(data, 'paid') : data)
-  if (target === 'local') {
-    const plan = readJson(join(data, 'plan.json'))
-    const faults = checkFaultReport(readJson(join(data, 'faults.json')), plan.frozenDigest, plan.newSha)
-    console.log(JSON.stringify({ ...summary, faults }, null, 2))
-  } else console.log(JSON.stringify(summary, null, 2))
+  if (!['local', 'paid', 'flash'].includes(target) || process.argv.length > 3)
+    throw Error('Expected local, paid or flash')
+  if (target === 'flash') console.log(JSON.stringify(summarizeFlash(readFlash(repository)), null, 2))
+  else {
+    const summary = replayArchive(repository, data, target === 'paid' ? join(data, 'paid') : data)
+    if (target === 'local') {
+      const plan = readJson(join(data, 'plan.json'))
+      const faults = checkFaultReport(readJson(join(data, 'faults.json')), plan.frozenDigest, plan.newSha)
+      console.log(JSON.stringify({ ...summary, faults }, null, 2))
+    } else console.log(JSON.stringify(summary, null, 2))
+  }
 }

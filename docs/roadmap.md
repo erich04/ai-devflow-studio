@@ -180,6 +180,10 @@ V2.3 已按 `docs/plans/v2.3-release-signoff.md` 和 `docs/guides/devflow-studio
 - [本地命令行](guides/devflow-headless-and-team.md)使用 Native 运行时。开发者可以选择 Skill、角色和测试语言。团队页另行记录跟进人和交接过程，交接不会授予对方本地命令权限。
 - 这批源码使用[桌面数据库版本 44](../apps/desktop/electron/local-store-schema.ts)和[团队数据库版本 41](../apps/api/src/db/schema.ts)。升级团队实例需要应用[协作迁移](../apps/api/src/db/migrations/0041_run_collaboration.sql)。安装包范围见[当前发布](#当前发布)。
 
+### 2026-12-15 真实仓库交付
+
+[Flash 对照](validation/2026-12-15-flash-report/README.md)将可应用补丁、新增回归、指定反例和人工协助分开复核。长文件阅读和异步失败处理各采用一份模型改动，保留原稿与人工审阅记录。Native 也增加了截断恢复、回归测试入口提示和预算不足时按页回读的能力。三份后续草稿都有新增测试在原版上报错，尚未证明可以稳定独立交付。这些是源码进展。
+
 ### V2.2 历史范围与数据库版本
 
 V2.2 契约集已冻结于：
