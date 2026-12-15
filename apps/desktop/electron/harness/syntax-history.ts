@@ -1,6 +1,6 @@
 // Parse locations are investigation hints. Only the final workspace checks
 // and independent acceptance decide whether the candidate can be delivered.
-export type SyntaxLocation = { path: string; code: number; line: number; column: number; omission?: ')' | ']' | '}' }
+export type SyntaxLocation = { path: string; code: number | 'invalid_regexp'; line: number; column: number; omission?: ')' | ']' | '}' }
 
 export function sameDiagnostic(a: SyntaxLocation, b: SyntaxLocation) {
   return a.path === b.path && a.code === b.code && Math.abs(a.line - b.line) <= 1 && a.column === b.column
@@ -10,7 +10,9 @@ const positive = (value: unknown): value is number => Number.isSafeInteger(value
 function location(value: unknown, path: string): SyntaxLocation | undefined {
   if (!value || typeof value !== 'object') return
   const { code, line, column, omission } = value as Record<string, unknown>
-  if (!positive(code) || !positive(line) || !positive(column)) return
+  if (!positive(line) || !positive(column)) return
+  if (code === 'invalid_regexp') return { path, code, line, column }
+  if (!positive(code)) return
   const point: SyntaxLocation = { path, code, line, column }
   if (omission === ')' || omission === ']' || omission === '}') point.omission = omission
   return point

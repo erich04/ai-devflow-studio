@@ -47,6 +47,16 @@ export function nodeTestFiles(command: string) {
   if (files?.every((file) => /\.[cm]?[jt]s$/u.test(file) && !/\.d\.[cm]?ts$/u.test(file))) return files
 }
 
+// A saved Node entry may use "./" or a non-canonical test filename.
+// This syntactic hint does not authorize discovery, appending or execution.
+// Fixtures may intentionally fail to load. An explicit test entry still wins.
+export function checkNodeLiterals(session: NativeCodingSession | undefined, path: string) {
+  const entries = nodeTestFiles(session?.binding?.context.project.testCommand ?? '')
+  if (!entries || !/\.[cm]?[jt]s$/u.test(path) || /\.d\.[cm]?ts$/u.test(path)) return false
+  const fixture = /(?:^|\/)(?:fixtures|__fixtures__|__snapshots__|testdata)\/|(?:^|\/)fixtures?\.[^/]+$/iu
+  return entries.includes(path) || !fixture.test(path)
+}
+
 // Only commands whose trailing arguments are literal test paths. A shell fragment, flags, glob,
 // test-runner script, implicit discovery or another language needs its own explicit plan.
 // CLI discovery, saved-command approval and independent checks share the

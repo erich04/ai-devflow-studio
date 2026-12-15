@@ -33,6 +33,27 @@ export function activeRequest(session: NativeCodingSession) {
     .join('\n')
 }
 
+// An advisory comparison only. Examples, questions and an earlier
+// objective must not reactivate the request to preserve an API.
+export function preserveReturnShape(session: NativeCodingSession) {
+  if (session.parent || session.privateAcceptanceFor) return false
+  for (const sentence of instructionSentences([activeRequest(session)])) {
+    for (const part of sentence.split(/[,，]/u)) {
+      if (/^(?:do not\b|don't\b|avoid\b|skip\b|no need\b|无需|不必|不用|禁止)/iu.test(part.trim())) continue
+      if (
+        /(?:^|\band\s+)(?:keep|preserve|maintain)\s+(?:the\s+)?(?:(?:original|current|existing|public)\s+)?(?:return(?:ed value)?|output|response)\s+(?:shape|structure)(?:\s+(?:unchanged|intact))?(?:$|\s+and\s)/iu.test(
+          part.trim(),
+        ) ||
+        /(?:^|并且?|且)(?:保持|保留|维持|不要改变|不要修改|不得改变)(?:现有|原有|原来|当前)?的?(?:返回值?|输出|响应)(?:对象|数据)?的?结构(?:不变|一致)?(?:$|并|且|和|、)/u.test(
+          part.trim(),
+        )
+      )
+        return true
+    }
+  }
+  return false
+}
+
 function humanInputs(session: NativeCodingSession) {
   const inputs = recordedInputs(session)
   if (session.binding?.independentVerificationRequired) return inputs

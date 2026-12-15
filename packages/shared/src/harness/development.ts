@@ -43,8 +43,18 @@ export function decideDevelopment(facts: DevelopmentFacts): { next: DevelopmentS
   return { next: 'investigate', action: 'Locate the entry point, its consumers and an existing executable example.' }
 }
 
+function hasTieBreak(row: string) {
+  // Look for an explicit secondary rule. Equality on its own may be a
+  // deduplication or validation condition with no ranking involved.
+  return row.split(/[.!?;。！？；\n]/u).some(clause => {
+    if (/\b(?:not|no|never|don't|avoid|without|ignore)\b|(?:不必|不要|无需|不得|禁止|不限顺序)/iu.test(clause)) return false
+    return /\b(?:break(?:ing)?\s+(?:the\s+)?ties?\s+(?:by|using|with)|tie[- ]breaker|ties?\s+(?:are\s+)?(?:broken|resolved)\s+(?:by|using|with))\b/iu.test(clause)
+      || /(?:同分|平分|平局|并列|同(?:次数|票数|分数)|(?:库存|次数|票数|分数|得分|价格|权重|优先级|排名|距离|数量)(?:相同|相等))(?:时|的情况下|则)?[，, ]*(?:再|优先|按|根据|比较|选|取|以)/u.test(clause)
+  })
+}
+
 export type RequirementProbe = {
-  risk: 'incompatible' | 'target_removed' | 'filtered_total' | 'stale_result' | 'boundary' | 'unspecified'
+  risk: 'incompatible' | 'target_removed' | 'filtered_total' | 'stale_result' | 'tie_break' | 'boundary' | 'unspecified'
   sources: number[]
   example: string
 }
@@ -79,6 +89,9 @@ export function challengeRequirements(source: readonly string[]): RequirementPro
     'Use a view hiding one item. Compare the rendered total before and after filtering against the intended population.')
   probe('stale_result', /异步|请求|搜索|加载|并发|\b(?:async|request|fetch|search|concurrent)/iu, /结果|列表|覆盖|取消|刷新|更新|搜索|\b(?:result|update|cancel|refresh|search)/iu,
     'Start A, then B. Complete B first, then resolve or reject A. Which value and loading state remain visible?')
+  const tie = rows.findIndex(hasTieBreak)
+  if (tie !== -1) probes.push({ risk: 'tie_break', sources: [tie + 1],
+    example: 'Tie the primary values. Keep the same identifiers and reverse only the secondary order. Does the winner switch? Then change only the primary value so the two rules disagree. Check which one wins.' })
   probe('boundary', /限额|上限|最[大小]|字节|长度|超时|\b(?:limit|maximum|minimum|bytes?|timeout)\b/iu, undefined,
     'Compare just below, at, and above the bound. Check units and the outcome on rejection.')
   probe('unspecified', /待定|待确认|尚未确定|\b(?:TBD|undecided)\b/iu, undefined,

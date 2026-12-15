@@ -5,7 +5,7 @@ import { reviewCodingChange } from '../coding-source-diagnostics'
 import type { NativeCodingSession } from '../native-coding-session'
 import {protectedDeliveryPath} from './deliverables'
 import { testDelivery,needsRegression,requiresImplementation } from './instructions'
-import { unverifiedNewTests, eligibleNewTest } from './extra-tests'
+import { unverifiedNewTests, eligibleNewTest, checkNodeLiterals } from './extra-tests'
 import { currentPublicCheck } from './public-checks'
 import { redactSensitiveText } from '@ai-devflow/shared'
 
@@ -107,7 +107,7 @@ export async function inspectProposal(workspace: CodingCandidateWorkspace, sessi
     parsed++
     const bytes = await workspace.blob(after.hash)
     const { syntax: check, duplicate, newSyntaxError } = await reviewCodingChange(
-      path, bytes, after.hash, before ?? undefined, hash => workspace.blob(hash),
+      path, bytes, after.hash, before ?? undefined, hash => workspace.blob(hash), checkNodeLiterals(session, path),
     )
     if (duplicate) {
       throw new ProposalRepair('duplicate_implementation: ' + JSON.stringify({

@@ -215,9 +215,9 @@ it('reports shape counts to the author without echoing untrusted check text, ids
   }
 })
 
-it.runIf(process.platform === 'darwin')(
-  'repairs a broken private Node test on the original before accepting an offline sandbox delivery',
-  async () => {
+it.runIf(process.platform === 'darwin').each(['MissingImport', 'RuntimeError'] as const)(
+  'repairs a private Node %s on the original before accepting an offline sandbox delivery',
+  async (problem) => {
     const source = 'export const twice = n => n\n'
     const replacement = 'export const twice = n => 2*n\n'
     const publicSuite =
@@ -238,13 +238,17 @@ it.runIf(process.platform === 'darwin')(
       'node --test public.test.mjs',
       {},
       async (request) => {
-        const message = JSON.parse(request.messages[0]!.content!)
+        const message = JSON.parse(request.messages.at(-1)!.content!)
         privateRequests.push(JSON.stringify(request.messages))
-        const file = privateRequests.length === 1 ? 'private-wrong-path.mjs' : 'value.mjs'
+        const first = privateRequests.length === 1
+        const file = first && problem === 'MissingImport' ? 'private-wrong-path.mjs' : 'value.mjs'
+        const assertion = first && problem === 'RuntimeError'
+          ? "if(twice(0)!==0) throw Error('zero'); if(twice(37)!==74) throw new Error('PRIVATE-GUARD'); check(true)"
+          : 'check(twice(0)===0); check(twice(37)===74)'
         return call('author-' + privateRequests.length, 'submit_independent_checks', {
           checks: message.source.criteria.map(({ id }: { id: string }) => ({
             criterionId: id,
-            body: "const {twice}=await import('./" + file + "'); check(twice(37)===74)",
+            body: "const {twice}=await import('./" + file + "'); " + assertion,
             ...(message.source.nodeBaseline && { baselineExpectation: 'fail' }),
           })),
         })
@@ -284,9 +288,16 @@ it.runIf(process.platform === 'darwin')(
       ])
       expect(offered).toHaveProperty('sandboxNodeChecks', true)
       expect(privateRequests[1]).toContain('Invalid Node checks')
-      expect(privateRequests[1]).toContain('MissingImport')
+      // The continuation starts with the prior brief. The final user message carries this correction.
+      const feedback = JSON.parse(JSON.parse(privateRequests[1]!).at(-1).content).correctionRequired
+      expect(feedback).toContain(problem)
+      expect(feedback).not.toContain('PRIVATE-GUARD')
+      if (problem === 'RuntimeError') {
+        expect(feedback).toContain('check(!bad)')
+        expect(feedback).toContain('check(true)')
+      } else expect(feedback).not.toContain('check(!bad)')
       for (const raw of privateRequests) {
-        const { functionBody } = JSON.parse(JSON.parse(raw)[0].content)
+        const { functionBody } = JSON.parse(JSON.parse(raw).at(-1).content)
         expect(functionBody).toMatchObject({
           firstLine: "const api = await import('./value.mjs');",
           assertion: 'check(actual === expected);',
@@ -295,7 +306,7 @@ it.runIf(process.platform === 'darwin')(
       }
       expect(publicRequests.join(' ')).not.toContain('rootImportExample')
       expect(publicRequests.join(' ')).not.toContain('check(actual === expected);')
-      expect(publicRequests.join(' ')).not.toMatch(/private-wrong-path|twice\(37\)|Invalid Node checks/)
+      expect(publicRequests.join(' ')).not.toMatch(/private-wrong-path|twice\(37\)|Invalid Node checks|PRIVATE-GUARD|check\(!bad\)/)
       expect(result.independentVerification?.repairRounds).toBe(0)
       expect(await readFile(join(f.delivery, 'value.mjs'), 'utf8')).toBe(replacement)
     } finally {
@@ -369,6 +380,14 @@ it('uses the saved Node entry point in a project whose test path also contains t
     const plan = await independentCheckRequest(session, workspace)
     expect(plan.source.adapter).toBeUndefined()
     expect(plan.source.nodeBaseline).toBe(true)
+    const criteria: typeof session.acceptance = [{
+      id: 'search', text: '优先相关性，同分时按日期排序。', sourceRef: 'approved@v1', objectiveVersion: 1,
+      confirmation: 'approved_source', resolution: 'unresolved',
+    }]
+    const ordering = await independentCheckRequest({ ...session, acceptance: criteria }, workspace)
+    expect(ordering.source.criteria).toHaveLength(1)
+    expect(ordering.request.messages[0]?.content).toContain('reverse only the secondary order')
+    expect(plan.request.messages[0]?.content).not.toContain('reverse only the secondary order')
     expect((await f.get()).snapshot.independentVerification?.sandboxNodeChecks).toBe(true)
   } finally {
     await f.executor.shutdown()

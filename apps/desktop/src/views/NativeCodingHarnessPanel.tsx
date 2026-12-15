@@ -175,7 +175,7 @@ function TaskPanel({ codingRunId, api, onStatus }: PanelProps) {
       {snapshot.development.risks > 0 && <>有 {snapshot.development.risks} 个边界场景可供核对。</>}
     </p>}
     {syntax && <div className="syntax-finding" role="note" aria-label="写入时的语法诊断">
-      <div><strong>写入时发现语法错误</strong><code>TS{syntax.code}</code></div>
+      <div><strong>写入时发现语法错误</strong><code>{syntax.code === 'invalid_regexp' ? '正则表达式无效' : 'TS' + syntax.code}</code></div>
       <div><code>{syntax.path}</code><span>第 {syntax.line} 行第 {syntax.column} 列</span></div>
       {syntax.pendingFiles !== undefined && syntax.pendingFiles > 1 && <p>
         还有 {syntax.pendingFiles} 个文件存在语法错误。{syntax.repeats > 1 ? '优先显示重复报错最多的文件。' : '当前显示最近报错的文件。'}

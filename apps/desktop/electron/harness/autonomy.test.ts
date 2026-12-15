@@ -541,3 +541,41 @@ it('compares duplicates by class and method instead of exempting a file with a d
   })
   expect(result.files).toContainEqual(expect.objectContaining({ path, hash: codingDigest(fixed) }))
 })
+
+it('does not use this host regexp dialect to veto a non-Node runner', async () => {
+  const path = 'browser.js'
+  const { receipts } = await exercise(
+    'Update the filter in browser.js.',
+    [write('regex', path, String.raw`export const target = /[\"]/u`), propose('submit')],
+    'npm test',
+  )
+  expect(receipts[0]?.result).toMatchObject({ changedPaths: [path] })
+})
+
+it('gives the implementer a discriminating tie test without making it a separate criterion', async () => {
+  const { inputs } = await exercise('Rank products by price, breaking ties by the highest rating.', [
+    write('sort', 'rank.js', 'export const rank = (a, b) => a.price - b.price || b.rating - a.rating'),
+    propose('ready'),
+  ])
+  expect(inputs[0]).toContain('reverse only the secondary order')
+  expect(inputs[0]).not.toContain('submit_independent_checks')
+})
+
+it('leaves deliberate negative fixtures outside the Node literal check', async () => {
+  const path = 'test/fixtures/invalid.mjs'
+  const { receipts } = await exercise('Add a broken module as a negative fixture.', [
+    write('add', path, String.raw`export const data = /[\"]/u`), propose('submit'),
+  ], 'node --test runner.test.mjs', {
+    'runner.test.mjs': "import assert from 'node:assert/strict'; await assert.rejects(import('./test/fixtures/invalid.mjs'), SyntaxError)",
+  })
+  expect(receipts[0]?.result).toMatchObject({ changedPaths: [path] })
+})
+
+it('never describes an unchanged bad pattern as a new syntax failure on the next turn', async () => {
+  const path = 'filter.ts'
+  const prior = String.raw`export const filter = /[\"]/u`
+  const { inputs } = await exercise('Update the comment in filter.ts.', [
+    call('read', 'read_file', { path }), write('note', path, prior + ' // legacy filter', prior), propose('ready'),
+  ], 'node --test basic.test.mjs', { [path]: prior, 'basic.test.mjs': 'void 0' })
+  expect(inputs[2]).not.toContain('regular expression literal')
+})

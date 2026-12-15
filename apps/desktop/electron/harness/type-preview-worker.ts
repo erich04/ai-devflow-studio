@@ -7,9 +7,10 @@ export type TypePreviewInput = {
   source: string
   baseline: string | undefined
   test: TestImport | undefined
+  preserveShape: boolean
 }
 
-const { standard, source, baseline, test } = workerData as TypePreviewInput
+const { standard, source, baseline, test, preserveShape } = workerData as TypePreviewInput
 const options: ts.CompilerOptions = {
   noLib: true,
   noResolve: true,
@@ -78,7 +79,9 @@ function inspect(code: string | undefined, caller = test?.source, propose = fals
         relevant.filter((d) => d.code === 2339),
       )
     : undefined
-  return { issues, relevant, suggestion }
+  const records =
+    preserveShape && !test && !issues.length ? recordReturns(file, program.getTypeChecker()) : undefined
+  return { issues, relevant, suggestion, records }
 }
 
 // Look only at the actual value in equality assertions. An existing,
@@ -222,13 +225,123 @@ function atCallSite() {
   return shared.map((item, i) => (i === 0 ? { ...item, memberSpan } : item))
 }
 
+export type ShapeChange = { line: number; column: number; added: number; removed: number }
+type RecordReturn = { line: number; column: number; fields: Set<string> }
+
+// Inspect each return separately. An inferred union for the whole method can
+// hide a change in just one branch. Keep field names inside this worker.
+function recordReturns(file: ts.SourceFile, checker: ts.TypeChecker) {
+  const records = new Map<string, RecordReturn[]>()
+  let remaining = 128
+  function add(
+    name: ts.Identifier,
+    fn: ts.FunctionDeclaration | ts.MethodDeclaration | ts.ArrowFunction | ts.FunctionExpression,
+    owner = '',
+  ) {
+    if (
+      !fn.body ||
+      fn.typeParameters ||
+      fn.asteriskToken ||
+      ts.getCombinedModifierFlags(fn) &
+        (ts.ModifierFlags.Async | ts.ModifierFlags.Private | ts.ModifierFlags.Protected) ||
+      checker.getSymbolAtLocation(name)?.declarations?.length !== 1
+    )
+      return
+    const points: RecordReturn[] = []
+    let uncertain = false
+    function visit(node: ts.Node): void {
+      if (uncertain || ts.isFunctionLike(node) || ts.isClassLike(node)) return
+      if (!ts.isReturnStatement(node)) return ts.forEachChild(node, visit)
+      if (node.expression) capture(node.expression)
+    }
+    function capture(value: ts.Expression) {
+      if (--remaining < 0) {
+        uncertain = true
+        return
+      }
+      const type = checker.getNonNullableType(checker.getTypeAtLocation(value))
+      if (type.flags & ts.TypeFlags.Never) return
+      const fields = type.getProperties()
+      if (
+        !(type.flags & ts.TypeFlags.Object) ||
+        type.isClass() ||
+        type.getCallSignatures().length ||
+        type.getConstructSignatures().length ||
+        checker.getIndexInfosOfType(type).length ||
+        !fields.length ||
+        fields.length > 32 ||
+        fields.some(
+          (field) =>
+            !(field.flags & ts.SymbolFlags.Property) ||
+            !!(field.flags & ts.SymbolFlags.Optional) ||
+            field.getName().startsWith('__@'),
+        )
+      ) {
+        uncertain = true
+        return
+      }
+      const { line, character } = file.getLineAndCharacterOfPosition(value.getStart(file))
+      points.push({ line: line + 1, column: character + 1, fields: new Set(fields.map((f) => f.getName())) })
+    }
+    if (ts.isBlock(fn.body)) visit(fn.body)
+    else capture(fn.body)
+    if (!uncertain && points.length) records.set(owner + name.text, points)
+  }
+  for (const part of file.statements) {
+    if (remaining < 0) break
+    if (!ts.canHaveModifiers(part) || !ts.getModifiers(part)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword))
+      continue
+    if (ts.isFunctionDeclaration(part) && part.name) add(part.name, part)
+    if (ts.isVariableStatement(part) && part.declarationList.flags & ts.NodeFlags.Const) {
+      for (const { name, initializer } of part.declarationList.declarations) {
+        if (
+          ts.isIdentifier(name) &&
+          initializer &&
+          (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))
+        )
+          add(name, initializer)
+      }
+    }
+    if (ts.isClassDeclaration(part) && part.name) {
+      for (const method of part.members) {
+        if (!ts.isMethodDeclaration(method) || !ts.isIdentifier(method.name)) continue
+        const separator = ts.getCombinedModifierFlags(method) & ts.ModifierFlags.Static ? '.' : '#'
+        add(method.name, method, part.name.text + separator)
+      }
+    }
+  }
+  return records
+}
+
+function changedReturn(
+  before: Map<string, RecordReturn[]>,
+  after: Map<string, RecordReturn[]>,
+): ShapeChange | undefined {
+  for (const [key, points] of after) {
+    const prior = before.get(key)
+    const fields = prior?.[0]?.fields
+    if (
+      !prior ||
+      !fields ||
+      !prior.every((p) => p.fields.size === fields.size && [...p.fields].every((f) => fields.has(f)))
+    )
+      continue
+    for (const point of points) {
+      const added = [...point.fields].filter((f) => !fields.has(f)).length
+      const removed = [...fields].filter((f) => !point.fields.has(f)).length
+      if (added || removed) return { line: point.line, column: point.column, added, removed }
+    }
+  }
+}
+
 function inModule() {
-  const current = inspect(source)?.issues
+  const current = inspect(source)
   // An unavailable baseline or existing errors make attribution uncertain.
-  return current?.length &&
-    current.length <= 8 &&
-    (baseline === undefined || inspect(baseline)?.issues.length === 0)
-    ? current
-    : []
+  if (!current || current.issues.length > 8) return []
+  if (current.issues.length)
+    return baseline === undefined || inspect(baseline)?.issues.length === 0 ? current.issues : []
+  if (!current.records?.size || baseline === undefined) return []
+  const prior = inspect(baseline)?.records
+  return prior ? (changedReturn(prior, current.records) ?? []) : []
 }
 parentPort!.postMessage(test ? atCallSite() : inModule())

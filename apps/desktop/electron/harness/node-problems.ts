@@ -10,7 +10,7 @@ const advice = {
   NoAssertion:
     'Execute at least one check(boolean) on every path. Assertions registered through a test runner do not count.',
   RuntimeError:
-    'An unexpected exception stopped execution. Verify setup and awaited calls. Exercise any required rejection explicitly and let unrelated errors fail the check.',
+    'An uncaught exception invalidated the check. Verify setup and awaited calls. For every manual assertion such as if (bad) throw new Error(...), replace the entire guard with check(!bad). Keep each input and expected result. Appending check(true) cannot repair a throwing assertion. Exercise required rejections explicitly and let unrelated errors propagate.',
 }
 
 export const nodeProblemCodes = Object.keys(advice)

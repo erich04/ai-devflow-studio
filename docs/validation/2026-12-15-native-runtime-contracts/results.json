@@ -1,0 +1,590 @@
+{
+  "notes": "Known issue repeats. Each trial stopped at review or its first terminal state. fourRunContrast denotes repeated assertion failures on baseline and passing tests on the draft, only. testAcceptedByReference and testDistinguishesAll measure different properties. Frozen checks on a copy are diagnostic and distinct from approved delivery. No transfer of checks or reference sources to the developer.",
+  "model": "Qwen3.5-4B-Q4_K_M.gguf",
+  "modelSha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+  "sourceCommit": "bb8f927d41d020ae80c45393582624cdc3647586",
+  "provider": "loopback",
+  "limitCallsIncludingSetup": 32,
+  "requestTimeoutMs": 180000,
+  "manualAssistance": 0,
+  "remoteCost": 0,
+  "skillSha256": "e5ce20d6ab03b89a298da056c935ea233f279211940fbca5a5af81cd759c3b6e",
+  "tasks": {
+    "priority": {
+      "tree": "5e9d15e875cda2f14bf054748d804e9caa251fe9",
+      "trackedFiles": 2890,
+      "publicCommand": "node --test apps/desktop/electron/harness/syntax-history.test.mjs apps/desktop/electron/harness/syntax-shift.test.mjs",
+      "taskSha256": "50665f4ae2d2348510c07db7a0627ffc258272ba48431a5cf5e958af08b17d1d",
+      "externalChecksSha256": "6f6d3da01c70560c3704c00358c0647c31e14a02e23aa77a7f51eea5fafe8df4",
+      "sourceSha256": "9a2f71149207d85be3cfc1a49a391a3fb220573836caeccbccb909cd40be7912"
+    },
+    "nested": {
+      "tree": "f120ae60c54502760fee48493cf6b89431799991",
+      "trackedFiles": 2891,
+      "publicCommand": "node --test packages/shared/src/recall-existing.test.mjs",
+      "taskSha256": "470e6c7d6416865f135f8f5cafd40f727bbdebf0a66813bb7937bfcda62cf25f",
+      "externalChecksSha256": "b75b7fdb694458e5450fbeca4cbdef076433c06ba9396792143b4ce628add9bf",
+      "sourceSha256": "7f3206746c2122bd17a638f844b255730f7a531e31828ed501f301dd607f8e76"
+    }
+  },
+  "experiments": {
+    "priorityContract": {
+      "task": "priority",
+      "protocolSha256": "7e4852b176464eb4c76c7836281f7b1625a4027abbb18a5d82d067aa265b35e5",
+      "cliManifestSha256": "b4a00493f8e9be0d4d769bacb11435363bd0c9f89371c515e4558f02bedbdb35",
+      "order": [
+        "plain",
+        "contrast"
+      ],
+      "profiles": {
+        "plain": "eec24a96fd003f27fc7a69f33b3dbbb29adccedad1c0b9b35b3138ad0c28f4e4",
+        "contrast": "4b470ead9754972a6aaf351aac6165757a03502f6636d51c3267cc68342906a9"
+      },
+      "setupResponses": 0,
+      "commits": {
+        "both": "876e1d7a4b4e66653375fece6175eaed011cef16"
+      },
+      "results": [
+        {
+          "condition": "plain",
+          "stop": "independent_verification_plan_invalid",
+          "callsAfterSetup": 3,
+          "msAfterSetup": 164152,
+          "firstWriteMs": null,
+          "writes": 0,
+          "publicRuns": [],
+          "public": "6/6",
+          "withheld": "2/7",
+          "external": "8/13",
+          "types": "pass",
+          "integration": "fail",
+          "newTestOnOriginal": null,
+          "newTestOnDraft": null,
+          "newTestOnDraftRepeat": null,
+          "newTestOnReference": null,
+          "detectsWrongRule": null,
+          "delivery": false,
+          "finalEdits": {},
+          "newTestOnOriginalRepeat": null,
+          "testAcceptedByReference": false,
+          "testDistinguishesAll": false,
+          "startTest": null,
+          "finalTestSha256": null,
+          "testWrites": 0,
+          "inputTokens": 65891,
+          "outputTokens": 1819,
+          "errors": 0,
+          "permissionDenials": 0,
+          "costUsd": 0,
+          "implementationStarted": false,
+          "scoredTree": "input_unchanged",
+          "preflight": [
+            {
+              "status": "invalid",
+              "category": "RuntimeError",
+              "sha256": "e9cda724225eb29b3ab5fce1c1481992358642a89762ceaa4af864f8436569fd"
+            },
+            {
+              "status": "invalid",
+              "category": "RuntimeError",
+              "sha256": "de0f4bfac65907e57f3980c978f40ff0ebd6107177745b22197131a497ea2826"
+            },
+            {
+              "status": "invalid",
+              "category": "RuntimeError",
+              "sha256": "de0f4bfac65907e57f3980c978f40ff0ebd6107177745b22197131a497ea2826"
+            }
+          ],
+          "fourRunContrast": false
+        },
+        {
+          "condition": "contrast",
+          "stop": "independent_verification_plan_invalid",
+          "callsAfterSetup": 3,
+          "msAfterSetup": 158410,
+          "firstWriteMs": null,
+          "writes": 0,
+          "publicRuns": [],
+          "public": "6/6",
+          "withheld": "2/7",
+          "external": "8/13",
+          "types": "pass",
+          "integration": "fail",
+          "newTestOnOriginal": null,
+          "newTestOnDraft": null,
+          "newTestOnDraftRepeat": null,
+          "newTestOnReference": null,
+          "detectsWrongRule": null,
+          "delivery": false,
+          "finalEdits": {},
+          "newTestOnOriginalRepeat": null,
+          "testAcceptedByReference": false,
+          "testDistinguishesAll": false,
+          "startTest": null,
+          "finalTestSha256": null,
+          "testWrites": 0,
+          "inputTokens": 65891,
+          "outputTokens": 1819,
+          "errors": 0,
+          "permissionDenials": 0,
+          "costUsd": 0,
+          "implementationStarted": false,
+          "scoredTree": "input_unchanged",
+          "preflight": [
+            {
+              "status": "invalid",
+              "category": "RuntimeError",
+              "sha256": "e9cda724225eb29b3ab5fce1c1481992358642a89762ceaa4af864f8436569fd"
+            },
+            {
+              "status": "invalid",
+              "category": "RuntimeError",
+              "sha256": "de0f4bfac65907e57f3980c978f40ff0ebd6107177745b22197131a497ea2826"
+            },
+            {
+              "status": "invalid",
+              "category": "RuntimeError",
+              "sha256": "de0f4bfac65907e57f3980c978f40ff0ebd6107177745b22197131a497ea2826"
+            }
+          ],
+          "fourRunContrast": false
+        }
+      ]
+    },
+    "nestedContract": {
+      "task": "nested",
+      "protocolSha256": "513e697dac5346c811030d9c432c2b8de6379cf15495f337c0e9bb0c2ae9c246",
+      "cliManifestSha256": "b4a00493f8e9be0d4d769bacb11435363bd0c9f89371c515e4558f02bedbdb35",
+      "order": [
+        "contrast",
+        "plain"
+      ],
+      "profiles": {
+        "plain": "eec24a96fd003f27fc7a69f33b3dbbb29adccedad1c0b9b35b3138ad0c28f4e4",
+        "contrast": "4b470ead9754972a6aaf351aac6165757a03502f6636d51c3267cc68342906a9"
+      },
+      "setupResponses": 0,
+      "commits": {
+        "both": "876e1d7a4b4e66653375fece6175eaed011cef16"
+      },
+      "results": [
+        {
+          "condition": "contrast",
+          "stop": "model_delivery_unknown",
+          "callsAfterSetup": 17,
+          "msAfterSetup": 775079,
+          "firstWriteMs": 208633,
+          "writes": 1,
+          "publicRuns": [],
+          "public": "6/6",
+          "withheld": "2/12",
+          "external": "8/18",
+          "types": "pass",
+          "integration": "pass",
+          "newTestOnOriginal": "load_error",
+          "newTestOnDraft": "load_error",
+          "newTestOnDraftRepeat": "load_error",
+          "newTestOnReference": "load_error",
+          "detectsWrongRule": {
+            "ignoresQuotes": false,
+            "gluesCalls": false
+          },
+          "delivery": false,
+          "finalEdits": {
+            "packages/shared/src/recall-nested.test.mjs": "d6017214683244df7d8966ae0bc523fa338f0cc9711a9278209202d5e194f21c"
+          },
+          "responseUnknown": true,
+          "newTestOnOriginalRepeat": "load_error",
+          "testAcceptedByReference": false,
+          "testDistinguishesAll": false,
+          "startTest": {
+            "fileSha256": "d6017214683244df7d8966ae0bc523fa338f0cc9711a9278209202d5e194f21c",
+            "explicitTs": true,
+            "omitted": false
+          },
+          "finalTestSha256": "d6017214683244df7d8966ae0bc523fa338f0cc9711a9278209202d5e194f21c",
+          "testWrites": 1,
+          "inputTokens": 215017,
+          "outputTokens": 8130,
+          "errors": 3,
+          "permissionDenials": 0,
+          "costUsd": 0,
+          "implementationStarted": true,
+          "preflight": [
+            {
+              "status": "invalid",
+              "category": "TypeError",
+              "sha256": "5802932742dc534c0e9f32082a286e412c666f6fd11068aa1a3060f8beac6aec"
+            },
+            {
+              "status": "valid",
+              "category": "All criteria executed",
+              "sha256": "3438a6e1f057abcc98ec10b65494bdcbed5c4d21b9a0d3f418e1ecc180862d2a"
+            }
+          ],
+          "fourRunContrast": false
+        },
+        {
+          "condition": "plain",
+          "stop": "model_call_limit",
+          "callsAfterSetup": 32,
+          "msAfterSetup": 1547532,
+          "firstWriteMs": 257624,
+          "writes": 1,
+          "publicRuns": [],
+          "public": "load_error",
+          "withheld": "load_error",
+          "external": "load_error",
+          "types": "pass",
+          "integration": "fail",
+          "newTestOnOriginal": null,
+          "newTestOnDraft": null,
+          "newTestOnDraftRepeat": null,
+          "newTestOnReference": null,
+          "detectsWrongRule": null,
+          "delivery": false,
+          "finalEdits": {
+            "packages/shared/src/recall-intents.ts": "6d100f9b880d7b63a136edf89082f86f32f05b9d3af9dac3820ea94462e398c9"
+          },
+          "newTestOnOriginalRepeat": null,
+          "testAcceptedByReference": false,
+          "testDistinguishesAll": false,
+          "startTest": null,
+          "finalTestSha256": null,
+          "testWrites": 0,
+          "inputTokens": 664875,
+          "outputTokens": 12166,
+          "errors": 12,
+          "permissionDenials": 0,
+          "costUsd": 0,
+          "implementationStarted": true,
+          "preflight": [
+            {
+              "status": "invalid",
+              "category": "TypeError",
+              "sha256": "5802932742dc534c0e9f32082a286e412c666f6fd11068aa1a3060f8beac6aec"
+            },
+            {
+              "status": "valid",
+              "category": "All criteria executed",
+              "sha256": "3438a6e1f057abcc98ec10b65494bdcbed5c4d21b9a0d3f418e1ecc180862d2a"
+            }
+          ],
+          "fourRunContrast": false
+        }
+      ]
+    },
+    "priorityAfterCorrection": {
+      "task": "priority",
+      "protocolSha256": "780e2d02d1895ce57a5f8fbb850754db7bd9501b5fd55268f19a6427fb5beeac",
+      "cliManifestSha256": "5f717259437d81fac4385f6ea42aa1a826a48acf09867870d40957ed90197a4e",
+      "order": [
+        "plain",
+        "contrast"
+      ],
+      "profiles": {
+        "plain": "eec24a96fd003f27fc7a69f33b3dbbb29adccedad1c0b9b35b3138ad0c28f4e4",
+        "contrast": "4b470ead9754972a6aaf351aac6165757a03502f6636d51c3267cc68342906a9"
+      },
+      "setupResponses": 0,
+      "commits": {
+        "both": "e8cd608d2160477e8c5e29ee06e6a041a1790262"
+      },
+      "results": [
+        {
+          "condition": "plain",
+          "stop": "model_delivery_unknown",
+          "callsAfterSetup": 25,
+          "msAfterSetup": 1274136,
+          "firstWriteMs": 179950,
+          "writes": 7,
+          "publicRuns": [],
+          "public": "6/6",
+          "withheld": "5/7",
+          "external": "11/13",
+          "types": "pass",
+          "integration": "pass",
+          "newTestOnOriginal": "load_error",
+          "newTestOnDraft": "load_error",
+          "newTestOnDraftRepeat": "load_error",
+          "newTestOnReference": "load_error",
+          "detectsWrongRule": false,
+          "delivery": false,
+          "finalEdits": {
+            "apps/desktop/electron/harness/development.ts": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+            "apps/desktop/electron/harness/syntax-priority.test.mjs": "27cea8cf604f8769bee4be9c01f21d53a3e545495151c5ed36b0ea8e71b8e84c",
+            "apps/desktop/electron/harness/syntax-history.ts": "983fb26e122f661f6f95abb198122a58625201a3c3a89c273e245925a36fe5ba"
+          },
+          "responseUnknown": true,
+          "newTestOnOriginalRepeat": "load_error",
+          "testAcceptedByReference": false,
+          "testDistinguishesAll": false,
+          "startTest": {
+            "fileSha256": "39c180461012132d5d16dc6ec7387cd75bb25d9dd0502392d43e04b4f31c015e",
+            "explicitTs": true,
+            "omitted": false
+          },
+          "finalTestSha256": "27cea8cf604f8769bee4be9c01f21d53a3e545495151c5ed36b0ea8e71b8e84c",
+          "testWrites": 2,
+          "inputTokens": 448100,
+          "outputTokens": 12080,
+          "errors": 3,
+          "permissionDenials": 0,
+          "costUsd": 0,
+          "implementationStarted": true,
+          "preflight": [
+            {
+              "status": "invalid",
+              "category": "RuntimeError",
+              "sha256": "e9cda724225eb29b3ab5fce1c1481992358642a89762ceaa4af864f8436569fd"
+            },
+            {
+              "status": "valid",
+              "category": "All criteria executed",
+              "sha256": "a99fb51aec584f5987e1bade924a6d9d143daa006aff3191a33670809ab80635"
+            }
+          ],
+          "fourRunContrast": false
+        },
+        {
+          "condition": "contrast",
+          "stop": "review",
+          "callsAfterSetup": 23,
+          "msAfterSetup": 1005651,
+          "firstWriteMs": 236915,
+          "writes": 6,
+          "publicRuns": [
+            {
+              "endMs": 595281,
+              "status": "failed"
+            },
+            {
+              "endMs": 761189,
+              "status": "passed"
+            }
+          ],
+          "public": "6/6",
+          "withheld": "7/7",
+          "external": "13/13",
+          "types": "pass",
+          "integration": "pass",
+          "newTestOnOriginal": "5/6",
+          "newTestOnDraft": "6/6",
+          "newTestOnDraftRepeat": "6/6",
+          "newTestOnReference": "6/6",
+          "detectsWrongRule": false,
+          "delivery": false,
+          "finalEdits": {
+            "apps/desktop/electron/harness/development.ts": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+            "apps/desktop/electron/harness/syntax-priority.test.mjs": "514cbcb76f40707c189866d6efb31d3282faffdfc72d2a1370558daa590ec1ac",
+            "apps/desktop/electron/harness/syntax-history.ts": "004f518737c8d8ca040a3738e087a458db0d8c7983ca47116bd84b978966cf80"
+          },
+          "frozenCheckOnCopy": {
+            "status": "failed",
+            "checked": 1,
+            "failed": 1,
+            "invalid": 0,
+            "planSha256": "542381830ed83c047aec9bc0a645de7ac32adf81078e94c74accbd27f1a47ae1",
+            "tree": "599f2061987f7806e2242675115c96becaff7a24428cb3c55da4223d4cbf8176",
+            "revision": "a3bd7e9affeb549004c6a5b078f765a601fd2f89d2a8c50f82b84e628272e167",
+            "publicControlCount": 6,
+            "additionalCount": 6,
+            "failedBefore": 1
+          },
+          "newTestOnOriginalRepeat": "5/6",
+          "testAcceptedByReference": true,
+          "testDistinguishesAll": false,
+          "startTest": {
+            "fileSha256": "edf65974f772073963269302a9f874202650e5a030f70a3e399fb09af68e9dbb",
+            "explicitTs": true,
+            "omitted": false
+          },
+          "finalTestSha256": "514cbcb76f40707c189866d6efb31d3282faffdfc72d2a1370558daa590ec1ac",
+          "testWrites": 2,
+          "inputTokens": 412033,
+          "outputTokens": 8157,
+          "errors": 0,
+          "permissionDenials": 0,
+          "costUsd": 0,
+          "implementationStarted": true,
+          "preflight": [
+            {
+              "status": "invalid",
+              "category": "RuntimeError",
+              "sha256": "e9cda724225eb29b3ab5fce1c1481992358642a89762ceaa4af864f8436569fd"
+            },
+            {
+              "status": "valid",
+              "category": "All criteria executed",
+              "sha256": "a99fb51aec584f5987e1bade924a6d9d143daa006aff3191a33670809ab80635"
+            }
+          ],
+          "fourRunContrast": true
+        }
+      ]
+    }
+  },
+  "offlineCompleteDeliveryControls": [
+    {
+      "task": "priority",
+      "role": "plain",
+      "source": "final-development-9-priority",
+      "planSha256": "6d4d072dd7a95bfba335da26f6069ddfc0932c41c08edf22a18060e120453f55",
+      "baselineSha256": "6dcc50f6ddf7b8830d760e0312cca762bad2950d2f8dd8c1248011f76ecab3ac",
+      "modelCalls": 0,
+      "approvals": 0,
+      "network": "none",
+      "additionalTest": "tested regression",
+      "additionalTestSha256": "83d7b58761abf97be1a94bdba45dd951b8f0dd3174dda807a8f17a1d4b401f67",
+      "controls": {
+        "base": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "9e41dd0fc4bf6900bf753f6a2075fd194633f05617af0b581c8ffaf4c8e2f440"
+        },
+        "reference": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "dce21e3f6cb6b50460e92590b9087daf9e40843fc38b30f4a054a8abd1f02075"
+        },
+        "wrongOrder": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "c002f2449de9125a8b4e1332f88a446c29e9847d5496b0f9d9537abb5df0e477"
+        },
+        "extraField": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "3e81420d9da9345123e897287d3af1aa6523e0bc49c659e763261787eed5a5d0"
+        },
+        "flattened": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "7d0090dc5c8e31a71f347de8a46f5cce6b8e3adda370d6ceb7cee5c4bada2ba4"
+        },
+        "withOwnTests": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "bdbb7b5ae59e3e9f9e3bfd71f1ea3ffc0a92775aa3550b1d62aa452f772d3983"
+        }
+      }
+    },
+    {
+      "task": "priority",
+      "role": "contrast",
+      "source": "final-development-11-priority",
+      "planSha256": "542381830ed83c047aec9bc0a645de7ac32adf81078e94c74accbd27f1a47ae1",
+      "baselineSha256": "6dcc50f6ddf7b8830d760e0312cca762bad2950d2f8dd8c1248011f76ecab3ac",
+      "modelCalls": 0,
+      "approvals": 0,
+      "network": "none",
+      "additionalTest": "tested regression",
+      "additionalTestSha256": "514cbcb76f40707c189866d6efb31d3282faffdfc72d2a1370558daa590ec1ac",
+      "controls": {
+        "base": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "7b31ed1182aea1161858200fe78b7d2b89377f3dc86056c0e9e8ee89a8512b97"
+        },
+        "reference": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "ef2516fb9cf54784a8a7ddb6ad01d79af75c0996112ae61124d6d53b9df51cb7"
+        },
+        "wrongOrder": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "93d94c48cacd633ea342e4c6ceca9cd52d7b900ee6cac781c9b98c66c16c2bd0"
+        },
+        "extraField": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "764bbf1e478a3e7076eefe1f04ae3570c8fed8546ad1022cec3edb8cec87b8bf"
+        },
+        "flattened": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "54a8decc8efd14d1a7db2f9437c3f0d89fca11df123d7a97134a0b311271cbf6"
+        },
+        "withIntegrated": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "dce21e3f6cb6b50460e92590b9087daf9e40843fc38b30f4a054a8abd1f02075"
+        }
+      }
+    },
+    {
+      "task": "nested",
+      "role": "plain",
+      "source": "final-development-10-recall",
+      "planSha256": "7d229c657d3e0414763b83c527272f764f2a7736b2edc71c3d6e2657e49f63f2",
+      "baselineSha256": "5b0d4aa3f53b4e5ab0c374f5474aac1fe74bd06d644a260ff38f1df1fc1e5f64",
+      "modelCalls": 0,
+      "approvals": 0,
+      "network": "none",
+      "additionalTest": "standalone diagnostic",
+      "additionalTestSha256": "3c75fcc9b25400bb2e695c8fc2a4679a98e46bba47bdd7453a3ef624e4283b26",
+      "controls": {
+        "base": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "3c14f147459fe5d44426d73b8399bb11372ec424a841369b42dd8c1879f40863"
+        },
+        "reference": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "e30b9f2080679cffbb994c4e31b0f6235e0e1a887c2530938b5505b4aa499703"
+        },
+        "depth": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "ddec49f14324d955927b4f0ec90d06f66d947da58158fb56266f1e464bf92c5d"
+        },
+        "greedy": {
+          "status": "failed",
+          "checked": 1,
+          "invalid": 0,
+          "failed": 1,
+          "tree": "56a02a6e09ab4f09653f1175a404d14d70e28b340c553bc6393f1ab0d57e18c2"
+        },
+        "badRegex": {
+          "status": "invalid",
+          "checked": 0,
+          "invalid": 1,
+          "failed": 0,
+          "tree": "6288694d327a452548fb194809537aa07e5ea1666d469bba059740f89cd56e74"
+        }
+      }
+    }
+  ]
+}
