@@ -7,7 +7,7 @@ import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-se
 import { expectedFileDigest, patchReference, visiblePatch } from './edit-reference'
 import { observedSource } from './file-receipt'
 import { testSelection } from './extra-tests'
-import { observedSelection, row, type checks } from './public-checks'
+import { observedSelection, publicCommandData, row, type checks } from './public-checks'
 
 const extensions = ['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts']
 const limit = 32 * 1024
@@ -175,8 +175,7 @@ function location(receipts: CodingToolReceipt[], run: Run) {
   if (run.failure !== 'environment') return
   const terminal = observedSelection(receipts, run)
   if (!terminal) return
-  const page = row(terminal.result)
-  const result = terminal.name === 'read_command' ? row(page?.receipt) : page
+  const result = publicCommandData(terminal)
   const hint = row(result?.importHint)
   if (!hint || !Array.isArray(result?.candidateTests) || result.exitCode !== 1 || result.phase !== 'command')
     return

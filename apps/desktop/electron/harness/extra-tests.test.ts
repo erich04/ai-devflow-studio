@@ -126,6 +126,7 @@ it.runIf(process.platform === 'darwin')(
       call('price', 'write_file', { path: 'display.mjs', content: after, expectedHash: codingDigest(before) }),
       call('unit', 'write_file', { path: file, content: unit, expectedHash: '' }),
       call('first', 'run_test_plan', { waitMs: 9000 }),
+      call('reopen', 'read_command', { id: 'native-coding:first', waitMs: 1000 }),
       call('inspect', 'read_file', { path: file }),
       call('more', 'write_file', { path: file, content: integrated, expectedHash: codingDigest(unit) }),
       call('second', 'run_test_plan', { waitMs: 9000 }),
@@ -163,6 +164,9 @@ it.runIf(process.platform === 'darwin')(
         next: 'verify',
         action: expect.stringContaining('display.mjs'),
       })
+      const reopened = at('reopen').toolReceipts.at(-1)!.result
+      expect(reopened).toMatchObject({ receipt: { status: 'passed' } })
+      expect(reopened).not.toHaveProperty('receipt.newTestGap')
       expect(developmentState(at('inspect'), 12)?.action).not.toContain('display.mjs')
       const late = structuredClone(first)
       const launch = late.toolReceipts.at(-1)!

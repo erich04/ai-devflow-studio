@@ -6,14 +6,34 @@ import type { NativeCodingSession } from '../native-coding-session'
 import { extendedTestPlan, implementationPath, testSelection } from './extra-tests'
 import { fileEdits } from './file-edits'
 import { literalNodeImports } from './node-evidence'
-import { completed, row } from './public-checks'
+import { checks, completed, row } from './public-checks'
 
 export function safeNodeModule(path: string) {
   return (
     path.length <= 220 &&
     /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.[cm]?[jt]s$/u.test(path) &&
+    !/\.d\.[cm]?ts$/iu.test(path) &&
     !privateCodingPath.test(path) &&
     !redactSensitiveText(path).redacted
+  )
+}
+
+// Only the first terminal observation of the current public command can
+// trigger the review. Reopening its output does not start a new review.
+export function pendingTestPage(
+  session: NativeCodingSession,
+  receipt: Pick<CodingCommandReceipt, 'id' | 'planDigest' | 'plan'>,
+) {
+  if (!receipt.plan.candidateTests?.length) return false
+  const receipts = completed(session)
+  const last = checks(session, receipts).at(-1)
+  if (!last || last.id !== receipt.id || (last.status !== 'starting' && last.status !== 'running')) return false
+  const start = row(receipts[last.index]?.result)
+  return (
+    start?.planDigest === receipt.planDigest &&
+    last.digest === receipt.plan.startRevision &&
+    start?.selectionDigest === receipt.plan.selectionDigest &&
+    JSON.stringify(start?.candidateTests) === JSON.stringify(receipt.plan.candidateTests)
   )
 }
 
@@ -24,7 +44,7 @@ export async function newTestGaps(
   session: NativeCodingSession,
   receipt: Pick<CodingCommandReceipt, 'status' | 'exitCode' | 'phase' | 'plan'>,
   tree: CodingManifest,
-  workspace: Pick<CodingCandidateWorkspace, 'identity' | 'readManifestEntry'>,
+  workspace: Pick<CodingCandidateWorkspace, 'identity' | 'readManifestEntry' | 'inspect'>,
   readable: (path: string) => void,
 ) {
   const { plan } = receipt
@@ -81,7 +101,9 @@ export async function newTestGaps(
     })
     if (!graph) return
     const gaps = changed.filter((name) => !graph.has(name))
-    if (gaps.length) return gaps.slice(0, 4)
+    // Unreached callers were not read by the graph. Recheck the revision
+    // before naming any of them, even if every imported file still matches.
+    if (gaps.length && (await workspace.inspect()).digest === tree.digest) return gaps.slice(0, 4)
   } catch {
     return
   }

@@ -1,4 +1,4 @@
-import { newTestGaps } from './harness/node-test-reach'
+import { newTestGaps, pendingTestPage } from './harness/node-test-reach'
 import { testUsage } from './harness/test-types'
 import { isolatedTypes } from './harness/type-preview'
 import { nodeImportEdit, nodeImportHint } from './harness/node-import-repair'
@@ -535,7 +535,8 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       if (!String(input.id).startsWith(`${host.sessionId}:`)) throw new Error('Command is outside this task')
       if (String(input.id).startsWith(`${host.sessionId}:independent:`)) throw new Error('Independent acceptance logs are private to the host')
       const page = await host.commands.read(String(input.id), offset, Math.min(limit, 16000), { waitMs: Number(input.waitMs ?? 10000), signal: ctx.signal, publicLog: true })
-      return { ...page, receipt: await observedCommand(page.receipt, page.output, ctx.session) }
+      const review = pendingTestPage(ctx.session, page.receipt) ? ctx.session : undefined
+      return { ...page, receipt: await observedCommand(page.receipt, page.output, review) }
     }
     if (name === 'cancel_command') {
       if (!String(input.id).startsWith(`${host.sessionId}:`)) throw new Error('Command is outside this task')
@@ -753,7 +754,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       }
       if (receipt.name === 'run_command' || receipt.name === 'run_test_plan') {
         const command = await host.commands.get(`${host.sessionId}:${receipt.id}`)
-        return command ? ['starting', 'running', 'unknown'].includes(command.status) && !host.commands.isActive(command.id) ? { state: 'unknown' } : completedResult(await observedCommand(command)) : { state: 'not_executed' }
+        return command ? ['starting', 'running', 'unknown'].includes(command.status) && !host.commands.isActive(command.id) ? { state: 'unknown' } : completedResult(await observedCommand(command, undefined, session)) : { state: 'not_executed' }
       }
       if (receipt.name === 'cancel_command') {
         const id = receipt.input.id

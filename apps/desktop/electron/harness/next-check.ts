@@ -4,7 +4,7 @@ import type { TestDelivery } from './deliverables'
 import { eligibleNewTest } from './extra-tests'
 import { regressionPolicy, requiresImplementation } from './instructions'
 import { safeNodeModule } from './node-test-reach'
-import { observedSelection, row, type checks } from './public-checks'
+import { observedSelection, publicCommandData, row, type checks } from './public-checks'
 
 const run = {
   next: 'verify',
@@ -74,10 +74,7 @@ export function nextCheck(
       }
   }
   if (binding.includeNewTests && latest.observedAt === receipts.length - 1) {
-    const terminal = observedSelection(receipts, latest)
-    const page = row(terminal?.result)
-    const command = terminal?.name === 'read_command' ? row(page?.receipt) : page
-    const gaps = command?.newTestGap
+    const gaps = publicCommandData(observedSelection(receipts, latest))?.newTestGap
     if (
       Array.isArray(gaps) &&
       gaps.length &&

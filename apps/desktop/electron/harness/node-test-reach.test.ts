@@ -7,7 +7,20 @@ import { CodingCandidateWorkspace, codingDigest } from '../coding-candidate-work
 import { codingShellPlan } from '../coding-dependency-preparation'
 import type { NativeCodingSession } from '../native-coding-session'
 import { extendedTestPlan } from './extra-tests'
-import { newTestGaps } from './node-test-reach'
+import { newTestGaps, pendingTestPage, safeNodeModule } from './node-test-reach'
+
+it('excludes declaration-only files, private paths and unsafe labels', () => {
+  for (const path of [
+    'types.d.ts',
+    'index.d.mts',
+    'ui/model.d.cts',
+    '.env/keys.ts',
+    'credentials/payload.ts',
+    'lib/bad\npath.ts',
+  ])
+    expect(safeNodeModule(path)).toBe(false)
+  expect(safeNodeModule('display.mjs')).toBe(true)
+})
 
 const source = 'lib/compute.ts',
   caller = 'lib/present.ts',
@@ -88,6 +101,47 @@ it('only names accepted edits already visible to this developer for the selected
     ).toBeUndefined()
     session.toolReceipts[1]!.objectiveVersion = 0
     expect(await check()).toBeUndefined()
+  }))
+
+it('rechecks the unimported caller too when files change during inspection', () =>
+  observe(async ({ workspace, capture, session }) => {
+    const { tree, receipt } = await capture()
+    await workspace.remove(caller, tree.files.find((f) => f.path === caller)!.hash)
+    expect(await newTestGaps(session, receipt, tree, workspace, () => {})).toBeUndefined()
+  }))
+
+it('only adds a gap to the first terminal page of the same latest launch', () =>
+  observe(async ({ capture, session }) => {
+    const { receipt } = await capture()
+    session.id = 'case'
+    const id = 'case:run',
+      planDigest = 'a'.repeat(64)
+    const command = { ...receipt, id, planDigest }
+    const launch = {
+      ...session.toolReceipts[0]!,
+      id: 'run',
+      name: 'run_test_plan',
+      effect: 'command' as const,
+      input: {},
+      result: { ...receipt.plan, id, planDigest, status: 'running' },
+    }
+    expect(pendingTestPage(session, command)).toBe(false)
+    session.toolReceipts.push(launch)
+    expect(pendingTestPage(session, command)).toBe(true)
+    expect(pendingTestPage(session, { ...command, planDigest: 'other' })).toBe(false)
+    expect(pendingTestPage(session, { ...command, plan: { ...command.plan, selectionDigest: 'changed' } })).toBe(
+      false,
+    )
+    session.toolReceipts.push({
+      ...launch,
+      id: 'late',
+      name: 'read_command',
+      result: { receipt: { ...launch.result, status: 'passed', exitCode: 0 } },
+    })
+    expect(pendingTestPage(session, command)).toBe(false)
+    session.toolReceipts.pop()
+    session.toolReceipts.push({ ...launch, id: 'again', result: { ...launch.result, id: 'case:again' } })
+    expect(pendingTestPage(session, command)).toBe(false)
   }))
 
 it('omits uncertain graphs, denied imports and changed bytes without invalidating the test receipt', () =>
