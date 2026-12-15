@@ -7,7 +7,7 @@ import { CodingCandidateWorkspace, codingDigest } from '../coding-candidate-work
 import { codingShellPlan } from '../coding-dependency-preparation'
 import type { NativeCodingSession } from '../native-coding-session'
 import { extendedTestPlan } from './extra-tests'
-import { newTestGaps, pendingTestPage, safeNodeModule } from './node-test-reach'
+import { reviewNodeTests, pendingTestPage, safeNodeModule } from './node-test-reach'
 
 it('excludes declaration-only files, private paths and unsafe labels', () => {
   for (const path of [
@@ -73,13 +73,27 @@ async function setup(root: string) {
   return { workspace, session, capture }
 }
 
+it('rechecks the selected tests for newly introduced helpers even when the test was written first', () =>
+  observe(async ({ session, capture, workspace }) => {
+    session.binding!.verifyRegression = true
+    session.toolReceipts.reverse()
+    const { tree, receipt } = await capture()
+    const check = () => reviewNodeTests(session, receipt, tree, workspace, () => {})
+    expect(await check()).toMatchObject({ baselineCalls: { symbols: ['calc'] }, newTestGap: [caller] })
+    session.toolReceipts[0]!.objectiveVersion = 0
+    expect(await check()).not.toHaveProperty('baselineCalls')
+    session.toolReceipts[0]!.objectiveVersion = 1
+    await workspace.write(test, 'void 1', codingDigest(main))
+    expect(await check()).toBeUndefined()
+  }))
+
 it('only names accepted edits already visible to this developer for the selected Node files', () =>
   observe(async ({ session, capture, workspace }) => {
     await workspace.write('side-effect.ts', '', null)
     const { tree, receipt } = await capture()
-    const check = (r: Parameters<typeof newTestGaps>[1] = receipt) =>
-      newTestGaps(session, r, tree, workspace, () => {})
-    expect(await check()).toEqual([caller])
+    const check = (r: Parameters<typeof reviewNodeTests>[1] = receipt) =>
+      reviewNodeTests(session, r, tree, workspace, () => {})
+    expect(await check()).toEqual({ newTestGap: [caller] })
     for (const r of [
       { ...receipt, exitCode: 1 },
       { ...receipt, status: 'failed' as const },
@@ -95,7 +109,7 @@ it('only names accepted edits already visible to this developer for the selected
     ])
       expect(await check(r)).toBeUndefined()
     expect(
-      await newTestGaps(session, receipt, tree, workspace, (path) => {
+      await reviewNodeTests(session, receipt, tree, workspace, (path) => {
         if (path === caller) throw Error('denied')
       }),
     ).toBeUndefined()
@@ -107,7 +121,7 @@ it('rechecks the unimported caller too when files change during inspection', () 
   observe(async ({ workspace, capture, session }) => {
     const { tree, receipt } = await capture()
     await workspace.remove(caller, tree.files.find((f) => f.path === caller)!.hash)
-    expect(await newTestGaps(session, receipt, tree, workspace, () => {})).toBeUndefined()
+    expect(await reviewNodeTests(session, receipt, tree, workspace, () => {})).toBeUndefined()
   }))
 
 it('only adds a gap to the first terminal page of the same latest launch', () =>
@@ -147,7 +161,7 @@ it('only adds a gap to the first terminal page of the same latest launch', () =>
 it('omits uncertain graphs, denied imports and changed bytes without invalidating the test receipt', () =>
   observe(async ({ session, capture, workspace }) => {
     const { tree, receipt } = await capture()
-    const reach = () => newTestGaps(session, receipt, tree, workspace, () => {})
+    const reach = () => reviewNodeTests(session, receipt, tree, workspace, () => {})
     await workspace.write(source, 'export const calc=()=>2', codingDigest('export const calc=()=>1'))
     expect(await reach()).toBeUndefined()
     await workspace.write(test, 'x'.repeat(50000), codingDigest(main))
@@ -165,6 +179,6 @@ it('omits uncertain graphs, denied imports and changed bytes without invalidatin
       await workspace.write(test, next, codingDigest(before))
       before = next
       const row = await capture()
-      expect(await newTestGaps(session, row.receipt, row.tree, workspace, () => {})).toBeUndefined()
+      expect(await reviewNodeTests(session, row.receipt, row.tree, workspace, () => {})).toBeUndefined()
     }
   }))

@@ -3,6 +3,7 @@ import type { CodingCandidateWorkspace, CodingManifest } from '../coding-candida
 import type { CodingCommandReceipt } from '../coding-command-runner'
 import { privateCodingPath } from '../coding-repository-focus'
 import type { NativeCodingSession } from '../native-coding-session'
+import { baselineCallWarning } from './baseline-calls'
 import { extendedTestPlan, implementationPath, testSelection } from './extra-tests'
 import { fileEdits } from './file-edits'
 import { literalNodeImports } from './node-evidence'
@@ -40,11 +41,11 @@ export function pendingTestPage(
 // A green run can exercise a helper without its edited caller. Name only
 // paths already returned by this developer's successful file edits. This
 // observation cannot authorize, stop or certify a submission.
-export async function newTestGaps(
+export async function reviewNodeTests(
   session: NativeCodingSession,
   receipt: Pick<CodingCommandReceipt, 'status' | 'exitCode' | 'phase' | 'plan'>,
   tree: CodingManifest,
-  workspace: Pick<CodingCandidateWorkspace, 'identity' | 'readManifestEntry' | 'inspect'>,
+  workspace: Pick<CodingCandidateWorkspace, 'identity' | 'readManifestEntry' | 'inspect' | 'blob'>,
   readable: (path: string) => void,
 ) {
   const { plan } = receipt
@@ -77,10 +78,10 @@ export async function newTestGaps(
       !Array.isArray(result?.changedPaths)
     )
       continue
-    for (const path of result.changedPaths)
-      if (typeof path === 'string' && safeNodeModule(path) && implementationPath(path)) edited.add(path)
+    for (const path of result.changedPaths) if (typeof path === 'string' && safeNodeModule(path)) edited.add(path)
   }
-  if (edited.size < 2) return
+  const selected = session.binding.verifyRegression ? plan.candidateTests.filter((path) => edited.has(path)) : []
+  if (!edited.size) return
   try {
     const expected = extendedTestPlan(saved, workspace.identity.base.files, tree.files)
     if (
@@ -92,18 +93,40 @@ export async function newTestGaps(
       return
     const base = new Map(workspace.identity.base.files.map((f) => [f.path, f.hash]))
     const visible = new Map(tree.files.map((f) => [f.path, f]))
-    const changed = [...edited].filter((path) => visible.has(path) && visible.get(path)?.hash !== base.get(path))
-    if (changed.length < 2) return
+    const changed = [...edited].filter(
+      (path) => implementationPath(path) && visible.has(path) && visible.get(path)?.hash !== base.get(path),
+    )
+    if (!changed.length) return
     for (const path of changed) readable(path)
-    const graph = await literalNodeImports(plan.candidateTests, visible, async (file) => {
+    const read = (file: CodingManifest['files'][number]) => {
       readable(file.path)
       return workspace.readManifestEntry(file)
-    })
-    if (!graph) return
-    const gaps = changed.filter((name) => !graph.has(name))
+    }
+    const graph = changed.length > 1 ? await literalNodeImports(plan.candidateTests, visible, read) : undefined
+    const gaps = graph ? changed.filter((name) => !graph.has(name)).slice(0, 4) : []
+    // Tests may have been written before the helper. Recheck the selected
+    // files against this revision, including when graph traversal abstains.
+    const baselineCalls = selected.length
+      ? await baselineCallWarning(
+          { files: workspace.identity.base.files, blob: (hash) => workspace.blob(hash) },
+          tree.files,
+          async (path) => {
+            const file = visible.get(path)!
+            return { hash: file.hash, bytes: await workspace.readManifestEntry(file) }
+          },
+          (path) => {
+            readable(path)
+            if (!safeNodeModule(path) || (base.get(path) !== visible.get(path)?.hash && !edited.has(path)))
+              throw Error('Unobserved change')
+          },
+          selected,
+        ).catch(() => undefined)
+      : undefined
+    if (!gaps.length && !baselineCalls) return
     // Unreached callers were not read by the graph. Recheck the revision
     // before naming any of them, even if every imported file still matches.
-    if (gaps.length && (await workspace.inspect()).digest === tree.digest) return gaps.slice(0, 4)
+    if ((await workspace.inspect()).digest !== tree.digest) return
+    return { ...(gaps.length && { newTestGap: gaps }), ...(baselineCalls && { baselineCalls }) }
   } catch {
     return
   }

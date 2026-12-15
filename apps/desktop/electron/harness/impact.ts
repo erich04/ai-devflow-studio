@@ -10,13 +10,15 @@ const isSource = (file: string) => Boolean(sourceLanguage(file))
 
 // A conservative relative-import graph. Never evaluate repository JS, plugins,
 // tsconfig or follow an import outside the visible manifest.
-export function resolveFile(visible: ReadonlyMap<string, unknown>, from: string, specifier: string) {
+export function resolveFile(visible: ReadonlyMap<string, unknown>, from: string, specifier: string, mode: 'first' | 'unique' = 'first') {
   if (!specifier.startsWith('./') && !specifier.startsWith('../')) return
   const file = posix.join(posix.dirname(from), specifier)
   const stem = file.replace(/\.[cm]?jsx?$/u, '')
   if (visible.has(file)) return file
-  return [...extensions.map(ext => stem + ext), ...extensions.map(ext => posix.join(file, 'index' + ext))]
-    .find(path => visible.has(path))
+  const candidates = [...extensions.map(ext => stem + ext), ...extensions.map(ext => posix.join(file, 'index' + ext))]
+  if (mode === 'first') return candidates.find(path => visible.has(path))
+  const matches = candidates.filter(path => visible.has(path))
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 interface Edge { path: string; line: number }

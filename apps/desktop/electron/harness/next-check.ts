@@ -74,7 +74,15 @@ export function nextCheck(
       }
   }
   if (binding.includeNewTests && latest.observedAt === receipts.length - 1) {
-    const gaps = publicCommandData(observedSelection(receipts, latest))?.newTestGap
+    const check = publicCommandData(observedSelection(receipts, latest))
+    const helpers = row(check?.baselineCalls)?.symbols
+    if (binding.verifyRegression && fresh && Array.isArray(helpers) && helpers.length)
+      return {
+        next: 'add_regression',
+        action:
+          'The public run passed. Check baselineCalls for a function that may be missing on the original. Exercise the existing public caller on both versions. Preserve the expected result and rerun the saved plan. The original must reach the assertion.',
+      }
+    const gaps = check?.newTestGap
     if (
       Array.isArray(gaps) &&
       gaps.length &&

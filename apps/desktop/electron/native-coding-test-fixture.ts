@@ -10,7 +10,7 @@ import { createNativeCodingHarness } from './native-coding-harness'
 import type { ApprovedCodingTests } from './native-coding-approved-verification'
 
 /** Only the model endpoint is replaced. Git, SQLite, tools, processes and approval are real. */
-export async function codingHarnessFixture(model: NonNullable<AgentProvider['completeNativeConversation']>, testCommand = 'node -e "process.exit(0)"', providerOverrides: Partial<AgentProvider> = {}, acceptanceModel?: NonNullable<AgentProvider['completeNativeConversation']>, options: { assignment?: import('./harness/profiles').Assignment; onReceipt?: (receipt: import('./native-coding-session').CodingToolReceipt) => void; mode?: import('@ai-devflow/shared').NativeCodingMode; criteria?: string[]; projectId?: string; plainMemoryText?:boolean; memoryContext?: Array<{ id:string; revision:number; statement:string; citedOnPass?:true }>; omitSampleSource?: boolean; taskTokens?: number; containerImage?: string; commandRules?: CodingCommandRule[]; baselineFiles?: Record<string, string>; userInstruction?: string; approvedTests?: ApprovedCodingTests } = {}) {
+export async function codingHarnessFixture(model: NonNullable<AgentProvider['completeNativeConversation']>, testCommand = 'node -e "process.exit(0)"', providerOverrides: Partial<AgentProvider> = {}, acceptanceModel?: NonNullable<AgentProvider['completeNativeConversation']>, options: { assignment?: import('./harness/profiles').Assignment; onToolStarted?: (name: string) => void; onReceipt?: (receipt: import('./native-coding-session').CodingToolReceipt) => void; mode?: import('@ai-devflow/shared').NativeCodingMode; criteria?: string[]; projectId?: string; plainMemoryText?:boolean; memoryContext?: Array<{ id:string; revision:number; statement:string; citedOnPass?:true }>; omitSampleSource?: boolean; taskTokens?: number; containerImage?: string; commandRules?: CodingCommandRule[]; baselineFiles?: Record<string, string>; userInstruction?: string; approvedTests?: ApprovedCodingTests } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-harness-lifecycle-'))
   const delivery = path.join(root, 'delivery'); await mkdir(delivery)
   if (!options.omitSampleSource) await writeFile(path.join(delivery, 'value.ts'), 'export const value = 1\n')
@@ -32,11 +32,16 @@ export async function codingHarnessFixture(model: NonNullable<AgentProvider['com
   const provider = { ...createFakeAgentProvider(), supportsNativeTools: true, serializeNativeRequest: (input: unknown) => JSON.stringify(input), ...providerOverrides, completeNativeConversation: withFixtureAcceptance(model, acceptanceModel) }
   // Observe persisted receipts outside the store's serialized mutation queue.
   // Reporting a tool request alone would count edits that failed or were denied.
+  const startedTools = new Set<string>()
   const recorded = new Set<string>()
   const save: typeof store.saveNativeCodingSession = async (session, version) => {
     const committed = await store.saveNativeCodingSession(session, version)
     if (committed && session.id === 'native-coding') {
       for (const item of session.toolReceipts) {
+        if (options.onToolStarted && item.status === 'started' && !startedTools.has(item.id)) {
+          startedTools.add(item.id)
+          options.onToolStarted(item.name)
+        }
         if (item.status !== 'completed' || recorded.has(item.id)) continue
         recorded.add(item.id)
         options.onReceipt?.(item)
@@ -44,7 +49,7 @@ export async function codingHarnessFixture(model: NonNullable<AgentProvider['com
     }
     return committed
   }
-  const observed = options.onReceipt ? new Proxy(store, {
+  const observed = options.onReceipt || options.onToolStarted ? new Proxy(store, {
     get: (target, key) => key === 'saveNativeCodingSession' ? save : Reflect.get(target, key),
   }) : store
   const executor = createNativeCodingHarness({ store: observed, ...(options.assignment && { assignment: options.assignment }), ...(options.mode && { mode: options.mode }), root: path.join(root, 'harness'), configVersion: 1, provider, ...(options.containerImage ? { containerProfile: { kind: 'container' as const, network: 'none' as const, image: options.containerImage } } : {}), ...(options.commandRules ? { commandRules: options.commandRules } : {}), ...(options.approvedTests ? { approvedTests: options.approvedTests } : {}) })

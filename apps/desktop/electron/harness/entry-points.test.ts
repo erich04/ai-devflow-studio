@@ -92,13 +92,29 @@ it('skips nonliteral commands, invalid imports and blocked suites, never running
   expect(await publicEntryPoints(missing, allow, command, 'ghost', signal)).toBeUndefined()
 })
 
-function warning(source: string, imports: string, denied = '', target = 'test/new.test.ts') {
-  const b = workspace({ 'lib/index.ts': "export * from './order'", 'lib/order.ts': source })
-  const after = workspace({
-    'lib/index.ts': "export * from './order'",
-    'lib/order.ts': source + '\nexport const cancel=()=>true',
-    [target]: imports,
-  })
+function warning(
+  source: string,
+  imports: string,
+  denied = '',
+  target = 'test/new.test.ts',
+  entry = "export * from './order'",
+) {
+  return reviewFixture(
+    { 'lib/index.ts': entry, 'lib/order.ts': source },
+    { 'lib/order.ts': source + '\nexport const cancel=()=>true', [target]: imports },
+    [target],
+    denied,
+  )
+}
+
+function reviewFixture(
+  before: Record<string, string>,
+  changed: Record<string, string>,
+  targets: string[],
+  denied = '',
+) {
+  const b = workspace(before)
+  const after = workspace({ ...before, ...changed })
   const reads: string[] = []
   const check = async () =>
     baselineCallWarning(
@@ -112,10 +128,76 @@ function warning(source: string, imports: string, denied = '', target = 'test/ne
       (path) => {
         if (path === denied) throw Error('Denied')
       },
-      [target],
+      targets,
     )
   return { check, reads, base: b }
 }
+
+it.each([
+  "export function cancel(){}; export * from './order'",
+  "export const cancel=()=>false; export * from './order'",
+  "export {other as cancel} from './older'; export * from './order'",
+  "export {cancel} from './older'; export * from './order'",
+  "export * from './older'; export * from './order'",
+])('abstains on intercepted or ambiguous wildcard forwarding through %s', async (entry) => {
+  const uses = "import * as api from '../lib/index'; api.cancel()"
+  expect(await warning('', uses, undefined, undefined, entry).check()).toBeUndefined()
+})
+
+it('does not pick a module by extension order in an ambiguous import', async () => {
+  const lib = { 'lib/order.ts': '', 'lib/order.js': 'export function cancel(){}' }
+  const check = (spec: string) =>
+    reviewFixture(
+      lib,
+      {
+        'lib/order.ts': 'export function cancel(){}',
+        'new.test.ts': "import * as api from './lib/" + spec + "';api.cancel()",
+      },
+      ['new.test.ts'],
+    ).check()
+  expect(await check('order')).toBeUndefined()
+  expect(await check('order.ts')).toMatchObject({ symbols: ['cancel'] })
+  expect(await check('order.js')).toBeUndefined()
+})
+
+it('gives direct calls across the selected files priority over namespace exploration', async () => {
+  const tests = ['a.test.mjs', 'b.test.mjs']
+  const earlier = Array.from(
+    { length: 13 },
+    (_, i) => 'import * as m' + i + " from './m" + i + ".mjs'; m" + i + '.choose()',
+  ).join('\n')
+  const modules = Object.fromEntries(
+    Array.from({ length: 13 }, (_, i) => ['m' + i + '.mjs', 'export const choose=()=>42']),
+  )
+  const fixture = reviewFixture(
+    modules,
+    {
+      'a.test.mjs': earlier,
+      'b.test.mjs': "import {sum} from './new.mjs'; sum()",
+      'new.mjs': 'export const sum=()=>5',
+    },
+    tests,
+  )
+  expect(await fixture.check()).toMatchObject({ symbols: ['sum'] })
+  expect(fixture.reads.length + fixture.base.reads.length).toBeLessThanOrEqual(14)
+})
+
+it('checks through the eighth selected test within the same source budget', async () => {
+  const tests = Array.from({ length: 8 }, (_, i) => i + '.test.mjs')
+  const earlier = Object.fromEntries(tests.slice(0, 7).map((p) => [p, 'void 0']))
+  const f = reviewFixture(
+    {},
+    {
+      ...earlier,
+      '7.test.mjs': "import * as items from './new.mjs'; items.total()",
+      'new.mjs': 'export function total(){}',
+    },
+    tests,
+  )
+  expect(await f.check()).toMatchObject({ symbols: ['total'] })
+  expect(f.reads.length + f.base.reads.length).toBeLessThanOrEqual(14)
+})
+
 it('warns about calling a newly introduced export in new tests, including one barrel and aliases', async () => {
   for (const path of ['../lib/order', '../lib/index']) {
     const r = warning(
@@ -128,6 +210,67 @@ it('warns about calling a newly introduced export in new tests, including one ba
     expect(JSON.stringify(hint)).not.toMatch(/NEVER_EMIT|test\/|lib\//)
   }
 })
+it('traces a namespace method to the changed module, including aliases and one public forwarder', async () => {
+  const cases = [
+    ["import * as orders from '../lib/order'; orders.cancel()", ''],
+    ["import { api as orders } from '../lib/index'; orders.cancel()", "export * as api from './order.ts'"],
+    [
+      "import { api } from '../lib/index'; function run(){ return api.cancel() }",
+      "export const api = await import('./order.ts')",
+    ],
+  ]
+  for (const [source, entry] of cases) {
+    const result = warning('export function existing(){} // NEVER_EMIT', source!, undefined, undefined, entry)
+    const hint = await result.check()
+    expect(hint?.symbols).toEqual(['cancel'])
+    expect(JSON.stringify(hint)).not.toMatch(/NEVER_EMIT|test\/|lib\//)
+  }
+})
+it('retains direct import warnings when a preceding namespace has many unrelated calls', async () => {
+  const input =
+    "import * as api from '../lib/index'; import { cancel } from '../lib/order';\n" +
+    Array.from({ length: 22 }, (_, i) => 'api.extra' + i + '();').join('\n') +
+    '\ncancel()'
+  expect(await warning('', input).check()).toMatchObject({ symbols: ['cancel'] })
+})
+
+it('ignores unrelated properties, shadowed imports, unresolved forwarding and optional calls', async () => {
+  const bridge = "export const api = await import('./order.ts')"
+  for (const source of [
+    "import * as api from '../lib/order'; const other={cancel(){}};other.cancel()",
+    "import * as api from '../lib/order'; function run(api){api.cancel()}",
+    "import {api} from '../lib/index'; const run=({api})=>api.cancel()",
+    "import type * as api from '../lib/order';api.cancel()",
+    "import * as api from '../lib/order';api.cancel?.()",
+    "import {api} from '../lib/index';api[fn]()",
+    "import {api} from '../lib/index';void api.cancel",
+    "import {api} from '../lib/index';api.existing()",
+    "import {api} from '../lib/index';api.orders.cancel()",
+    "import {api} from '../lib/index';api?.cancel()",
+  ])
+    expect(
+      await warning('export function existing(){}', source, undefined, undefined, bridge).check(),
+    ).toBeUndefined()
+  const call = "import {api} from '../lib/index';api.cancel()"
+  for (const entry of [
+    'export const api={cancel(){}}',
+    'export const api=await import(moduleName)',
+    "const api=await import('./order.ts')",
+    "export const other=await import('./order.ts')",
+    "export let api=await import('./order.ts')",
+    "export const api=import('./order.ts')",
+    "export const api=await import('not-local')",
+    "export type * as api from './order'",
+  ])
+    expect(await warning('', call, undefined, undefined, entry).check()).toBeUndefined()
+  for (const path of ['lib/index.ts', 'lib/order.ts']) {
+    const restricted = warning('', call, path, undefined, bridge)
+    expect(await restricted.check()).toBeUndefined()
+    expect(restricted.reads).not.toContain(path)
+    expect(restricted.base.reads).not.toContain(path)
+  }
+})
+
 it('leaves established imports, type references, shadows, non-tests, and restricted files alone', async () => {
   const uses = "import {cancel} from '../lib/order';cancel()"
   const base = 'export const saved=true'

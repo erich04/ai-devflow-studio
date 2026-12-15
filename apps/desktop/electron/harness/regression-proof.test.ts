@@ -7,6 +7,7 @@ import { codingDigest, CodingCandidateWorkspace } from '../coding-candidate-work
 import { CodingCommandRunner } from '../coding-command-runner'
 import { createNativeCodingTools } from '../native-coding-tools'
 import { verifiedComparison } from './submission-comparison'
+import { developmentState } from './development'
 import { updateNativeCodingSession } from '../native-coding-session'
 import { codingHarnessFixture, codingToolReply as call } from '../native-coding-test-fixture'
 const authorize = {
@@ -238,6 +239,47 @@ it.runIf(process.platform === 'darwin')(
       await fixture.authorize(authorize)
       await fixture.executor.settled('coding')
       const state = (await fixture.store.getNativeCodingSession('native-coding'))!
+      expect(state.toolReceipts.find((r) => r.id === 'add')?.result).toMatchObject({
+        baselineCalls: { symbols: ['newTotal'] },
+      })
+      expect(state.toolReceipts.find((r) => r.id === 'pass')?.result).toMatchObject({
+        status: 'passed',
+        baselineCalls: { symbols: ['newTotal'] },
+      })
+      expect(replies[4]).toContain('add_regression')
+      const late = structuredClone(state)
+      late.toolReceipts = late.toolReceipts.slice(0, late.toolReceipts.findIndex((item) => item.id === 'pass') + 1)
+      const launch = late.toolReceipts.at(-1)!
+      const end = launch.result as Record<string, unknown>
+      launch.result = {
+        ...end,
+        status: 'running',
+        exitCode: null,
+        stableCandidate: undefined,
+        baselineCalls: undefined,
+      }
+      late.toolReceipts.push({
+        ...launch,
+        id: 'page',
+        effect: 'read',
+        name: 'read_command',
+        input: { id: end.id },
+        result: { receipt: end },
+      })
+      expect(developmentState(late, 10)).toMatchObject({
+        next: 'add_regression',
+        action: expect.stringContaining('baselineCalls'),
+      })
+      for (const mismatch of [
+        { selectionDigest: '0'.repeat(64) },
+        { startRevision: '0'.repeat(64) },
+        { planDigest: '0'.repeat(64) },
+        { stableCandidate: false },
+      ]) {
+        late.toolReceipts.at(-1)!.result = { receipt: { ...end, ...mismatch } }
+        expect(developmentState(late, 10)?.action).not.toContain('baselineCalls')
+      }
+      expect(state.toolReceipts.find((r) => r.id === 'rerun')?.result).not.toHaveProperty('baselineCalls')
       expect(replies[5]).toMatch(/original.*missing function/i)
       expect(replies[5]).toContain('add_regression')
       expect(state.status).toBe('review')
