@@ -357,11 +357,17 @@ it.each(['returned', 'lost'] as const)('drains a sent coding request when the pr
   await timebox(fixture)
   await fixture.authorize()
   try {
-    await vi.waitFor(async () => {
-      expect(author).toHaveBeenCalledTimes(3)
-      const root = (await fixture.store.getNativeCodingSession('native-coding'))!
-      expect(['paused','reconciling']).toContain(root.status)
-    })
+    // Hold the coding response until the private worker has finished all
+    // attempts and its final pause checkpoint. Polling for a second can
+    // observe just the first request on a busy runner.
+    await running
+    const active = (await fixture.store.getNativeCodingSession('native-coding'))!
+    const workers = await codingAcceptanceWorkers(fixture.store, active)
+    expect(workers).toHaveLength(1)
+    await fixture.executor.settled(workers[0]!.codingRunId)
+    expect(author).toHaveBeenCalledTimes(3)
+    const paused = (await fixture.store.getNativeCodingSession('native-coding'))!
+    expect(['paused', 'reconciling']).toContain(paused.status)
     expect(aborted).toBe(false)
   } finally { release() }
   await fixture.executor.settled('coding')
