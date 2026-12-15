@@ -1,0 +1,62 @@
+{
+  "scope": "Diagnostic recomputation using the last source write, with 10 steps remaining. No generated edits, no new model calls.",
+  "inputs": [
+    {
+      "site": "T-base",
+      "hash": "562a8a596443b59f97527b08e7fe4bd4cc3d57d1576aa4bed11df86fdce5b787",
+      "receipt": 15,
+      "oldNext": "verify",
+      "next": "inspect_types",
+      "preview": "return_shape",
+      "details": [
+        {
+          "line": 70,
+          "column": 12,
+          "added": 1,
+          "removed": 0
+        }
+      ],
+      "newSyntaxError": false,
+      "probe": [
+        "tie_break"
+      ]
+    },
+    {
+      "site": "T-skill",
+      "hash": "db42d1bb137b4143c58fc0a03b9d0302c2a8eff915415ea4c38727f98e9fafce",
+      "receipt": 18,
+      "oldNext": "verify",
+      "next": "inspect_types",
+      "preview": "return_shape",
+      "details": [
+        {
+          "line": 73,
+          "column": 12,
+          "added": 4,
+          "removed": 1
+        }
+      ],
+      "newSyntaxError": false,
+      "probe": [
+        "tie_break"
+      ]
+    },
+    {
+      "site": "G-skill",
+      "hash": "85f89dd96f7958d5e37fc50c508c001b6c7e26c4020b86fe5037fac89d322200",
+      "receipt": 26,
+      "oldNext": "inspect_types",
+      "next": "repair_syntax",
+      "issue": "syntax",
+      "code": "invalid_regexp",
+      "at": [
+        15,
+        24
+      ],
+      "newSyntaxError": true,
+      "probe": [
+        "boundary"
+      ]
+    }
+  ]
+}

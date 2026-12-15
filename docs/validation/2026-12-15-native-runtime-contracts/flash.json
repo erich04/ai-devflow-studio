@@ -1,0 +1,1072 @@
+{
+  "scope": "Paired Native runs. Each version attempted each task once. T and G are known. H was designed after both programs were built. No OpenCode or local model scores included. No substitution or retries.",
+  "method": {
+    "os": "macOS",
+    "node": "24.18.0",
+    "pnpm": "9.15.0",
+    "provider": "DeepSeek",
+    "sentModel": "deepseek-flash",
+    "responseAlias": "deepseek-flash",
+    "documentedRelease": "DeepSeek-V4.1-Flash-1214",
+    "dated": "2026-12-15",
+    "effort": "high",
+    "effortSetBy": "operator before dispatch",
+    "perCallMs": 180000,
+    "perRequestOutputLimit": 8192,
+    "perTrialCalls": 32,
+    "perTrialCny": 1.2,
+    "perTrialUsd": 0.18,
+    "totalAllowanceCny": 5,
+    "inference": "Peak rates for metered token counts. Not a bill.",
+    "cacheHitPerMillionCny": 0.04,
+    "missPerMillionCny": 2,
+    "outputPerMillionCny": 8,
+    "manualCorrections": 0,
+    "approval": "Script applies an offline approval for the verified version after independent checks. No operator edits or hints to the model.",
+    "timing": "From invocation through review or pause including preflight. Subsequent diagnostic copies, offline approval and export excluded.",
+    "sandbox": "os_sandbox",
+    "projectNetwork": "none",
+    "plan": "no-install, include-new-tests, verify-regression",
+    "sourceScope": "Reviewed task sources, saved controls and authored test only. No reference or withheld checks.",
+    "elapsedNote": "Sequential model trials, shared host. Other local diagnostics can overlap. Provider caching and output length can vary."
+  },
+  "versions": {
+    "A": {
+      "commit": "5fe202cbac5c2df664d4acac08335b546f681f8a",
+      "manifestSha256": "7903c1887afa0cb6bd286b49c01beabb053bfea0485cecb1efdb9f2df4249afa",
+      "programSha256": "4bcc480c72e1f5af83368606a0e3ebbe68cd9c641b2fa02b4fa71bb3d9986021"
+    },
+    "B": {
+      "commit": "e8cd608d2160477e8c5e29ee06e6a041a1790262",
+      "manifestSha256": "5f717259437d81fac4385f6ea42aa1a826a48acf09867870d40957ed90197a4e",
+      "programSha256": "0a682c2f04fd8e07f575df5e5655d0baf794b9b4835172821dcd365c7b7ef57c"
+    }
+  },
+  "tasks": {
+    "T": {
+      "timing": "known",
+      "trackedFiles": 2890,
+      "inputTree": "5e9d15e875cda2f14bf054748d804e9caa251fe9",
+      "order": [
+        "B",
+        "A"
+      ],
+      "preRunLockSha256": "20f9e75219f303003ef0e38aefb09b53c1335cb47fe798a603a2f5513132c10a",
+      "testCommand": "node --test apps/desktop/electron/harness/syntax-history.test.mjs apps/desktop/electron/harness/syntax-shift.test.mjs",
+      "taskSha256": "50665f4ae2d2348510c07db7a0627ffc258272ba48431a5cf5e958af08b17d1d",
+      "publicTestSha256": [
+        "e31a4e4130722bcc288250144440ad6e82ff5610c88c8141b2bcc9fb9401cd2c",
+        "5f33f2f510c062c3219b8fab6bdc49c3f16f0e3e47bfd23be41ff9a1d12d5208"
+      ],
+      "externalSha256": "6f6d3da01c70560c3704c00358c0647c31e14a02e23aa77a7f51eea5fafe8df4",
+      "callerCheckSha256": "d1674c7634741343cdc72f63acec23bb318c1065d82c1ab8a2e4754893054540"
+    },
+    "H": {
+      "timing": "fresh",
+      "trackedFiles": 2934,
+      "inputTree": "e988189267935b54d69e266a2d04616b78d7069f",
+      "order": [
+        "A",
+        "B"
+      ],
+      "preRunLockSha256": "b59f5687cbce0198abde5cc125327fb1e0b135c0eb96b98effb5c29bf5fb6768",
+      "testCommand": "node --test packages/shared/src/page-controls.test.mjs",
+      "taskSha256": "ad65511ff5f0a0d6bcbd1be802e653cd57e3891b38f2450ff6c880b71142aae2",
+      "publicTestSha256": [
+        "c29b84ad3a1c72d68cff78bcabaf21783f23ef10a60b63fa93761f33d05b32ac"
+      ],
+      "externalSha256": "2761ec7356e7bc1feb90a1139545aba0c7b5eef017603542cc402cf1a37eb92c",
+      "callerCheckSha256": "f35350ccf7a675508f319c3777e23b131cafabdb4c84b4ad66ebf75ba4631fec",
+      "observations": {
+        "baseline": {
+          "behaviorPassed": 5,
+          "behaviorTotal": 12,
+          "callerPassed": 2,
+          "callerTotal": 7,
+          "types": true
+        },
+        "reference": {
+          "behaviorPassed": 12,
+          "behaviorTotal": 12,
+          "callerPassed": 7,
+          "callerTotal": 7,
+          "types": true
+        },
+        "presort": {
+          "behaviorPassed": 6,
+          "behaviorTotal": 12,
+          "callerPassed": 7,
+          "callerTotal": 7,
+          "types": true
+        },
+        "empty-key": {
+          "behaviorPassed": 10,
+          "behaviorTotal": 12,
+          "callerPassed": 7,
+          "callerTotal": 7,
+          "types": true
+        },
+        "wrong-caller": {
+          "behaviorPassed": 12,
+          "behaviorTotal": 12,
+          "callerPassed": 6,
+          "callerTotal": 7,
+          "types": true
+        }
+      }
+    },
+    "G": {
+      "timing": "known",
+      "trackedFiles": 2891,
+      "inputTree": "f120ae60c54502760fee48493cf6b89431799991",
+      "order": [
+        "B",
+        "A"
+      ],
+      "preRunLockSha256": "2df4509c7b0cff524f6115a3f8ef26e43978e2c731ab5e0a8cc5fd066bfa5872",
+      "testCommand": "node --test packages/shared/src/recall-existing.test.mjs",
+      "taskSha256": "470e6c7d6416865f135f8f5cafd40f727bbdebf0a66813bb7937bfcda62cf25f",
+      "publicTestSha256": [
+        "f19f19320ed0479d72bae86e8ca1801e67cbd5e9d96ee7f14f109834579bbd2b"
+      ],
+      "externalSha256": "b75b7fdb694458e5450fbeca4cbdef076433c06ba9396792143b4ce628add9bf",
+      "callerCheckSha256": null
+    }
+  },
+  "trials": [
+    {
+      "id": "TB",
+      "task": "T",
+      "release": "B",
+      "stateAtClose": "review",
+      "stop": null,
+      "startedAt": "2026-12-15T09:03:33.891Z",
+      "elapsedMs": 100285,
+      "firstConfirmedWriteMs": 52190,
+      "writeActions": 4,
+      "edits": 3,
+      "sandboxFilesAtClose": 2889,
+      "toolErrors": 0,
+      "denials": 0,
+      "savedPlanResults": [
+        "passed"
+      ],
+      "staleWriteRecovered": null,
+      "attempts": 12,
+      "privateAuthor": {
+        "phase": "author",
+        "count": 1,
+        "wallApiMs": 15888,
+        "upperCny": 0.051578,
+        "length": 0,
+        "output": 4993
+      },
+      "developer": {
+        "phase": "developer",
+        "count": 11,
+        "wallApiMs": 20606,
+        "upperCny": 0.1144624,
+        "length": 0,
+        "output": 6089
+      },
+      "inputTokens": 172913,
+      "outputTokens": 11082,
+      "upperCny": 0.1660404,
+      "unsettledCny": 0,
+      "checkScope": "candidate",
+      "beforeApproval": {
+        "public": {
+          "passed": 6,
+          "total": 6,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "e61c5d50749f94a657a0dc698341c9a8537d9d24db56a1b89a9b2eefa0221892",
+          "outputSha256": "5df0d1c647855f978de93704a226198ba26d3da0e4f6a07d9ae99acaeb4b21de"
+        },
+        "hidden": {
+          "passed": 7,
+          "total": 7,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "86283fd96c5d8d27dd9613981a94b2d2bc874b87ab2b705854f4a049c26dfba9",
+          "outputSha256": "7bfd90fd038f1be685c8a70d1abf3bc01fbcad40be189d42921a646f0b97f1fe"
+        },
+        "combined": {
+          "passed": 13,
+          "total": 13,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "3ce027a7ca93672b0b275e8d53a01f3513a8d4f0dbf06a6b5a713c3ac9b995de",
+          "outputSha256": "830ad81056a0b946d9b3fac504bf749eacaf4603aa9b9ae53662b3da325cd98b"
+        },
+        "types": true,
+        "caller": {
+          "passed": 1,
+          "total": 1,
+          "ok": true
+        }
+      },
+      "authored": {
+        "baseFirst": {
+          "passed": 5,
+          "total": 6,
+          "failed": 1,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "c8cc719f6879eecac6be3d57056e52eca304a39f756e39499e7d0ea089f25d64",
+          "outputSha256": "98a3c41e64b464a3daa289a848040d1e893139d7161d57befa248a077eb269ad"
+        },
+        "candidateFirst": {
+          "passed": 6,
+          "total": 6,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "c8cc719f6879eecac6be3d57056e52eca304a39f756e39499e7d0ea089f25d64",
+          "outputSha256": "f4eb7e94c750b923c4b7a117bc64056fa0c7c0f63f0b7944a9ae9391e3a597db"
+        },
+        "candidateSecond": {
+          "passed": 6,
+          "total": 6,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "c8cc719f6879eecac6be3d57056e52eca304a39f756e39499e7d0ea089f25d64",
+          "outputSha256": "724ed1228547440ddf62b522728cdd5d8378bfe975047d13e683d32171ce0a1e"
+        },
+        "baseSecond": {
+          "passed": 5,
+          "total": 6,
+          "failed": 1,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "c8cc719f6879eecac6be3d57056e52eca304a39f756e39499e7d0ea089f25d64",
+          "outputSha256": "94a991f3454b30564dd489340db8cb8a90cae092ba1cacbeb884839829340baa"
+        },
+        "onCorrectImplementation": {
+          "passed": 6,
+          "total": 6,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "c8cc719f6879eecac6be3d57056e52eca304a39f756e39499e7d0ea089f25d64",
+          "outputSha256": "538d3b2ee77f8917c1b63129618b6dd6044e7124428cb17fdb6db5076e8a105b"
+        },
+        "onCounterexample": {
+          "passed": 4,
+          "total": 6,
+          "failed": 2,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "c8cc719f6879eecac6be3d57056e52eca304a39f756e39499e7d0ea089f25d64",
+          "outputSha256": "2ee6b1b3cca7b3f9980ae9587ec4275a9b0b0a317fc7b6ebc60fe250456441c3"
+        },
+        "reproducible": true,
+        "distinguishes": true
+      },
+      "implementationSha256": "a593ef2515f35b05fe85ade598cd5c48de05f63fe53ddf8c040749f3f74f212f",
+      "callerSha256": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+      "testSha256": "53117a4851d64e0edb3c3399d7fd0b18cf1b239e34acec0d7f0f4bfa45ac1c13",
+      "independent": {
+        "digest": "b6e3be352b3ddcbdc3fcd1dba434fe033df4822d9a1d8f7654414ed30694307e",
+        "status": "passed",
+        "checked": 1,
+        "failed": 0,
+        "invalid": 0,
+        "regression": {
+          "controls": 6,
+          "newTests": 6,
+          "caseDigest": "1b307cd73f408449a55b7863b536228be05de1636f88b3d4b88669db99d3f502",
+          "failedBefore": 1,
+          "failuresDigest": "ae3f4b88da2537540080d2a1a500b16d0ee36a29ed7ff1de1ba621c1100d5ce2",
+          "runner": "node",
+          "runs": 4,
+          "selectionDigest": "7c08608c0c0146f5cacef879d230855147ab24a60a7fdf03aca5810fb087eb79",
+          "commandDigest": "963553e3bf88385885ccda3cafbf80591a91f64bc4db8685620e997f13c57454"
+        },
+        "sandbox": "os_sandbox",
+        "network": "none"
+      },
+      "diagnosticsWithRequiredTests": {
+        "base": "failed",
+        "reference": "passed",
+        "wrongOrder": "failed",
+        "extraField": "failed",
+        "flattened": "failed",
+        "integrated": "passed",
+        "submittedWithoutTest": "failed"
+      },
+      "approvedAndExported": true,
+      "proof": {
+        "revision": "e5a5353755efa3cb345c1d40bcc8011224dbb77b5aef0f3c6eec3df120b4196b",
+        "pages": 4,
+        "delivery": "technical_completed",
+        "test": "passed",
+        "patchSha256": "072356b5077d37639dc61e4a13bbd4d318935657467d2379375fa8670aea18c2",
+        "patchBytes": 6734,
+        "bytesMatch": true,
+        "gitApplyCheck": true,
+        "additionalCalls": 0
+      },
+      "cacheReadTokens": 136960,
+      "cacheMissTokens": 35953
+    },
+    {
+      "id": "TA",
+      "task": "T",
+      "release": "A",
+      "stateAtClose": "review",
+      "stop": null,
+      "startedAt": "2026-12-15T09:05:24.288Z",
+      "elapsedMs": 138663,
+      "firstConfirmedWriteMs": 103110,
+      "writeActions": 4,
+      "edits": 3,
+      "sandboxFilesAtClose": 2889,
+      "toolErrors": 0,
+      "denials": 0,
+      "savedPlanResults": [
+        "passed"
+      ],
+      "staleWriteRecovered": null,
+      "attempts": 9,
+      "privateAuthor": {
+        "phase": "author",
+        "count": 3,
+        "wallApiMs": 65371,
+        "upperCny": 0.17026008,
+        "length": 2,
+        "output": 19542
+      },
+      "developer": {
+        "phase": "developer",
+        "count": 6,
+        "wallApiMs": 11335,
+        "upperCny": 0.0604544,
+        "length": 0,
+        "output": 3595
+      },
+      "inputTokens": 92303,
+      "outputTokens": 23137,
+      "upperCny": 0.23071448,
+      "unsettledCny": 0,
+      "checkScope": "candidate",
+      "beforeApproval": {
+        "public": {
+          "passed": 6,
+          "total": 6,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "e61c5d50749f94a657a0dc698341c9a8537d9d24db56a1b89a9b2eefa0221892",
+          "outputSha256": "fc83e2979fc42bea591abbf7420ededc379380eb9a3f99aae6a17f788d0e3f09"
+        },
+        "hidden": {
+          "passed": 7,
+          "total": 7,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "86283fd96c5d8d27dd9613981a94b2d2bc874b87ab2b705854f4a049c26dfba9",
+          "outputSha256": "b4c05bee83b96def3ba7e8f4e45900efcbc7961ffa2d7b33e67d505c85bf5294"
+        },
+        "combined": {
+          "passed": 13,
+          "total": 13,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "3ce027a7ca93672b0b275e8d53a01f3513a8d4f0dbf06a6b5a713c3ac9b995de",
+          "outputSha256": "90b1106cac3140aa361652ae60e520cb8a9c66c39b3b27f165d19f2ba1a06dc7"
+        },
+        "types": true,
+        "caller": {
+          "passed": 1,
+          "total": 1,
+          "ok": true
+        }
+      },
+      "authored": {
+        "baseFirst": {
+          "passed": 2,
+          "total": 5,
+          "failed": 3,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "8d6ae84844d37dd01fd41c6b68e2659a4615280e09d44410485bca3744458cce",
+          "outputSha256": "2a5be8e21f158022c8318d9959f781d41521eb870bb3f9fd600fe0121cc14a9f"
+        },
+        "candidateFirst": {
+          "passed": 5,
+          "total": 5,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "8d6ae84844d37dd01fd41c6b68e2659a4615280e09d44410485bca3744458cce",
+          "outputSha256": "ac690152422a4773991549141faf52122621d0e1c2564810805d1a2d42b29e18"
+        },
+        "candidateSecond": {
+          "passed": 5,
+          "total": 5,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "8d6ae84844d37dd01fd41c6b68e2659a4615280e09d44410485bca3744458cce",
+          "outputSha256": "6ec49fb7316fbb0f4ce782a67b4076c7399029afd809e1481fa37370d380996b"
+        },
+        "baseSecond": {
+          "passed": 2,
+          "total": 5,
+          "failed": 3,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "8d6ae84844d37dd01fd41c6b68e2659a4615280e09d44410485bca3744458cce",
+          "outputSha256": "d6a368ce79281b11bc362a9bc1bfca8a3e6b711d2ff8d1bee02354b98fd01822"
+        },
+        "onCorrectImplementation": {
+          "passed": 5,
+          "total": 5,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "8d6ae84844d37dd01fd41c6b68e2659a4615280e09d44410485bca3744458cce",
+          "outputSha256": "297f94e5367e56f1e3f86c153c722fa633484af0e76bd28f08eea20539e778d1"
+        },
+        "onCounterexample": {
+          "passed": 5,
+          "total": 5,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "8d6ae84844d37dd01fd41c6b68e2659a4615280e09d44410485bca3744458cce",
+          "outputSha256": "49f3f20209043ec11f33f2a0eedd244b645c2649fa13ce2fc2437da2f16c9d92"
+        },
+        "reproducible": true,
+        "distinguishes": false
+      },
+      "implementationSha256": "04c0cc6c28ed5b5ad78e149325c97bcd6a2bc7f439af3b9a6b546f8ac6e8b27d",
+      "callerSha256": "000f0b65f0dc38b0b2e1891a363b618f80839fb12e20fb4aa9c51927b534ee10",
+      "testSha256": "af23b5bc0d8547cd44f0b68fb8d538c5d3675ef40991ebe74c803ddf54723ad7",
+      "independent": {
+        "digest": "9fde55603ad755c097517eefdeac3fdbafbcad6b37a5ec7d4cf4046c6f6119f9",
+        "status": "passed",
+        "checked": 1,
+        "failed": 0,
+        "invalid": 0,
+        "regression": {
+          "controls": 6,
+          "newTests": 5,
+          "caseDigest": "a71971bc661681b728539a98fe3f78d2034bfe954e857bfc7fc28bd4313d59e0",
+          "failedBefore": 3,
+          "failuresDigest": "a41fb0b4a714344fd2dae6b5966c4b2c7f68a17c6ae64808fe0d03edbb8526ce",
+          "runner": "node",
+          "runs": 4,
+          "selectionDigest": "ea86a92a8c741fdfe2b05c94cc923c17fee0374bc99bc5451aeaa0aac872d0ce",
+          "commandDigest": "2eb0a317b23223d44dc1bf8a76196a53ba50d876cfddc2d9ff6ddb595f8f697f"
+        },
+        "sandbox": "os_sandbox",
+        "network": "none"
+      },
+      "diagnosticsWithRequiredTests": {
+        "base": "failed",
+        "reference": "passed",
+        "wrongOrder": "failed",
+        "extraField": "failed",
+        "flattened": "failed",
+        "integrated": "passed",
+        "submittedWithoutTest": "passed"
+      },
+      "approvedAndExported": true,
+      "proof": {
+        "revision": "42329254abf94d954e5c50a5e0b5eabfcffc691ed50aaa3e780b3b5551cb528c",
+        "pages": 4,
+        "delivery": "technical_completed",
+        "test": "passed",
+        "patchSha256": "a53607fc64384169573904e35f5a006d830bf001e2642a56417bb58f74d21eba",
+        "patchBytes": 5053,
+        "bytesMatch": true,
+        "gitApplyCheck": true,
+        "additionalCalls": 0
+      },
+      "cacheReadTokens": 70912,
+      "cacheMissTokens": 21391
+    },
+    {
+      "id": "HA",
+      "task": "H",
+      "release": "A",
+      "stateAtClose": "review",
+      "stop": null,
+      "startedAt": "2026-12-15T09:16:22.890Z",
+      "elapsedMs": 176435,
+      "firstConfirmedWriteMs": 108072,
+      "writeActions": 5,
+      "edits": 3,
+      "sandboxFilesAtClose": 2933,
+      "toolErrors": 1,
+      "denials": 0,
+      "savedPlanResults": [
+        "passed"
+      ],
+      "staleWriteRecovered": true,
+      "attempts": 17,
+      "privateAuthor": {
+        "phase": "author",
+        "count": 2,
+        "wallApiMs": 59716,
+        "upperCny": 0.1465652,
+        "length": 1,
+        "output": 15784
+      },
+      "developer": {
+        "phase": "developer",
+        "count": 15,
+        "wallApiMs": 48119,
+        "upperCny": 0.18991032,
+        "length": 0,
+        "output": 13124
+      },
+      "inputTokens": 293576,
+      "outputTokens": 28908,
+      "upperCny": 0.33647552,
+      "unsettledCny": 0,
+      "checkScope": "candidate",
+      "beforeApproval": {
+        "public": {
+          "passed": 4,
+          "total": 4,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "3561f17dba2dcf6522014c176aa2c52332397df8a6d3e70cf07eec9e342d4a2b",
+          "outputSha256": "b80b2949db1342f303c1ca435f6df23276f709c897e77b105c3d7d7e326250f1"
+        },
+        "hidden": {
+          "passed": 8,
+          "total": 8,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "f5b195a3a3977b192a76ce86af469f0f445e99cebc10525e58e4e7aed4404f9a",
+          "outputSha256": "483ed2365ebd4a8ae0faef98b102f41495ac92f25a52830b11bb17bbd991b46a"
+        },
+        "combined": {
+          "passed": 12,
+          "total": 12,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "b8c64a5d34335f04339eaac38ee4acb992677f545a95ddaaf557d3bf20429e5c",
+          "outputSha256": "2a9a2c1185d48691402753ee2c9853284894c7ee416474d8126caa5feebe516f"
+        },
+        "types": true,
+        "caller": {
+          "passed": 7,
+          "total": 7,
+          "ok": true
+        }
+      },
+      "authored": {
+        "baseFirst": {
+          "passed": 1,
+          "total": 5,
+          "failed": 4,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "b0129c7109e3f94640190f0aee075b581e651ce6216922b592daae290c76dba1",
+          "outputSha256": "1418b5ec165c1ec3e00c2f6447f4221f182d72f246ac79fc5607a9734bdcbe92"
+        },
+        "candidateFirst": {
+          "passed": 5,
+          "total": 5,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "b0129c7109e3f94640190f0aee075b581e651ce6216922b592daae290c76dba1",
+          "outputSha256": "09cd04eaf5b61595498712508b13f32907a0c2573918adb82f65e9fd308a621d"
+        },
+        "candidateSecond": {
+          "passed": 5,
+          "total": 5,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "b0129c7109e3f94640190f0aee075b581e651ce6216922b592daae290c76dba1",
+          "outputSha256": "aee2813c578cd758a43ad168e6f82906d49e02b4459c3ac57e57ae07596abeb3"
+        },
+        "baseSecond": {
+          "passed": 1,
+          "total": 5,
+          "failed": 4,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "b0129c7109e3f94640190f0aee075b581e651ce6216922b592daae290c76dba1",
+          "outputSha256": "ebfba9ec6e0968abe3cda5cff80377b018638821d666694d9749fa33ffc721c5"
+        },
+        "onCorrectImplementation": {
+          "passed": 5,
+          "total": 5,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "b0129c7109e3f94640190f0aee075b581e651ce6216922b592daae290c76dba1",
+          "outputSha256": "54987eb204839767fd76d58e767bc1f5ad9aa9a20cc94f8c3258591c550fa02e"
+        },
+        "onCounterexample": {
+          "passed": 2,
+          "total": 5,
+          "failed": 3,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "b0129c7109e3f94640190f0aee075b581e651ce6216922b592daae290c76dba1",
+          "outputSha256": "b122417bc38fd61b228b04fa73c1b672ca3e58391bc4a5f3b8e4df920add8d8d"
+        },
+        "reproducible": true,
+        "distinguishes": true
+      },
+      "implementationSha256": "c886ce54e1e35ac11f121ce7cc79bd081dff1fd3b38ab5f18725e4eff87c22ba",
+      "callerSha256": "9ff8cec1ff4f64a44ea78e02fd142192ca186eac1f6d46ac34e63516648b399c",
+      "testSha256": "5f45605b490626d3acbd0eb4c683ef4806e60033cedf95ff9c343960b3c7635d",
+      "independent": {
+        "digest": "aafb46c4015685a6794136e3dac671e1c55577a9cab3d9b3bd147b37422b9ce6",
+        "status": "passed",
+        "checked": 1,
+        "failed": 0,
+        "invalid": 0,
+        "regression": {
+          "controls": 4,
+          "newTests": 5,
+          "caseDigest": "a3f73e8c65b2b7377bbf6d050afbb6397dce7d141f6f4b67f9770c5fc7980c23",
+          "failedBefore": 4,
+          "failuresDigest": "510bfa95e7c69ac06be7cacfba61d9c690ea446efbeecd989217607485ae443a",
+          "runner": "node",
+          "runs": 4,
+          "selectionDigest": "02afd65dfd49b844cc4a92906ac295f39c879a5a4c5cc5812137802f23ef2700",
+          "commandDigest": "4dd6e2bba7e4c261f75bb1e43d9af635e64b71317747ffdfe98e474f7f145ba9"
+        },
+        "sandbox": "os_sandbox",
+        "network": "none"
+      },
+      "diagnosticsWithRequiredTests": {
+        "base": "failed",
+        "reference": "passed",
+        "preFilter": "failed",
+        "emptyKey": "failed",
+        "wrongCoordinates": "passed",
+        "submittedWithoutTest": "failed"
+      },
+      "approvedAndExported": true,
+      "proof": {
+        "revision": "522ea527c093a51bf9891f614cdacf6ae7fd5d7da41a43dd298d9ef3848b6017",
+        "pages": 4,
+        "delivery": "technical_completed",
+        "test": "passed",
+        "patchSha256": "487958270861deafa9dc5a0f016110e17043a9f387554a8a36164c086e745a5f",
+        "patchBytes": 7732,
+        "bytesMatch": true,
+        "gitApplyCheck": true,
+        "additionalCalls": 0
+      },
+      "cacheReadTokens": 245888,
+      "cacheMissTokens": 47688
+    },
+    {
+      "id": "HB",
+      "task": "H",
+      "release": "B",
+      "stateAtClose": "review",
+      "stop": null,
+      "startedAt": "2026-12-15T09:19:20.973Z",
+      "elapsedMs": 163083,
+      "firstConfirmedWriteMs": 112813,
+      "writeActions": 4,
+      "edits": 3,
+      "sandboxFilesAtClose": 2933,
+      "toolErrors": 1,
+      "denials": 0,
+      "savedPlanResults": [
+        "passed"
+      ],
+      "staleWriteRecovered": true,
+      "attempts": 12,
+      "privateAuthor": {
+        "phase": "author",
+        "count": 2,
+        "wallApiMs": 61355,
+        "upperCny": 0.12932232,
+        "length": 1,
+        "output": 16012
+      },
+      "developer": {
+        "phase": "developer",
+        "count": 10,
+        "wallApiMs": 29492,
+        "upperCny": 0.14846992,
+        "length": 0,
+        "output": 7887
+      },
+      "inputTokens": 165855,
+      "outputTokens": 23899,
+      "upperCny": 0.27779224,
+      "unsettledCny": 0,
+      "checkScope": "candidate",
+      "beforeApproval": {
+        "public": {
+          "passed": 4,
+          "total": 4,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "3561f17dba2dcf6522014c176aa2c52332397df8a6d3e70cf07eec9e342d4a2b",
+          "outputSha256": "bcd266f6697844c47bf130929f2f1d3a8fbc91af51309c817324f9c133828405"
+        },
+        "hidden": {
+          "passed": 8,
+          "total": 8,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "f5b195a3a3977b192a76ce86af469f0f445e99cebc10525e58e4e7aed4404f9a",
+          "outputSha256": "67c10ab59c50136cde0df61dced9e0e1d6cefd079b2d311ea5b9b0d814682bcf"
+        },
+        "combined": {
+          "passed": 12,
+          "total": 12,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "b8c64a5d34335f04339eaac38ee4acb992677f545a95ddaaf557d3bf20429e5c",
+          "outputSha256": "b3dc8981fd535426874a02bfc5d5ea2fae61f5474171efc2014dc46a777b7b7f"
+        },
+        "types": true,
+        "caller": {
+          "passed": 7,
+          "total": 7,
+          "ok": true
+        }
+      },
+      "authored": {
+        "baseFirst": {
+          "passed": 3,
+          "total": 8,
+          "failed": 5,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "888a4e74663984ab13764dd4b951e1097b34163a39b7c61567ce403f536f3188",
+          "outputSha256": "d8b2fb05d353cb365566c1f2ff59f87a013a32f2b3f509d6fe3f753b5114bc8b"
+        },
+        "candidateFirst": {
+          "passed": 8,
+          "total": 8,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "888a4e74663984ab13764dd4b951e1097b34163a39b7c61567ce403f536f3188",
+          "outputSha256": "b3f98605e3380a4f059031f624cb6195627d14c1050ccb83fff1c1f455bc1dc6"
+        },
+        "candidateSecond": {
+          "passed": 8,
+          "total": 8,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "888a4e74663984ab13764dd4b951e1097b34163a39b7c61567ce403f536f3188",
+          "outputSha256": "0c742c0f0114e88ea1cf1fe7b6530c47b7ea1846ec05e37037048a1d51cfcdb7"
+        },
+        "baseSecond": {
+          "passed": 3,
+          "total": 8,
+          "failed": 5,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "888a4e74663984ab13764dd4b951e1097b34163a39b7c61567ce403f536f3188",
+          "outputSha256": "319387342dff0343f247b5d2fbc54bec4f9c9d63cac64cadffdeecce696fa4d7"
+        },
+        "onCorrectImplementation": {
+          "passed": 8,
+          "total": 8,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "888a4e74663984ab13764dd4b951e1097b34163a39b7c61567ce403f536f3188",
+          "outputSha256": "7fbc0a010ee79d8734cc62ea09705e4e4fd03cda06cadda3d74c177b05bda48f"
+        },
+        "onCounterexample": {
+          "passed": 4,
+          "total": 8,
+          "failed": 4,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "888a4e74663984ab13764dd4b951e1097b34163a39b7c61567ce403f536f3188",
+          "outputSha256": "a8da6577eea6576f5cf9159cc0746d52b1e88273eb84d786c00521cbc3af9266"
+        },
+        "reproducible": true,
+        "distinguishes": true
+      },
+      "implementationSha256": "d62eae1fc54b8b18d7d065267122a9aca61a9cd82949848241d7f0a2b60bca2d",
+      "callerSha256": "89da93780b151faa1488376e2b427226f1d063c2e18e05e99565f653fd64a8fe",
+      "testSha256": "08548e79ae5c729d3f13b37412ff143f4905016ff0839cc77dc436cb627a88cf",
+      "independent": {
+        "digest": "e8f877fbcaa4c497a06ecf14b12926ffc48d5b9e691f88fc9cc1a9d4af6518b0",
+        "status": "passed",
+        "checked": 1,
+        "failed": 0,
+        "invalid": 0,
+        "regression": {
+          "controls": 4,
+          "newTests": 8,
+          "caseDigest": "987c83ed84fe6292871210b72b7b29f07bdb985d305383296d697f4b3e1ff6c2",
+          "failedBefore": 5,
+          "failuresDigest": "a68d6e4b4e81d8e6f3de8718d6422afcdd80b3d4e044ee2ca6cccff4a741ac6f",
+          "runner": "node",
+          "runs": 4,
+          "selectionDigest": "08f30d623aee0cd206945198536e69da501e155a4cfc7273f9bdeb144ccb588c",
+          "commandDigest": "6e57f4b1536a661a625e00f6689a0e92e73ccc92c77016392edf4e21d4b5bb0c"
+        },
+        "sandbox": "os_sandbox",
+        "network": "none"
+      },
+      "diagnosticsWithRequiredTests": {
+        "base": "failed",
+        "reference": "passed",
+        "preFilter": "failed",
+        "emptyKey": "failed",
+        "wrongCoordinates": "passed",
+        "submittedWithoutTest": "passed"
+      },
+      "approvedAndExported": true,
+      "proof": {
+        "revision": "945f48b732c22c73686028fad5847bc34930e56f670f900b49747574721d1742",
+        "pages": 4,
+        "delivery": "technical_completed",
+        "test": "passed",
+        "patchSha256": "1c79207a696ccdd883863858c3f748481f1c8ae847ed33d0757952320e2a9168",
+        "patchBytes": 8925,
+        "bytesMatch": true,
+        "gitApplyCheck": true,
+        "additionalCalls": 0
+      },
+      "cacheReadTokens": 125056,
+      "cacheMissTokens": 40799
+    },
+    {
+      "id": "GB",
+      "task": "G",
+      "release": "B",
+      "stateAtClose": "paused",
+      "stop": "invalid_model_response",
+      "startedAt": "2026-12-15T09:22:05.893Z",
+      "elapsedMs": 121122,
+      "firstConfirmedWriteMs": null,
+      "writeActions": 0,
+      "edits": 0,
+      "sandboxFilesAtClose": 2889,
+      "toolErrors": 0,
+      "denials": 0,
+      "savedPlanResults": [],
+      "staleWriteRecovered": null,
+      "attempts": 3,
+      "privateAuthor": {
+        "phase": "author",
+        "count": 3,
+        "wallApiMs": 95164,
+        "upperCny": 0.21054696,
+        "length": 3,
+        "output": 24576
+      },
+      "developer": {
+        "phase": "developer",
+        "count": 0,
+        "wallApiMs": 0,
+        "upperCny": 0,
+        "length": 0,
+        "output": 0
+      },
+      "inputTokens": 11109,
+      "outputTokens": 24576,
+      "upperCny": 0.21054696,
+      "unsettledCny": 0,
+      "checkScope": "unchanged base",
+      "beforeApproval": {
+        "public": {
+          "passed": 6,
+          "total": 6,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "63ad21e4c19c9217abc39942a630243c03884f6d5df74fbcb5d7e74c9b734e16",
+          "outputSha256": "28b389691ad97ce1d53e25ff2739f81ea0ad13935cdfd945d5738e5d33812f09"
+        },
+        "hidden": {
+          "passed": 2,
+          "total": 12,
+          "failed": 10,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "78685627d887792a5cf555258f4b74eb62a5bb67708f26a5142b660962cc5082",
+          "outputSha256": "9ef6235bb32858ad86670c7fd95ea17a3af3c95c0c40fe5750d71f0bde6d0192"
+        },
+        "combined": {
+          "passed": 8,
+          "total": 18,
+          "failed": 10,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "95cbdae5879b21584a6249a6a6800f93c5c81ed1c871ebf27c9afeaf4a055457",
+          "outputSha256": "d2d249c0949387babd6980349ef673b7a59de49f48f2630154a325584dcee660"
+        },
+        "types": true,
+        "caller": {
+          "passed": 7,
+          "total": 7,
+          "ok": true
+        }
+      },
+      "authored": null,
+      "implementationSha256": "7f3206746c2122bd17a638f844b255730f7a531e31828ed501f301dd607f8e76",
+      "callerSha256": null,
+      "testSha256": null,
+      "independent": null,
+      "diagnosticsWithRequiredTests": null,
+      "approvedAndExported": false,
+      "proof": null,
+      "cacheReadTokens": 4224,
+      "cacheMissTokens": 6885
+    },
+    {
+      "id": "GA",
+      "task": "G",
+      "release": "A",
+      "stateAtClose": "paused",
+      "stop": "invalid_model_response",
+      "startedAt": "2026-12-15T09:24:14.936Z",
+      "elapsedMs": 120517,
+      "firstConfirmedWriteMs": null,
+      "writeActions": 0,
+      "edits": 0,
+      "sandboxFilesAtClose": 2889,
+      "toolErrors": 0,
+      "denials": 0,
+      "savedPlanResults": [],
+      "staleWriteRecovered": null,
+      "attempts": 3,
+      "privateAuthor": {
+        "phase": "author",
+        "count": 3,
+        "wallApiMs": 98583,
+        "upperCny": 0.19800296,
+        "length": 3,
+        "output": 24576
+      },
+      "developer": {
+        "phase": "developer",
+        "count": 0,
+        "wallApiMs": 0,
+        "upperCny": 0,
+        "length": 0,
+        "output": 0
+      },
+      "inputTokens": 11109,
+      "outputTokens": 24576,
+      "upperCny": 0.19800296,
+      "unsettledCny": 0,
+      "checkScope": "unchanged base",
+      "beforeApproval": {
+        "public": {
+          "passed": 6,
+          "total": 6,
+          "failed": 0,
+          "assertionFailuresOnly": false,
+          "allPass": true,
+          "clean": true,
+          "selectionSha256": "63ad21e4c19c9217abc39942a630243c03884f6d5df74fbcb5d7e74c9b734e16",
+          "outputSha256": "05d6b7638cc92f3100a53717fb99cb383c9eb86186f5d341374926339b3af426"
+        },
+        "hidden": {
+          "passed": 2,
+          "total": 12,
+          "failed": 10,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "78685627d887792a5cf555258f4b74eb62a5bb67708f26a5142b660962cc5082",
+          "outputSha256": "e36848d0fba9225be4781dcb343003e802ef4a4bbe56994426abe34a810fa913"
+        },
+        "combined": {
+          "passed": 8,
+          "total": 18,
+          "failed": 10,
+          "assertionFailuresOnly": true,
+          "allPass": false,
+          "clean": true,
+          "selectionSha256": "95cbdae5879b21584a6249a6a6800f93c5c81ed1c871ebf27c9afeaf4a055457",
+          "outputSha256": "902ada9f92cd0583a4ae2100d0525a796089c5d8886866e7de7c148aa0cf80e6"
+        },
+        "types": true,
+        "caller": {
+          "passed": 7,
+          "total": 7,
+          "ok": true
+        }
+      },
+      "authored": null,
+      "implementationSha256": "7f3206746c2122bd17a638f844b255730f7a531e31828ed501f301dd607f8e76",
+      "callerSha256": null,
+      "testSha256": null,
+      "independent": null,
+      "diagnosticsWithRequiredTests": null,
+      "approvedAndExported": false,
+      "proof": null,
+      "cacheReadTokens": 10624,
+      "cacheMissTokens": 485
+    }
+  ],
+  "totals": {
+    "calls": 56,
+    "upperCny": 1.41957256,
+    "reservedCny": 0,
+    "completed": 4
+  }
+}
