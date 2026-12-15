@@ -16,7 +16,10 @@ function setup(limit: number, remaining?: { calls: number; bytes: number; previo
   const request: NativeConversationRequest = {
     ...input,
     tools: [
-      { type: 'function', function: { name: 'read_history', description: 'Recover archived results', parameters: {} } },
+      {
+        type: 'function',
+        function: { name: 'read_history', description: 'Recover archived results', parameters: {} },
+      },
     ],
   }
   session.transcript.push({ role: 'user', content: 'Preserve public IDs' })
@@ -59,6 +62,47 @@ it.each(['payload_bytes', 'task_bytes'] as const)(
     expect(same.local).toBeUndefined()
   },
 )
+
+it.each([
+  { limit: 14000, keep: true, remaining: undefined },
+  { limit: 9500, keep: false, remaining: undefined },
+  { limit: 14000, keep: true, remaining: { calls: 4, bytes: 42000, previousBytes: 12000 } },
+  { limit: 14000, keep: false, remaining: { calls: 4, bytes: 28000, previousBytes: 12000 } },
+  { limit: 96000, keep: true, remaining: { calls: 1, bytes: 14000, previousBytes: 12000 } },
+])('fits a failed parallel batch to the available bytes ($limit, $remaining)', ({ limit, remaining, keep }) => {
+  const { provider, request, session } = setup(limit, remaining)
+  const raw = session.transcript
+  const call = raw[1]
+  if (call?.role !== 'assistant' || raw[2]?.role !== 'tool' || raw[3]?.role !== 'tool') throw Error()
+  call.tool_calls![0]!.function = { name: 'run_test_plan', arguments: '{}' }
+  const result = { status: 'failed', exitCode: 1, output: 'failed subtotal ' + 'x'.repeat(3300) }
+  raw[3].content = JSON.stringify(result)
+  raw[2].content = 'parallel evidence ' + 'x'.repeat(512)
+  session.toolReceipts.push({
+    id: 'r0',
+    name: 'run_test_plan',
+    input: {},
+    inputDigest: 'b'.repeat(64),
+    effect: 'command',
+    status: 'completed',
+    objectiveVersion: session.objectiveVersion,
+    result,
+  })
+  const original = structuredClone(raw)
+  expect(codingRequestBudget(provider, request).blockedBy).toBe(limit === 96000 ? 'task_bytes' : 'payload_bytes')
+  const context = codingContext(session, provider, request)
+  const { messages } = context.request
+  validateNativeHistory(messages)
+  expect(codingRequestBudget(provider, context.request).blockedBy).toBeNull()
+  expect(context.compact).toBeUndefined()
+  expect(context.local?.receipt.boundary).toBe('transport_budget')
+  for (const i of [2, 3]) {
+    if (keep) expect(messages[i]).toEqual(original[i])
+    else expect(messages[i]).toMatchObject({ content: expect.stringContaining('read_history') })
+  }
+  expect(messages.slice(-4)).toEqual(original.slice(-4))
+  expect(raw).toEqual(original)
+})
 
 it('refuses mandatory oversized bodies and unavailable recovery without sending a summary', () => {
   const { provider, request, session } = setup(500)

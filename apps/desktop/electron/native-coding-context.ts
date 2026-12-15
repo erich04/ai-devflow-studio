@@ -148,15 +148,19 @@ function transportView(session: NativeCodingSession, provider: AgentProvider, re
     remainingBytes < budget.bytes * Math.min(3, remainingCalls)
   if ((budget.blockedBy || reserve) && request.tools.some(t => t.function.name === 'read_history')) {
     const preferred = preserveCodingResults(session, active)
-    const reduced = compactAtBoundary(active, 'transport_budget', { keepRecentToolResults: 1 }, undefined,
-      budget.blockedBy ? undefined : preferred)
-    if (reduced.messages !== active) {
+    // A hard byte limit still leaves room for some evidence. Try the protected
+    // groups first, then fall back to pointers if they prevent a safe dispatch.
+    const choices = budget.blockedBy && preferred.size ? [preferred, undefined] : [preferred]
+    for (const keep of choices) {
+      const reduced = compactAtBoundary(active, 'transport_budget', { keepRecentToolResults: 1 }, undefined, keep)
+      if (reduced.messages === active) continue
       const smaller = { ...request, messages: withRuntimeState(reduced.messages, runtimeState) }
       const measured = codingRequestBudget(provider, smaller)
-      if (measured.bytes < budget.bytes && belowCodingThreshold(measured)) {
-        const reason = budget.blockedBy === 'payload_bytes' ? 'payload_bytes' : 'task_bytes'
-        return { request: smaller, local: { ...reduced, receipt: { ...reduced.receipt, reason } } }
-      }
+      if (measured.bytes >= budget.bytes || !belowCodingThreshold(measured)) continue
+      if (budget.blockedBy && keep?.size && remainingBytes !== null && remainingCalls !== null &&
+          measured.bytes * Math.min(3, remainingCalls) > remainingBytes) continue
+      const reason = budget.blockedBy === 'payload_bytes' ? 'payload_bytes' : 'task_bytes'
+      return { request: smaller, local: { ...reduced, receipt: { ...reduced.receipt, reason } } }
     }
   }
   assertCodingCapacity(budget)
