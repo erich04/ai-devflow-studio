@@ -1,0 +1,86 @@
+{
+  "records": {
+    "style-comments": "项目约定，源代码注释和 API 文档里的示例说明一律用英文，用户界面翻译另行维护。",
+    "release-windows": "发布窗口仅在周三的 14 点到 16 点开放，审批完成后由当值同事执行。",
+    "retention": "日志保留期限为十四天，历史调试输出到期后按项目删除。",
+    "tenant": "项目缓存按租户隔离。缓存键包含组织和项目编号，退出组织时清理旧键。",
+    "search-empty": "搜索联想在输入被清空时取消旧请求，清理弹层，并保持列表为空。",
+    "search-requests": "修复搜索联想时要检查新旧响应到达顺序，用户后输入的搜索词优先。",
+    "search-render": "搜索联想的结果渲染使用 render 接口，保留 fallback 默认列表。",
+    "api-render": "render 接收视图数据和 fallback 参数。保持 render(load(key, opts), fallback) 的调用方式兼容。",
+    "key-load": "配置读取 load(key, opts) 接口必须保留默认选项，失败时才请求备用值。",
+    "render-plan": "保留旧版渲染接口。默认的 fallback 只对无结果的视图有效。",
+    "gateway": "修复网关重试，连接超时最多重试两次，对不可重入请求关闭自动重试。",
+    "gateway-current": "网关重试时沿用相同的 requestId。更新路由前输出服务器日志。",
+    "api-route": "保持网关接口 route(select(region, cluster), defaultHost) 的参数顺序。",
+    "select-region": "路由选择 select(region, cluster) 返回可用主机。若使用 defaultHost，应写入回退事件。",
+    "host-name": "网关默认主机 defaultHost 由本机启动项提供。网络恢复后清空重试计数。",
+    "route-detail": "更新网关的地域选择逻辑，验证默认路由与指定主机均可用。",
+    "sync-one": "实现离线同步。断网时先提交本地队列，重新联网后再与团队同步。",
+    "sync-two": "离线同步在接收网络确认后更新本地标记。不要全量覆盖新修改。",
+    "api-send": "离线同步调用 send(pack(items, state), options)，返回提交收据。",
+    "pack-detail": "更新打包器 pack(items, state) 时继续保留旧协议的可选字段。",
+    "send-options": "同步客户端的 options 固定批次大小，每批不超过 100 条。",
+    "sync-done": "实现离线同步后用网络故障测试队列能否在重启后继续。",
+    "file-import": "修复批量导入时先显示需要覆盖的项目，请用户确认后再执行。",
+    "import-source": "批量导入支持多个来源。读取首行校验列名，保存错误字段索引。",
+    "api-import": "保留 importRows(read(source, encoding), format) 的接口和 CSV 格式设置。",
+    "read-format": "read(source, encoding) 读取输入的第一批文件，默认使用 UTF-8 作为编码。",
+    "import-format": "导入格式 format 只接受 csv 与 json，非法格式会中止变更。",
+    "import-path": "批量导入的测试仓库保留本地路径，禁止把原文件复制到远程。"
+  },
+  "rows": [
+    {
+      "topic": "search",
+      "one": "修复搜索联想",
+      "two": "保留 render(load(key, opts), fallback) 的接口",
+      "simple": "保留 render(data, fallback) 的接口",
+      "three": "注释用英文",
+      "target": "style-comments",
+      "recorded": [
+        "修复搜索联想",
+        "保留 render(load(key, opts)",
+        "fallback) 的接口"
+      ]
+    },
+    {
+      "topic": "gateway",
+      "one": "修复网关重试",
+      "two": "保持 route(select(region, cluster), defaultHost) 参数兼容",
+      "simple": "保持 route(target, defaultHost) 参数兼容",
+      "three": "发布窗口遵循项目规定",
+      "target": "release-windows",
+      "recorded": [
+        "修复网关重试",
+        "保持 route(select(region, cluster)",
+        "defaultHost) 参数兼容"
+      ]
+    },
+    {
+      "topic": "sync",
+      "one": "实现离线同步",
+      "two": "继续调用 send(pack(items, state), options)",
+      "simple": "继续调用 send(payload, options)",
+      "three": "日志保留期限按项目约定",
+      "target": "retention",
+      "recorded": [
+        "实现离线同步",
+        "继续调用 send(pack(items, state)",
+        "options)"
+      ]
+    },
+    {
+      "topic": "import",
+      "one": "修复批量导入",
+      "two": "保留 importRows(read(source, encoding), format) 的接口",
+      "simple": "保留 importRows(data, format) 的接口",
+      "three": "缓存按租户隔离",
+      "target": "tenant",
+      "recorded": [
+        "修复批量导入",
+        "保留 importRows(read(source, encoding)",
+        "format) 的接口"
+      ]
+    }
+  ]
+}

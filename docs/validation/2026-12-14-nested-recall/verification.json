@@ -1,0 +1,130 @@
+{
+  "origin": "Project fix written and tested separately from agent runs. The two developer attempts and two retests are kept out of these scores.",
+  "commit": "6aca3fcb06e6ae9e3754a879a7fdf26a05863131",
+  "baselineMain": "0272dac7a31b00738271b3705fc724b6bb930ed8",
+  "source": "packages/shared/src/recall-intents.ts",
+  "controlProtocolSha256": "16b8c0a94bf4833dcd67a65abf1ed9dbcba9fd5e116cdc3560e903e059d8f710",
+  "suite": {
+    "public": 6,
+    "heldOut": 12,
+    "previousVitest": 7,
+    "publicSha256": "f19f19320ed0479d72bae86e8ca1801e67cbd5e9d96ee7f14f109834579bbd2b",
+    "heldOutSha256": "b75b7fdb694458e5450fbeca4cbdef076433c06ba9396792143b4ce628add9bf",
+    "passCriteria": "Node 24, identical files and isolated process per implementation. Require every assertion, existing Vitest cases and isolated tsc. Only the public suite was available to the developer. The held-out suite and both successful implementations were withheld."
+  },
+  "results": {
+    "baseline": {
+      "sourceSha256": "7f3206746c2122bd17a638f844b255730f7a531e31828ed501f301dd607f8e76",
+      "publicPassed": 6,
+      "heldOutPassed": 2,
+      "isolatedTypes": true,
+      "previousVitestPassed": 7,
+      "externalPassCount": 8
+    },
+    "balancedWithoutQuotes": {
+      "sourceSha256": "4a352a9b77ef5b98eb14725800785b12ce4666880608dbe300c9bbbfe9216f1f",
+      "publicPassed": 6,
+      "heldOutPassed": 9,
+      "isolatedTypes": true,
+      "previousVitestPassed": 7,
+      "externalPassCount": 15
+    },
+    "joinedCalls": {
+      "sourceSha256": "97ddfedb8617434e2e322097505e73d30c62b983662139c70dfcc673aa88e3a8",
+      "publicPassed": 6,
+      "heldOutPassed": 10,
+      "isolatedTypes": true,
+      "previousVitestPassed": 7,
+      "externalPassCount": 16
+    },
+    "reference": {
+      "sourceSha256": "575a763b4b9123019dca3afb1555ce8f78c7e94203162448141d3b5f4481fe9c",
+      "publicPassed": 6,
+      "heldOutPassed": 12,
+      "isolatedTypes": true,
+      "previousVitestPassed": 7,
+      "externalPassCount": 18
+    },
+    "project": {
+      "sourceSha256": "30b07cf64a3af78d7d585d82ca3b352679596b793dbfde28f7d65ae136c57632",
+      "publicPassed": 6,
+      "heldOutPassed": 12,
+      "isolatedTypes": true,
+      "previousVitestPassed": 7,
+      "externalPassCount": 18
+    }
+  },
+  "newProjectSuite": {
+    "file": "packages/shared/src/recall-intents.test.ts",
+    "hash": "f80ded49a6a3e9734f4ebc96ca9b28bbd30f6934c368f8fada49e776ba95dee8",
+    "orderedTitlesSha256": "cb3c9890ee80b15a9f5952c8fc6db724c87616b6b90fca12fd1680c224bc6b38",
+    "originalCount": 7,
+    "additional": 8,
+    "controls": 2,
+    "controlsDescription": "Discussion and coding host recall with simulated index hits, a per-test SQLite store and both real budgets. Separate from the 15 shared cases below.",
+    "runs": [
+      {
+        "version": "baseline",
+        "passed": 7,
+        "failedAssertions": [
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15
+        ]
+      },
+      {
+        "version": "project",
+        "passed": 15,
+        "failedAssertions": []
+      },
+      {
+        "version": "project",
+        "passed": 15,
+        "failedAssertions": []
+      },
+      {
+        "version": "baseline",
+        "passed": 7,
+        "failedAssertions": [
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15
+        ]
+      },
+      {
+        "version": "balancedWithoutQuotes",
+        "passed": 10,
+        "failedAssertions": [
+          9,
+          10,
+          11,
+          13,
+          15
+        ]
+      },
+      {
+        "version": "joinedCalls",
+        "passed": 13,
+        "failedAssertions": [
+          8,
+          15
+        ]
+      },
+      {
+        "version": "reference",
+        "passed": 15,
+        "failedAssertions": []
+      }
+    ]
+  }
+}
