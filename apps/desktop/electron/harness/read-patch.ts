@@ -121,3 +121,32 @@ export function rejectedFragment(session: Session, path: string, current: Curren
   }
   return false
 }
+
+// A copied preview may originate from an older read, before an intervening
+// rewrite. Count new occurrences only, so editing a fixture that already
+// contains a literal placeholder or adding a new test remains possible.
+export function copiedPlaceholder(session: Session, path: string, current: Current, replacement: Buffer) {
+  if (!replacement.includes('[REDACTED:') || replacement.includes(0)) return false
+  const markers = /\[REDACTED:[a-z0-9_]{1,80}\]/gu
+  const delta = new Map<string, number>()
+  for (const [s] of replacement.toString('utf8').matchAll(markers)) delta.set(s, (delta.get(s) ?? 0) + 1)
+  if (!delta.size) return false
+  for (const [s] of current.bytes.toString('utf8').matchAll(markers)) {
+    if (delta.has(s)) delta.set(s, delta.get(s)! - 1)
+  }
+  if (![...delta.values()].some((count) => count > 0)) return false
+  for (const receipt of session.toolReceipts) {
+    const read = textRead(session, receipt, path)
+    if (!read) continue
+    const pages = receipt.name === 'read_ranges' ? read.result.ranges : [read.result]
+    if (!Array.isArray(pages)) continue
+    for (const page of pages) {
+      const content = row(page)?.content
+      if (typeof content !== 'string') continue
+      for (const [s] of content.matchAll(markers)) {
+        if ((delta.get(s) ?? 0) > 0) return true
+      }
+    }
+  }
+  return false
+}

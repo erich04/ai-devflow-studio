@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { rm } from 'node:fs/promises'
 import { expect, it } from 'vitest'
-import { applyReadPatch, rejectedFragment } from './read-patch'
+import { applyReadPatch, copiedPlaceholder, rejectedFragment } from './read-patch'
 import { editReference } from './edit-reference'
 import { createNativeCodingSession } from '../native-coding-session'
 import { developmentState } from './development'
@@ -171,4 +171,87 @@ it('tracks the rejected replacement on these bytes across reads and suggests a b
   s.objectiveVersion++
   expect(rejectedFragment(s, path, current, content)).toBe(false)
   expect(developmentState(s, 6).action).not.toContain('beforeRange')
+})
+
+it('prevents read placeholders from leaking into the candidate, including a deliberate whole-file rewrite', async () => {
+  const file = ['// file /private/fixture/sample.txt', 'export const count = 3', ''].join('\n')
+  const masked = '[REDACTED:local_absolute_path]'
+  let step = 0,
+    ref = '',
+    preview = ''
+  const f = await codingHarnessFixture(
+    async (turn) => {
+      const result = turn.messages.at(-1)
+      if (result?.role === 'tool' && result.tool_call_id === 'show') {
+        const read = JSON.parse(result.content)
+        ref = read.editRef
+        preview = read.ranges[0].content
+      }
+      switch (step++) {
+        case 0:
+          return call('show', 'read_ranges', { path, ranges: [{ startLine: 1, limit: 2 }] })
+        case 1:
+          return call('whole', 'write_file', {
+            path,
+            expectedHash: ref,
+            content: preview.replace('3', '4'),
+            confirmWholeFile: true,
+          })
+        case 2:
+          return call('safe', 'read_file', { path })
+        case 3:
+          return call('part', 'apply_patch', {
+            path,
+            before: 'count = 3',
+            after: 'count = 4 // ' + masked,
+            expectedHash: ref,
+          })
+        case 4:
+          return call('verify', 'read_file', { path })
+        case 5:
+          return call('repair', 'apply_patch', {
+            path,
+            before: 'count = 3',
+            after: 'count = 4',
+            expectedHash: ref,
+          })
+        case 6:
+          return call('check', 'read_file', { path })
+        default:
+          return call('end', 'report_blocked', { reason: 'done' })
+      }
+    },
+    'npm test',
+    {},
+    undefined,
+    { userInstruction: 'Update count in parser.ts.', baselineFiles: { [path]: file } },
+  )
+  try {
+    await f.authorize()
+    await f.executor.settled('coding')
+    const s = await f.store.getNativeCodingSession('native-coding')
+    const result = (id: string) => s!.toolReceipts.find((r) => r.id === id)?.result
+    expect(preview).toContain(masked)
+    for (const id of ['whole', 'part'])
+      expect(result(id)).toMatchObject({ error: expect.stringContaining('redacted placeholder') })
+    for (const id of ['safe', 'verify']) expect(result(id)).toMatchObject({ hash: codingDigest(file) })
+    expect(result('check')).toMatchObject({ hash: codingDigest(file.replace('3', '4')) })
+    expect(JSON.stringify(s!.transcript)).not.toContain('fixture/sample.txt')
+  } finally {
+    await f.executor.shutdown()
+    await f.store.close()
+    await rm(f.root, { recursive: true, force: true, maxRetries: 3 })
+  }
+})
+
+it('does not block an existing test literal, a different task or a marker never shown for this path', () => {
+  const tag = '[REDACTED:local_absolute_path]'
+  const { s, current } = page(tag + '\ntext', tag)
+  expect(copiedPlaceholder(s, path, current, Buffer.from(tag + '\nchanged'))).toBe(false)
+  expect(copiedPlaceholder(s, path, current, Buffer.from('[REDACTED:cookie]'))).toBe(false)
+  const next = { hash: '0'.repeat(64), bytes: Buffer.from('intervening rewrite') }
+  expect(copiedPlaceholder(s, path, next, Buffer.from(tag))).toBe(true)
+  expect(copiedPlaceholder(s, 'other.ts', next, Buffer.from(tag))).toBe(false)
+  s.objectiveVersion++
+  expect(copiedPlaceholder(s, path, next, Buffer.from(tag))).toBe(false)
 })

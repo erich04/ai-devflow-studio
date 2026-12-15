@@ -4,7 +4,7 @@ import { retryWrite, directEdits } from './harness/file-edits'
 import { requireContributions } from './harness/squad'
 import { codingToolOutput, sourceDiff, sourceLines, sourceSearchPage } from './harness/source-redaction'
 import { reviewRewrite } from './harness/rewrite-review'
-import { applyReadPatch, rejectedFragment } from './harness/read-patch'
+import { applyReadPatch, copiedPlaceholder, rejectedFragment } from './harness/read-patch'
 import { CodingEditPreconditionError, patchFields, type Patch } from './harness/exact-patch'
 import { retryWriteDescription, retryContentHint, resolveRetryWrite } from './harness/rejected-write'
 import { directoryPageSize, menuTool, toolMenu } from './harness/tool-menu'
@@ -432,6 +432,8 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       }
       if (input.encoding === 'base64' && Buffer.from(content, 'base64').toString('base64') !== content) throw new Error('Non-canonical base64 content')
       const bytes = input.encoding === 'base64' ? Buffer.from(content, 'base64') : Buffer.from(content)
+      if (existing && (name === 'write_file' || name === retryWrite || name === 'apply_patch') &&
+        copiedPlaceholder(ctx.session, relative, existing, bytes)) throw new CodingEditPreconditionError('protected_context')
       if ((name === 'write_file' || name === retryWrite) && existing && input.confirmWholeFile !== true &&
         rejectedFragment(ctx.session, relative, existing, bytes)) throw new CodingEditPreconditionError('fragment')
       const mode = input.mode === undefined ? existing?.mode ?? 0o644 : Number(input.mode)
