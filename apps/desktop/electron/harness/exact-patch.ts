@@ -9,6 +9,15 @@ const properties = {
 } satisfies Record<string, NativeToolJsonSchema>
 export const patchFields = {
   ...properties,
+  beforeRange: {
+    type: 'object',
+    properties: {
+      startLine: { type: 'integer', minimum: 1, maximum: 10000000 },
+      limit: { type: 'integer', minimum: 1, maximum: 200 },
+    },
+    required: ['startLine', 'limit'],
+    additionalProperties: false,
+  },
   additional: {
     type: 'array',
     maxItems: maxAdditional,
@@ -18,6 +27,10 @@ export const patchFields = {
 
 // Only host-authored messages, hashes, confirmed read references and fragment indices may cross this boundary.
 const reasons = {
+  range:
+    'requires a single visible, unmasked range from a read of this file and hash. Use read_ranges first. Set before="" and beforeRange={startLine,limit} for 1 to 200 lines. Omit additional.',
+  fragment:
+    'was rejected earlier and its replacement is only a fragment. Use apply_patch with before="" and beforeRange={startLine,limit} for explicitly read lines. Only use write_file with confirmWholeFile=true if you intend to discard the rest of this file.',
   retry_unavailable: 'has no matching rejected write. Read the file again and submit a fresh edit.',
   missing_context: 'was not found. Re-read the affected lines and use their exact text.',
   protected_context:

@@ -127,10 +127,15 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const suggested = inspectTypes ?? repair ?? step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
   const experience = experienceAdvice(session,destination)
   const counterexamples = relevantProbes(session)
+  const failedEdit = receipts[issueIndex]
+  const repeatedContext = failure === 'stale' && issue === failure && repeats > 1 &&
+    failedEdit?.name === 'apply_patch' && String(failedEdit.error || row(failedEdit.result)?.error || '').startsWith('Patch context ')
   const method = failure === 'duplicate_implementation' && conflict
     ? { action: suggested.action + ' Check ' + redactSensitiveText(conflict.path).value + ':' + conflict.first + ' and ' + conflict.second + '.' }
     : undefined
-  return { ...suggested, ...method, ...(missingImport && { action: missingImport.action }), ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(outstanding && { syntax: {
+  return { ...suggested, ...method, ...(repeatedContext && {
+    action: 'Stop repeating the unmatched fragment. Read just the intended lines with read_ranges. For one visible unique range, use apply_patch with before="" and beforeRange={startLine,limit}, the current expectedHash and after. Keep all other lines. Never replace the whole file with a fragment.',
+  }), ...(missingImport && { action: missingImport.action }), ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(outstanding && { syntax: {
       ...outstanding.location, repeats: outstanding.repeats,
       ...(syntaxHistory.pendingFiles > 1 && { pendingFiles: syntaxHistory.pendingFiles }),
     } }), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {
