@@ -53,7 +53,7 @@ it.runIf(process.platform === 'darwin')(
         seen.push(String(req.messages.at(-1)?.content))
         return turns.shift() ?? call('done', 'report_blocked', { reason: 'end' })
       },
-      'node --test check.test.mjs',
+      'node --test ./test/basic.mjs',
       {},
       undefined,
       {
@@ -61,7 +61,7 @@ it.runIf(process.platform === 'darwin')(
         userInstruction: 'Edit the exported filter.',
         baselineFiles: {
           [path]: good,
-          'check.test.mjs': "import {filter} from './parse.mjs'\nif (!filter.test('a')) throw Error()",
+          'test/basic.mjs': "import {filter} from '../parse.mjs'\nif (!filter.test('a')) throw Error()",
         },
       },
     )
@@ -97,7 +97,7 @@ it('does not attribute an existing, oversized or unobserved baseline error to th
     true,
   )
   expect(missing.newSyntaxError).toBe(false)
-  expect(missing.syntax?.status).toBe('syntax_error')
+  expect(missing.syntax).toMatchObject({ status: 'not_checked', reason: 'regexp_not_attributed' })
   expect((await check('return }', problem)).newSyntaxError).toBe(true)
 })
 
@@ -118,4 +118,27 @@ it('leaves unsupported flags and oversized or excessive patterns to the actual r
     'export const list = [' + '/a/,'.repeat(64) + '/[z-a]/]',
   ])
     expect((await check(code)).newSyntaxError).toBe(false)
+})
+
+it('keeps duplicate-method evidence even if both files contain an existing bad pattern', async () => {
+  const prior = String.raw`const invalid = /[\"]/u` + '\nexport class Cart { total() {} }'
+  const result = await check(prior.replace('total()', 'total() {} total()'), prior)
+  expect(result.newSyntaxError).toBe(false)
+  expect(result.duplicate).toHaveProperty('path', 'parse.ts')
+})
+
+it('distinguishes moving a bad literal from replacing it or adding a second occurrence', async () => {
+  const bad = String.raw`/[\"]/u`
+  const prior = 'const before = ' + bad
+  expect((await check('\n' + prior, prior)).newSyntaxError).toBe(false)
+  const replaced = await check('const next = /[z-a]/', prior)
+  expect(replaced.newSyntaxError).toBe(true)
+  const repeated = await check(prior + '\nconst again = ' + bad, prior)
+  expect(repeated.newSyntaxError).toBe(true)
+  expect(repeated.syntax).toMatchObject({ diagnostics: [{ line: 2, column: 15 }] })
+})
+
+it('keeps the existing TypeScript veto when the prior parser could not inspect the file', async () => {
+  const result = await check('export const rules = )', '\u0000')
+  expect(result.newSyntaxError).toBe(true)
 })

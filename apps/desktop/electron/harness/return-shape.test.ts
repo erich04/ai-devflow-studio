@@ -97,11 +97,18 @@ function request(userInstruction: string) {
 }
 
 it('matches explicit current instructions only and ignores examples, quotes and delegated work', () => {
-  for (const text of ['请保持现有返回值结构不变。', 'Preserve the output structure.'])
+  for (const text of [
+    '请保持现有返回值结构不变。',
+    'Preserve the output structure.',
+    '修复折扣计算并保持返回结构不变。',
+    'Fix discounts and preserve the return shape.',
+  ])
     expect(preserveReturnShape(request(text))).toBe(true)
   for (const text of [
     'Change the output structure.',
     'Do not keep the return shape.',
+    'Do not fix discounts and preserve the return shape.',
+    '无需修复折扣计算并保持返回结构不变。',
     'If possible, preserve the output shape.',
     'Should we keep the return shape?',
     '“保留返回结构”',
@@ -183,3 +190,16 @@ it('does not assign a stable set of fields to mixed results, private helpers or 
   const hidden = original.replace('  get(', '  private get(')
   expect(await compare(hidden, edited.replace('  get(', '  private get('))).toBeUndefined()
 }, 18000)
+
+it('covers exported arrow functions and function expressions without claiming internal callbacks', async () => {
+  for (const implementation of ['() => ({ item: { cost: 5 } })', 'function () { return { item: { cost: 5 } } }']) {
+    const before = 'export const get = ' + implementation
+    const after = before.replace('item: { cost: 5 }', 'cost: 5')
+    expect(await compare(before, after)).toMatchObject({
+      scope: 'return_shape',
+      issues: [{ removed: 1, added: 1 }],
+    })
+  }
+  const internal = 'const get = () => ({ item: { cost: 5 } }); export const price = 5'
+  expect(await compare(internal, internal.replace('item: { cost: 5 }', 'cost: 5'))).toBeUndefined()
+}, 10000)

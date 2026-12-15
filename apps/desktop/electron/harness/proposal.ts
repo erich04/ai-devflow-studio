@@ -5,7 +5,7 @@ import { reviewCodingChange } from '../coding-source-diagnostics'
 import type { NativeCodingSession } from '../native-coding-session'
 import {protectedDeliveryPath} from './deliverables'
 import { testDelivery,needsRegression,requiresImplementation } from './instructions'
-import { unverifiedNewTests, eligibleNewTest, testSelection } from './extra-tests'
+import { unverifiedNewTests, eligibleNewTest, checkNodeLiterals } from './extra-tests'
 import { currentPublicCheck } from './public-checks'
 import { redactSensitiveText } from '@ai-devflow/shared'
 
@@ -78,7 +78,6 @@ export async function inspectProposal(workspace: CodingCandidateWorkspace, sessi
   const delivery=testDelivery(session)
   checkProtectedEdits(delivery,changes)
   const requireTest = needsRegression(session)
-  const nodeLiterals = testSelection(session.binding?.context.project.testCommand ?? '')?.runner === 'node'
   if (!changes.length && !requireTest && requiresImplementation(session))
     throw new ProposalRepair('implementation_missing: The requested implementation has no worktree changes. Inspect the actual target, implement and test it before proposing. If the behavior already exists, show the evidence and ask whether inspection alone is sufficient. Do not make a cosmetic edit.')
   const requestedPath = (file:string) => requireTest && (testPath.test(file) || regressionPaths.includes(file))
@@ -108,7 +107,7 @@ export async function inspectProposal(workspace: CodingCandidateWorkspace, sessi
     parsed++
     const bytes = await workspace.blob(after.hash)
     const { syntax: check, duplicate, newSyntaxError } = await reviewCodingChange(
-      path, bytes, after.hash, before ?? undefined, hash => workspace.blob(hash), nodeLiterals,
+      path, bytes, after.hash, before ?? undefined, hash => workspace.blob(hash), checkNodeLiterals(session, path),
     )
     if (duplicate) {
       throw new ProposalRepair('duplicate_implementation: ' + JSON.stringify({

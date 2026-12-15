@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import { checkLiterals } from './harness/regexp-literal'
+import { addedLiteral, checkLiterals } from './harness/regexp-literal'
 import { addedBody, duplicateMethods } from './harness/duplicate-methods'
 
 /** Parse only the bytes owned by this edit. Never load project configuration,
@@ -13,22 +13,19 @@ export function codingSourceDiagnostics(path: string, bytes: Buffer, hash: strin
 function inspect(path: string, bytes: Buffer, hash: string, nodeLiterals = false) {
   let groups: ReturnType<typeof duplicateMethods> | undefined
   const typescript = /\.(?:[cm]?ts|tsx)$/iu.test(path) && !/\.d\.[cm]?ts$/iu.test(path)
-  let literal: ReturnType<typeof checkLiterals>
+  let literals: ReturnType<typeof checkLiterals>
   const parsed = parseSource(path, bytes, hash, typescript || nodeLiterals ? {
     before: [() => file => {
       if (typescript) {
         try { groups = duplicateMethods(file) } catch { /* Keep independent findings. */ }
       }
       if (nodeLiterals) {
-        try { literal = checkLiterals(file) } catch { /* Preserve the parser diagnostics. */ }
+        try { literals = checkLiterals(file) } catch { /* Preserve the parser diagnostics. */ }
       }
       return file
     }],
   } : undefined)
-  const syntax = parsed?.status === 'no_syntax_errors' && literal
-    ? { ...parsed, parser: 'v8-regexp' as const, status: 'syntax_error', diagnostics: [literal], totalDiagnostics: 1 }
-    : parsed
-  return { syntax, groups, literalsClean: literal === null && parsed?.status === 'no_syntax_errors' }
+  return { syntax: parsed, groups, literals }
 }
 
 function finding(report: ReturnType<typeof inspect>, prior?: ReturnType<typeof inspect>) {
@@ -52,17 +49,26 @@ export async function reviewCodingChange(
   nodeLiterals = false,
 ) {
   const current = inspect(path, bytes, hash, nodeLiterals)
-  const syntaxError = current.syntax?.status === 'syntax_error'
-  if (!before) return { syntax: current.syntax, duplicate: finding(current), newSyntaxError: syntaxError }
-  const oldBytes = (current.groups?.size || syntaxError) && before.size <= 1024 * 1024 ? await load(before.hash) : undefined
-  const previous = oldBytes ? inspect(path, oldBytes, before.hash, nodeLiterals) : undefined
-  return {
-    syntax: current.syntax,
-    duplicate: previous ? finding(current, previous) : undefined,
-    newSyntaxError: syntaxError && !!previous && (current.syntax?.parser === 'v8-regexp'
-      ? previous.literalsClean
-      : previous.syntax?.status !== 'syntax_error' || previous.syntax.parser === 'v8-regexp'),
+  const { syntax, literals } = current
+  const syntaxError = syntax?.status === 'syntax_error'
+  const compare = current.groups?.size || syntaxError || literals?.length
+  const oldBytes = compare && before && before.size <= 1024 * 1024 ? await load(before.hash) : undefined
+  const prior = before && oldBytes ? inspect(path, oldBytes, before.hash, nodeLiterals) : undefined
+  // A runtime finding cannot erase a separate duplicate-method finding.
+  const duplicate = !before || prior ? finding(current, prior) : undefined
+  if (syntax?.status === 'no_syntax_errors' && literals?.length) {
+    const baseline = !before ? [] : prior?.syntax?.status === 'no_syntax_errors' && prior.literals
+    const added = baseline && addedLiteral(literals, baseline)
+    const identity = { path, hash, scope: 'syntax_only' as const, parser: 'v8-regexp' }
+    // Only a new error should direct the next turn or prevent a proposal.
+    if (!added) return { duplicate, newSyntaxError: false,
+      syntax: { ...identity, status: 'not_checked', reason: 'regexp_not_attributed' } }
+    return { duplicate, newSyntaxError: true,
+      syntax: { ...identity, status: 'syntax_error', diagnostics: [added], totalDiagnostics: 1 } }
   }
+  // Keep the original TypeScript parser's separate attribution policy.
+  const newSyntaxError = syntaxError && (!before || (!!prior && prior.syntax?.status !== 'syntax_error'))
+  return { syntax, duplicate, newSyntaxError }
 }
 
 const syntaxOptions: ts.CompilerOptions = {

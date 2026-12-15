@@ -20,7 +20,7 @@ import { validateMemoryCitations } from './project-memory-feedback'
 import { unfinishedPlanWork } from './harness/plan'
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { extendedTestPlan, testSelection } from './harness/extra-tests'
+import { extendedTestPlan, checkNodeLiterals } from './harness/extra-tests'
 import { privateCodingInput, excludedCodingInput } from './harness/input-policy'
 import { createAgentRuntime, resumeAgentRuntime, requestAgentAction, validateNativeToolValue, redactSensitiveValue, type AgentRuntimeScope, type NativeToolDefinition, type NativeToolJsonSchema } from '@ai-devflow/shared'
 import { createNativeToolRegistry, digestNativeToolValue, NativeToolExecutionError, type NativeToolRegistration } from './native-tool-registry'
@@ -231,13 +231,12 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       else await workspace.write(edit.path, edit.encoding === 'base64' ? Buffer.from(edit.content!, 'base64') : edit.content!, edit.beforeHash, edit.mode)
     }
     const reviews = []
-    const nodeLiterals = testSelection(owner?.binding?.context.project.testCommand ?? '')?.runner === 'node'
     for (const edit of effect.edits) {
       if (edit.afterHash === null) continue
       const bytes = edit.encoding === 'base64' ? Buffer.from(edit.content!, 'base64') : Buffer.from(edit.content!)
       const before = workspace.identity.base.files.find(file => file.path === edit.path)
       reviews.push(await reviewCodingChange(edit.path, bytes, edit.afterHash, before,
-        hash => workspace.blob(hash).catch(() => undefined), nodeLiterals))
+        hash => workspace.blob(hash).catch(() => undefined), checkNodeLiterals(owner, edit.path)))
     }
     const sourceDiagnostics = reviews.flatMap(r => r.syntax ? [r.syntax] : [])
     const duplicateMethods = reviews.flatMap(r => r.duplicate ? [r.duplicate] : [])

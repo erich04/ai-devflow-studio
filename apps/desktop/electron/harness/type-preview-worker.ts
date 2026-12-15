@@ -233,15 +233,18 @@ type RecordReturn = { line: number; column: number; fields: Set<string> }
 function recordReturns(file: ts.SourceFile, checker: ts.TypeChecker) {
   const records = new Map<string, RecordReturn[]>()
   let remaining = 128
-  function add(name: string, fn: ts.FunctionDeclaration | ts.MethodDeclaration) {
+  function add(
+    name: ts.Identifier,
+    fn: ts.FunctionDeclaration | ts.MethodDeclaration | ts.ArrowFunction | ts.FunctionExpression,
+    owner = '',
+  ) {
     if (
       !fn.body ||
       fn.typeParameters ||
       fn.asteriskToken ||
       ts.getCombinedModifierFlags(fn) &
         (ts.ModifierFlags.Async | ts.ModifierFlags.Private | ts.ModifierFlags.Protected) ||
-      !fn.name ||
-      checker.getSymbolAtLocation(fn.name)?.declarations?.length !== 1
+      checker.getSymbolAtLocation(name)?.declarations?.length !== 1
     )
       return
     const points: RecordReturn[] = []
@@ -249,8 +252,9 @@ function recordReturns(file: ts.SourceFile, checker: ts.TypeChecker) {
     function visit(node: ts.Node): void {
       if (uncertain || ts.isFunctionLike(node) || ts.isClassLike(node)) return
       if (!ts.isReturnStatement(node)) return ts.forEachChild(node, visit)
-      const value = node.expression
-      if (!value) return
+      if (node.expression) capture(node.expression)
+    }
+    function capture(value: ts.Expression) {
       if (--remaining < 0) {
         uncertain = true
         return
@@ -279,24 +283,32 @@ function recordReturns(file: ts.SourceFile, checker: ts.TypeChecker) {
       const { line, character } = file.getLineAndCharacterOfPosition(value.getStart(file))
       points.push({ line: line + 1, column: character + 1, fields: new Set(fields.map((f) => f.getName())) })
     }
-    visit(fn.body)
-    if (!uncertain && points.length) records.set(name, points)
+    if (ts.isBlock(fn.body)) visit(fn.body)
+    else capture(fn.body)
+    if (!uncertain && points.length) records.set(owner + name.text, points)
   }
   for (const part of file.statements) {
-    if (
-      (!ts.isFunctionDeclaration(part) && !ts.isClassDeclaration(part)) ||
-      !part.name ||
-      !(ts.getCombinedModifierFlags(part) & ts.ModifierFlags.Export)
-    )
+    if (remaining < 0) break
+    if (!ts.canHaveModifiers(part) || !ts.getModifiers(part)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword))
       continue
-    if (ts.isFunctionDeclaration(part)) add(part.name.text, part)
-    else
+    if (ts.isFunctionDeclaration(part) && part.name) add(part.name, part)
+    if (ts.isVariableStatement(part) && part.declarationList.flags & ts.NodeFlags.Const) {
+      for (const { name, initializer } of part.declarationList.declarations) {
+        if (
+          ts.isIdentifier(name) &&
+          initializer &&
+          (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))
+        )
+          add(name, initializer)
+      }
+    }
+    if (ts.isClassDeclaration(part) && part.name) {
       for (const method of part.members) {
         if (!ts.isMethodDeclaration(method) || !ts.isIdentifier(method.name)) continue
         const separator = ts.getCombinedModifierFlags(method) & ts.ModifierFlags.Static ? '.' : '#'
-        add(part.name.text + separator + method.name.text, method)
+        add(method.name, method, part.name.text + separator)
       }
-    if (remaining < 0) break
+    }
   }
   return records
 }

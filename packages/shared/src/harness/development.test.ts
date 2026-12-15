@@ -25,13 +25,14 @@ it('tests a stated tie break independently of the primary order without inventin
     'Prefer shorter routes, breaking ties by the earliest departure.',
     'Break ties by supplier rating.',
     'Use distance as a tie-breaker.',
-    '同分时按报名时间先后决定名次。',
+    '同分时按报名时间先后决定名次。', '同次数取最近一次观察。', '次数相同时取最近一次。',
     '优先库存多的，库存相同时按最近入库时间排序。',
   ]) {
     expect(challengeRequirements(['Calculate the shortlist.', text])).toContainEqual(
       expect.objectContaining({ risk: 'tie_break', sources: [2], example: expect.stringContaining('only the secondary') }))
   }
-  for (const text of ['Sort by score.', 'Do not break ties.', '同时查询订单。', '同分时不限顺序。', 'A necktie by size.']) {
+  for (const text of ['Sort by score.', 'Do not break ties.', '同时查询订单。', '同分时不限顺序。', 'A necktie by size.',
+    'Do not break ties by timestamp.', 'We do not need a tie-breaker.', '哈希相同时按原样返回。', '密码相同时按原流程继续。']) {
     expect(challengeRequirements([text]).some(p => p.risk === 'tie_break')).toBe(false)
   }
 })
