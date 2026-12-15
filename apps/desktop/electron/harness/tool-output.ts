@@ -7,7 +7,7 @@ import {
 import type { NativeCodingSession } from '../native-coding-session'
 import type { CompactedContext } from '../ttl-microcompact'
 import { codingRequestBudget } from './capacity'
-import { shortenListings } from './listing-projection'
+import { shortenDiscovery } from './listing-projection'
 import { pairedOutputLimit, type planDelivery } from './delivery-budget'
 import { codingPolicy } from './policy'
 import { codingOutputProjection } from './tool-menu'
@@ -84,7 +84,7 @@ export function recoverToolOutput(
     }
     const full = fit(request.messages, request.tools)
     if (full) return full
-    const reduced = shortenListings(session, request, registered, codingOutputProjection)
+    const reduced = shortenDiscovery(session, request, registered, codingOutputProjection)
     if (reduced) return fit(reduced.messages, reduced.tools, reduced.local)
   } catch {
     // Optional growth cannot make the already fitted turn unavailable.
