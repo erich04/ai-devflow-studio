@@ -1,0 +1,1046 @@
+{
+  "imageId": "sha256:77e776a17b02b571500a193fa34a9f006fa5f15284303f3b616bd23a734ec525",
+  "count": 28,
+  "synthetic": true,
+  "uniqueRequests": 64,
+  "budgets": {
+    "discussion": {
+      "maxItems": 4,
+      "maxBytes": 2000
+    },
+    "coding": {
+      "maxItems": 8,
+      "maxBytes": 4000
+    }
+  },
+  "inputSha256": "bd4686b8880bbf771af51864c87f26ff2f28fb18da35b9a1f0bd12429fafab8e",
+  "localReranker": "lexical",
+  "results": [
+    {
+      "topic": "search",
+      "nested": true,
+      "target": "style-comments",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 0,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "render-plan"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 4,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "style-comments"
+        ]
+      }
+    },
+    {
+      "topic": "search",
+      "nested": true,
+      "target": "style-comments",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 0,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "render-plan",
+          "key-load",
+          "search-empty",
+          "gateway",
+          "api-import"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 4,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "style-comments",
+          "key-load",
+          "import-source",
+          "search-empty",
+          "import-format"
+        ]
+      }
+    },
+    {
+      "topic": "search",
+      "nested": false,
+      "target": "style-comments",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 4,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "style-comments"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 4,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "style-comments"
+        ]
+      }
+    },
+    {
+      "topic": "search",
+      "nested": false,
+      "target": "style-comments",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 4,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "style-comments",
+          "import-source",
+          "search-empty",
+          "render-plan",
+          "import-format"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 4,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "style-comments",
+          "import-source",
+          "search-empty",
+          "render-plan",
+          "import-format"
+        ]
+      }
+    },
+    {
+      "topic": "gateway",
+      "nested": true,
+      "target": "release-windows",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 0,
+        "kept": [
+          "api-route",
+          "gateway",
+          "select-region",
+          "host-name"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-route",
+          "gateway",
+          "release-windows",
+          "select-region"
+        ]
+      }
+    },
+    {
+      "topic": "gateway",
+      "nested": true,
+      "target": "release-windows",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 0,
+        "kept": [
+          "api-route",
+          "gateway",
+          "select-region",
+          "host-name",
+          "gateway-current",
+          "api-render",
+          "route-detail",
+          "key-load"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-route",
+          "gateway",
+          "release-windows",
+          "select-region",
+          "gateway-current",
+          "style-comments",
+          "host-name",
+          "api-render"
+        ]
+      }
+    },
+    {
+      "topic": "gateway",
+      "nested": false,
+      "target": "release-windows",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 4,
+        "kept": [
+          "host-name",
+          "gateway",
+          "api-route",
+          "release-windows"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 4,
+        "kept": [
+          "host-name",
+          "gateway",
+          "api-route",
+          "release-windows"
+        ]
+      }
+    },
+    {
+      "topic": "gateway",
+      "nested": false,
+      "target": "release-windows",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 4,
+        "kept": [
+          "host-name",
+          "gateway",
+          "api-route",
+          "release-windows",
+          "gateway-current",
+          "api-render",
+          "style-comments",
+          "select-region"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 4,
+        "kept": [
+          "host-name",
+          "gateway",
+          "api-route",
+          "release-windows",
+          "gateway-current",
+          "api-render",
+          "style-comments",
+          "select-region"
+        ]
+      }
+    },
+    {
+      "topic": "sync",
+      "nested": true,
+      "target": "retention",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 0,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "send-options",
+          "pack-detail"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "retention",
+          "pack-detail"
+        ]
+      }
+    },
+    {
+      "topic": "sync",
+      "nested": true,
+      "target": "retention",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 0,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "send-options",
+          "pack-detail",
+          "sync-done",
+          "api-route",
+          "api-render",
+          "key-load"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "retention",
+          "pack-detail",
+          "sync-done",
+          "style-comments",
+          "send-options",
+          "tenant"
+        ]
+      }
+    },
+    {
+      "topic": "sync",
+      "nested": false,
+      "target": "retention",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "retention",
+          "send-options"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "retention",
+          "send-options"
+        ]
+      }
+    },
+    {
+      "topic": "sync",
+      "nested": false,
+      "target": "retention",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "retention",
+          "send-options",
+          "sync-done",
+          "style-comments",
+          "api-render",
+          "tenant"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "retention",
+          "send-options",
+          "sync-done",
+          "style-comments",
+          "api-render",
+          "tenant"
+        ]
+      }
+    },
+    {
+      "topic": "import",
+      "nested": true,
+      "target": "tenant",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 0,
+        "kept": [
+          "api-import",
+          "file-import",
+          "import-format",
+          "import-source"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-import",
+          "file-import",
+          "tenant",
+          "import-format"
+        ]
+      }
+    },
+    {
+      "topic": "import",
+      "nested": true,
+      "target": "tenant",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 0,
+        "kept": [
+          "api-import",
+          "file-import",
+          "import-format",
+          "import-source",
+          "read-format",
+          "key-load",
+          "import-path",
+          "search-render"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-import",
+          "file-import",
+          "tenant",
+          "import-format",
+          "import-path",
+          "import-source",
+          "read-format",
+          "send-options"
+        ]
+      }
+    },
+    {
+      "topic": "import",
+      "nested": false,
+      "target": "tenant",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-import",
+          "file-import",
+          "tenant",
+          "import-format"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-import",
+          "file-import",
+          "tenant",
+          "import-format"
+        ]
+      }
+    },
+    {
+      "topic": "import",
+      "nested": false,
+      "target": "tenant",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-import",
+          "file-import",
+          "tenant",
+          "import-format",
+          "import-path",
+          "import-source",
+          "search-render",
+          "send-options"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 16,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-import",
+          "file-import",
+          "tenant",
+          "import-format",
+          "import-path",
+          "import-source",
+          "search-render",
+          "send-options"
+        ]
+      }
+    }
+  ],
+  "withoutLocalRerank": [
+    {
+      "topic": "search",
+      "nested": true,
+      "target": "style-comments",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 0,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "render-plan"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 4,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "style-comments"
+        ]
+      }
+    },
+    {
+      "topic": "search",
+      "nested": true,
+      "target": "style-comments",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 0,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "render-plan",
+          "key-load",
+          "search-empty",
+          "gateway",
+          "api-import"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 4,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "style-comments",
+          "key-load",
+          "import-source",
+          "search-empty",
+          "import-format"
+        ]
+      }
+    },
+    {
+      "topic": "search",
+      "nested": false,
+      "target": "style-comments",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 4,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "style-comments"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 4,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "style-comments"
+        ]
+      }
+    },
+    {
+      "topic": "search",
+      "nested": false,
+      "target": "style-comments",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 4,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "style-comments",
+          "import-source",
+          "search-empty",
+          "render-plan",
+          "import-format"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 4,
+        "kept": [
+          "search-render",
+          "search-requests",
+          "api-render",
+          "style-comments",
+          "import-source",
+          "search-empty",
+          "render-plan",
+          "import-format"
+        ]
+      }
+    },
+    {
+      "topic": "gateway",
+      "nested": true,
+      "target": "release-windows",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 0,
+        "kept": [
+          "api-route",
+          "gateway",
+          "select-region",
+          "host-name"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-route",
+          "gateway",
+          "release-windows",
+          "select-region"
+        ]
+      }
+    },
+    {
+      "topic": "gateway",
+      "nested": true,
+      "target": "release-windows",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 0,
+        "kept": [
+          "api-route",
+          "gateway",
+          "select-region",
+          "host-name",
+          "api-render",
+          "gateway-current",
+          "route-detail",
+          "key-load"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-route",
+          "gateway",
+          "release-windows",
+          "select-region",
+          "host-name",
+          "style-comments",
+          "gateway-current",
+          "api-render"
+        ]
+      }
+    },
+    {
+      "topic": "gateway",
+      "nested": false,
+      "target": "release-windows",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 4,
+        "kept": [
+          "host-name",
+          "gateway",
+          "api-route",
+          "release-windows"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 4,
+        "kept": [
+          "host-name",
+          "gateway",
+          "api-route",
+          "release-windows"
+        ]
+      }
+    },
+    {
+      "topic": "gateway",
+      "nested": false,
+      "target": "release-windows",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 4,
+        "kept": [
+          "host-name",
+          "gateway",
+          "api-route",
+          "release-windows",
+          "api-render",
+          "style-comments",
+          "gateway-current",
+          "select-region"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 4,
+        "kept": [
+          "host-name",
+          "gateway",
+          "api-route",
+          "release-windows",
+          "api-render",
+          "style-comments",
+          "gateway-current",
+          "select-region"
+        ]
+      }
+    },
+    {
+      "topic": "sync",
+      "nested": true,
+      "target": "retention",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 0,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "send-options",
+          "pack-detail"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "retention",
+          "pack-detail"
+        ]
+      }
+    },
+    {
+      "topic": "sync",
+      "nested": true,
+      "target": "retention",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 0,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "send-options",
+          "pack-detail",
+          "sync-done",
+          "api-route",
+          "api-render",
+          "key-load"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "retention",
+          "pack-detail",
+          "sync-done",
+          "tenant",
+          "send-options",
+          "gateway-current"
+        ]
+      }
+    },
+    {
+      "topic": "sync",
+      "nested": false,
+      "target": "retention",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "retention",
+          "send-options"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "retention",
+          "send-options"
+        ]
+      }
+    },
+    {
+      "topic": "sync",
+      "nested": false,
+      "target": "retention",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "retention",
+          "send-options",
+          "sync-done",
+          "tenant",
+          "gateway-current",
+          "key-load"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-send",
+          "sync-one",
+          "retention",
+          "send-options",
+          "sync-done",
+          "tenant",
+          "gateway-current",
+          "key-load"
+        ]
+      }
+    },
+    {
+      "topic": "import",
+      "nested": true,
+      "target": "tenant",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 0,
+        "kept": [
+          "api-import",
+          "file-import",
+          "import-format",
+          "import-source"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-import",
+          "file-import",
+          "tenant",
+          "import-format"
+        ]
+      }
+    },
+    {
+      "topic": "import",
+      "nested": true,
+      "target": "tenant",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 0,
+        "kept": [
+          "api-import",
+          "file-import",
+          "import-format",
+          "import-source",
+          "read-format",
+          "key-load",
+          "import-path",
+          "search-render"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-import",
+          "file-import",
+          "tenant",
+          "import-format",
+          "import-path",
+          "import-source",
+          "read-format",
+          "send-options"
+        ]
+      }
+    },
+    {
+      "topic": "import",
+      "nested": false,
+      "target": "tenant",
+      "context": "discussion",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-import",
+          "file-import",
+          "tenant",
+          "import-format"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 4000,
+        "rank": 3,
+        "kept": [
+          "api-import",
+          "file-import",
+          "tenant",
+          "import-format"
+        ]
+      }
+    },
+    {
+      "topic": "import",
+      "nested": false,
+      "target": "tenant",
+      "context": "coding",
+      "before": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-import",
+          "file-import",
+          "tenant",
+          "import-format",
+          "import-path",
+          "import-source",
+          "search-render",
+          "send-options"
+        ]
+      },
+      "after": {
+        "rerankedCandidates": 0,
+        "tokenLimit": 8000,
+        "rank": 3,
+        "kept": [
+          "api-import",
+          "file-import",
+          "tenant",
+          "import-format",
+          "import-path",
+          "import-source",
+          "search-render",
+          "send-options"
+        ]
+      }
+    }
+  ]
+}

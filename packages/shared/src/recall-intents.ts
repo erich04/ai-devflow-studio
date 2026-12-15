@@ -4,7 +4,7 @@
  * language") falls out of a small budget. The request is split into its clauses; each clause gets
  * its own recall next to the whole request, and the results are merged in turn.
  */
-const CLAUSE_SEPARATORS = /[。？！?!；;\n，,]+|(?:另外|此外|同时|并且|还有|以及|顺便)[，,]?/u
+const CLAUSE_SEPARATORS = /[。？！?!；;\r\n\u2028\u2029，,]+|(?:另外|此外|同时|并且|还有|以及|顺便)[，,]?/u
 /** Clauses recalled beside the whole request, at most. */
 export const RECALL_INTENTS_MAX = 3
 const MIN_INTENT_CHARACTERS = 4
@@ -28,16 +28,76 @@ function comparisonSubject(part: string): string {
   return match ? `${match[1]!.trim()}${match[2]}` : part
 }
 
-// Commas inside short code spans or a call signature are not extra questions.
-// Keep malformed and multi-line examples on the ordinary splitting path.
+// Keep the inline-code limit in Unicode code points. Peek one more
+// character to allow the closing parenthesis just after the last argument.
+const MAX_CALL_ARGUMENTS_LENGTH = 512
+function callEnd(text: string, start: number) {
+  // Most unmatched openers in pasted text have no possible closer in
+  // range. Reject them before attempting a character-by-character scan.
+  if (!text.slice(start, start + MAX_CALL_ARGUMENTS_LENGTH * 2 + 1).includes(')')) return
+  let depth = 1
+  let end = start
+  let quote: string | undefined
+  let escaped = false
+  let questions = 0
+  let regexArgument = true
+  let inClass = false
+  for (let count = 0; count <= MAX_CALL_ARGUMENTS_LENGTH && end < text.length; count++) {
+    const ch = text[end]!
+    if (/[\r\n\u2028\u2029]/u.test(ch)) return
+    end += text.codePointAt(end)! > 0xffff ? 2 : 1
+    if (quote) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (quote === '/' && ch === '[') inClass = true
+      else if (quote === '/' && ch === ']') inClass = false
+      else if (ch === quote && !inClass) quote = undefined
+      continue
+    }
+    // A question in prose such as API(兼容吗？何时上线？) needs its own lookup.
+    if ('。？！，；'.includes(ch)) return
+    if (ch === '"' || ch === "'" || ch === '`' || (ch === '/' && regexArgument)) quote = ch
+    // A bare question mark can be a conditional operator, unlike optional
+    // access and nullish coalescing. Unpaired questions belong to prose.
+    else if (ch === '?' && text[end - 2] !== '?' && text[end] !== '?' && text[end] !== '.') questions++
+    else if (ch === ':' && questions) questions--
+    else if (ch === '(') depth++
+    else if (ch === ')' && --depth === 0) return questions ? undefined : end
+    // Only allow a regex at the start of an argument. A slash after a
+    // value can be division, so it must not hide the rest of the call.
+    if (!/\s/u.test(ch)) regexArgument = ch === '(' || ch === ','
+  }
+}
+
+// Split only the prose between complete spans. A failed lookahead leaves
+// the text in the prose, so a later request still gets its own lookup.
 function recallClauses(text: string) {
   const parts = ['']
-  const tokens = text.split(/(`[^`\r\n]{1,512}`|[a-zA-Z_$][\w$]{0,127}\([^()\r\n]{0,512}\))/gu)
-  for (const [i, token] of tokens.entries()) {
-    const [first, ...rest] = i % 2 ? [token] : token.split(CLAUSE_SEPARATORS)
+  let from = 0
+  function prose(until: number) {
+    const [first, ...rest] = text.slice(from, until).split(CLAUSE_SEPARATORS)
     parts[parts.length - 1] += first ?? ''
-    for (const next of rest) parts.push(next)
+    for (const part of rest) parts.push(part)
   }
+  const opener = /`[^`\r\n\u2028\u2029]{1,512}`|(?<=([$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]{0,127}))\(/gu
+  for (let match = opener.exec(text); match; match = opener.exec(text)) {
+    const inline = match[0].startsWith('`')
+    const end = inline ? opener.lastIndex : callEnd(text, opener.lastIndex)
+    if (end === undefined) continue
+    // Protect a separately written name such as “读取以及处理”. Without
+    // a word boundary, keep a complete leading request before “同时”.
+    const name = match[1] ?? ''
+    const at = match.index - name.length
+    const first = name.split(CLAUSE_SEPARATORS, 1)[0] ?? ''
+    const separate = first.length > 0 &&
+      (/[\s.]/u.test(text[at - 1] ?? '') || [...first].length < MIN_INTENT_CHARACTERS)
+    const start = separate ? at : match.index
+    prose(start)
+    parts[parts.length - 1] += text.slice(start, end)
+    from = end
+    opener.lastIndex = end
+  }
+  prose(text.length)
   return parts
 }
 

@@ -52,3 +52,130 @@ it('keeps code identifiers and function parameters inside one retrieval clause',
  expect(splitRecallIntents('Check fetch(key, init)')).toEqual([])
  expect(splitRecallIntents('Check fetch(key, init.\nValidate results.')).toContain('Validate results')
 })
+
+
+it('leaves room for the third request after a nested call and keeps requests on each side separate', () => {
+  const middle = '保留 draw(transform(load(items, cache), key), options) 的签名'
+  expect(splitRecallIntents('更新样式。' + middle + '。颜色值用哪个格式？')).toEqual([
+    '更新样式',
+    middle,
+    '颜色值用哪个格式',
+  ])
+  expect(splitRecallIntents(middle)).toEqual([])
+  expect(splitRecallIntents('Read queue(pop(topic, id), limit), then call notify(team, target)')).toEqual([
+    'Read queue(pop(topic, id), limit)',
+    'then call notify(team, target)',
+  ])
+})
+
+it.each([
+  'read(cache("a),b", flags), fallback)',
+  "save(match('what\\'s next?), still here', mode), result)",
+  'send(`a\\`); b`, options)',
+  'show(format("input\\\\", x), "同时；并且，另外")',
+  'emit("(", "；", inner(team, user))',
+])('keeps the entire quoted example %s in the same query', (call) => {
+  const change = '保留 ' + call + ' 的行为'
+  expect(splitRecallIntents(change + '，检查兼容条件')).toEqual([change, '检查兼容条件'])
+})
+
+it('counts the outer arguments in Unicode code points and includes exactly 512', () => {
+  const args = 'f(x), ' + '🧭'.repeat(506)
+  expect([...args]).toHaveLength(512)
+  const within = 'Update draw(' + args + ')'
+  expect(splitRecallIntents(within + ', keep labels')).toEqual([within, 'keep labels'])
+  expect(splitRecallIntents('Update draw(' + args + 'x), keep labels')).toEqual([
+    'Update draw(f(x)',
+    '🧭'.repeat(506) + 'x)',
+    'keep labels',
+  ])
+})
+
+it('keeps malformed calls and ordinary parentheses on the normal splitting path', () => {
+  expect(splitRecallIntents('Review note("unfinished, keep the timeline)')).toContain('keep the timeline)')
+  expect(splitRecallIntents('Review load(keys,\r\nkeep order)')).toContain('keep order)')
+  expect(splitRecallIntents('Check rows(load(a, b), fallback; preserve empty entries')).toContain(
+    'preserve empty entries',
+  )
+  expect(splitRecallIntents('Allow both (verify totals, save the receipt)')).toEqual([
+    'Allow both (verify totals',
+    'save the receipt)',
+  ])
+  const span = 'Keep `show(a,b), refresh()` and write(join(x,y), label)'
+  expect(splitRecallIntents(span + '；keep logs')).toEqual([span, 'keep logs'])
+})
+
+it.each([
+  '渲染(加载(配置, 参数), 默认主题)',
+  'προσθήκη(τιμή, επιλογές)',
+  'text.replace(/\'/g, "")',
+  'save(text.replace(/[)\'"/]/g, ""), next)',
+  'save(match(/x\\/\\)\\(/i, subject), next)',
+])('keeps the arguments inside %s when looking up the next instruction', (call) => {
+  const change = '保留 ' + call + ' 的接口'
+  expect(splitRecallIntents('修复搜索联想。' + change + '。注释用英文。')).toEqual(['修复搜索联想', change, '注释用英文'])
+  expect(splitRecallIntents(change)).toEqual([])
+})
+
+it('keeps separate questions inside prose, even after an acronym or a Chinese word', () => {
+  for (const prefix of ['核对 API', '上线要求']) {
+    expect(splitRecallIntents(prefix + '(兼容 iOS(v2)？上线窗口是什么？)。日志保留多久？')).toEqual([
+      prefix + '(兼容 iOS(v2)',
+      '上线窗口是什么',
+      '日志保留多久',
+    ])
+  }
+  expect(splitRecallIntents('操作清单(检查配置，部署前留份备份)，测试用英文')).toEqual([
+    '操作清单(检查配置',
+    '部署前留份备份)',
+    '测试用英文',
+  ])
+  expect(splitRecallIntents('修复搜索联想同时保留渲染(主题, 规格)，注释用英文。')).toEqual([
+    '修复搜索联想',
+    '保留渲染(主题, 规格)',
+    '注释用英文',
+  ])
+})
+
+it('distinguishes a regex argument from division and counts its characters in the same limit', () => {
+  const division = '检查 read(total / divisor, fallback)'
+  expect(splitRecallIntents(division + '，保留默认值')).toEqual([division, '保留默认值'])
+  const regex = '/[)]/, ' + 'a'.repeat(505)
+  const literal = 'Keep test(' + regex + ')'
+  expect(splitRecallIntents(literal + ', preserve logs')).toEqual([literal, 'preserve logs'])
+  expect(splitRecallIntents('Keep test(' + regex + 'a), preserve logs')).toHaveLength(3)
+})
+
+
+it('keeps identifiers distinct from Chinese conjunctions in the surrounding prose', () => {
+  const call = '读取以及处理(参数, 配置)'
+  const next = '注释用英文'
+  const detail = '保留 ' + call + ' 的接口'
+  expect(splitRecallIntents('修复搜索联想。' + detail + '。' + next + '。')).toEqual(['修复搜索联想', detail, next])
+  expect(splitRecallIntents(call + '。' + next)).toEqual([call, next])
+  expect(splitRecallIntents('修复搜索联想。同时load(item, mode)。' + next)).toEqual([
+    '修复搜索联想', 'load(item, mode)', next,
+  ])
+  expect(splitRecallIntents('使用 store.读取以及处理(项目, 版本)，' + next)).toEqual([
+    '使用 store.读取以及处理(项目, 版本)', next,
+  ])
+})
+
+it('keeps mixed-language questions separate without breaking optional access or conditional arguments', () => {
+  expect(splitRecallIntents('上线要求(兼容旧版吗?何时可以部署?)。日志保留多久？')).toEqual([
+    '上线要求(兼容旧版吗', '何时可以部署', '日志保留多久',
+  ])
+  const change = 'Keep save(read(x?.key ?? alt, flags), ready ? a : b)'
+  expect(splitRecallIntents(change + ', keep logs')).toEqual([change, 'keep logs'])
+})
+
+it('respects Unicode line and paragraph breaks inside examples', () => {
+  for (const separator of ['\u2028', '\u2029', '\r']) {
+    expect(splitRecallIntents('Keep list(alpha' + separator + 'documentation, next)')).toEqual([
+      'Keep list(alpha', 'documentation', 'next)',
+    ])
+    expect(splitRecallIntents('Keep `alpha' + separator + 'documentation, next`')).toEqual([
+      'Keep `alpha', 'documentation', 'next`',
+    ])
+  }
+})

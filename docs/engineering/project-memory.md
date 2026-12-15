@@ -35,6 +35,10 @@
 
 ### 召回如何选取
 
+[拆分请求](../../packages/shared/src/recall-intents.ts)时，Studio 保留整条请求，再从用户原话里选出最多 3 个问题单独检索。例如“修复搜索联想。保留 `render(load(key, opts), fallback)` 的接口。注释用英文。”即使没有反引号，中间的函数调用也只占一个位置，最后的注释约定仍能单独查找。
+
+短代码片段和函数调用都以单行为限。英文、中文等标识符紧接左括号时，允许嵌套调用。最外层括号内最多 512 个 Unicode 码点。单引号、双引号、反引号里的括号以及参数开头常见的正则字面量不会改变嵌套层数。未闭合、跨行、超长或在引号外带中文分句标点的示例仍按普通文本处理。这个启发式规则不能解析所有语言，例如带注释或模板插值的复杂代码，建议用单行反引号显式标出范围。
+
 [查询计划](../../apps/desktop/electron/project-memory-recall.ts)在 Hindsight 的多语言首轮结果上处理修订、精确匹配和多意图合并。长输入截取后至少 768 字节且有剩余子意图名额时，如果恰有一行独立问题，长度至少 6 个 UTF-16 单元且不超过 384 字节，会额外查这一行。原查询仍保留，额外查询共享子意图预算。
 
 例如查 `relay.writeTimeoutMs` 时，直接输入这个名字会优先查归纳。问「relay.writeTimeoutMs 的出处」或只提交反引号包裹的名字，会让原始事实也参与。短查询只有一个可识别代码标识符且不追问历史、原因时，允许把前 16 条中首条完整匹配的记录提前。匹配区分大小写。对旧值与新值并存的记录，先核对仓库的配置名、当前值和变更依据，[实测记录](../validation/2026-12-12-devflow/README.md)区分了召回命中和实际交付。
@@ -94,6 +98,8 @@ Linux Docker 的 `host.docker.internal` 指向网桥地址，访问不到只监�
 明确的整数字面量还会随结果返回 `citedInteger`，包含完整键、值和证据 ID，便于核对。它只描述本次查询的一致结果，不改变写权限。根任务可在 `propose_changeset.memoryRefs` 声明最多 8 条已查询的记忆。只有宿主把它们与同一目标下冻结的修订和独立检查结果关联后才计数。面板显示最近 128 条关联结果。失败后的隔离提醒人核对，不能直接证明记忆是失败原因。
 
 ## 验证
+
+用 `corepack pnpm exec tsx scripts/project-memory-nested-recall.mts --cases-only` 查看 8 个嵌套调用及普通参数示例的拆分检查。确认本机已有隔离镜像后，把选项换成 `--local-index`，比较讨论和编码两种额度下约定是否入选。[复现方法与结果](../validation/2026-12-14-nested-recall/README.md)列出了数据来源与验证边界。
 
 先按[隔离容器演练](../guides/devflow-task-lifecycle.zh-CN.md#记忆与启动)准备镜像，再运行 `corepack pnpm test:memory-settings-electron`、`corepack pnpm test:memory-ranking` 和 `corepack pnpm test:memory-lifecycle`。默认都不复用现有 bank，不调用上游模型。离线查看排名与延迟可用 `corepack pnpm report:lifecycle`。
 

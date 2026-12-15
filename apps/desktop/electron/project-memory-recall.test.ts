@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
-import { CODING_MEMORY_RECALL_BUDGET, CONVERSATION_MEMORY_RECALL_BUDGET } from '@ai-devflow/shared'
+import { CODING_MEMORY_RECALL_BUDGET, CONVERSATION_MEMORY_RECALL_BUDGET, splitRecallIntents } from '@ai-devflow/shared'
 import { HindsightError, type HindsightClient, type HindsightMemory } from './hindsight-client'
 import { createLocalStore, type LocalStore } from './local-store'
 import { essentialsReview, reviewProjectMemory } from './project-memory-review'
@@ -795,3 +795,31 @@ it('does not merge votes for the same claim backed by different source revisions
   ).toEqual({ memories: [], conflictingIds: 2 })
   expect(fuseRecalledMemories([[a], [{ ...a }]]).memories).toEqual([a])
 })
+
+it.each([CONVERSATION_MEMORY_RECALL_BUDGET, CODING_MEMORY_RECALL_BUDGET])(
+  'keeps the last question reachable after a nested call within $maxItems retrieved memories',
+  async (budget) => {
+    const { recall, client, owner } = await fixture()
+    const last = '注释用什么语言'
+    const middle = '保留 render(load(key, opts), fallback) 的接口'
+    const query = '修复搜索联想。' + middle + '。' + last + '？'
+    client.recallMemories.mockImplementation(async (_bank: string, input: { query: string }) => {
+      if (input.query === last) return [{ id: 'language', type: 'observation' as const, text: '代码注释用英文。' }]
+      return [{ id: 'search', type: 'observation' as const, text: '输入关键词后才显示联想结果。' }]
+    })
+    const result = await recall.recall({
+      projectId: 'project',
+      userId: owner,
+      query,
+      intents: splitRecallIntents(query),
+      budget,
+    })
+    const requests = client.recallMemories.mock.calls.map(
+      (call) => (call as unknown as [string, { query: string; maxTokens: number }])[1],
+    )
+    expect(requests.map((item) => item.query)).toEqual([query, '修复搜索联想', middle, last])
+    expect(requests.slice(1).reduce((n, item) => n + item.maxTokens, 0)).toBe(requests[0]!.maxTokens)
+    expect(result!.items.map((item) => item.id)).toContain('pm-language')
+    expect(result!.items.length).toBeLessThanOrEqual(budget.maxItems)
+  },
+)
