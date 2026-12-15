@@ -18,7 +18,7 @@ const migrationPath = path.join(currentDir, 'migrations', '0001_initial.sql')
 
 describe('team database schema', () => {
   it('reserves Team schema v25 for immutable runtime cost settlements', async () => {
-    expect(TEAM_SCHEMA_VERSION).toBe(40)
+    expect(TEAM_SCHEMA_VERSION).toBe(41)
     expect(teamMigrationCatalog.find((migration) => migration.version === 25)).toEqual({
       version: 25,
       name: '0025_runtime_cost_settlement',
@@ -106,7 +106,7 @@ describe('team database schema', () => {
   })
 
   it('reserves Team schema v18 for an independently versioned Memory quality projection', async () => {
-    expect(TEAM_SCHEMA_VERSION).toBe(40)
+    expect(TEAM_SCHEMA_VERSION).toBe(41)
     expect(teamMigrationCatalog.find((migration) => migration.version === 18)).toEqual({
       version: 18,
       name: '0018_agent_memory_projection_quality_version',
@@ -169,7 +169,7 @@ describe('team database schema', () => {
   })
 
   it('retains Team schema v16 as a safe Agent Runtime projection authority', async () => {
-    expect(TEAM_SCHEMA_VERSION).toBe(40)
+    expect(TEAM_SCHEMA_VERSION).toBe(41)
     expect(teamMigrationCatalog.find((migration) => migration.version === 16)).toEqual({
       version: 16,
       name: '0016_agent_runtime_team_projection',
@@ -207,7 +207,7 @@ describe('team database schema', () => {
   })
 
   it('defines the team source-of-truth tables', () => {
-    expect(TEAM_SCHEMA_VERSION).toBe(40)
+    expect(TEAM_SCHEMA_VERSION).toBe(41)
     expect(requiredTeamTableNames).toEqual([
       'team_schema_migrations',
       'schema_meta',
@@ -222,6 +222,7 @@ describe('team database schema', () => {
       'projects',
       'project_members',
       'workflow_runs',
+      'run_collaboration_entries',
       'workflow_nodes',
       'workflow_edges',
       'artifacts',
@@ -385,6 +386,7 @@ describe('team database schema', () => {
   it('keeps the V1.3 v7 baseline migration frozen', async () => {
     const sql = await readFile(migrationPath, 'utf8')
     const v14TableNames = new Set([
+      'run_collaboration_entries',
       'model_call_attempts',
       'model_cost_events',
       'model_budget_continuations',
@@ -548,6 +550,7 @@ describe('team database schema', () => {
       { version: 38, name: '0038_worker_capacity', fileName: '0038_worker_capacity.sql' },
       { version: 39, name: '0039_worker_model_dispatch', fileName: '0039_worker_model_dispatch.sql' },
       { version: 40, name: '0040_worker_model_gateway', fileName: '0040_worker_model_gateway.sql' },
+      { version: 41, name: '0041_run_collaboration', fileName: '0041_run_collaboration.sql' },
     ])
 
     const migrations = await readTeamMigrationCatalog()

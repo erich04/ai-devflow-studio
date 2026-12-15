@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "model": "Local scripted test double",
+  "task": "Add a public export with a regression to a local Studio fixture. No product fix.",
+  "runs": [
+    {
+      "cli": "83273fb0cb422db37979310d4b94490be096a27ee02e4b947b7f6fb15a75f293",
+      "totalMs": 62598,
+      "base": "0ae1cd23c3b68c8ed1113885e02872778a985575",
+      "included": 2698,
+      "input": "d79a56ead5ff6bda6cbe9a5c6cf48c0b061a970c39403cc9d7dafae9f40f5e3d",
+      "replyCount": 6,
+      "files": 2,
+      "delivery": "technical_completed",
+      "public": "passed",
+      "independent": "passed",
+      "revision": "e8530f71c63e77506aa1527c7b56c55a7ddf72a4e4c82977e8fb87e140e3a5b0",
+      "evidence": "5713a949d1c687e47d399a9edbd2a708ca151fa06ec5f4a0b2d9888361b7b1ab"
+    },
+    {
+      "cli": "6c4413b840da8f1d234d0dc8b6287363b6a7fe997dbcd26fecd69e1268b59e49",
+      "totalMs": 44224,
+      "base": "0ae1cd23c3b68c8ed1113885e02872778a985575",
+      "included": 2698,
+      "input": "d79a56ead5ff6bda6cbe9a5c6cf48c0b061a970c39403cc9d7dafae9f40f5e3d",
+      "replyCount": 6,
+      "files": 2,
+      "delivery": "technical_completed",
+      "public": "passed",
+      "independent": "passed",
+      "revision": "a33e45983c576490813f1ed102f35f497422ab6575f434a5ebb609dd0ab26c19",
+      "evidence": "3371f18cbf56565db7734d7ef5fb776bfe4451fbe10a177b1ee0e23acda05046"
+    },
+    {
+      "cli": "6c4413b840da8f1d234d0dc8b6287363b6a7fe997dbcd26fecd69e1268b59e49",
+      "totalMs": 72306,
+      "base": "0ae1cd23c3b68c8ed1113885e02872778a985575",
+      "included": 2698,
+      "input": "d79a56ead5ff6bda6cbe9a5c6cf48c0b061a970c39403cc9d7dafae9f40f5e3d",
+      "replyCount": 6,
+      "files": 2,
+      "delivery": "technical_completed",
+      "public": "passed",
+      "independent": "passed",
+      "revision": "cdb7dc9a33876d4a7c7446cd2975ff553ad85f994136eb2e85c4409e7415f8b2",
+      "evidence": "020bbcbd8548d64196abf08aaecdf17d78d259a756b4ed1c08e35fa6b63aedb0"
+    },
+    {
+      "cli": "83273fb0cb422db37979310d4b94490be096a27ee02e4b947b7f6fb15a75f293",
+      "totalMs": 56180,
+      "base": "0ae1cd23c3b68c8ed1113885e02872778a985575",
+      "included": 2698,
+      "input": "d79a56ead5ff6bda6cbe9a5c6cf48c0b061a970c39403cc9d7dafae9f40f5e3d",
+      "replyCount": 6,
+      "files": 2,
+      "delivery": "technical_completed",
+      "public": "passed",
+      "independent": "passed",
+      "revision": "81f5c125128b89622926b2f181aec559b14168ca69f43d8bcf5a99771423518c",
+      "evidence": "bec20bfdcca2877f0beb2c8dfb8fa97ecc6816edc22a12241f42a11a1ea4c1a9"
+    }
+  ],
+  "strict": {
+    "cli": "33ae38640d39f52a8a3bd70367ebf46cc89348f12477e8614dafdbddc87bed12",
+    "totalMs": 166223,
+    "base": "b0ce4a2b8e3bf2f5fa32c66166c74175a61e39fc",
+    "included": 2739,
+    "input": "fa6d3104bde56615852189c42b52dd4f365c3b1507c40b775203c9d8e28a586d",
+    "replyCount": 6,
+    "files": 2,
+    "delivery": "technical_completed",
+    "public": "passed",
+    "independent": "passed",
+    "revision": "b9e0fb1f7ff61a59b86862b7c3e2df87300b718661e323e0bc2275d491a8cbfb",
+    "evidence": "f13246208e5a1d42c968a5fd2714c34145691f6eaf472c976c805a6ce5d6d908",
+    "regression": {
+      "controls": 2,
+      "newTests": 1,
+      "caseDigest": "14c103359fc2a238e0ee86224a6eeadf86f440ec1dd354db002c2755e2a079d6",
+      "failedBefore": 1,
+      "failuresDigest": "2764b348c1a4adf23c0d94dd297ed60669f5268b44d85f7218c09335fe5e6c3e",
+      "runner": "node",
+      "runs": 4,
+      "selectionDigest": "418a736d0a130ee7ee4ea1d7df85731e51968324910ab4f8297605d18984ccfb",
+      "commandDigest": "1d37425cceb02232c3be9b0a295d5a5723a6d29d778dbc2a2f21abf720f0c394"
+    },
+    "export": {
+      "digest": "a4ddd573eded02fcdb7203a4e2d6d560167ff0325e4ad9e65e1a563b1dba71c8",
+      "files": 2,
+      "gitApplyCheck": true
+    }
+  }
+}

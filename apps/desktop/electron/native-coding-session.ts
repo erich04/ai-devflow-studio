@@ -1,6 +1,7 @@
 import { validateRegressionScope } from './harness/regression-scope'
 import { validateComparisonHistory, type TestComparisonRecord } from './native-coding-regression-history'
-import { validateChildScope } from './native-coding-delegation'
+import { assertAssignment, type Assignment } from './harness/profiles'
+import { childRole, validateChildScope } from './native-coding-delegation'
 import { validateCapacityEvidence, type CodingCapacityEvidence } from './harness/capacity'
 import { validateCodingPlanHistory } from './harness/plan'
 import { isDeepStrictEqual } from 'node:util'
@@ -13,6 +14,7 @@ import type { CodingRevision } from './coding-candidate-workspace'
 import type { CodingDependencyPlan } from './coding-dependency-preparation'
 import type { CodingOperationPermission } from './harness/permissions'
 import type { CodingCompaction } from './native-coding-context'
+import { supportedLanguage, type PrivateLanguage } from './harness/interpreter-checks'
 import { validateIndependentVerification, type IndependentVerificationState } from './native-coding-independent-verification'
 import { validateApprovedCodingTests, type ApprovedCodingVerification } from './native-coding-approved-verification'
 
@@ -20,7 +22,11 @@ export type NativeCodingStatus = 'ready' | 'running' | 'waiting_input' | 'waitin
 export type NativeCodingQuestion = { id: string; toolCallId: string; text: string; options: string[]; objectiveVersion: number }
 /** Saved on a failed attempt before the host waits; the next attempt with `retryOf` re-sends the same step. */
 export type CodingModelRetry = { reason: CodingModelRetryReason; number: number; limit: number; delayMs: number; notBefore: string; retryAfterMs?: number }
-export type CodingModelAttempt = { capacity?: CodingCapacityEvidence; fastTurn?: 'initial' | 'repair'; id: string; operationKey: string; requestDigest: string; step: number; objectiveVersion: number; status: 'started' | 'completed' | 'not_sent' | 'unknown'; createdAt: string; completedAt?: string; usage?: AgentProviderUsage; error?: string; acknowledgedBy?: string; retry?: CodingModelRetry; retryOf?: string }
+export function unresolvedModelAttempt(attempt: CodingModelAttempt) {
+  return attempt.status === 'started' || (attempt.status === 'unknown' && !attempt.acknowledgedBy)
+}
+
+export type CodingModelAttempt = { capacity?: CodingCapacityEvidence; pendingAdmission?: true; unbilledResponse?: true; fastTurn?: 'initial' | 'repair'; id: string; operationKey: string; requestDigest: string; step: number; objectiveVersion: number; status: 'started' | 'completed' | 'not_sent' | 'unknown'; createdAt: string; completedAt?: string; usage?: AgentProviderUsage; error?: string; acknowledgedBy?: string; retry?: CodingModelRetry; retryOf?: string }
 export type CodingMemoryRead = {
   toolCallId: string
   scopeDigest: string
@@ -81,6 +87,8 @@ export type NativeCodingSession = {
     workspaceRoot: string
     testPlan: CodingCommandPlan
     includeNewTests?: true
+    assignment?: Assignment
+    privateLanguage?: PrivateLanguage
     verifyRegression?: true
     testPlanDigest: string
     executionGranted: boolean
@@ -160,9 +168,31 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
   validateNativeHistory(session.transcript, true)
   if (session.independentVerification) validateIndependentVerification(session.independentVerification, previous?.independentVerification)
   else if (previous?.independentVerification) throw new Error('Independent verification history cannot be removed')
+  if (session.binding?.privateLanguage !== undefined && (!supportedLanguage(session.binding.privateLanguage) || session.parent))
+    throw new Error('Invalid private language')
+  if(previous && previous.binding?.privateLanguage !== session.binding?.privateLanguage) throw new Error('Private language cannot change')
+  if (session.independentVerification?.plans.some(plan=>plan.privateLanguage !== session.binding?.privateLanguage)) throw new Error('Private check language changed')
+  if (session.binding?.assignment !== undefined) {
+    if (session.privateAcceptanceFor || session.parent?.role === 'reviewer') throw new Error('Independent checks cannot inherit user agents')
+    assertAssignment(session.binding.assignment, session.parent ? childRole(session.parent) : 'lead')
+  }
+  if (previous && !isDeepStrictEqual(previous.binding?.assignment, session.binding?.assignment)) throw new Error('Agent assignment is immutable')
   if (session.binding?.independentVerificationRequired !== undefined && typeof session.binding.independentVerificationRequired !== 'boolean') throw new Error('Invalid independent verification requirement')
   if (session.operatorDeadlineAt !== undefined && !timestamp(session.operatorDeadlineAt)) throw new Error('Invalid operator wall deadline')
   if (session.binding?.independentVerificationVersion !== undefined && ![2, 3, 4, 5, 6, 7].includes(session.binding.independentVerificationVersion)) throw new Error('Invalid independent verification version')
+  const install = session.binding?.dependencyPlan
+  const priorInputs = previous?.binding?.dependencyPlan?.inputVersion
+  if ((install?.inputVersion !== undefined && ![1, 2].includes(install.inputVersion)) ||
+      (priorInputs !== undefined && priorInputs !== install?.inputVersion))
+    throw new Error('Invalid dependency input version')
+  if (previous && previous.binding?.dependencyPlan?.noInstall !== install?.noInstall)
+    throw new Error('Dependency installation policy cannot change')
+  if (install?.noInstall !== undefined && (install.noInstall !== true || !install.frozen || install.command !== '' ||
+      install.plan !== null || install.storeDirectory || (previous && previous.binding?.dependencyPlan?.inputDigest !== install.inputDigest)))
+    throw new Error('Invalid no-install binding')
+  if (install?.noInstall && !session.binding?.privateLanguage &&
+      session.independentVerification?.plans.some(plan=>!plan.nodeBaseline))
+    throw new Error('No-install Node checks require baseline preflight')
   if (session.binding?.dependencyCacheVersion !== undefined && ![1, 2].includes(session.binding.dependencyCacheVersion)) throw new Error('Invalid dependency cache version')
   if (session.binding?.testInputPolicyVersion !== undefined && session.binding.testInputPolicyVersion !== 1) throw new Error('Invalid test input policy version')
   if (session.binding?.includeNewTests !== undefined && (session.binding.includeNewTests !== true || !session.binding.executionGranted ||
@@ -224,10 +254,17 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
   validateRegressionScope(session, previous)
   const earlierAttempts = new Set<string>()
   for (const attempt of session.attempts) {
+    if (attempt.acknowledgedBy !== undefined && (attempt.status !== 'unknown' || !identifier(attempt.acknowledgedBy)))
+      throw new Error('Invalid model retry authorization')
     if (attempt.capacity !== undefined) {
       validateCapacityEvidence(attempt.capacity)
       if (attempt.capacity.blockedBy) throw new Error('Invalid dispatched coding capacity')
     }
+    if (attempt.pendingAdmission !== undefined && (attempt.pendingAdmission !== true || attempt.status !== 'started' ||
+        attempt.completedAt !== undefined || attempt.usage !== undefined || attempt.error !== undefined || attempt.retry !== undefined))
+      throw new Error('Invalid pending model admission')
+    if (attempt.unbilledResponse !== undefined && (attempt.unbilledResponse !== true || attempt.status !== 'completed' || !attempt.error))
+      throw new Error('Invalid unbilled response')
     if (attempt.fastTurn !== undefined && (attempt.status !== 'completed' || !['initial', 'repair'].includes(attempt.fastTurn) || !session.mode || session.mode === 'agent'))
       throw new Error('Invalid Fast decision')
     if (!identifier(attempt.operationKey) || !digest(attempt.requestDigest) || !natural(attempt.step) || attempt.step < 1 || !natural(attempt.objectiveVersion) || attempt.objectiveVersion < 1 || attempt.objectiveVersion > session.objectiveVersion || !['started', 'completed', 'not_sent', 'unknown'].includes(attempt.status) || !timestamp(attempt.createdAt) ||
@@ -320,8 +357,17 @@ export function parseNativeCodingSession(value: unknown, previous?: NativeCoding
       throw new Error('A rejected coding revision is immutable')
     // A live model attempt acquires its decision phase once, when its reply is accepted.
     // A later restart or usage update must not give back a consumed Fast turn.
+    if (previous.attempts.some((attempt, index) => attempt.acknowledgedBy !== undefined && attempt.acknowledgedBy !== session.attempts[index]?.acknowledgedBy))
+      throw new Error('Model retry authorization is immutable')
     if (previous.attempts.some((attempt, index) => !isDeepStrictEqual(attempt.capacity, session.attempts[index]?.capacity)))
       throw new Error('Coding request capacity changed')
+    // No restored, running or billed attempt can move back behind the transport checkpoint.
+    if (previous.attempts.some((attempt, index) => !attempt.pendingAdmission && session.attempts[index]?.pendingAdmission))
+      throw new Error('Model admission cannot be reverted')
+    if (previous.attempts.some((attempt, index) => attempt.pendingAdmission && !['started', 'not_sent'].includes(session.attempts[index]!.status)))
+      throw new Error('Model response before admission')
+    if (previous.attempts.some((attempt, index) => attempt.status !== 'started' && attempt.unbilledResponse !== session.attempts[index]?.unbilledResponse))
+      throw new Error('Model billing evidence is immutable')
     if (previous.attempts.some((attempt, index) => attempt.status !== 'started' && attempt.fastTurn !== session.attempts[index]?.fastTurn))
       throw new Error('Fast decision is immutable')
     if (['completed', 'cancelled', 'failed'].includes(previous.status)) {

@@ -25,6 +25,7 @@ it('promotes changing assumptions when the same failure persists, without treati
   expect(decideDevelopment(base).next).toBe('implement')
   expect(decideDevelopment({ ...base, writes: 1 }).next).toBe('verify')
   expect(decideDevelopment({ ...base, writes: 1, failure: 'syntax' }).next).toBe('repair_syntax')
+  expect(decideDevelopment({ ...base, writes: 1, failure: 'duplicate_implementation' }).next).toBe('repair_implementation')
   expect(decideDevelopment({ ...base, failure: 'preparation' }).next).toBe('inspect_environment')
   expect(decideDevelopment({ ...base, failure: 'assertion', repeats: 2 }).next).toBe('replan')
   expect(decideDevelopment({ ...base, writes: 1, checked: true }).next).toBe('propose')

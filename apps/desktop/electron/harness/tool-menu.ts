@@ -86,6 +86,7 @@ export function offeredTools(session: NativeCodingSession, tools: ReadOnlyFuncti
     if (key === 'all') for (const g of available) loaded.add(g.key)
     else loaded.add(key)
   }
+  if (session.binding?.assignment?.squad) include('team')
   for (const group of available) if (group.requested.test(request)) include(group.key)
   for (const r of session.toolReceipts) {
     if (r.status !== 'completed' || r.error) continue

@@ -242,7 +242,7 @@ const metadataTools = new Set([
 // The host attaches the turn state to the final tool reply. Rebuilding a
 // location list must preserve scheduling data without carrying arbitrary
 // plan text, paths, memories or diagnostics through the projection.
-function symbolTurnState(state) {
+function publicTurnState(state) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) return {}
   const counters = (object, keys) => {
     const out = {}
@@ -266,6 +266,7 @@ function symbolTurnState(state) {
       'propose',
       'refresh',
       'repair_syntax',
+      'repair_implementation',
       'repair_behavior',
       'inspect_environment',
       'narrow_check',
@@ -279,6 +280,7 @@ function symbolTurnState(state) {
   if (
     [
       'syntax',
+      'duplicate_implementation',
       'assertion',
       'test_design',
       'environment',
@@ -313,7 +315,7 @@ function symbolLocations(name, args, result, allowed, clean, hide, last) {
   const hash = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v)
   if (refs && (!allowed(args.path) || !hash(args.expectedHash) || !positive(args.line) || !positive(args.column)))
     return hide()
-  const runtime = last ? symbolTurnState(result.devflowRuntimeState) : {}
+  const runtime = last ? publicTurnState(result.devflowRuntimeState) : {}
   if (result.available === false) return JSON.stringify({ available: false, ...runtime })
   const { available, revision, entries, nextOffset } = result
   if (
@@ -411,6 +413,20 @@ function scopeToolReplies(messages, directory, hide) {
 
     const result = object(text)
     if (!result) return hide()
+    if (name === 'retry_last_write') {
+      if (
+        !allowed(args.path) ||
+        result.error ||
+        result.denied ||
+        result.executed === false ||
+        !Array.isArray(result.changedPaths) ||
+        result.changedPaths.length !== 1 ||
+        result.changedPaths[0] !== args.path
+      )
+        return hide()
+      const runtime = index === messages.length - 1 ? publicTurnState(result.devflowRuntimeState) : {}
+      return JSON.stringify({ changedPaths: [args.path], ...runtime })
+    }
     if (name === 'find_references' || name === 'find_symbol')
       return symbolLocations(name, args, result, allowed, clean, hide, index === messages.length - 1)
     if (name === 'read_file' || name === 'read_ranges' || name === 'inspect_diff') {

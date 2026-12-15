@@ -2,7 +2,7 @@ import { comparisonRunner } from './harness/regression-scope'
 import { testSelection } from './harness/extra-tests'
 import { cleanComparison, compareFrozenTests } from './native-coding-regression-runner'
 import { finishComparison, settleComparison, visibleComparison } from './native-coding-regression-history'
-import { activeDelegation, childWriteAllowed } from './native-coding-delegation'
+import { activeDelegation, childWriteAllowed, verifiedChildReport } from './native-coding-delegation'
 import { childRunId, prepareChild } from './native-coding-child-session'
 import { currentReviewAuthority, openReviewSource, peerReview, reviewOffer, settleReview } from './native-coding-peer-review'
 import { locateCodingIdentifiers, rankCodingPaths } from './coding-repository-focus'
@@ -20,10 +20,11 @@ import { assessVerification, nativePolicyLabel, parseCodingHarnessCommand, parse
 import type { CodingExecutor, CodingExecutorHarnessResult, CodingExecutorStartInput } from './coding-executor'
 import type { LocalStore } from './local-store'
 import { loadBaseAcceptance, prepareAcceptance, verifyAcceptance } from './acceptance-verification'
-import { createNativeCodingSession, mutateNativeCodingSession, type NativeCodingSession } from './native-coding-session'
+import { createNativeCodingSession, mutateNativeCodingSession, unresolvedModelAttempt, type NativeCodingSession } from './native-coding-session'
 import { NativeCodingLoop } from './native-coding-loop'
 import { createNativeCodingTools } from './native-coding-tools'
 import { CodingCandidateWorkspace, codingDigest, snapshotCodingTree, type CodingRevision } from './coding-candidate-workspace'
+import { verifierExecutable } from './harness/interpreter-checks'
 import { CodingCommandRunner, type CodingCommandPlan, type CodingExecutionProfile } from './coding-command-runner'
 import { codingCommandFeedback } from './coding-command-feedback'
 import { countsAsRepair, ExpiredCodingGrant, holdReview, inconclusiveVerification, interruptionAdvice, resumesReview, retryableVerification } from './harness/verification-outcome'
@@ -33,6 +34,7 @@ import { pendingCodingPermission } from './harness/permissions'
 import { computeSourceTreeDigest } from './source-tree-digest'
 import { captureWorktreeDiff } from './coding-runner'
 import { mergeCodingChild } from './coding-child-merge'
+import { testDelivery } from './harness/instructions'
 import { codingActiveMilliseconds } from './coding-activity-clock'
 import type { CodingLoopTools } from './native-coding-loop'
 import { createCodingExtensions } from './native-coding-extensions'
@@ -67,8 +69,8 @@ function shellPlan(command: string, profile: CodingExecutionProfile): CodingComm
   return codingShellPlan(command, profile)
 }
 
-type HarnessHost = { stageOfflinePackages?: import('./coding-offline-install').StageOfflinePackages; mode?: import('@ai-devflow/shared').NativeCodingMode; store: LocalStore; provider: AgentProvider; root: string; configVersion: number; approvedTests?: ApprovedCodingTests; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; network?: NativeCodingProfile['network']; commandRules?: NativeCodingProfile['commandRules']; changed?: (codingRunId: string) => void; costRecords?(projectId: string): Promise<ModelCostRecord[]> }
-type Harness = CodingExecutor & { settled(codingRunId: string): Promise<void>; shutdown(): Promise<void> }
+type HarnessHost = { acknowledgePendingAdmission?(id: string): boolean; requestLimit?(): { maximum: number; used: number }; stageOfflinePackages?: import('./coding-offline-install').StageOfflinePackages; projectSkillsOnly?: true; noInstall?: true; privateLanguage?: import('./harness/interpreter-checks').PrivateLanguage; assignment?: import('./harness/profiles').Assignment; mode?: import('@ai-devflow/shared').NativeCodingMode; store: LocalStore; provider: AgentProvider; root: string; configVersion: number; approvedTests?: ApprovedCodingTests; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; network?: NativeCodingProfile['network']; commandRules?: NativeCodingProfile['commandRules']; changed?: (codingRunId: string) => void; costRecords?(projectId: string): Promise<ModelCostRecord[]> }
+type Harness = CodingExecutor & { settled(codingRunId: string): Promise<void>; drain(): Promise<void>; shutdown(): Promise<void> }
 const services = new WeakMap<LocalStore, Map<string, Harness>>()
 export async function shutdownNativeCodingHarnesses(store: LocalStore): Promise<void> {
   await Promise.all([...services.get(store)?.values() ?? []].map(service => service.shutdown()))
@@ -82,7 +84,7 @@ export function createNativeCodingHarness(host: HarnessHost): Harness {
   const approvedTests = host.approvedTests ? structuredClone(validateApprovedCodingTests(host.approvedTests)) : undefined
   let cache = services.get(host.store)
   if (!cache) { cache = new Map(); services.set(host.store, cache) }
-  const key = JSON.stringify([host.root, host.configVersion, host.mode, host.provider.id, host.provider.model, host.containerProfile, host.network, host.commandRules, approvedTests?.digest])
+  const key = JSON.stringify([host.root, host.configVersion, host.mode, host.provider.id, host.provider.model, host.containerProfile, host.network, host.commandRules, approvedTests?.digest, host.assignment?.digest, host.privateLanguage, host.noInstall, host.projectSkillsOnly])
   const existing = cache.get(key)
   if (existing) return existing
   const service = createHarnessService({ ...host, ...(approvedTests ? { approvedTests } : {}) }); cache.set(key, service); return service
@@ -144,6 +146,7 @@ function createHarnessService(host: HarnessHost): Harness {
         await core.commands.cancelAll()
       }
       await Promise.all(sessions.map(session => jobs.get(session.codingRunId)))
+      await reconcilePausedRequests(id, async () => {})
     })()
     stopping.set(id, operation)
     void operation.finally(() => { if (stopping.get(id) === operation) stopping.delete(id) }).catch(() => undefined)
@@ -226,6 +229,7 @@ function createHarnessService(host: HarnessHost): Harness {
       includeNewTests: binding.includeNewTests === true,
       ...(session.parent?.role==='reviewer'&&{reviewSource:await openReviewSource(await read(session.parent.codingRunId),session)}),
       ...(memorySearch && { memorySearch }),
+      ...(host.projectSkillsOnly && { projectSkillsOnly:true as const }),
       ...(checkInitialMemory && { checkInitialMemory }),
       ...(concurrentCodingAcceptance(session) ? { beforeSubmission: context => waitForAcceptance(session.codingRunId, context.session.objectiveVersion, context.signal, checkedAuthority) } : {}),
       ...(concurrentCodingAcceptance(session) && binding.dependencyCacheVersion !== undefined && binding.dependencyPlan?.storeDirectory ? {
@@ -273,14 +277,17 @@ function createHarnessService(host: HarnessHost): Harness {
       ...(session.privateAcceptanceFor && binding.dependencyCacheVersion !== undefined && binding.dependencyPlan?.storeDirectory ? {
         prepareIndependentDependencies: async (operationId: string, signal: AbortSignal) => {
           await checkedAuthority()
-          await prepareIndependentDependencies({ workspace, runner: commands, profile: binding.profile, operationId, signal, approvedPlanDigest: binding.dependencyPlan!.digest, dependencyCacheVersion: binding.dependencyCacheVersion ?? 1 })
+          await prepareIndependentDependencies({ workspace, runner: commands, profile: binding.profile, operationId, signal, approvedPlanDigest: binding.dependencyPlan!.digest, dependencyPlan: binding.dependencyPlan!, dependencyCacheVersion: binding.dependencyCacheVersion ?? 1 })
         },
       } : {}),
       ...(concurrentCodingAcceptance(session) ? { prepareIndependentChecksInBackground: (current: NativeCodingSession, signal: AbortSignal) => startAcceptance(current.codingRunId, signal, checkedAuthority).then(() => undefined) } : {}),
       preflightIndependentChecks: async (plan, operationId, signal) => {
         await checkedAuthority()
+        if (plan.privateLanguage !== binding.privateLanguage ||
+            plan.privateLanguage && (!binding.executionGranted || !binding.dependencyPlan))
+          throw new Error('Missing interpreter preflight authorization')
         if (plan.nodeBaseline && (!binding.dependencyPlan || !authorizedNodePreflight(binding))) throw new Error('Missing Node preflight authorization')
-        return preflightIndependentChecks({ plan, workspace, runner: commands, profile: binding.profile, operationId, signal, ...(plan.nodeBaseline && {approvedPlanDigest:binding.dependencyPlan!.digest}), ...(binding.dependencyCacheVersion ? { dependencyCacheVersion: binding.dependencyCacheVersion } : {}) })
+        return preflightIndependentChecks({ plan, ...(binding.dependencyPlan && { dependencyPlan: binding.dependencyPlan }), workspace, runner: commands, profile: binding.profile, operationId, signal, ...((plan.nodeBaseline || plan.privateLanguage) && {approvedPlanDigest:binding.dependencyPlan!.digest}), ...(binding.dependencyCacheVersion ? { dependencyCacheVersion: binding.dependencyCacheVersion } : {}) })
       },
       assertAuthority: checkedAuthority,
       assertMemoryCurrent: current => current.parent || current.privateAcceptanceFor
@@ -295,6 +302,7 @@ function createHarnessService(host: HarnessHost): Harness {
         return [root, ...children, ...authors]
       },
       rootActiveMilliseconds: async () => codingActiveMilliseconds((await read(codingRootRunId(session))).activity),
+      ...(host.requestLimit && { requestLimit: host.requestLimit }),
       rootStepsUsed: async () => { const root = await read(codingRootRunId(session)); return root.rootStepAttempts?.length ?? root.attempts.length },
       reserveRootStep: async attemptId => {
         const rootId = codingRootRunId(session)
@@ -310,8 +318,40 @@ function createHarnessService(host: HarnessHost): Harness {
       } })
     const core = { loop, workspace, commands }; cores.set(session.codingRunId, core); return core
   }
-  const uncertainModel = (session: NativeCodingSession) => session.attempts.some(attempt =>
-    attempt.status === 'started' || (attempt.status === 'unknown' && !attempt.acknowledgedBy))
+  const uncertainModel = (session: NativeCodingSession) => session.attempts.some(unresolvedModelAttempt)
+  const acknowledgeInterrupted = (session: NativeCodingSession, commandId: string) => {
+    for (const attempt of session.attempts) if (unresolvedModelAttempt(attempt)) {
+      if (attempt.pendingAdmission) {
+        if (host.acknowledgePendingAdmission?.(attempt.id)) attempt.usage = { budgetAttemptIds: [attempt.id] }
+        delete attempt.pendingAdmission
+        attempt.status = 'not_sent'
+      } else {
+        attempt.status = 'unknown'
+        attempt.acknowledgedBy = commandId
+      }
+    }
+  }
+  // A legacy pause can have an unacknowledged request on the author, a
+  // delegate, or a private test planner. Rebuild each gate before scheduling.
+  // Delegates have their own retry command. Private workers share the root's.
+  const reconcilePausedRequests = async (id: string, assertAuthority: () => Promise<void>, recovering = false) => {
+    const blocked = new Set<string>()
+    const root = await read(id)
+    const workers = await codingAcceptanceWorkers(host.store, root)
+    const delegates = await Promise.all(root.children.filter(c => c.state === 'active').map(c => read(c.codingRunId)))
+    for (const session of [...delegates, ...workers, root]) {
+      const privatePending = session.id === root.id && workers.some(uncertainModel)
+      if (!privatePending && !uncertainModel(session)) continue
+      if (jobs.has(session.codingRunId) || session.reviewOnResume ||
+          !['paused', 'running', 'ready', 'reconciling'].includes(session.status)) continue
+      if (!recovering && (session.status !== 'paused' || session.writer)) continue
+      const core = await loadCore(session, assertAuthority)
+      if (core.commands.hasActiveCommands) throw new Error('Command still active during model reconciliation')
+      await core.loop.reconcileInterruptedRequest(session, privatePending)
+      blocked.add(session.codingRunId)
+    }
+    return blocked
+  }
   const unresolvedAcceptance = (worker: NativeCodingSession) =>
     worker.attempts.some(attempt => attempt.status === 'unknown' && !attempt.acknowledgedBy) ||
     (uncertainModel(worker) && (worker.status === 'reconciling' || !jobs.has(worker.codingRunId)))
@@ -498,18 +538,7 @@ function createHarnessService(host: HarnessHost): Harness {
         await new Promise((resolve) => setTimeout(resolve, 100))
         child = await read(child.codingRunId)
       }
-      const findings =
-        child.status === 'review'
-          ? child.toolReceipts
-              .filter(
-                (receipt) =>
-                  receipt.name === 'report_findings' &&
-                  receipt.status === 'completed' &&
-                  receipt.objectiveVersion === child.objectiveVersion &&
-                  !receipt.error,
-              )
-              .at(-1)?.result
-          : undefined
+      const findings = verifiedChildReport(child)
       if (findings) {
         const currentDigest = (await workspace.inspect()).digest
         const stale = currentDigest !== child.parent!.baseDigest
@@ -566,6 +595,7 @@ function createHarnessService(host: HarnessHost): Harness {
         child: core.workspace,
         revision,
         expectedParentRevision: String(input.expectedParentRevision),
+        protectedInputs: testDelivery(parent),
         objectiveVersion: parent.objectiveVersion,
         assertWriter: async () => {
           await assertAuthority()
@@ -770,7 +800,7 @@ function createHarnessService(host: HarnessHost): Harness {
       }
       if (command.verifyRegression !== undefined && (command.verifyRegression !== true || !command.includeNewTests ||
           profile.kind !== 'os_sandbox' || profile.network !== 'none' || !comparisonRunner(session.binding!.context.project.testCommand)))
-        throw new Error('回归复现需要离线系统沙箱、明确的 Node 或 Vitest 文件和追加测试授权')
+        throw new Error('回归复现需要离线系统沙箱、明确的 Node、Vitest、unittest 或 Minitest 文件和追加测试授权')
       if (command.includeNewTests && (command.includeNewTests !== true || command.manualValidationPlan || session.parent ||
           session.privateAcceptanceFor || profile.kind !== 'os_sandbox' || !['none','npm_registry'].includes(profile.network) ||
           !testSelection(session.binding!.context.project.testCommand))) throw new Error('新增测试需要保存明确的文件列表，并在受限系统沙箱中运行')
@@ -791,15 +821,15 @@ function createHarnessService(host: HarnessHost): Harness {
         throw new Error('输入排除规则已更新，未启动任务。请重新核对快照和现有改动，再授权执行。')
       }
       if (input.digest !== previousInput?.digest) throw new Error('Input files changed after the authorization was presented; start a fresh run with the new baseline')
-      const dependencyPlan = await codingDependencyPlan(session.binding!.context.workspace.worktreePath, profile, input.excludedPaths, codingDependencyCacheOptions(session.binding!.dependencyCacheVersion))
+      const dependencyPlan = await codingDependencyPlan(session.binding!.context.workspace.worktreePath, profile, input.excludedPaths, codingDependencyCacheOptions(session.binding!.dependencyCacheVersion, session.binding!.dependencyPlan, input.digest))
       if (dependencyPlan.inputDigest !== session.binding!.dependencyPlan?.inputDigest || dependencyPlan.command !== session.binding!.dependencyPlan?.command) throw new Error('Dependency plan changed since execution was presented')
       const fixedTests = session.binding!.approvedVerification?.tests
       const approvedPlan = fixedTests ? approvedCodingTestCommand(fixedTests, profile, '.devflow-approved-result.json') : undefined
-      // A generated Node or Vitest check always launches Node directly.
+      // Generated checks launch the language runtime directly.
       // Reject a blanket denial before paying for any acceptance drafts.
       // The exact command (including its generated path) is checked at launch.
       const verifier = session.binding!.independentVerificationRequired && !command.manualValidationPlan && !fixedTests
-        ? { executable: 'node', args: [] } : undefined
+        ? { executable: verifierExecutable(session.binding!.privateLanguage), args: [] } : undefined
       for (const plan of [shellPlan(session.binding!.context.project.testCommand, profile), dependencyPlan.plan, approvedPlan, verifier].filter(Boolean)) {
         if (decideCodingCommand({ rules: session.binding!.permissionPolicy?.rules ?? [], mode: 'ask', sandboxed: profile.kind !== 'trusted_local', executable: plan!.executable, args: plan!.args }) === 'deny') throw new Error('Initial test or dependency plan conflicts with a deny rule')
       }
@@ -839,7 +869,7 @@ function createHarnessService(host: HarnessHost): Harness {
         verifications.set(id, controller)
         try {
           await prepareIndependentDependencies({ workspace: core.workspace, runner: core.commands, profile,
-            operationId: `${session.id}:approved-baseline:${command.commandId}`, approvedPlanDigest: dependencyPlan.digest, signal: controller.signal, dependencyCacheVersion: session.binding!.dependencyCacheVersion ?? 1 })
+            operationId: `${session.id}:approved-baseline:${command.commandId}`, approvedPlanDigest: dependencyPlan.digest, dependencyPlan, signal: controller.signal, dependencyCacheVersion: session.binding!.dependencyCacheVersion ?? 1 })
           controller.signal.throwIfAborted()
           await assertAuthority()
         } catch (error) {
@@ -1030,15 +1060,13 @@ function createHarnessService(host: HarnessHost): Harness {
           if (jobs.has(worker.codingRunId) || worker.writer || privateCore.commands.hasActiveCommands) throw new Error('Private acceptance has not stopped')
         }
         for (const worker of workers.filter(uncertainModel)) await mutate(worker.codingRunId, draft => {
-          for (const attempt of draft.attempts) if (attempt.status === 'started' || attempt.status === 'unknown') {
-            attempt.status = 'unknown'; attempt.acknowledgedBy = command.commandId
-          }
+          acknowledgeInterrupted(draft, command.commandId)
           const current = draft.privateAcceptanceFor!.objectiveVersion === session.objectiveVersion && draft.privateAcceptanceFor!.sourceDigest === independentCheckSourceDigest(session)
           draft.status = current ? 'ready' : 'paused'
           draft.pauseReason = current ? 'human_authorized_new_attempt' : 'source_superseded'
         })
         await mutate(id, draft => {
-          for (const attempt of draft.attempts) if (attempt.status === 'started' || attempt.status === 'unknown') { attempt.status = 'unknown'; attempt.acknowledgedBy = command.commandId }
+          acknowledgeInterrupted(draft, command.commandId)
           draft.status = 'ready'; draft.pauseReason = 'human_authorized_new_attempt'
           draft.commands.push({ id: command.commandId, digest: fingerprint })
         })
@@ -1106,7 +1134,7 @@ function createHarnessService(host: HarnessHost): Harness {
             await mutate(id, draft => { draft.status = 'verifying' })
             const bundle = examples ? await prepareAcceptance(examples.base, directory) : undefined
             const publicVerification = async (): Promise<CodingVerificationResult> => {
-              const dependencies = await codingDependencyPlan(directory, session.binding!.profile, revision.base.excludedPaths, codingDependencyCacheOptions(session.binding!.dependencyCacheVersion))
+              const dependencies = await codingDependencyPlan(directory, session.binding!.profile, revision.base.excludedPaths, codingDependencyCacheOptions(session.binding!.dependencyCacheVersion, session.binding!.dependencyPlan, revision.base))
               if (revision.testPlanDigest !== codingDigest(JSON.stringify({ testPlan: session.binding!.testPlanDigest, dependencies: dependencies.digest }))) throw new Error('Frozen verification plan changed')
               await restoreCodingDependencySeed({ workspace: core.workspace, directory, plan: dependencies, signal: verificationController.signal })
               await prepareCodingDependencies({ directory, profile: session.binding!.profile, excludedPaths: revision.base.excludedPaths, runner: core.commands, operationId: `${session.id}:verify:${command.commandId}`, plan: dependencies, signal: verificationController.signal, final: true })
@@ -1132,7 +1160,7 @@ function createHarnessService(host: HarnessHost): Harness {
               // both outcomes, including on failure, before deciding delivery.
               const [publicResult, fixedResult] = await Promise.allSettled([
                 publicVerification(),
-                runApprovedCodingVerification({ approved, workspace: core.workspace, revision, runner: core.commands,
+                runApprovedCodingVerification({ approved, workspace: core.workspace, revision, runner: core.commands, ...(session.binding!.dependencyPlan && { dependencyPlan: session.binding!.dependencyPlan }),
                   profile: session.binding!.profile, operationId: `${session.id}:verify:${command.commandId}`, signal: verificationController.signal, dependencyCacheVersion: session.binding!.dependencyCacheVersion ?? 1 }),
               ])
               if (publicResult.status === 'rejected') throw publicResult.reason
@@ -1202,7 +1230,10 @@ function createHarnessService(host: HarnessHost): Harness {
         })
         if ((await read(id)).status === 'ready') schedule(id, assertAuthority)
       } else throw new Error('This coding permission is not pending')
-      if (command.type === 'pause') await stopChildren(session, false, assertAuthority)
+      if (command.type === 'pause') {
+        await stopChildren(session, false, assertAuthority)
+        await reconcilePausedRequests(id, assertAuthority)
+      }
       const current = await read(id)
       if (!current.commands.some(item => item.id === command.commandId)) await mutate(id, draft => { draft.commands.push({ id: command.commandId, digest: fingerprint }) })
     }
@@ -1223,9 +1254,15 @@ function createHarnessService(host: HarnessHost): Harness {
         localProjectId: context.project.id, providerId: host.provider.id, model: host.provider.model, objective: context.userInstruction, now: new Date().toISOString() })
       session.mode = host.mode ?? 'agent'
       const profile: CodingExecutionProfile = { kind: 'os_sandbox', network: 'none' }
-      const dependencyPlan = await codingDependencyPlan(context.workspace.worktreePath, profile, codingExcludedPaths, codingDependencyCacheOptions(2))
+      if (host.noInstall) {
+        const required = host.privateLanguage === 'python' ? 'unittest' : host.privateLanguage ?? 'node'
+        const engine = testSelection(context.project.testCommand)?.runner
+        if (host.approvedTests || (engine === 'minitest' ? 'ruby' : engine) !== required)
+          throw new Error('--no-install requires explicit node --test files or a built-in language suite')
+      }
+      const dependencyPlan = await codingDependencyPlan(context.workspace.worktreePath, profile, codingExcludedPaths, codingDependencyCacheOptions(2, host))
       const testPlan = codingCommandWithDependencyCache(shellPlan(context.project.testCommand, profile), dependencyPlan)
-      session.binding = { permissionPolicy: { version: 1, mode: 'ask', rules: parseCodingCommandRules(host.commandRules ?? []) }, request: input.request, context, workspaceRoot: path.join(host.root, codingDigest(session.id)), profile, testPlan, testPlanDigest: codingDigest(JSON.stringify(testPlan)), executionGranted: false, dependencyCacheVersion: 2, dependencyPlan }
+      session.binding = { ...(host.privateLanguage && {privateLanguage:host.privateLanguage}), ...(host.assignment && {assignment:structuredClone(host.assignment)}), permissionPolicy: { version: 1, mode: 'ask', rules: parseCodingCommandRules(host.commandRules ?? []) }, request: input.request, context, workspaceRoot: path.join(host.root, codingDigest(session.id)), profile, testPlan, testPlanDigest: codingDigest(JSON.stringify(testPlan)), executionGranted: false, dependencyCacheVersion: 2, dependencyPlan }
       session.binding.input = await inspectCodingInput(context.workspace.worktreePath, context.workspace.baseCommitSha)
       session.binding.testInputPolicyVersion = 1
       session.binding.independentVerificationRequired = true
@@ -1327,7 +1364,9 @@ function createHarnessService(host: HarnessHost): Harness {
           } else if (completed || recovery.status === 'delivery_conflict') await mutate(codingRun.id, draft => { draft.status = 'delivery_conflict'; draft.pauseReason = 'delivery_reconciliation_required' })
           else if (['applying', 'verifying'].includes(session.status)) await mutate(codingRun.id, draft => { draft.status = 'paused'; draft.pauseReason = 'delivery_restored_after_restart' })
           else {
-            for (const child of children) if (['ready', 'running', 'reconciling'].includes(child.status)) schedule(child.codingRunId, assertAuthority)
+            const blocked = await reconcilePausedRequests(codingRun.id, assertAuthority, true)
+            if (blocked.has(codingRun.id)) return result(codingRun.id)
+            for (const child of children) if (!blocked.has(child.codingRunId) && ['ready', 'running', 'reconciling'].includes(child.status)) schedule(child.codingRunId, assertAuthority)
             if (session.status === 'waiting_task' && session.pauseReason?.startsWith('child:')) {
               const child = await read(session.pauseReason.slice(6))
               if (['review', 'paused', 'cancelled', 'failed', 'reconciling'].includes(child.status)) await wakeForChild(codingRun.id, child)
@@ -1338,6 +1377,10 @@ function createHarnessService(host: HarnessHost): Harness {
         return result(codingRun.id)
       } },
     async settled(id) { while (jobs.has(id)) await jobs.get(id) },
+    // In a dedicated CLI service every in-memory job belongs to this run.
+    // A child may reschedule the lead as it exits. A stale "running" checkpoint
+    // left by another process has no job and requires explicit recovery.
+    async drain() { while (jobs.size) await Promise.all([...jobs.values()]) },
     async shutdown() {
       shuttingDown = true
       for (const timer of budgetTimers.values()) clearTimeout(timer)

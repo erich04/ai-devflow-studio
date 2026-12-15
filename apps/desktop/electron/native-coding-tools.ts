@@ -1,6 +1,9 @@
+import { retryWrite, directEdits } from './harness/file-edits'
+import { requireContributions } from './harness/squad'
 import { codingToolOutput, sourceDiff, sourceLines, sourceSearchPage } from './harness/source-redaction'
 import { reviewRewrite } from './harness/rewrite-review'
 import { applyExactPatch, CodingEditPreconditionError, patchFields, type Patch } from './harness/exact-patch'
+import { retryWriteDescription, retryContentHint, resolveRetryWrite } from './harness/rejected-write'
 import { directoryPageSize, menuTool, toolMenu } from './harness/tool-menu'
 import { inspectFrozenChange, reviewFinding, type ReviewSource } from './native-coding-peer-review'
 import { codingReviewVerdicts } from '@ai-devflow/shared'
@@ -16,7 +19,7 @@ import { extendedTestPlan } from './harness/extra-tests'
 import { privateCodingInput, excludedCodingInput } from './harness/input-policy'
 import { createAgentRuntime, resumeAgentRuntime, requestAgentAction, validateNativeToolValue, redactSensitiveValue, type AgentRuntimeScope, type NativeToolDefinition, type NativeToolJsonSchema } from '@ai-devflow/shared'
 import { createNativeToolRegistry, digestNativeToolValue, NativeToolExecutionError, type NativeToolRegistration } from './native-tool-registry'
-import { CodingCandidateWorkspace, atomicCodingFile, codingDigest, codingFilePath, codingRelativePath, codingManifestChanges, snapshotCodingTree } from './coding-candidate-workspace'
+import { CodingCandidateWorkspace, atomicCodingFile, codingDigest, isBinaryContent, codingFilePath, codingRelativePath, codingManifestChanges, snapshotCodingTree } from './coding-candidate-workspace'
 import { CodingCommandRunner, type CodingCommandPlan, type CodingCommandReceipt } from './coding-command-runner'
 import type { LocalStore } from './local-store'
 import { mutateNativeCodingSession, type CodingToolReceipt } from './native-coding-session'
@@ -27,16 +30,17 @@ import { codingTestInputUpdate, codingTestInputPermissionDetails, visibleTestSco
 import { requireCodingPermission } from './harness/permissions'
 import { codingMatchingLines, queryCodingSymbols } from './coding-repository-query'
 import { testDelivery } from './harness/instructions'
+import { protectedChanges } from './harness/deliverables'
 import { reconcileComparison } from './harness/regression-proof'
 import { prepareComparison, verifiedComparison, type PreparedComparison } from './harness/submission-comparison'
 import { checkProtectedEdits, inspectProposal, ProposalRepair } from './harness/proposal'
 import { nearbyLines } from './harness/nearby-lines'
-import { editReference, expectedFileDigest } from './harness/edit-reference'
+import { editReference, expectedFileDigest, patchReference, retryEditReference } from './harness/edit-reference'
 import { baselineCallWarning } from './harness/baseline-calls'
 import { publicEntryPoints } from './harness/entry-points'
 import { suggestReadingRanges } from './harness/reading-ranges'
 import { initialImpact, traceImpact } from './harness/impact'
-import { codingSourceDiagnostics } from './coding-source-diagnostics'
+import { reviewCodingChange } from './coding-source-diagnostics'
 import { codingExtensionNames, type createCodingExtensions } from './native-coding-extensions'
 
 // Keep process identities, host paths, arguments and private recovery details
@@ -90,14 +94,14 @@ const builtinDefinitions = [
   definition('read_file', '从仓库根目录读取相对路径，如 README.md 或 src/index.ts，不加 ./、绝对路径或工作区前缀。按行读取文本，默认 100 行，最多 400 行；用 nextLine 续读，也可将 suggestedRanges 传给 read_ranges 核对未读段。返回 hash 和简短的 editRef 供编辑校验；二进制不冒充文本。persisted-output 的 path 可直接读取，用 nextOffset 续读超长行。', { path: string(1000), startLine: integer(10000000), limit: integer(400), offset: integer(100000000) }, ['path']),
   definition('read_ranges', '使用仓库相对路径（无 ./ 或工作区前缀），一次读取同一文件的多组行范围，返回 hash 和 editRef。', { path: string(1000), ranges: { type: 'array', maxItems: 16, items: { type: 'object', properties: { startLine: integer(10000000), limit: integer(400) }, required: ['startLine', 'limit'], additionalProperties: false } } }, ['path', 'ranges']),
   definition('search_text', '检索文字（默认）或 regex=true 的正则。glob 按仓库相对路径匹配，**/*.ts 包含子目录；单页最多 30 个命中，内容过长时按完整命中提前分页，每行展示最多 500 字，返回总数、扫描范围及 nextOffset。完整内容用 read_file 读取。', { query: string(2000), regex: { type: 'boolean' }, contextLines: integer(5), glob: string(1000), offset: integer(200000), limit: integer(200) }, ['query']),
-  definition('trace_impact', '根据已读 JS/TS 文件的哈希查找依赖、引用方及关联测试。返回相对导入的文件、行号和哈希。用 read_ranges 核对实际调用。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash']),
+  definition('trace_impact', '根据已读 JS/TS、Python 或 Ruby 文件的哈希查找依赖、引用方及关联测试。返回静态导入线索、行号和哈希。用 read_ranges 核对实际调用。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash']),
   definition('find_symbol', '查询带版本的 TypeScript/JavaScript 语义索引；其他语言会说明不可用。', { query: string(500), offset: integer(200000), limit: integer(100) }, ['query']),
   definition('find_references', '按已读文件摘要及行列定位 TypeScript/JavaScript 符号引用。', { path: string(1000), expectedHash: string(64), line: integer(10000000), column: integer(10000000), offset: integer(200000), limit: integer(100) }, ['path', 'expectedHash', 'line', 'column']),
   definition('repo_status', '读取当前候选的真实内容身份和变化。', {}, []),
   definition('memory_search', '按需查询当前项目中与实现有关的历史决定，优先用文件中读到的准确名称或标识符查询。单独查询驼峰、下划线或点分键时只返回完整同名结果，想了解相关决定请用自然语言。每次 1 到 8 条，默认 4 条，每个根任务最多 4 次。只传问题，勿传凭证或源文件。结果仅作背景。', { query: string(500), limit: { type:'integer', minimum:1, maximum:8 } }, ['query']),
   definition('read_history', '按 toolCallId 查折叠前的原始返回，或按 messageIndex 查摘要中的原消息序号（从 0 开始），二选一。已知标识符、关键字或报错时优先传 needle（原始字面量，区分大小写），不要从头翻页。默认共 480 字，content 与 moreMatches 最多显示三处，nextMatchOffset 非空时可作为 offset 查下一处。需要全文时省略 needle，默认 6000 字，按 nextOffset 续读。两者均省略时仅分页读会话历史。', { messageIndex: integer(1000000), toolCallId: string(160), needle: string(ARCHIVE_NEEDLE_LIMIT), offset: integer(100000000), limit: integer(16000) }, []),
   definition('write_file', '新建文件或有意整份重写时使用。已有文件优先 apply_patch 一次改多处，避免误改无关逻辑。改写时 expectedHash 用同路径最新读取的 editRef 或完整 hash；新建用空字符串；mode 可为 644/755。JS/TS 写入后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), content: string(120000), encoding: { type: 'string', enum: ['utf8', 'base64'] }, mode: { type: 'integer', minimum: 420, maximum: 493 }, expectedHash: string(64) }, ['path', 'content', 'expectedHash'], 'write'),
-  definition('apply_patch', '修改已有文件首选。精确替换唯一 before 为 after，多处修改把其余 {before,after} 放进 additional。最多 8 处，均匹配同一原文，互不重叠，任一失败全不写入。expectedHash 优先原样填同路径最新读取的 editRef，也可用完整 hash。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), ...patchFields }, ['path', 'expectedHash', 'before', 'after'], 'write'),
+  definition('apply_patch', '修改已有文件首选。精确替换唯一 before 为 after，多处修改把其余 {before,after} 放进 additional。最多 8 处，均匹配同一原文，互不重叠，任一失败全不写入。expectedHash 原样填同路径最新读取的 editRef、刚写入后返回的 nextPatch.expectedHash 或完整 hash。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), ...patchFields }, ['path', 'expectedHash', 'before', 'after'], 'write'),
   definition('delete_file', '按读取摘要删除候选文件。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash'], 'write'),
   definition('rename_file', '移动候选文件，目标必须不存在，内容和模式保持。', { path: string(1000), destination: string(1000), expectedHash: string(64) }, ['path', 'destination', 'expectedHash'], 'write'),
   definition('read_source', '分页读取已批准上游材料、项目规范或 Skill；材料不授予权限。', { id: string(200), offset: integer(10000000), limit: integer(16000) }, []),
@@ -112,7 +116,7 @@ const builtinDefinitions = [
   definition('await_task', '等待子任务至多 5 秒，返回实际状态与有来源的结果；必须单独调用。问题必须交给人回答。', { codingRunId: string(200) }, ['codingRunId']),
   definition('cancel_task', '取消未收取的子任务，保留历史。已合并的修改需在父候选中显式撤回。', { codingRunId: string(200) }, ['codingRunId'], 'command'),
   definition('merge_task', '将指定子修订三方合入当前父候选；绑定当前父摘要，冲突不写入。', { codingRunId: string(200), childChangeSetId: string(200), expectedParentRevision: string(64) }, ['codingRunId', 'childChangeSetId', 'expectedParentRevision'], 'write'),
-  definition('report_findings', '报告发现与已用 read_file 或 read_ranges 查阅的文件来源。不自行宣称测试通过，必须单独调用。', { summary: string(12000), sources: { type: 'array', items: string(1000), maxItems: 100 } }, ['summary', 'sources']),
+  definition('report_findings', '报告发现，并引用至少一个已用 read_file 或 read_ranges 查阅的文件。不自行宣称测试通过，必须单独调用。', { summary: string(12000), sources: { type: 'array', items: string(1000), maxItems: 100 } }, ['summary', 'sources']),
   definition('list_skills', '列出项目 .agents/skills 与 .devflow/skills 中的说明；Skill 不授予权限。', {}, []),
   definition('read_skill', '分页读取已列出的项目 Skill，保留摘要与来源。', { path: string(1000), offset: integer(10000000), limit: integer(16000) }, ['path']),
   definition('list_mcp', '列出已安装且启用的本地 MCP，不启动程序。', {}, []),
@@ -127,7 +131,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   includeNewTests?: boolean;
   checkInitialMemory?: (content: string, start: number, path: string, whole: boolean) => { kind:string; lines:number[]; warning:string } | undefined;
   child?: ChildScope; reviewSource?: ReviewSource;
-  extensions?: ReturnType<typeof createCodingExtensions>;
+  extensions?: ReturnType<typeof createCodingExtensions>; projectSkillsOnly?: true;
   memorySearch?(input: Record<string, unknown>, context: Parameters<CodingLoopTools['execute']>[2]): Promise<unknown>;
   beforeSubmission?(context: Parameters<CodingLoopTools['execute']>[2]): Promise<void>;
   beforeTestPreparation?(context: Parameters<CodingLoopTools['execute']>[2], dependencyPlanDigest: string): Promise<void>;
@@ -143,12 +147,21 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   const safeResolution = (resolution: Awaited<ReturnType<NonNullable<CodingLoopTools['reconcile']>>>) => resolution.state === 'completed' ? completedResult(resolution.result) : resolution
   const delegationNames = ['delegate_task', 'await_task', 'cancel_task', 'merge_task']
   const definitions = builtinDefinitions.filter((item) => {
+    // The detached CLI has a per-run store without a document provider or
+    // installed MCP servers. Keep project Skill discovery and its authority.
+    if (host.projectSkillsOnly && codingExtensionNames.includes(item.id) &&
+        !['list_skills','read_skill'].includes(item.id)) return false
     if (host.child) return childToolAllowed(host.child, item.id)
     if (item.id === 'memory_search') return Boolean(host.memorySearch)
     if (codingExtensionNames.includes(item.id)) return Boolean(host.extensions)
     if (delegationNames.includes(item.id)) return Boolean(host.delegation)
     return item.id !== 'report_findings'
   })
+  if (!host.child && host.authority.allowCandidateEdits && definitions.some(item => item.id === 'write_file')) {
+    definitions.push(definition(retryWrite, retryWriteDescription, {
+      path: string(1000), expectedHash: string(64), contentRef: string(18),
+    }, ['path', 'expectedHash', 'contentRef'], 'write'))
+  }
   const preferPlan = !host.child && host.includeNewTests === true
   if (preferPlan) {
     const index = definitions.findIndex(item => item.id === 'run_test_plan')
@@ -206,12 +219,16 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       if (edit.afterHash === null) await workspace.remove(edit.path, edit.beforeHash!)
       else await workspace.write(edit.path, edit.encoding === 'base64' ? Buffer.from(edit.content!, 'base64') : edit.content!, edit.beforeHash, edit.mode)
     }
-    const sourceDiagnostics = effect.edits.flatMap(edit => {
-      if (edit.afterHash === null) return []
+    const reviews = []
+    for (const edit of effect.edits) {
+      if (edit.afterHash === null) continue
       const bytes = edit.encoding === 'base64' ? Buffer.from(edit.content!, 'base64') : Buffer.from(edit.content!)
-      const diagnostic = codingSourceDiagnostics(edit.path, bytes, edit.afterHash)
-      return diagnostic ? [diagnostic] : []
-    })
+      const before = workspace.identity.base.files.find(file => file.path === edit.path)
+      reviews.push(await reviewCodingChange(edit.path, bytes, edit.afterHash, before,
+        hash => workspace.blob(hash).catch(() => undefined)))
+    }
+    const sourceDiagnostics = reviews.flatMap(r => r.syntax ? [r.syntax] : [])
+    const duplicateMethods = reviews.flatMap(r => r.duplicate ? [r.duplicate] : [])
     // Compare durable before/after values. During crash recovery a real edit
     // may already be on disk, while an identical rewrite never changed it.
     const changedPaths = effect.edits.filter(edit =>
@@ -223,7 +240,17 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       { files: workspace.identity.base.files, blob: hash => workspace.blob(hash) },
       current.files, file => workspace.read(file), readable, changedPaths,
     ).catch(() => undefined)
-    effect.result = { changedPaths, revision: current.digest, ...(sourceDiagnostics.length ? { sourceDiagnostics } : {}), ...(baselineCalls && { baselineCalls }), ...(effect.reviewRewrite && { reviewRewrite: effect.reviewRewrite }) }
+    const edit = effect.edits.length === 1 && changedPaths.length === 1 ? effect.edits[0] : undefined
+    const nextPatch = edit?.afterHash && edit.encoding !== 'base64' &&
+      current.files.some(file => file.path === edit.path && file.hash === edit.afterHash && file.mode === edit.mode)
+      ? { hash: edit.afterHash, expectedHash: patchReference(
+          { id: host.sessionId, objectiveVersion: effect.objectiveVersion }, edit.path, edit.afterHash,
+        ) }
+      : undefined
+    effect.result = { changedPaths, revision: current.digest, ...(nextPatch && { nextPatch }),
+      ...(!changedPaths.length && { unchanged: 'No file changed. Content and mode were identical. Do not repeat the edit. Check the failing case and compare the current file with the intended change.' }),
+      ...(duplicateMethods.length ? { duplicateMethods } : {}),
+      ...(sourceDiagnostics.length ? { sourceDiagnostics } : {}), ...(baselineCalls && { baselineCalls }), ...(effect.reviewRewrite && { reviewRewrite: effect.reviewRewrite }) }
     await saveEffect(effect); return effect.result
   }
   // Reads of one group run at the same time, so each handler finds its own call by the action id.
@@ -255,6 +282,12 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           if (error instanceof Error) context.safeFailure = error
           throw error
         }
+      }
+      if (!Array.isArray(input.sources) || !input.sources.length || typeof input.summary !== 'string' || !input.summary.trim()) {
+        context.safeFailure = new Error(
+          'Cite at least one file you inspected using read_file or read_ranges and give a concrete summary.',
+        )
+        throw context.safeFailure
       }
       const sources = []
       for (const relative of new Set(input.sources as string[])) {
@@ -292,7 +325,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       let after: Awaited<ReturnType<typeof workspace.read>> | undefined
       try { after = await workspace.read(relative) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
       const beforeBytes = before ? await workspace.blob(before.hash) : Buffer.alloc(0), afterBytes = after?.bytes ?? Buffer.alloc(0)
-      if (beforeBytes.includes(0) || afterBytes.includes(0)) return { path: relative, binary: true, beforeHash: before?.hash, afterHash: after?.hash, beforeBytes: beforeBytes.length, afterBytes: afterBytes.length }
+      if (isBinaryContent(beforeBytes) || isBinaryContent(afterBytes)) return { path: relative, binary: true, beforeHash: before?.hash, afterHash: after?.hash, beforeBytes: beforeBytes.length, afterBytes: afterBytes.length }
       return sourceDiff(relative, before, after, beforeBytes.toString('utf8'), afterBytes.toString('utf8'), offset, Math.min(limit, 16000))
     }
     if (name === 'memory_search' && host.memorySearch && !host.child) return host.memorySearch(input, ctx)
@@ -338,7 +371,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           context.safeFailure = new Error('File unavailable. Check the exact name and spelling relative to the repository root before retrying.')
         throw error
       })
-      if (file.bytes.includes(0)) return { path: relative, hash: file.hash, binary: true, bytes: file.bytes.length }
+      if (isBinaryContent(file.bytes)) return { path: relative, hash: file.hash, binary: true, bytes: file.bytes.length }
       const text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes), lines = sourceLines(text), start = Math.max(1, Number(input.startLine ?? 1))
       const count = Math.min(limit, 400)
       const editRef = editReference(ctx.session, relative, file.hash)
@@ -358,18 +391,30 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       return { path: relative, editRef, hash: file.hash, mode: file.mode, startLine: start, content, ...(impact && { impact }),
         ...(suggestedRanges.length && { suggestedRanges }), ...(initialMemoryCheck && { initialMemoryCheck }), nextLine: start - 1 + count < lines.length ? start + count : null, revision: (await workspace.inspectCached()).digest }
     }
-    if (['write_file', 'apply_patch', 'delete_file', 'rename_file'].includes(name)) {
+    if (directEdits.has(name)) {
       const relative = String(input.path); readable(relative)
       if (host.child && !childWriteAllowed(host.child, relative, workspace.identity.base)) {
         context.safeFailure = new Error(outsideDelegation)
         throw context.safeFailure
       }
-      const beforeHash = expectedFileDigest(ctx.session, name, relative, String(input.expectedHash)) || null
+      const isBaselinePath = () => workspace.identity.base.files.some(file => file.path === relative)
+      if (name === retryWrite && isBaselinePath()) throw new CodingEditPreconditionError('retry_unavailable')
+      const retry = name === retryWrite ? resolveRetryWrite(ctx.session, ctx.operationId, input) : undefined
+      const beforeHash = retry?.hash ?? (expectedFileDigest(ctx.session, name, relative, String(input.expectedHash)) || null)
       const currentHash = await fileHash(relative)
-      if (currentHash !== beforeHash) throw new CodingEditPreconditionError('hash', currentHash)
+      const mismatch = (hash: string | null) => {
+        const retryRef = retryEditReference(ctx.session, name, input, hash)
+        const newFile = name === 'write_file' && !isBaselinePath()
+        return new CodingEditPreconditionError({
+          currentHash: hash, retryRef,
+          contentRef: newFile ? retryContentHint(ctx.session, ctx.operationId, hash, retryRef) : undefined,
+          newPath: hash === null && newFile,
+        })
+      }
+      if (currentHash !== beforeHash) throw mismatch(currentHash)
       const existing = beforeHash ? await workspace.read(relative) : null
-      if (existing && existing.hash !== beforeHash) throw new CodingEditPreconditionError('hash', existing.hash)
-      let content = String(input.content ?? '')
+      if (existing && existing.hash !== beforeHash) throw mismatch(existing.hash)
+      let content = retry?.content ?? String(input.content ?? '')
       if (name === 'apply_patch') {
         if (!existing) throw new CodingEditPreconditionError('empty')
         content = applyExactPatch(existing.bytes, input as Patch)
@@ -389,16 +434,26 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         if (await fileHash(destination) !== null) throw new Error('Rename destination exists')
         edits.unshift({ path: destination, beforeHash: null, beforeMode: null, afterHash: existing.hash, content: existing.bytes.toString('base64'), encoding: 'base64', mode: existing.mode })
       }
+      const delivery = testDelivery(ctx.session)
+      const protectedPaths = protectedChanges(delivery, workspace.identity.base, edits.map(edit => ({
+        path: edit.path, after: edit.afterHash === null ? null : { hash: edit.afterHash, mode: edit.mode },
+      })))
+      if (protectedPaths.length) {
+        const instruction = delivery.existing
+          ? 'Keep the original test inputs intact. For new coverage, write a separate test file with expectedHash="".'
+          : 'Keep the requested files intact. Ask for clarification if the task requires changing them.'
+        throw new ProposalRepair('preserve_requested_inputs: This edit would change a file the user asked to preserve. No edit was applied. ' + instruction)
+      }
       await mkdir(path.join(workspace.root, 'effects'), { recursive: true, mode: 0o700 })
       const effect: Effect = { id: ctx.operationId, objectiveVersion: ctx.session.objectiveVersion, inputDigest: codingDigest(JSON.stringify(input)), edits }
-      if (name === 'write_file' && existing && input.encoding !== 'base64') effect.reviewRewrite = reviewRewrite(existing.bytes, bytes)
+      if ((name === 'write_file' || name === retryWrite) && existing && input.encoding !== 'base64') effect.reviewRewrite = reviewRewrite(existing.bytes, bytes)
       await saveEffect(effect); return finishEffect(effect, signal)
     }
     if (name === 'run_command' || name === 'run_test_plan') {
       if ((name === 'run_test_plan' || input.planIndex === 0) && ctx.session.binding?.manualValidationPlan) throw new Error('本任务使用事先选择的人工验收；没有自动测试计划。额外命令需要单独授权，其结果不替代人工验收。')
       let plan = commandPlan(name === 'run_test_plan' ? { planIndex: 0 } : input)
       if (name === 'run_test_plan' || input.planIndex === 0) {
-        const dependencies = await codingDependencyPlan(workspace.candidatePath, plan.profile, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(ctx.session.binding?.dependencyCacheVersion))
+        const dependencies = await codingDependencyPlan(workspace.candidatePath, plan.profile, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(ctx.session.binding?.dependencyCacheVersion, ctx.session.binding?.dependencyPlan, workspace.identity.base))
         await restoreCodingDependencySeed({ workspace, directory: workspace.candidatePath, plan: dependencies, signal: ctx.signal })
         plan = codingCommandWithDependencyCache(plan, dependencies)
         if (dependencies.plan) plan = { ...plan, preparation: { executable: dependencies.plan.executable, args: dependencies.plan.args, timeoutMs: dependencies.plan.timeoutMs } }
@@ -456,9 +511,10 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         if (changed.some((file) => !childWriteAllowed(host.child!, file.path, workspace.identity.base)))
           throw new Error('Child command changed a file outside delegated scope')
       }
-      const dependencies = await codingDependencyPlan(workspace.candidatePath, current.binding?.profile ?? { kind: 'trusted_local' }, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(current.binding?.dependencyCacheVersion))
+      const dependencies = await codingDependencyPlan(workspace.candidatePath, current.binding?.profile ?? { kind: 'trusted_local' }, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(current.binding?.dependencyCacheVersion, current.binding?.dependencyPlan, workspace.identity.base))
       const revision = await workspace.freeze({ id: `changeset-${codingDigest(`${host.sessionId}:${ctx.operationId}`)}`, sessionId: host.sessionId, codingRunId: current.codingRunId, objectiveVersion: current.objectiveVersion, policyVersion: host.authority.policyVersion, testPlanDigest: codingDigest(JSON.stringify({ testPlan: current.binding?.testPlanDigest ?? host.testPlanDigest, dependencies: dependencies.digest })), summary: String(input.summary), now: new Date().toISOString() },
         async (changes, target) => {
+          await requireContributions(host.store, current, changes, target.digest, workspace)
           if (current.binding?.verifyRegression) {
             const proof = await verifiedComparison(ctx.comparison, target.digest, dependencies.digest)
             ctx.signal.throwIfAborted()
@@ -495,7 +551,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         matchedFiles++
         ctx.signal.throwIfAborted()
         const value = await workspace.read(file.path)
-        if (value.bytes.includes(0)) { binaryFilesSkipped++; continue }
+        if (isBinaryContent(value.bytes)) { binaryFilesSkipped++; continue }
         scannedTextFiles++
         const text = value.bytes.toString('utf8'), lines = sourceLines(text), contextLines = Number(input.contextLines ?? 0)
         for (const line of await codingMatchingLines(text, String(input.query), Boolean(input.regex), signal)) {
@@ -574,7 +630,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
             if (update) await requireCodingPermission(host.store, host.sessionId, { id: context.operationId, kind: 'test_inputs', value: update, details: codingTestInputPermissionDetails(update) })
           }
           const profile = session?.binding?.profile ?? host.authority.commands[0]?.profile ?? { kind: 'trusted_local' as const }
-          const dependencies = await codingDependencyPlan(workspace.candidatePath, profile, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(session?.binding?.dependencyCacheVersion))
+          const dependencies = await codingDependencyPlan(workspace.candidatePath, profile, workspace.identity.base.excludedPaths, codingDependencyCacheOptions(session?.binding?.dependencyCacheVersion, session?.binding?.dependencyPlan, workspace.identity.base))
           if (dependencies.command && session?.binding?.dependencyPlan?.digest !== dependencies.digest) await requireCodingPermission(host.store, host.sessionId, { id: context.operationId, kind: 'dependencies', value: dependencies, details: `为当前依赖输入准备候选及独立验证目录：\n${dependencies.command}\n输入摘要：${dependencies.inputDigest}\n可能下载依赖并执行安装脚本，使用已选执行方式。` })
           dependencyDigest = dependencies.digest
           if (name === 'propose_changeset' && !dependencies.frozen) throw new Error('Generate a lockfile in the candidate before freezing final verification')
@@ -630,6 +686,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
     entryPoints: (command, objective, signal) => publicEntryPoints({
       files: workspace.identity.base.files, blob: hash => workspace.blob(hash),
     }, readable, command, objective, signal),
+    ...(host.reviewSource && { reviewRevision: host.reviewSource.revision }),
     offload: { storageDir },
     definitions: definitions.map(item => ({ type: 'function', function: { name: item.id, description: item.description, parameters: structuredClone(item.inputSchema) } })),
     effects: Object.fromEntries(definitions.map(item => [item.id, item.permissionClass === 'read' ? 'read' : item.permissionClass === 'edit' ? 'write' : 'command'])),

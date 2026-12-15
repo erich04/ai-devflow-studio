@@ -171,10 +171,16 @@ V2.3 已按 `docs/plans/v2.3-release-signoff.md` 和 `docs/guides/devflow-studio
 
 - [Native](adr/0032-native-coding-strategies.md) 统一 Fast、Agent 和默认 Auto，保留历史 V2 续跑。OpenCode 单独接入。[30 题对照](validation/2026-12-12-runtime-evidence/README.md)与[12 个问题的模块练习](validation/2026-12-12-studio-cases/README.md)分别记录初稿、返修和未提交的任务。
 - [网关、租约与恢复](adr/0033-worker-leases-and-model-routes.md)覆盖两份 API、多个 Worker、资源上限及可能已计费的中断。[实测](validation/2026-12-13-reliability/README.md)区分入队、领取和执行，也记录了长任务追踪遗漏及复验。
-- [项目记忆](adr/0034-project-memory-evidence.md)增加来源、冲突、撤销、隔离和使用回执。当前桌面数据库版本为 44，团队数据库版本为 40。[记忆对照](validation/2026-12-13-memory-lifecycle/README.md)同时报告错误修改与检索退化。
+- [项目记忆](adr/0034-project-memory-evidence.md)增加来源、冲突、撤销、隔离和使用回执。当时的桌面数据库版本为 44，团队数据库版本为 40。[记忆对照](validation/2026-12-13-memory-lifecycle/README.md)同时报告错误修改与检索退化。
 - [Native 分工与审查](adr/0035-scoped-native-delegation.md)把委派权限、合并和独立意见留在可核对的修订上。操作员还可[对照运行新增测试](validation/2026-12-13-test-comparison/README.md)。两版都通过时仍需检查测试能否复现问题。
 
-以下继续记录 V2.2 里程碑当时的范围和数据库版本。
+### 2026-12-14 自主开发与团队交接
+
+- [整仓开发记录](validation/2026-12-13-repository-evaluation/README.md)分开核算 10 道新题和 31 道历史题。[检索改动](validation/2026-12-13-harness-experience/studio/README.md)把模型写入、验收拒绝、自主纠正和人工审阅落实到不同的代码版本。
+- [本地命令行](guides/devflow-headless-and-team.md)使用 Native 运行时。开发者可以选择 Skill、角色和测试语言。团队页另行记录跟进人和交接过程，交接不会授予对方本地命令权限。
+- 这批源码使用[桌面数据库版本 44](../apps/desktop/electron/local-store-schema.ts)和[团队数据库版本 41](../apps/api/src/db/schema.ts)。升级团队实例需要应用[协作迁移](../apps/api/src/db/migrations/0041_run_collaboration.sql)。安装包范围见[当前发布](#当前发布)。
+
+### V2.2 历史范围与数据库版本
 
 V2.2 契约集已冻结于：
 

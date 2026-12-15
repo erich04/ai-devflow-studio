@@ -181,7 +181,7 @@ it('cancels an acceptance request without exposing or applying its late response
   expect(coder).not.toHaveBeenCalled(); expect(JSON.stringify(session.transcript)).not.toContain(privateBody)
 })
 
-it('keeps an unknown acceptance request stopped across restart until a human authorizes a new attempt', async () => {
+it.each(['current', 'legacy-pause', 'live-writer'])('keeps a %s unknown acceptance request stopped across restart until explicit retry', async checkpoint => {
   let calls = 0
   const author = vi.fn(async () => {
     if (++calls === 1) throw new AgentProviderRequestError({ code: 'connection_reset', deliveryState: 'possibly_delivered', billingState: 'unknown', retryable: false, sanitizedCause: 'socket_lost' })
@@ -196,7 +196,31 @@ it('keeps an unknown acceptance request stopped across restart until a human aut
   const executor = createNativeCodingExecutorV3({ store, root: path.join(fixture.root, 'harness'), configVersion: 1, provider: fixture.provider })
   fixture.store = store; fixture.executor = executor
   const get = () => executor.harness!.command({ protocolVersion: 2, type: 'get', codingRunId: 'coding' }, async () => {})
+  if (checkpoint === 'live-writer') {
+    await mutateNativeCodingSession(store, 'native-coding', draft => {
+      draft.writer = { owner: 'live-process', processId: process.pid, epoch: draft.writerEpoch, expiresAt: new Date(0).toISOString() }
+      draft.status = 'paused'
+      draft.pauseReason = 'application_shutdown'
+    })
+    await executor.harness!.recover((await get()).codingRun, async () => {})
+    const held = (await get()).snapshot
+    expect(held).toMatchObject({ status: 'reconciling', pauseReason: 'previous_worker_not_stopped' })
+    await expect(executor.harness!.command({ protocolVersion: 2, type: 'retry_unknown', codingRunId: 'coding', commandId: 'early-retry', expectedVersion: held.version }, async () => {})).rejects.toThrow()
+    expect(author).toHaveBeenCalledTimes(1)
+    await mutateNativeCodingSession(store, 'native-coding', draft => { delete draft.writer })
+    await executor.harness!.recover((await get()).codingRun, async () => {})
+  }
+  if (checkpoint === 'legacy-pause') {
+    // Older shutdowns recorded the interrupted charge but overwrote its gate.
+    await mutateNativeCodingSession(store, 'native-coding', draft => {
+      draft.status = 'paused'
+      draft.pauseReason = 'application_shutdown'
+    })
+    await executor.harness!.recover((await get()).codingRun, async () => {})
+    await executor.settled('coding')
+  }
   const restored = (await get()).snapshot
+  expect(restored.pauseReason).toBe('model_delivery_unknown')
   expect(restored.status).toBe('reconciling'); expect(author).toHaveBeenCalledTimes(1)
   await executor.harness!.command({ protocolVersion: 2, type: 'retry_unknown', codingRunId: 'coding', commandId: 'retry-planner', expectedVersion: restored.version }, async () => {})
   await executor.settled('coding')
@@ -380,4 +404,33 @@ it('changes the private test authoring approach on successive output caps while 
   const session = (await fixture.store.getNativeCodingSession('native-coding'))!
   expect(session.independentVerification?.plans).toHaveLength(1)
   expect(JSON.stringify(session.transcript)).not.toContain('Promise.withResolvers')
+})
+
+
+it('preserves a separate authorization receipt for each unknown request, including across a late pause', async () => {
+  let calls = 0
+  const author = vi.fn(async () => {
+    if (++calls < 3) throw new AgentProviderRequestError({ code: 'connection_reset', deliveryState: 'possibly_delivered', billingState: 'unknown', retryable: false, sanitizedCause: 'socket_lost' })
+    return planReply()
+  })
+  const coder = vi.fn(async () => codingToolReply('ready-after-retry', 'propose_changeset', { summary: 'Review' }))
+  const fixture = await codingHarnessFixture(coder, undefined, {}, author)
+  fixtures.push(fixture)
+  await fixture.authorize()
+  await fixture.executor.settled('coding')
+  for (const commandId of ['confirm-first', 'confirm-second']) {
+    const saved = (await fixture.get()).snapshot
+    await fixture.executor.harness!.command({ protocolVersion: 2, type: 'pause', codingRunId: 'coding', commandId: 'pause-' + commandId, expectedVersion: saved.version }, async () => {})
+    const blocked = (await fixture.get()).snapshot
+    expect(blocked).toMatchObject({ status: 'reconciling', pauseReason: 'model_delivery_unknown' })
+    await fixture.executor.harness!.command({ protocolVersion: 2, type: 'retry_unknown', codingRunId: 'coding', commandId, expectedVersion: blocked.version }, async () => {})
+    await fixture.executor.settled('coding')
+  }
+  const final = (await fixture.store.getNativeCodingSession('native-coding'))!
+  expect(final.status).toBe('review')
+  expect(author).toHaveBeenCalledTimes(3)
+  expect(final.attempts.filter(a => a.status === 'unknown').map(a => a.acknowledgedBy)).toEqual(['confirm-first', 'confirm-second'])
+  await expect(mutateNativeCodingSession(fixture.store, final.id, draft => {
+    draft.attempts[0]!.acknowledgedBy = 'confirm-second'
+  })).rejects.toThrow('Model retry authorization is immutable')
 })

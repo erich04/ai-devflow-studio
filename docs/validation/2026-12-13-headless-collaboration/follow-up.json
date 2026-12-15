@@ -1,0 +1,203 @@
+{
+  "trial": "D",
+  "implementation": "b6d08efb1db62c2aeca064306bdf2c3cec1553cbcf97847532b2e98659a6da90",
+  "addedTests": "1004d0be401733a517d294985e464289355078335483e28da13441b7e5b5d665",
+  "interventions": [
+    {
+      "model": "qwen3.5-4b-local",
+      "technical": "one-step",
+      "temperature": 0,
+      "maximum": 8192,
+      "timeoutMs": 180000,
+      "tools": "7516ae624a58f782e239e4be4d5c5497f6da93fcd3b15a92813f1d4f3685fabf",
+      "history": "69b72977816b54698b6f4d8eb4e8835fe8cd457b38006eec9ac0b4e1a9601a49",
+      "before": "5add40d74e69f4351bc1d7a21815892009c148148f87dce3e4ea4d0ec8bbaf19",
+      "after": "9dffb1c552a135420dc3110cd31678036d88342ceda342345cfdab1d58251e37",
+      "changed": "development.action",
+      "results": [
+        {
+          "variant": "original",
+          "ms": 118756,
+          "stop": "tool_calls",
+          "tokens": 2925,
+          "textCharacters": 9716,
+          "argumentCharacters": 2108,
+          "tools": [
+            "apply_patch"
+          ],
+          "change": true,
+          "target": "tests",
+          "sha256": "d9f484433e8cda73c6c5746b749960342f1fdadbb69abd117db77dc1f5bf37e7",
+          "scores": {
+            "before": [
+              3,
+              5
+            ],
+            "next": [
+              4,
+              5
+            ],
+            "publicSet": [
+              6,
+              7
+            ],
+            "outside": [
+              7,
+              7
+            ]
+          }
+        },
+        {
+          "variant": "case",
+          "ms": 180007,
+          "stop": "timeout",
+          "observedAtLeastTokens": 4529,
+          "tools": [],
+          "change": false
+        },
+        {
+          "variant": "case",
+          "ms": 179993,
+          "stop": "timeout",
+          "observedAtLeastTokens": 4516,
+          "tools": [],
+          "change": false
+        },
+        {
+          "variant": "original",
+          "ms": 125807,
+          "stop": "tool_calls",
+          "tokens": 2925,
+          "textCharacters": 9716,
+          "argumentCharacters": 2108,
+          "tools": [
+            "apply_patch"
+          ],
+          "change": true,
+          "target": "tests",
+          "sha256": "d9f484433e8cda73c6c5746b749960342f1fdadbb69abd117db77dc1f5bf37e7",
+          "scores": {
+            "before": [
+              3,
+              5
+            ],
+            "next": [
+              4,
+              5
+            ],
+            "publicSet": [
+              6,
+              7
+            ],
+            "outside": [
+              7,
+              7
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "model": "qwen3.5-4b-local",
+      "technical": "one-step",
+      "temperature": 0,
+      "maximum": 8192,
+      "timeoutMs": 180000,
+      "tools": "7516ae624a58f782e239e4be4d5c5497f6da93fcd3b15a92813f1d4f3685fabf",
+      "history": "69b72977816b54698b6f4d8eb4e8835fe8cd457b38006eec9ac0b4e1a9601a49",
+      "required": "ec4fb937e8afce4d085da0fa7eae94aa0ff81db51628801cefcd96a1db604bf3",
+      "short": "8e9390a3dc8e9621857f0f7762b3d79aeb32475f9bc0a0859af720a1b5d82205",
+      "base": "9dffb1c552a135420dc3110cd31678036d88342ceda342345cfdab1d58251e37",
+      "changed": "tool_choice or system brevity request",
+      "results": [
+        {
+          "variant": "required",
+          "ms": 180003,
+          "stop": "timeout",
+          "observedAtLeastTokens": 4609,
+          "tools": [],
+          "change": false
+        },
+        {
+          "variant": "short",
+          "ms": 180007,
+          "stop": "timeout",
+          "observedAtLeastTokens": 4587,
+          "tools": [],
+          "change": false
+        },
+        {
+          "variant": "short",
+          "ms": 180007,
+          "stop": "timeout",
+          "observedAtLeastTokens": 4569,
+          "tools": [],
+          "change": false
+        },
+        {
+          "variant": "required",
+          "ms": 180003,
+          "stop": "timeout",
+          "observedAtLeastTokens": 4628,
+          "tools": [],
+          "change": false
+        }
+      ]
+    },
+    {
+      "model": "qwen3.5-4b-local",
+      "technical": "one-step",
+      "temperature": 0,
+      "maximum": 8192,
+      "timeoutMs": 180000,
+      "tools": "7516ae624a58f782e239e4be4d5c5497f6da93fcd3b15a92813f1d4f3685fabf",
+      "history": "69b72977816b54698b6f4d8eb4e8835fe8cd457b38006eec9ac0b4e1a9601a49",
+      "trimmed": "6fc97c4d4bd6d4d28d6e9f919ae32d8289d82b374d74f7fe97ee1128074012e6",
+      "refresh": "8bb5168bb003f09e7ba75e6e8bc45d3750246727a0616559289a31456cd19ce0",
+      "base": "9dffb1c552a135420dc3110cd31678036d88342ceda342345cfdab1d58251e37",
+      "changed": "assistant prose or a host-provided 20-line test read",
+      "results": [
+        {
+          "variant": "trimmed",
+          "ms": 32046,
+          "stop": "tool_calls",
+          "tokens": 272,
+          "textCharacters": 1147,
+          "argumentCharacters": 58,
+          "tools": [
+            "read_file"
+          ],
+          "change": false
+        },
+        {
+          "variant": "refresh",
+          "ms": 180004,
+          "stop": "timeout",
+          "observedAtLeastTokens": 4511,
+          "tools": [],
+          "change": false
+        },
+        {
+          "variant": "refresh",
+          "ms": 180005,
+          "stop": "timeout",
+          "observedAtLeastTokens": 4489,
+          "tools": [],
+          "change": false
+        },
+        {
+          "variant": "trimmed",
+          "ms": 33138,
+          "stop": "tool_calls",
+          "tokens": 272,
+          "textCharacters": 1147,
+          "argumentCharacters": 58,
+          "tools": [
+            "read_file"
+          ],
+          "change": false
+        }
+      ]
+    }
+  ]
+}

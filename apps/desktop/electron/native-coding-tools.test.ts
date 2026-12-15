@@ -26,6 +26,19 @@ it('pages beyond the initial files and applies a digest-bound edit through the e
   const page = await tools.execute('glob_files', { pattern: '*.txt', offset: 10, limit: 5 }, context('list')) as { files: Array<{ path: string }> }
   expect(page.files.map(file => file.path)).toEqual(['10.txt', '11.txt', '12.txt', '13.txt', '14.txt'])
   const file = await tools.execute('read_file', { path: '14.txt' }, context('read')) as { hash: string }
+  const proposed = { path: 'added.test.mjs', content: 'export const value = 1', expectedHash: file.hash }
+  await expect(tools.execute('write_file', proposed, context('wrong-create-hash'))).rejects.toThrow(/new file.*expectedHash=""/)
+  await expect(workspace.read(proposed.path)).rejects.toMatchObject({code:'ENOENT'})
+  await expect(tools.execute('apply_patch', { path:proposed.path, before:'a', after:'b', expectedHash:file.hash },
+    context('absent-patch'))).rejects.toThrow(/Check the path/)
+  await expect(tools.execute('write_file', {...proposed,expectedHash:''}, context('create-new'))).resolves.toMatchObject({changedPaths:[proposed.path]})
+  await expect(tools.execute('write_file', {...proposed,content:'replace',expectedHash:''},
+    context('race-create'))).rejects.toThrow(/Read the file again/)
+  expect((await workspace.read(proposed.path)).hash).toBe(codingDigest(proposed.content))
+  const removed = { path: '12.txt', expectedHash: codingDigest('value 12') }
+  await tools.execute('delete_file', removed, context('removed-base'))
+  await expect(tools.execute('write_file', { ...removed, content: 'outdated' },
+    context('stale-deleted'))).rejects.toThrow(/target does not exist/)
   const noChange = { path: '14.txt', content: 'value 14', expectedHash: file.hash }
   expect(await tools.execute('write_file', noChange, context('same-bytes'))).toMatchObject({ changedPaths: [] })
   expect(await tools.execute('write_file', { ...noChange, mode: 0o755 }, context('change-mode'))).toMatchObject({ changedPaths: ['14.txt'] })

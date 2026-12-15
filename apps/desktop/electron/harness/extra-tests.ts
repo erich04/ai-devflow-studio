@@ -4,7 +4,19 @@ import { codingDigest, type CodingFileEntry, type CodingFileOperation } from '..
 import type { CodingCommandPlan, CodingCommandRunner } from '../coding-command-runner'
 import { isCodingTestInput } from '../coding-test-inputs'
 import { privateCodingInput } from './input-policy'
+import { pythonSuite, rubySuite } from './languages'
 
+// Ruby normally runs just one script and passes the rest as arguments. Use
+// the same host-owned loader for the base run and for explicit new files.
+const rubyLoader = "ARGV.shift(ARGV.length).map { |file| File.expand_path(file) }.each { |file| load file }' --"
+export const rubyRunner = "ruby --disable-gems -Ilib -e '" + rubyLoader
+// minitest/autorun would load RubyGems, including directories outside
+// the project's grants. Use the checked-in library and start it explicitly.
+export const minitestRunner =
+  "MT_NO_PLUGINS=1 ruby --disable-gems -Ivendor/minitest/lib -Ilib -rminitest -rminitest/spec -rminitest/mock -e 'Minitest.autorun; " +
+  rubyLoader
+const safePython = (path: string) =>
+  /^(?:[a-zA-Z_]\w*\/)*[a-zA-Z_]\w*\.py$/u.test(path) && !path.split('/').includes('__pycache__')
 const suite = /\.(?:test|spec)\.[cm]?[jt]sx?$/u
 const pathPattern = /^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/u
 
@@ -37,19 +49,74 @@ export function nodeTestFiles(command: string) {
 
 // Only commands whose trailing arguments are literal test paths. A shell fragment, flags, glob,
 // test-runner script, implicit discovery or another language needs its own explicit plan.
+// CLI discovery, saved-command approval and independent checks share the
+// same language mapping. Only complete literal commands select an interpreter.
+const suiteRules = [
+  {
+    language: 'node',
+    runner: 'node',
+    prefixes: ['node --test '],
+    pattern: suite,
+    example: 'regression.test.mjs',
+    privateLanguage: undefined,
+  },
+  {
+    language: 'python',
+    runner: 'unittest',
+    prefixes: ['python3 -B -m unittest '],
+    pattern: pythonSuite,
+    example: 'test_regression.py',
+    privateLanguage: 'python',
+  },
+  {
+    language: 'ruby',
+    runner: 'ruby',
+    prefixes: [rubyRunner + ' '],
+    pattern: rubySuite,
+    example: 'regression_test.rb',
+    privateLanguage: 'ruby',
+  },
+  {
+    language: 'minitest',
+    runner: 'minitest',
+    prefixes: [minitestRunner + ' '],
+    pattern: rubySuite,
+    example: 'regression_test.rb',
+    privateLanguage: 'ruby',
+  },
+  {
+    language: undefined,
+    runner: 'vitest',
+    prefixes: ['corepack pnpm exec vitest run ', 'pnpm exec vitest run ', 'vitest run '],
+    pattern: suite,
+    example: 'regression.test.ts',
+    privateLanguage: undefined,
+  },
+] as const
+type Runner = (typeof suiteRules)[number]['runner']
+export const suiteForLanguage = (language: string) => suiteRules.find((rule) => rule.language === language)
+const ruleFor = (runner: Runner) => suiteRules.find((rule) => rule.runner === runner)!
+
 export function testSelection(command: string) {
-  const prefix = ['node --test ', 'corepack pnpm exec vitest run ', 'pnpm exec vitest run ', 'vitest run '].find(
-    (p) => command.startsWith(p),
-  )
-  const files = literalFiles(command, prefix, 'append')
-  if (!files) return
-  if (!files.every((path) => suite.test(path))) return
-  return { files, runner: prefix === 'node --test ' ? 'node' : 'vitest' }
+  for (const { runner, prefixes, pattern } of suiteRules) {
+    const prefix = prefixes.find((candidate) => command.startsWith(candidate))
+    if (!prefix) continue
+    const files = literalFiles(command, prefix, 'append')
+    if (!files?.every((file) => pattern.test(file) && (runner !== 'unittest' || safePython(file)))) return
+    return { files, runner }
+  }
 }
+
+export function privateLanguageFor(command: string) {
+  const selected = testSelection(command)
+  if (selected) return ruleFor(selected.runner).privateLanguage
+}
+
+const patternFor = (runner: Runner) => ruleFor(runner).pattern
 
 export function testScope(command: string) {
   const runner = testSelection(command)?.runner
-  const example = runner === 'node' ? 'regression.test.mjs' : 'regression.test.ts'
+  const example = runner ? ruleFor(runner).example : 'regression.test.ts'
   return (
     'For this candidate only, run_test_plan appends up to eight eligible new test files to the saved command. Choose a literal relative test path such as ' +
     example +
@@ -60,7 +127,19 @@ export function testScope(command: string) {
 export function eligibleNewTest(command: string, path: string) {
   const selection = testSelection(command)
   if (!selection || !safePath(path)) return false
-  return suite.test(path) && (selection.runner !== 'node' || /\.[cm]?[jt]s$/u.test(path))
+  return patternFor(selection.runner).test(path) && appendable(selection.runner, path)
+}
+
+// Minitest can ship test_task.rb as build tooling under its load path.
+// Never auto-load a runtime file as an application test by name alone.
+export function isMinitestLibraryFile(runner: Runner, path: string) {
+  return (runner === 'ruby' || runner === 'minitest') && /^vendor\/minitest\/lib\//iu.test(path)
+}
+
+function appendable(runner: Runner, path: string) {
+  if (isMinitestLibraryFile(runner, path)) return false
+  if (runner === 'unittest') return safePython(path)
+  return runner !== 'node' || /\.[cm]?[jt]s$/u.test(path)
 }
 
 export function implementationPath(path: string) {
@@ -116,14 +195,14 @@ export function extendedTestPlan(
   const seen = new Set(baseline.map((file) => file.path.toLowerCase()))
   const paths: string[] = []
   for (const { path, size } of current) {
-    if (original.has(path) || !suite.test(path.trimEnd())) continue
+    if (original.has(path) || !patternFor(selection.runner).test(path.trimEnd())) continue
     if (
       !safePath(path) ||
       seen.has(path.toLowerCase()) ||
       !size ||
       size > 512 * 1024 ||
       paths.length === 8 ||
-      (selection.runner === 'node' && !/\.[cm]?[jt]s$/u.test(path))
+      !appendable(selection.runner, path)
     )
       throw Error('新增测试需使用无歧义的相对路径，每个文件最多 512 KiB，每次最多 8 个')
     seen.add(path.toLowerCase())
@@ -158,7 +237,10 @@ export async function unverifiedNewTests(
   if (!original) return true
   const added = changes
     .filter(
-      (item) => item.kind === 'create' && suite.test(item.path.trimEnd()) && !original.files.includes(item.path),
+      (item) =>
+        item.kind === 'create' &&
+        patternFor(original.runner).test(item.path.trimEnd()) &&
+        !original.files.includes(item.path),
     )
     .map((item) => item.path)
     .sort()

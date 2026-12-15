@@ -1,4 +1,5 @@
 import type { CodingRegressionProof } from '@ai-devflow/shared'
+import { isUtf8 } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -9,6 +10,7 @@ import { excludedCodingInput } from './harness/input-policy'
 import os from 'node:os'
 
 const exec = promisify(execFile)
+export const isBinaryContent = (bytes: Buffer) => bytes.includes(0) || !isUtf8(bytes)
 export const codingDigest = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex')
 export type CodingFileEntry = { path: string; hash: string; mode: number; size: number }
 export type CodingManifest = { schemaVersion: 1; files: CodingFileEntry[]; excludedPaths: string[]; digest: string }

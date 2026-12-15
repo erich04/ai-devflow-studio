@@ -296,6 +296,7 @@ it('does not mistake a read outside the file or binary metadata for source evide
       toolReceipts: [
         {
           status: 'completed',
+          effect: 'read',
           name: fields.ranges ? 'read_ranges' : 'read_file',
           input: { path: 'x' },
           objectiveVersion: 1,
@@ -308,6 +309,9 @@ it('does not mistake a read outside the file or binary metadata for source evide
   expect(check('text', { content: '', startLine: 42 })).toBe(false)
   expect(check('text', { ranges: [{ content: '', startLine: 88 }] })).toBe(false)
   expect(check('text', { ranges: [{ content: 'text', startLine: 1 }] })).toBe(true)
+  for (const extra of [{ error: 'blocked' }, { denied: true }, { executed: false }]) {
+    expect(check('text', { content: 'text', ...extra })).toBe(false)
+  }
   expect(check('binary', { binary: true })).toBe(false)
   expect(check('', { content: '', startLine: 1 })).toBe(true)
   expect(check('', { content: '', startLine: 2 })).toBe(false)

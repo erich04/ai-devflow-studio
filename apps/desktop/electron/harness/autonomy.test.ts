@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { join } from 'node:path'
 import { CodingCommandRunner } from '../coding-command-runner'
-import { rm } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { expect, it, vi } from 'vitest'
 import { codingDigest } from '../coding-candidate-workspace'
 import { codingHarnessFixture, codingToolReply as call } from '../native-coding-test-fixture'
@@ -10,12 +10,12 @@ const propose = (id: string) => call(id, 'propose_changeset', { summary: 'Comple
 const write = (id: string, path: string, content: string, prior = '') =>
   call(id, 'write_file', { path, content, expectedHash: prior ? codingDigest(prior) : '' })
 
-async function exercise(userInstruction: string, calls: ReturnType<typeof call>[], command?: string) {
+async function exercise(userInstruction: string, calls: ReturnType<typeof call>[], command?: string, baselineFiles: Record<string, string> = {}) {
   const inputs: string[] = []
   const fixture = await codingHarnessFixture(async request => {
     inputs.push(JSON.stringify(request.messages))
     return calls[inputs.length - 1] ?? call('stop', 'report_blocked', { reason: 'Unexpected additional turn' })
-  }, command, {}, undefined, { userInstruction, mode: 'agent' })
+  }, command, {}, undefined, { userInstruction, mode: 'agent', baselineFiles })
   try {
     await fixture.authorize()
     await fixture.executor.settled('coding')
@@ -202,7 +202,7 @@ it('requires a real test in the requested new file, rerunning the saved plan aft
 },30000)
 
 
-it('repairs a disallowed edit before requesting permission to change a protected test',async()=>{
+it('rejects a protected edit before writing and still catches a later out-of-band change before submission',async()=>{
  const original="import assert from 'node:assert/strict';assert.equal(1,1)"
  const actual=original+'\n'
  const inputs:string[]=[]
@@ -213,6 +213,11 @@ it('repairs a disallowed edit before requesting permission to change a protected
  ]
  const fixture=await codingHarnessFixture(async req=>{
     inputs.push(JSON.stringify(req.messages))
+    if(inputs.length===3) {
+      // Even if a command bypasses the edit tools, proposal inspects the actual bytes.
+      const session = (await fixture.store.getNativeCodingSession('native-coding'))!
+      await writeFile(join(session.binding!.workspaceRoot, 'candidate','unit.test.ts'),actual)
+    }
     return steps.shift()??call('done','report_blocked',{reason:'No more actions'})
  },undefined,{},undefined,{mode:'agent',userInstruction:'Export sum. Preserve existing tests.',baselineFiles:{'unit.test.ts':original}})
  try{
@@ -220,7 +225,9 @@ it('repairs a disallowed edit before requesting permission to change a protected
    await fixture.executor.settled('coding')
    const session=await fixture.store.getNativeCodingSession('native-coding')
    expect(session?.status).toBe('review')
+   expect(inputs[2]).toContain('preserve_requested_inputs')
    expect(inputs[3]).toContain('preserve_requested_inputs')
+   expect(session?.toolReceipts.find(r=>r.id==='restore')?.result).toMatchObject({changedPaths:['unit.test.ts']})
    expect(session!.revisions[0]!.operations.map(c=>c.path)).toEqual(['api.js'])
  }finally{
   await fixture.executor.shutdown()
@@ -241,4 +248,236 @@ it('sends a premature empty implementation back for work', async()=>{
 it('allows an inspection to finish without edits', async()=>{
  const checked=await exercise('请仅检查是否已实现，不要修改代码。',[propose('inspected')])
  expect(checked.inputs).toHaveLength(1)
+})
+
+
+it('keeps protected inputs unchanged before a direct edit or a two-path rename can affect a public test', async () => {
+  const path = 'cart.test.mjs'
+  const content = 'import assert from "node:assert/strict"; assert.equal(1,1)\n'
+  const existing = {path, expectedHash:codingDigest(content)}
+  const steps = [
+    call('modify', 'apply_patch', {...existing,before:'equal(1,1)',after:'equal(0,0)'}),
+    call('rename', 'rename_file', {...existing,destination:'copy.test.mjs'}),
+    call('remove', 'delete_file', existing),
+    call('chmod', 'write_file', {...existing,content,mode:493}),
+    call('read-back', 'read_file', {path}),
+    write('fresh', 'regression.test.mjs',content),
+    call('recheck','read_file',{path:'regression.test.mjs'}),
+  ]
+  const fixture = await codingHarnessFixture(async () => steps.shift() ?? call('finish','report_blocked',{reason:'Checked protected input'}),undefined,{},undefined,{
+    userInstruction:'Add a new test file. Preserve existing tests.', mode:'agent', baselineFiles:{[path]:content}
+  })
+  try {
+    await fixture.authorize()
+    await fixture.executor.settled('coding')
+    const s=(await fixture.store.getNativeCodingSession('native-coding'))!
+    const output=(id:string)=>s.toolReceipts.find(r=>r.id===id)?.result
+    for (const id of ['modify','rename','remove','chmod']) {
+      expect(output(id),id).toMatchObject({error:expect.stringContaining('preserve_requested_inputs')})
+      expect(output(id)).not.toHaveProperty('changedPaths')
+    }
+    expect(output('read-back')).toMatchObject({content,hash:existing.expectedHash,mode:420})
+    expect(output('fresh')).toMatchObject({changedPaths:['regression.test.mjs']})
+    expect(output('recheck')).toMatchObject({content})
+    expect(s.permissions).toHaveLength(0)
+  } finally {
+    await fixture.executor.shutdown()
+    await fixture.store.close()
+    await rm(fixture.root,{recursive:true,force:true})
+  }
+})
+
+
+it('compares the outcomes of unchanged patches and offers a way out before another loop', async () => {
+  let calls = 0
+  const seen: string[] = []
+  const fixture = await codingHarnessFixture(
+    async (request) => {
+      seen.push(JSON.stringify(request.messages.at(-1)))
+      if (++calls > 5) return call('stop', 'report_blocked', { reason: 'unexpected loop' })
+      const before = calls % 2 ? 'export const value = 1' : 'value = 1'
+      return call('patch-' + calls, 'apply_patch', {
+        path: 'value.ts',
+        before,
+        after: before,
+        expectedHash: codingDigest('export const value = 1\n'),
+      })
+    },
+    undefined,
+    {},
+    undefined,
+    { userInstruction: 'Fix the value', mode: 'agent' },
+  )
+  try {
+    await fixture.authorize()
+    await fixture.executor.settled('coding')
+    const session = await fixture.store.getNativeCodingSession('native-coding')
+    expect(session).toMatchObject({ status: 'paused', pauseReason: 'no_progress' })
+    expect(calls).toBe(4)
+    expect(seen[1]).toContain('No file changed')
+    expect(seen[3]).toContain('结果没有变化')
+    expect(session!.toolReceipts.map((r) => (r.result as { changedPaths: string[] }).changedPaths)).toEqual([
+      [],
+      [],
+      [],
+      [],
+    ])
+    expect(session!.revisions).toEqual([])
+  } finally {
+    await fixture.executor.shutdown()
+    await fixture.store.close()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 20000)
+
+
+it('shows the shifted parser error before approval and clears it only after a valid rewrite', async () => {
+  const path = 'dom.js'
+  const broken = '\n'.repeat(265) + '}\n'
+  const fixed = 'export const id = 1\n'
+  const shifted = fixed + broken
+  const calls = [
+    write('one', path, broken),
+    propose('first'),
+    write('two', path, shifted, broken),
+    propose('second'),
+    call('missing-context', 'apply_patch', { path, expectedHash: codingDigest(shifted), before: 'absent', after: '' }),
+    write('three', path, fixed, shifted),
+    propose('done'),
+  ]
+  const views: Array<import('@ai-devflow/shared').CodingHarnessSnapshot> = []
+  const requests: string[] = []
+  let capture: () => Promise<void>
+  const fixture = await codingHarnessFixture(
+    async (req) => {
+      await capture()
+      requests.push(JSON.stringify(req.messages))
+      return calls[requests.length - 1] ?? call('stop', 'report_blocked', { reason: 'Unexpected additional turn' })
+    },
+    undefined,
+    {},
+    undefined,
+    { userInstruction: 'Add dom.js', mode: 'agent' },
+  )
+  capture = async () => {
+    views.push((await fixture.get()).snapshot)
+  }
+  try {
+    await fixture.authorize()
+    await fixture.executor.settled('coding')
+    expect(views.map((view) => view.revision)).toEqual(Array(7).fill(undefined))
+    expect(views[2]?.development).toMatchObject({
+      next: 'repair_syntax',
+      syntax: { path, line: 266, code: 1128, column: 1, repeats: 1 },
+    })
+    expect(views[4]?.development).toMatchObject({
+      next: 'replan',
+      syntax: { path, line: 267, code: 1128, column: 1, repeats: 2 },
+    })
+    expect(requests[4]).toContain('replan')
+    expect(views[5]?.development).toMatchObject({
+      next: 'refresh',
+      syntax: { path, line: 267, code: 1128, column: 1, repeats: 2 },
+    })
+    expect(requests[5]).toContain('Patch context')
+    expect(views[6]?.development).not.toHaveProperty('syntax')
+    const session = await fixture.store.getNativeCodingSession('native-coding')
+    expect(session?.status).toBe('review')
+    expect(session?.revisions).toHaveLength(1)
+    expect(session?.revisions[0]?.target.files).toContainEqual(
+      expect.objectContaining({ path, hash: codingDigest(fixed) }),
+    )
+  } finally {
+    await fixture.executor.shutdown()
+    await fixture.store.close()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+})
+
+
+it('returns two concrete TypeScript method positions for repair before freezing a single implementation', async () => {
+  const path = 'choices.ts'
+  const first = '  choose() { return 1 }'
+  const second = '  choose(useLast = false) { return useLast ? 2 : 1 }'
+  const candidate = ['export class Choices {', first, second, '}', ''].join('\n')
+  const fixed = candidate.replace(first, '  choose(): number\n  choose(useLast: boolean): number')
+  const { inputs, files, receipts } = await exercise('Add a class with an option for selecting the last item.', [
+    write('initial', path, candidate),
+    propose('premature'),
+    write('correct', path, fixed, candidate),
+    propose('ready'),
+  ])
+  const saved = receipts.find((r) => r.id === 'initial')?.result
+  expect(saved).toMatchObject({
+    sourceDiagnostics: [{ scope: 'syntax_only', status: 'no_syntax_errors' }],
+    duplicateMethods: [
+      { path, hash: codingDigest(candidate), first: { line: 2, column: 3 }, second: { line: 3, column: 3 } },
+    ],
+  })
+  expect(inputs[1]).toContain('one implementation')
+  expect(inputs[2]).toContain('duplicate_implementation')
+  expect(inputs[1]).toContain('repair_implementation')
+  expect(inputs[2]).toContain('repair_implementation')
+  expect(inputs[3]).not.toContain('repair_implementation')
+  expect(receipts.find((r) => r.id === 'correct')?.result).not.toHaveProperty('duplicateMethods')
+  expect(files).toContainEqual(expect.objectContaining({ path, hash: codingDigest(fixed) }))
+})
+
+it('separates a newly introduced duplicate from a pre-existing one in an edited TypeScript file', async () => {
+  const path = 'state.ts'
+  const original = 'export class State { pick() {return 0} }\n'
+  const duplicate = 'export class State { pick() {return 0} pick(first=false) {return first ? 1 : 0} }\n'
+  const correct = 'export class State { pick(first=false) {return first ? 1 : 0} }\n'
+  const base = await exercise(
+    'Add the option to this method.',
+    [
+      write('add', path, duplicate, original),
+      propose('early'),
+      write('fix', path, correct, duplicate),
+      propose('fixed'),
+    ],
+    undefined,
+    { [path]: original },
+  )
+  expect(base.inputs[2]).toContain('duplicate_implementation')
+  expect(base.files).toContainEqual(expect.objectContaining({ path, hash: codingDigest(correct) }))
+  const unrelated = await exercise(
+    'Append an exported constant named revision.',
+    [write('constant', path, duplicate + 'export const revision=2\n', duplicate), propose('ready')],
+    undefined,
+    { [path]: duplicate },
+  )
+  expect(unrelated.inputs).toHaveLength(2)
+})
+
+
+it('compares duplicates by class and method instead of exempting a file with a different conflict', async () => {
+  const path = 'state.ts'
+  const a = 'export class A { pick() {} pick() {} }\n'
+  const b = 'export class B { pick() {} }\n'
+  const clean = 'export class A { pick() {} }\n'
+  const broken = "export class B {\n  pick() {}\n  'pick'() {}\n}\n"
+  const original = a + b
+  const candidate = a + broken
+  const moved = clean + broken
+  const fixed = clean + b
+  const result = await exercise(
+    'Fix the existing duplicate and keep one implementation on each class.',
+    [
+      write('second-conflict', path, candidate, original),
+      propose('still-broken'),
+      write('moved', path, moved, candidate),
+      propose('still-broken-again'),
+      write('fixed', path, fixed, moved),
+      propose('ready'),
+    ],
+    undefined,
+    { [path]: original },
+  )
+  expect(result.inputs[2]).toContain('duplicate_implementation')
+  expect(result.inputs[4]).toContain('duplicate_implementation')
+  expect(result.receipts.find((r) => r.id === 'second-conflict')?.result).toMatchObject({
+    duplicateMethods: [{ first: { line: 3 }, second: { line: 4 } }],
+  })
+  expect(result.files).toContainEqual(expect.objectContaining({ path, hash: codingDigest(fixed) }))
 })

@@ -29,6 +29,10 @@ const follow = {
 }
 it('ties a real write to its proposal and the next request carrying the result', () => {
   expect(nativeWindow([receipt], [change, follow], start)).toEqual({ lowerMs: 160, upperMs: 325 })
+  const name = 'retry_last_write'
+  const retry = { ...change, result: { toolCalls: [{ id: 'r', function: { name } }] } }
+  expect(nativeWindow([{ ...receipt, name }], [retry, follow], start)).toEqual({ lowerMs: 160, upperMs: 325 })
+  expect(nativeWindow([{ ...receipt, name }], [change, follow], start)).toBeNull()
   expect(nativeWindow([receipt], [change], start)).toEqual({ lowerMs: 160, upperMs: null })
   expect(nativeWindow([receipt], [change, { ...follow, startedAt: at(100) }], start)).toBeNull()
   expect(

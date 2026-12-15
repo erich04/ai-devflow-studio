@@ -1,3 +1,5 @@
+import type { CodingManifest, CodingFileEntry } from '../coding-candidate-workspace'
+import { dependencyInput } from './dependency-inputs'
 import { isCodingTestInput, isTestConfiguration } from '../coding-test-inputs'
 
 export type TestDelivery = Partial<Record<'fresh' | 'run' | 'locks' | 'manifests' | 'existing' | 'config', true>>
@@ -133,21 +135,27 @@ export function deliveryHints(units: { id: string; text: string }[]) {
 }
 
 export function protectedDeliveryPath(policy: TestDelivery, path: string, existed: boolean) {
-  const leaf = path.split('/').pop()!
-  if (
-    policy.locks &&
-    /^(?:pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|uv\.lock|poetry\.lock|Pipfile\.lock|Gemfile\.lock|Cargo\.lock|go\.sum)$/iu.test(
-      leaf,
-    )
-  )
-    return true
-  if (
-    policy.manifests &&
-    /^(?:package\.json|pyproject\.toml|requirements\.txt|Pipfile|Gemfile|Cargo\.toml|go\.mod)$/iu.test(leaf)
-  )
-    return true
+  const kind = dependencyInput(path)
+  if ((kind === 'locks' || kind === 'manifests') && policy[kind]) return true
   if (isTestConfiguration(path)) return Boolean(policy.config)
   return Boolean(existed && policy.existing && isCodingTestInput(path))
+}
+
+// Judge the proposed end state against the root input. This permits a
+// precise restoration after a command, and a test added during this task
+// stays editable. Check every destination before a rename or merge begins.
+export function protectedChanges(
+  policy: TestDelivery,
+  base: CodingManifest,
+  edits: ReadonlyArray<{ path: string; after: Pick<CodingFileEntry, 'hash' | 'mode'> | null }>,
+) {
+  if (!policy.existing && !policy.config && !policy.locks && !policy.manifests) return []
+  const files = new Map(base.files.map(file => [file.path, file]))
+  return edits.flatMap(({ path, after }) => {
+    const initial = files.get(path)
+    if (!protectedDeliveryPath(policy, path, Boolean(initial))) return []
+    return initial?.hash === after?.hash && initial?.mode === after?.mode ? [] : [path]
+  })
 }
 
 // A clean worktree can be a valid inspection result. Only a direct request

@@ -7,7 +7,10 @@ export function comparisonRunner(command: string) {
   const selection = testSelection(command)
   if (
     selection &&
-    (selection.runner === 'node' || selection.runner === 'vitest') &&
+    (selection.runner === 'node' ||
+      selection.runner === 'vitest' ||
+      selection.runner === 'unittest' ||
+      selection.runner === 'minitest') &&
     new Set(selection.files).size === selection.files.length
   )
     return selection.runner

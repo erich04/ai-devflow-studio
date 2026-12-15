@@ -32,7 +32,13 @@ function note(result: CodingTestComparison) {
   }
 }
 
-export function RegressionResult({ result, stop }: { result: CodingTestComparison; stop?: (() => void) | undefined }) {
+export function RegressionResult({
+  result,
+  stop,
+}: {
+  result: CodingTestComparison
+  stop?: (() => void) | undefined
+}) {
   return (
     <section className="native-regression" aria-label="新增测试对照" data-status={result.status}>
       <strong aria-live="polite">{titles[result.status]}</strong>
@@ -99,7 +105,8 @@ export function RegressionOffer({
     <section className="native-regression" aria-label="在原版和修改版运行">
       <strong>新增测试能复现原问题吗？</strong>
       <p>
-        用 <code>node --test</code> 在原版和修改版各跑最多两次。仅使用断网只读容器，不安装依赖。每次运行最多 15 秒。
+        用 <code>node --test</code> 在原版和修改版各跑最多两次。仅使用断网只读容器，不安装依赖。每次运行最多 15
+        秒。
       </p>
       {offer.paths.map((p) => (
         <code key={p}>{p}</code>
@@ -107,7 +114,9 @@ export function RegressionOffer({
       <details>
         <summary>运行环境与适用范围</summary>
         <code>{offer.image}</code>
-        <p>仅对照上述独立的 Node 测试。原版只加上这些测试文件。需要 Vitest、外部依赖或写入项目的测试可能无法运行。</p>
+        <p>
+          仅对照上述独立的 Node 测试。原版只加上这些测试文件。需要 Vitest、外部依赖或写入项目的测试可能无法运行。
+        </p>
         <p>对照不会代替项目测试或独立验收。若结果无法证明行为变化，批准时需填写保留依据。</p>
       </details>
       <button disabled={disabled} onClick={compare}>
@@ -118,16 +127,30 @@ export function RegressionOffer({
 }
 
 export function RegressionProof({ proof, review }: { proof: CodingRegressionProof; review: boolean }) {
-  return <section aria-label="提交前回归对照" className="proposal-comparison">
-    <strong>原版复现，候选版通过</strong>
-    <p>两版各运行两次。{proof.controls} 项原有测试始终通过。新增 {proof.newTests} 项，其中 {proof.failedBefore} 项在原版两次出现断言失败，在候选版全部通过。</p>
-    <p className="meta">这是项目测试的结果。{review ? '仍需审批和独立验收。' : '交付状态以独立验收记录为准。'}</p>
-    <details>
-      <summary>查看 {proof.runner === 'vitest' ? 'Vitest' : 'Node'} 对照摘要</summary>
-      <small>测试用例</small><p className="revision-digest">{proof.caseDigest}</p>
-      <small>原版失败用例</small><p className="revision-digest">{proof.failuresDigest}</p>
-      <small>新增测试文件</small><p className="revision-digest">{proof.selectionDigest}</p>
-      <small>执行计划和报告器</small><p className="revision-digest">{proof.commandDigest}</p>
-    </details>
-  </section>
+  return (
+    <section aria-label="提交前回归对照" className="proposal-comparison">
+      <strong>原版复现，候选版通过</strong>
+      <p>
+        两版各运行两次。{proof.controls} 项原有测试始终通过。新增 {proof.newTests} 项，其中 {proof.failedBefore}{' '}
+        项在原版两次出现断言失败，在候选版全部通过。
+      </p>
+      <p className="meta">
+        这是项目测试的结果。{review ? '仍需审批和独立验收。' : '交付状态以独立验收记录为准。'}
+      </p>
+      <details>
+        <summary>
+          查看 {{ node: 'Node', vitest: 'Vitest', unittest: 'unittest', minitest: 'Minitest' }[proof.runner]}{' '}
+          对照摘要
+        </summary>
+        <small>测试用例</small>
+        <p className="revision-digest">{proof.caseDigest}</p>
+        <small>原版失败用例</small>
+        <p className="revision-digest">{proof.failuresDigest}</p>
+        <small>新增测试文件</small>
+        <p className="revision-digest">{proof.selectionDigest}</p>
+        <small>执行计划和报告器</small>
+        <p className="revision-digest">{proof.commandDigest}</p>
+      </details>
+    </section>
+  )
 }

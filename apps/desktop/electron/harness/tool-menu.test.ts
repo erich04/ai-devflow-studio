@@ -119,6 +119,7 @@ it('preserves requested families, ongoing work and the usage history through con
   }
   expect(select({ binding })).toEqual([...core, 'read_history', 'delegate_task', 'await_task'])
   expect(select({ children: [{ state: 'active' }] })).toContain('await_task')
+  expect(select({ binding: { assignment: { squad: { name: 'fixed-team' } } } })).toContain('delegate_task')
   expect(
     select({ toolReceipts: [{ ...opened, name: 'read_skill', objectiveVersion: 1 }], objectiveVersion: 2 }),
   ).toContain('list_skills')

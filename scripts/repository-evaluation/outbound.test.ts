@@ -176,6 +176,38 @@ describe('provenance of model-visible excerpts', () => {
     ])
       expect(screenRequest(request(invalid), key, path).body).not.toContain(denied)
   })
+  it('projects a successful retry onto its allowed path and bounded runtime state', () => {
+    const run = (path: string, fields: object = {}) =>
+      sent(
+        'retry_last_write',
+        { path, expectedHash: 'r:' + 'a'.repeat(12), contentRef: 'w:' + 'b'.repeat(16) },
+        JSON.stringify({
+          changedPaths: [path],
+          nextPatch: { content: denied },
+          devflowRuntimeState: {
+            development: { next: 'repair_implementation', failure: 'duplicate_implementation', detail: denied },
+            plan: denied,
+          },
+          ...fields,
+        }),
+      )
+    expect(JSON.parse(run(source))).toEqual({
+      changedPaths: [source],
+      devflowRuntimeState: { development: { next: 'repair_implementation', failure: 'duplicate_implementation' } },
+    })
+    expect(run('docs/notes.md')).not.toContain('changedPaths')
+    for (const fields of [
+      { changedPaths: [source, 'docs/notes.md'] },
+      { changedPaths: ['packages/shared/src/other.ts'] },
+      { error: denied },
+      { executed: false },
+      { denied: true },
+    ]) {
+      const out = run(source, fields)
+      expect(out).not.toContain('changedPaths')
+      expect(out).not.toContain(denied)
+    }
+  })
   it('keeps only source results bound to the requested file or a structured search match', () => {
     for (const name of ['read_file', 'read_ranges', 'inspect_diff']) {
       expect(

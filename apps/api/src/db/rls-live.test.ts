@@ -14,6 +14,7 @@ import type { TeamDbRepositoryClient } from './client'
 import { PostgresExecutionJobRepository } from '../repositories/postgres-execution-job-repository'
 import { createPostgresTeamRepository } from '../repositories/postgres-team-repository'
 import { PostgresGitHubDeliveryStore } from '../routes/github-webhook-routes'
+import { seedDemoTeamData } from './seed-demo'
 import { authorizeProjectAction } from '../auth/authorize-project-action'
 
 const url = process.env.TEST_DATABASE_URL
@@ -69,7 +70,7 @@ describe.skipIf(!url)('tenant RLS on PostgreSQL', () => {
       }]
       await runTeamMigrations(db, migrations.filter(m => m.version < 33))
       await db.query("INSERT INTO organizations(id,name,slug) VALUES ('legacy-org','Existing team','legacy-org')")
-      expect((await runTeamMigrations(db, migrations)).appliedVersions).toEqual([33, 34, 35, 36, 37, 38, 39, 40])
+      expect((await runTeamMigrations(db, migrations)).appliedVersions).toEqual([33, 34, 35, 36, 37, 38, 39, 40, 41])
       expect((await runTeamMigrations(db, migrations)).appliedVersions).toEqual([])
       const repo = createPostgresTeamRepository(db, { multiOrganizationEnabled: true })
       expect(await repo.security.getQuota('legacy-org')).toMatchObject({ orgId: 'legacy-org', maxConcurrentRuns: 32 })
@@ -155,14 +156,16 @@ describe.skipIf(!url)('tenant RLS on PostgreSQL', () => {
         inputDigest: claimed!.inputDigest, resultDigest: await digestExecutionJson({ ok: true }), resultSummary: { ok: true },
       })
       expect(completed).toMatchObject({ id: enqueued.job.id, status: 'completed' })
-      const [webhookRls] = await db.query<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>(
-        `SELECT c.relrowsecurity, c.relforcerowsecurity
+      const forced = await db.query<{ relname: string }>(
+        `SELECT c.relname
          FROM pg_class c
          JOIN pg_namespace n ON n.oid = c.relnamespace
-         WHERE n.nspname = $1 AND c.relname = 'github_webhook_deliveries'`,
+         WHERE n.nspname = $1 AND c.relkind = 'r' AND c.relrowsecurity AND c.relforcerowsecurity`,
         [schema],
       )
-      expect(webhookRls).toEqual({ relrowsecurity: true, relforcerowsecurity: true })
+      expect(forced.map(({ relname }) => relname)).toEqual(
+        expect.arrayContaining(['github_webhook_deliveries', 'run_collaboration_entries']),
+      )
       const payloadSha256 = 'a'.repeat(64)
       await expect(db.query(
         `INSERT INTO github_webhook_deliveries (delivery_id, organization_id, project_id, event_type, installation_id, repository, payload_sha256)
@@ -212,6 +215,45 @@ describe.skipIf(!url)('tenant RLS on PostgreSQL', () => {
       expect(await repo.security.listSecurityEvents(session.organizationId, { eventType: 'github_webhook_received', offset: 0, limit: 5 })).toEqual([
         expect.objectContaining({ eventType: 'github_webhook_received', projectId: a.id, traceId: 'rls-webhook-delivery-1' }),
       ])
+      // Use two different clients against the same row, with FORCE RLS and
+      // no bypass privileges. These are coordination rights, not run execution.
+      const team = tenantDatabase(db,'org-demo')
+      await seedDemoTeamData(team)
+      const participant = async (name:string) => {
+        const session=await repo.resolveBrowserSession('acct-demo-'+name,'org-demo')
+        if(!session) throw new Error('Missing participant')
+        return {organizationId:'org-demo',projectId:'p-payments',runId:'run-health-001',userId:name,role:session.role,session}
+      }
+      const members = await Promise.all(['u-yu','u-wang'].map(participant))
+      const inputClaim = {operation:'claim' as const, expectedVersion:0,runVersion:1,commandId:'first'}
+      const claims = await Promise.allSettled(members.map(member=>repo.collaborate(member,inputClaim)))
+      expect(claims.filter(c=>c.status==='fulfilled')).toHaveLength(1)
+      expect(claims.find(c=>c.status==='rejected')).toMatchObject({reason:{status:409}})
+      const winner=members[claims.findIndex(c=>c.status==='fulfilled')]!
+      const receiver=members.find(member=>member!==winner)!
+      const viewer={...winner,desktopTokenId:'collab-test-desktop'}
+      await expect(repo.collaborate(viewer)).rejects.toMatchObject({status:403})
+      await team.query(`INSERT INTO desktop_tokens
+        (id,organization_id,project_id,user_id,token_hash,issued_role,expires_at)
+        VALUES ($1,$2,$3,$4,'fixture','member',now()+interval '1 hour')`,[viewer.desktopTokenId,winner.organizationId,winner.projectId,winner.userId])
+      expect((await repo.collaborate(viewer)).view).toMatchObject({canTakeover:false,recipients:expect.arrayContaining([{id:receiver.userId,name:expect.any(String)}])})
+      await team.query('UPDATE desktop_tokens SET revoked_at=now() WHERE id=$1',[viewer.desktopTokenId])
+      await expect(repo.collaborate(viewer)).rejects.toMatchObject({status:403})
+      const restarted=createPostgresTeamRepository(db,{multiOrganizationEnabled:true})
+      expect((await restarted.collaborate(winner,inputClaim)).appended).toBe(false)
+      const handoff={operation:'handoff' as const,text:'Review regression tests',expectedVersion:1,runVersion:1,commandId:'assign',targetId:receiver.userId}
+      await expect(restarted.collaborate(winner,{...handoff,targetId:other.userId})).rejects.toMatchObject({status:403})
+      await restarted.collaborate(winner,handoff)
+      expect((await repo.collaborate(receiver)).view).toMatchObject({ownerId:receiver.userId,version:2})
+      expect(await db.query('SELECT * FROM run_collaboration_entries')).toEqual([])
+      expect(await withTenantTransaction(db,session.organizationId,tx=>tx.query('SELECT * FROM run_collaboration_entries'))).toEqual([])
+      await team.query('UPDATE workflow_runs SET run_version=2 WHERE id=$1',[winner.runId])
+      const release={operation:'release' as const,commandId:'release',runVersion:1,expectedVersion:2}
+      await expect(repo.collaborate(receiver,release)).rejects.toMatchObject({status:409})
+      await team.query('DELETE FROM project_members WHERE project_id=$1 AND user_id=$2',[receiver.projectId,receiver.userId])
+      await expect(repo.collaborate(receiver,{...release,runVersion:2})).rejects.toMatchObject({status:403})
+      await expect(repo.collaborate(receiver)).rejects.toMatchObject({status:403})
+      expect((await repo.collaborate(winner)).view.version).toBe(2)
     } finally {
       await pool?.end()
       try {

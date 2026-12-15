@@ -1,10 +1,12 @@
 const randomUUID = () => globalThis.crypto.randomUUID()
 import { AgentProviderRequestError, reviewProviderCapabilities, type AgentProvider } from './agent-review'
 import type { AgentProviderUsage } from './domain'
-import { requestInputTokenBound, type ModelCallQuote, type ModelCallSettlement, type ModelCallAdmission } from './model-call-budget'
+import { compatibleInputEstimate, requestInputTokenBound, type ModelCallQuote, type ModelCallSettlement, type ModelCallAdmission } from './model-call-budget'
 
 export type ModelCallGovernance = {
   reserve(input: ModelCallQuote, signal?: AbortSignal): Promise<ModelCallAdmission>
+  /** Commit the ledger's last pre-transport checkpoint after the session has been admitted. */
+  authorizeDispatch?(id: string): Promise<void>
   settle(input: ModelCallSettlement): Promise<void>
   persist(input: ModelCallSettlement, metadata?: { final: boolean }): Promise<void>
   pending(projectId: string): Promise<ModelCallSettlement[]>
@@ -19,6 +21,7 @@ export async function governedModelCall<T extends CallResult>(input: {
   boundBasis?: ModelCallQuote['boundBasis']
   operation?: ModelCallQuote['operation']
   attemptId?: string
+  onAdmitted?: () => Promise<void>
   taskBudget?: ModelCallQuote['task']
   action: (observe: (usage: AgentProviderUsage) => Promise<void>) => Promise<T>
 }): Promise<T> {
@@ -32,7 +35,7 @@ export async function governedModelCall<T extends CallResult>(input: {
   if (!/^[a-zA-Z0-9_.:-]{1,200}$/u.test(id) || activeAttempts.has(id)) throw new Error('Invalid or active model attempt')
   const quote: ModelCallQuote = { id, projectId: input.projectId, providerId: p.id, model: p.model, createdAt: new Date().toISOString(),
     inputTokens: input.boundBasis === 'deepseek-context-v1' ? 1_048_576 : input.boundBasis === 'deepseek-request-bytes-v1' ? requestInputTokenBound(input.prompt)
-      : Math.ceil(new TextEncoder().encode(input.prompt).length / 4) + 1024, maxOutputTokens: input.maxOutputTokens ?? p.defaultReviewOutputTokens ?? null,
+      : compatibleInputEstimate(input.prompt), maxOutputTokens: input.maxOutputTokens ?? p.defaultReviewOutputTokens ?? null,
     ...(input.boundBasis ? { boundBasis: input.boundBasis } : {}), ...(input.operation ? { operation: input.operation } : {}),
     ...(input.taskBudget ? { task: input.taskBudget } : {}),
     billingProvider: p.billingProvider ?? 'openai_compatible', ...(input.approvalId ? { approvalId: input.approvalId } : {}) }
@@ -55,6 +58,15 @@ export async function governedModelCall<T extends CallResult>(input: {
   let failure: AgentProviderRequestError | undefined
   let observation: AgentProviderUsage | undefined
   try {
+    if (input.onAdmitted || g.authorizeDispatch) {
+      try {
+        await input.onAdmitted?.()
+        await g.authorizeDispatch?.(id)
+      } catch (cause) {
+        throw new AgentProviderRequestError({ code: 'unknown_provider_failure', sanitizedCause: 'accounting_unavailable',
+          deliveryState: 'not_sent', billingState: 'not_incurred', retryable: false, cause })
+      }
+    }
     input.signal?.throwIfAborted(); sent = true
     result = await input.action(async usage => {
       observation = usage // Cumulative snapshot replaces the prior snapshot; never add it twice.
@@ -96,13 +108,13 @@ export function governAgentProvider(provider: AgentProvider, projectId: string, 
     ...(provider.generateWorkflowArtifact ? { generateWorkflowArtifact: async (input: Parameters<NonNullable<AgentProvider['generateWorkflowArtifact']>>[0]) => governedModelCall({ ...base, operation: await operationFor(input.prompt, 'workflow'), prompt: input.prompt,
       maxOutputTokens: provider.resolveRequestPolicy?.({ purpose: 'workflow' }).maxOutputTokens ?? provider.defaultReviewOutputTokens ?? 8192,
       ...(input.signal ? { signal: input.signal } : {}), action: observe => provider.generateWorkflowArtifact!({ ...input, onUsage: async usage => { await observe(usage); await input.onUsage?.(usage) } }) }) } : {}),
-    ...(provider.completeNativeConversation ? { completeNativeConversation: async (input: Parameters<NonNullable<AgentProvider['completeNativeConversation']>>[0]) => {
+    ...(provider.completeNativeConversation ? { completeNativeConversation: async (input: Parameters<NonNullable<AgentProvider['completeNativeConversation']>>[0], onAdmitted?: () => Promise<void>) => {
       provider.validateNativeRequest?.(input)
       const maxOutputTokens = provider.resolveRequestPolicy?.(input).maxOutputTokens ?? input.maxOutputTokens ?? provider.defaultReviewOutputTokens ?? 8192
       const prompt = provider.serializeNativeRequest?.({ ...input, maxOutputTokens }) ?? JSON.stringify({ system: input.systemPrompt, messages: input.messages, tools: input.tools })
       // Coding task steps reserve from the exact wire request; other conversations keep the full-context bound.
       const measured = boundBasis && input.taskBudget && provider.serializeNativeRequest ? { boundBasis: 'deepseek-request-bytes-v1' as const } : {}
-      return governedModelCall({ ...base, ...measured, ...(input.taskBudget ? { taskBudget: input.taskBudget } : {}), ...(input.budgetAttemptId ? { attemptId: input.budgetAttemptId } : {}), operation: input.nativeOperation ?? await operationFor(prompt, input.purpose ?? 'conversation', input.operationKey, input.operationKey !== undefined), prompt, maxOutputTokens,
+      return governedModelCall({ ...base, ...measured, ...(onAdmitted && { onAdmitted }), ...(input.taskBudget ? { taskBudget: input.taskBudget } : {}), ...(input.budgetAttemptId ? { attemptId: input.budgetAttemptId } : {}), operation: input.nativeOperation ?? await operationFor(prompt, input.purpose ?? 'conversation', input.operationKey, input.operationKey !== undefined), prompt, maxOutputTokens,
         ...(input.signal ? { signal: input.signal } : {}), action: observe => provider.completeNativeConversation!({ ...input, maxOutputTokens,
           onUsage: async usage => { await observe(usage); await input.onUsage?.(usage) } }) })
     } } : {}),

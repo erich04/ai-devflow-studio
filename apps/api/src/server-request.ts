@@ -15,6 +15,7 @@ import {
 import type { ExecutionJobRepository } from './repositories/execution-job-repository'
 import type { TeamRepository } from './repositories/team-repository'
 import { resolveGitHubDeliveryRoute } from './routes/github-delivery-routes'
+import { runCollaborationRoute } from './routes/run-collaboration'
 import type { TenantEventBus } from './routes/event-stream-routes'
 import { resolveTeamRoute, type ApiRouteResult } from './routes/team-routes'
 import { resolveOrganizationRoute } from './routes/organization-routes'
@@ -411,6 +412,9 @@ export async function resolveApiRouteRequest(
       throw error
     }
   }
+
+  const collaboration = await runCollaborationRoute(request, options, principal)
+  if (collaboration) return collaboration
 
   const githubDeliveryResult = await resolveGitHubDeliveryRoute(
     request.method,

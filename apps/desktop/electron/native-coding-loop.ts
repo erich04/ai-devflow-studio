@@ -1,14 +1,17 @@
+import { retryWrite } from './harness/file-edits'
 import { testScope } from './harness/extra-tests'
 import { canRepairDraft } from './harness/case-amendment'
 import { focusReviewTurn } from './native-coding-peer-review'
+import { agentGuidance } from './harness/profiles'
+import { retryEditReference } from './harness/edit-reference'
 import { childPrompt, childRole, focusDelegatedEdit } from './native-coding-delegation'
-import { nextHarnessTurn, requestInputTokenBound } from '@ai-devflow/shared'
+import { nextHarnessTurn } from '@ai-devflow/shared'
 import { deferCodingSummary, preserveCodingResults, warmCodingPrefix } from './harness/context-priority'
 import { focusSearchTurn } from './harness/search-turn'
-import { planDelivery, fitCodingOutput } from './harness/delivery-budget'
+import { planDelivery, fitWireOutput } from './harness/delivery-budget'
 import { pendingCodingPermission } from './harness/permissions'
 import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './harness/policy'
-import { isObservation, recordCodingProgress } from './harness/progress'
+import { editOutcome, fileEditGroup, isObservation, recordCodingProgress } from './harness/progress'
 import { contextEngineeringState, liveCollapseConfig, NothingToCompact, summaryReceipt } from './context-engineering-state'
 import { DEFAULT_CACHE_TTL_MS, type ContextCollapseConfig, type TtlMicrocompactConfig, type ToolResultOffloadConfig } from '@ai-devflow/shared'
 import { applyTtlMicrocompact, compactAtBoundary, providerOverflowFailure, ReactiveOverflowController, runManualCompact } from './ttl-microcompact'
@@ -21,8 +24,8 @@ import { capturePrivateAuthorTurn, continuePrivateAuthor, type PrivateAuthorTurn
 import { randomUUID } from 'node:crypto'
 import { AgentProviderRequestError, redactSensitiveText, evaluateToolTimeoutDecision, nativeCallEnvelope, validateNativeHistory, nativeToolValueProblem, type NativeToolJsonSchema, type AgentProvider, type AgentProviderUsage, type CodingModelRetryReason, type NativeConversationRequest, type NativeToolCall, type ReadOnlyFunctionDefinition, type ToolTimeoutDeliveryState } from '@ai-devflow/shared'
 import type { LocalStore } from './local-store'
-import { codingDigest, type CodingCandidateWorkspace } from './coding-candidate-workspace'
-import { updateNativeCodingSession, type NativeCodingSession, type CodingModelAttempt, type CodingModelRetry, type CodingToolReceipt } from './native-coding-session'
+import { codingDigest, type CodingCandidateWorkspace, type CodingRevision } from './coding-candidate-workspace'
+import { unresolvedModelAttempt, updateNativeCodingSession, type NativeCodingSession, type CodingModelAttempt, type CodingModelRetry, type CodingToolReceipt } from './native-coding-session'
 import { codingContext, codingHistory, codingProjection, codingSummaryFallback } from './native-coding-context'
 import { IndependentCoverageMismatch, fixtureSelectionFromResponse, fixtureChecksFromResponse, independentCheckRequest, independentCheckSourceDigest, independentChecksFromResponse, currentIndependentChecks, currentApprovedVerification, needsIndependentChecks, type FrozenIndependentChecks } from './native-coding-independent-verification'
 import { NoFixtureChangeWitness, FixtureCaseCorrection, InvalidFixtureDraft } from './native-coding-fixture-cases'
@@ -33,6 +36,7 @@ import { countsAsRepair } from './harness/verification-outcome'
 import { codingRepairBudget } from './harness/repair-budget'
 
 export type CodingLoopTools = {
+  reviewRevision?: CodingRevision
   entryPoints?(command: string, objective: string, signal: AbortSignal): ReturnType<typeof import('./harness/entry-points').publicEntryPoints>
   offload?: ToolResultOffloadConfig
   definitions: ReadOnlyFunctionDefinition[]
@@ -155,6 +159,7 @@ export class NativeCodingLoop {
     preflightIndependentChecks?(plan: FrozenIndependentChecks, operationId: string, signal: AbortSignal): Promise<IndependentPreflight>;
     stopPreviousWorker?: (writer: NonNullable<NativeCodingSession['writer']>) => Promise<boolean>; reconcileWorkers?: () => Promise<boolean>;
     activity?(unitId: string, active: boolean): Promise<void>; rootActiveMilliseconds?(): Promise<number>; rootStepsUsed?(): Promise<number>; reserveRootStep?(attemptId: string): Promise<boolean>; assertAuthority?(): Promise<void>
+    requestLimit?(): { maximum: number; used: number }
     budgetScope?(session: NativeCodingSession): Promise<NativeCodingSession[]>
     assertMemoryCurrent?(session: NativeCodingSession): Promise<void>
     /** Backoff before an automatic re-send; resolves early when the batch is interrupted. */
@@ -280,7 +285,13 @@ export class NativeCodingLoop {
   async pause(id: string, reason = 'user'): Promise<NativeCodingSession> {
     const current = await this.read(id)
     if (terminal(current)) return current
-    const result = await this.change(id, session => { if (!terminal(session)) { session.status = 'paused'; session.pauseReason = reason } })
+    const result = await this.change(id, session => {
+      // The transport may have checkpointed the interrupt before shutdown
+      // reached this loop. A pause must never erase a reconciliation gate.
+      if (terminal(session) || session.status === 'reconciling' || session.status === 'delivery_conflict') return
+      session.status = 'paused'
+      session.pauseReason = reason
+    })
     this.active.get(id)?.controller.abort(); return result
   }
   // A rejected plan blocks new work. An already sent request owned by this
@@ -311,10 +322,26 @@ export class NativeCodingLoop {
   }
   async resume(id: string): Promise<NativeCodingSession> {
     return this.change(id, session => {
-      if (session.status !== 'paused' || session.attempts.some(item => item.status === 'started' || (item.status === 'unknown' && !item.acknowledgedBy))) throw new Error('Reconciliation required before resuming')
+      if (session.status !== 'paused' || session.attempts.some(unresolvedModelAttempt)) throw new Error('Reconciliation required before resuming')
       session.status = session.question ? 'waiting_input' : session.permissions.some(permission => permission.objectiveVersion === session.objectiveVersion && permission.decision === 'pending') ? 'waiting_permission' : 'ready'
       delete session.reviewOnResume
       delete session.pauseReason; session.progressFingerprints = []; delete session.progressReads; delete session.progressNudge; delete session.invalidToolBatches
+    })
+  }
+  // Used after draining or during recovery, before scheduling any new tool
+  // or model work. Only the root can acknowledge a private author's request.
+  async reconcileInterruptedRequest(session: NativeCodingSession, privatePending: boolean) {
+    const { id, writer, writerEpoch } = session
+    const stopped = !writer || await this.host.stopPreviousWorker?.(writer)
+    const reason = stopped ? 'model_delivery_unknown' : 'previous_worker_not_stopped'
+    if (session.status === 'reconciling' && session.pauseReason === reason && !(stopped && writer)) return session
+    return this.change(id, draft => {
+      if (draft.writerEpoch !== writerEpoch || JSON.stringify(draft.writer) !== JSON.stringify(writer) ||
+          draft.version !== session.version) throw new Error('Coding checkpoint changed during reconciliation')
+      if (!privatePending && !draft.attempts.some(unresolvedModelAttempt)) return
+      if (stopped) delete draft.writer
+      draft.status = 'reconciling'
+      draft.pauseReason = reason
     })
   }
   async runBatch(id: string): Promise<NativeCodingSession> {
@@ -353,7 +380,7 @@ export class NativeCodingLoop {
       const epoch = session.writer!.epoch
       activityId = `${this.owner}:${epoch}`
       await this.host.activity?.(activityId, true)
-      if (session.attempts.some(attempt => attempt.status === 'started' || (attempt.status === 'unknown' && !attempt.acknowledgedBy))) {
+      if (session.attempts.some(unresolvedModelAttempt)) {
         return await this.change(id, draft => { draft.status = 'reconciling'; draft.pauseReason = 'model_delivery_unknown' })
       }
       if (needsIndependentChecks(session) && this.host.prepareIndependentDependencies) {
@@ -402,6 +429,13 @@ export class NativeCodingLoop {
           activeRemainingMs: Math.min(session.limits.maxActiveMilliseconds - elapsed, wallClock?.remainingMilliseconds ?? Infinity),
         })
         if (turnBudget.phase === 'stop') return await this.change(id, draft => { draft.status = 'paused'; draft.pauseReason = 'task_limit' })
+        // A retry can reuse a step but still needs a fresh model call.
+        // Siblings and private checks also spend this allowance. This is
+        // a planning snapshot only. The ledger reserves at dispatch time.
+        const limit = this.host.requestLimit?.()
+        const callsLeft = limit ? limit.maximum - limit.used : Infinity
+        if (callsLeft <= 0) return await this.change(id, draft => { draft.status = 'paused'; draft.pauseReason = 'model_call_limit' })
+        const turnsLeft = Math.min(turnBudget.remaining, callsLeft)
         if (retryOf && waitedFor !== retryOf.id) {
           // notBefore is durable, so a restarted writer waits only for the remainder.
           const wait = Math.min(retryOf.retry.delayMs, Date.parse(retryOf.retry.notBefore) - Date.now())
@@ -440,12 +474,12 @@ export class NativeCodingLoop {
         const approved = currentApprovedVerification(session)
         const defaultPolicy = provider.resolveRequestPolicy?.({})
         const delivery = planDelivery(session, session.taskBudget && this.host.budgetScope ? await this.host.budgetScope(session) : [session], {
-          steps: turnBudget.remaining,
+          steps: turnsLeft,
           milliseconds: Math.min(session.limits.maxActiveMilliseconds - elapsed, wallClock?.remainingMilliseconds ?? Infinity),
           now: this.now(), verified: defaultPolicy?.capability === 'deepseek-2026-10-10',
         })
         const development = session.binding && !session.parent && !session.privateAcceptanceFor && !this.host.stopAfterIndependentChecks
-          ? developmentState(session, turnBudget.remaining) : undefined
+          ? developmentState(session, turnsLeft) : undefined
         const entryPoints = development && session.binding?.executionGranted && !session.toolReceipts.some(item =>
           item.objectiveVersion === session.objectiveVersion) && this.host.tools.entryPoints
           ? await this.host.tools.entryPoints(session.binding.context.project.testCommand, session.objective, controller.signal)
@@ -453,6 +487,22 @@ export class NativeCodingLoop {
           : undefined
         const runtimeState = {
           ...(entryPoints && { publicEntryPoints: entryPoints }),
+          ...(session.binding?.assignment && !session.privateAcceptanceFor && { localAdvice: agentGuidance(session.binding.assignment) }),
+          ...(session.binding?.assignment?.squad && !session.parent && !session.privateAcceptanceFor &&
+            session.providerId === 'local' && session.taskBudget?.maxCostUsd === 0 && {
+              delegationBudget: {
+                instruction: 'For each delegate_task set maxCostUsd=0. maxTokens covers all calls including tools, instructions, history and output. Allow several full turns. Call and token limits remain shared.',
+                suggestedMaxTokens: Math.min(350000, delivery.remainingTokens ?? session.taskBudget.maxTokens),
+              },
+            }),
+          ...(limit && { modelCalls: {
+            maximum: limit.maximum,
+            remainingIncludingThisCall: callsLeft,
+            shared: true,
+            ...(development && turnsLeft <= 6 && {
+              advice: 'Few calls remain. Count edits, tests and submission separately. Save calls to run the saved plan and, if ready, propose_changeset. If blocked, state what remains unverified.',
+            }),
+          } }),
           ...(development && { development }), steps: { usedBeforeThisCall: usedSteps, remainingIncludingThisCall: turnBudget.remaining, maximum: session.limits.maxSteps },
           activeMilliseconds: { usedBeforeThisCall: elapsed, remaining: Math.max(0, session.limits.maxActiveMilliseconds - elapsed) },
           ...(wallClock ? { wallClock } : {}), ...(acceptanceSchedule ? { acceptanceSchedule: { ...acceptanceSchedule, ...(approved ? { repairRoundsRemaining: null } : {}) } } : {}),
@@ -489,7 +539,7 @@ export class NativeCodingLoop {
           session.parent ? childPrompt(session.parent, session.binding?.context.project.testCommand, session.objective) : systemPrompt)
         const focused =
           session.parent?.role === 'reviewer'
-            ? focusReviewTurn(session, turn, runtimeState.steps.remainingIncludingThisCall)
+            ? focusReviewTurn(session, turn, turnsLeft, this.host.tools.reviewRevision)
             : focusDevelopment(session, focusDelegatedEdit(session, focusSearchTurn(session, turn)), development)
         const normalInput = { ...focused, messages: session.transcript, ...requestOptions }
         const previousAttempt = session.attempts.at(-1)
@@ -521,7 +571,7 @@ export class NativeCodingLoop {
         validateNativeHistory(request.messages)
         let serialized = provider.serializeNativeRequest(request)
         if (session.taskBudget && !planning && !context.compact) {
-          const output = fitCodingOutput(delivery, requestInputTokenBound(serialized), request.maxOutputTokens)
+          const output = fitWireOutput(delivery, serialized, request.maxOutputTokens)
           if (output < request.maxOutputTokens) {
             request.maxOutputTokens = output
             serialized = provider.serializeNativeRequest(request)
@@ -555,13 +605,27 @@ export class NativeCodingLoop {
           if (draft.status !== 'running' || draft.writer?.owner !== this.owner || draft.writer.epoch !== epoch || controller.signal.aborted) return
           if (retryOf && draft.attempts.at(-1)?.id !== retryOf.id) throw new Error('A scheduled model retry was superseded')
           if (!retryOf) draft.steps++
-          draft.attempts.push({ id: attemptId, operationKey, requestDigest, capacity, step: retryOf?.step ?? draft.steps, objectiveVersion: draft.objectiveVersion, status: 'started', createdAt: this.now(), ...(retryOf ? { retryOf: retryOf.id } : {}) })
+          draft.attempts.push({ id: attemptId, operationKey, requestDigest, capacity,
+            ...(provider.checkpointNativeAdmission && { pendingAdmission: true }), step: retryOf?.step ?? draft.steps, objectiveVersion: draft.objectiveVersion, status: 'started', createdAt: this.now(), ...(retryOf ? { retryOf: retryOf.id } : {}) })
         })
         if (session.attempts.at(-1)?.id !== attemptId) return session
         let received = false, receivedUsage: AgentProviderUsage | undefined, receivedTurn: PrivateAuthorTurn | undefined
         try {
           const snapshot = detector.recordPreCall(cacheSource, { ...prefix, compactionBoundary, cacheTtlExpired: cold })
-          const response = await provider.completeNativeConversation(request)
+          // Keep the marker through reservation. The CLI can then distinguish a pre-admission
+          // crash from a potentially charged dispatch whose ledger was rolled back.
+          const admit = async () => {
+            await this.change(id, draft => {
+              const attempt = draft.attempts.at(-1)
+              if (draft.status !== 'running' || draft.writer?.owner !== this.owner || draft.writer.epoch !== epoch ||
+                  controller.signal.aborted || attempt?.id !== attemptId || attempt.status !== 'started' || !attempt.pendingAdmission)
+                throw new Error('Model admission superseded')
+              delete attempt.pendingAdmission
+            })
+          }
+          const response = provider.checkpointNativeAdmission
+            ? await provider.completeNativeConversation(request, admit)
+            : await provider.completeNativeConversation(request)
           received = true; receivedUsage = response.usage
           detector.evaluatePostCall(cacheSource, snapshot, response.usage?.cacheReadTokens)
           overflow.healthyTurn(overflowTurn)
@@ -634,7 +698,7 @@ export class NativeCodingLoop {
             }
             const dependencyFailure = await preparation
             const preflight = dependencyFailure ?? await this.host.preflightIndependentChecks?.(plan, `${session.id}:independent:preflight-${attemptId}`, controller.signal)
-            if ((plan.adapter || plan.nodeBaseline) && !preflight) throw new Error('Independent framework preflight is required')
+            if ((plan.adapter || plan.nodeBaseline || plan.privateLanguage) && !preflight) throw new Error('Independent framework preflight is required')
             session = await this.change(id, draft => {
               const attempt = draft.attempts.find(item => item.id === attemptId)!
               attempt.status = 'completed'; attempt.completedAt = this.now(); if (response.usage) attempt.usage = response.usage
@@ -646,7 +710,7 @@ export class NativeCodingLoop {
                 if (preflight.status === 'unavailable' || !canRepairDraft(draft.independentVerification.drafts, plan)) { draft.status = 'paused'; draft.pauseReason = preflight.status === 'unavailable' ? 'independent_verification_preflight_unavailable' : 'independent_verification_plan_invalid' }
                 return
               }
-              if ((plan.adapter || plan.nodeBaseline) && preflight) {
+              if ((plan.adapter || plan.nodeBaseline || plan.privateLanguage) && preflight) {
                 draft.independentVerification.drafts ??= []
                 draft.independentVerification.drafts.push({ attemptId, ...(receivedTurn ? {authorTurn:receivedTurn} : {}), objectiveVersion: plan.objectiveVersion, sourceDigest: plan.sourceDigest, feedback: preflight.feedback, preflightStatus: preflight.status, plan })
               }
@@ -675,7 +739,8 @@ export class NativeCodingLoop {
             if (codingPolicy(draft).strategy === 'fast') attempt.fastTurn = fastRound(draft)
             draft.transcript.push(response.assistantMessage)
             if (response.kind === 'text') delete draft.invalidToolBatches
-            if (response.kind === 'tools' && isObservation(response.toolCalls, this.host.tools.effects)) return
+            if (response.kind === 'tools' && (isObservation(response.toolCalls, this.host.tools.effects) ||
+              fileEditGroup(response.toolCalls, this.host.tools.effects))) return
             const lastResults = draft.transcript.filter(message => message.role === 'tool').slice(-8)
             recordCodingProgress(draft, response.kind === 'text' ? 'text' : 'tool', {
               request: response.kind === 'tools' ? response.toolCalls.map(call => call.function) : 'text_without_tool_action',
@@ -722,8 +787,13 @@ export class NativeCodingLoop {
           const retry = failure.kind === 'retry' ? this.retrySchedule(session, attemptId, failure) : undefined
           session = await this.change(id, draft => {
             const attempt = draft.attempts.find(item => item.id === attemptId)!
-            attempt.status = responseReceived ? 'completed' : error instanceof AgentProviderRequestError && error.deliveryState === 'not_sent' ? 'not_sent' : 'unknown'
+            const unsent = attempt.pendingAdmission || (error instanceof AgentProviderRequestError && error.deliveryState === 'not_sent')
+            delete attempt.pendingAdmission
+            attempt.status = responseReceived ? 'completed' : unsent ? 'not_sent' : 'unknown'
             if (responseReceived) attempt.completedAt = this.now()
+            // HTTP rejection completes the dispatch, but does not always incur a model charge.
+            if (!received && responseReceived && error instanceof AgentProviderRequestError && error.billingState === 'not_incurred')
+              attempt.unbilledResponse = true
             attempt.error = planning && received ? 'Independent acceptance response was invalid' : error instanceof InvalidToolBatch ? `Invalid tool batch: ${error.message}` : error instanceof Error ? error.message : 'Provider request failed'
             if ((error instanceof AgentProviderRequestError || error instanceof InvalidToolBatch) && error.usage) attempt.usage = error.usage
             else if (receivedUsage) attempt.usage = receivedUsage
@@ -795,7 +865,8 @@ export class NativeCodingLoop {
     return this.executeBatch(session, [submission], signal, true)
   }
   private async executeBatch(session: NativeCodingSession, pending: NativeToolCall[], signal: AbortSignal, hostSubmission = false): Promise<NativeCodingSession> {
-    const controls = ['request_agent', 'request_user_input', 'report_blocked', 'update_plan', 'propose_changeset', 'report_findings', 'await_task']
+    let editRetry: {callId:string;ref:string} | undefined
+    const controls = ['request_agent', 'request_user_input', 'report_blocked', 'update_plan', 'propose_changeset', 'report_findings', 'await_task', retryWrite]
     try {
       const definitions = [...this.host.tools.definitions, ...sessionControlTools(session)]
       const allowed = hostSubmission ? definitions : codingTurn(session, definitions, systemPrompt).tools
@@ -805,7 +876,13 @@ export class NativeCodingLoop {
         let args: unknown
         try { args = JSON.parse(call.function.arguments) } catch { throw new Error(`Invalid tool batch: ${call.function.name} arguments must be valid JSON`) }
         const problem = nativeToolValueProblem(definition.function.parameters as NativeToolJsonSchema, args)
-        if (problem) throw new Error(`Invalid tool batch: ${call.function.name} ${problem}`)
+        if (problem) {
+          if (problem.startsWith('$.expectedHash ')) {
+            const ref = retryEditReference(session, call.function.name, args)
+            if (ref) editRetry = { callId: call.id, ref }
+          }
+          throw new Error(`Invalid tool batch: ${call.function.name} ${problem}`)
+        }
         if (call.function.name === 'report_blocked') {
           const reason = (args as { reason: string }).reason.trim()
           if (!reason || /^(?:placeholder|todo|tbd|待补充|占位符?)[.。!！…]*$/iu.test(reason))
@@ -817,7 +894,13 @@ export class NativeCodingLoop {
     } catch (error) {
       if (hostSubmission) throw error
       return this.change(session.id, draft => {
-        for (const call of pending) draft.transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid tool batch', executed: false }) })
+        for (const call of pending) {
+          const ref = editRetry?.callId === call.id ? editRetry.ref : undefined
+          draft.transcript.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({
+            error: error instanceof Error ? error.message : 'Invalid tool batch', executed: false,
+            ...(ref && { retry: { expectedHash: ref, instruction: '对这个文件重试时，直接使用 retry.expectedHash 中的短引用。宿主仍会核对文件版本。' } }),
+          }) })
+        }
         // These error results are the explanation; a second invalid batch in a row pauses.
         draft.invalidToolBatches = (draft.invalidToolBatches ?? 0) + 1
         if (draft.invalidToolBatches >= 2 && draft.status === 'running') { draft.status = 'paused'; draft.pauseReason = 'invalid_tool_batch' }
@@ -850,7 +933,9 @@ export class NativeCodingLoop {
             draft.status = 'ready'
           } else draft.status = 'review'
         }
-        if (!draft.pendingInput.length && batch.length === pending.length && isObservation(pending, this.host.tools.effects)) {
+        if (!draft.pendingInput.length && batch.length === pending.length && fileEditGroup(pending, this.host.tools.effects)) {
+          recordCodingProgress(draft, 'tool', pending.map(call => editOutcome(call, results.get(call.id))))
+        } else if (!draft.pendingInput.length && batch.length === pending.length && isObservation(pending, this.host.tools.effects)) {
           // Use the result before offload adds a call-specific path. Ignore
           // tool call IDs, transport formatting and unrelated older results.
           recordCodingProgress(draft, 'read', pending.map((call, i) => [

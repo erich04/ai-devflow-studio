@@ -1,4 +1,4 @@
-export const TEAM_SCHEMA_VERSION = 40
+export const TEAM_SCHEMA_VERSION = 41
 
 export const requiredTeamTableNames = [
   'team_schema_migrations',
@@ -14,6 +14,7 @@ export const requiredTeamTableNames = [
   'projects',
   'project_members',
   'workflow_runs',
+  'run_collaboration_entries',
   'workflow_nodes',
   'workflow_edges',
   'artifacts',
@@ -272,6 +273,23 @@ export const teamTableDefinitions: TeamTableDefinition[] = [
       column('pull_request_url', 'text', { nullable: true }),
       column('created_at', 'timestamptz'),
       column('updated_at', 'timestamptz'),
+    ],
+  },
+  {
+    name: 'run_collaboration_entries',
+    columns: [
+      column('organization_id', 'text', { primaryKey: true }),
+      column('project_id', 'text', { primaryKey: true }),
+      column('run_id', 'text', { primaryKey: true, references: 'workflow_runs.id' }),
+      column('version', 'integer', { primaryKey: true }),
+      column('run_version', 'integer'),
+      column('actor_id', 'text', { references: 'users.id' }),
+      column('owner_id', 'text', { nullable: true, references: 'users.id' }),
+      column('operation', 'text'),
+      column('note', 'text', { nullable: true }),
+      column('created_at', 'timestamptz'),
+      column('command_id', 'text'),
+      column('fingerprint', 'text'),
     ],
   },
   {

@@ -48,3 +48,6 @@
 | [#331](https://github.com/erich04/ai-devflow-studio/issues/331) | 已覆盖 | [`3744d76f`](https://github.com/erich04/ai-devflow-studio/commit/3744d76f) 支持本人编辑、覆盖、清空常驻约定和发送前校验，见 project-memory-recall.test.ts。 |
 | [#332](https://github.com/erich04/ai-devflow-studio/issues/332) | 已覆盖 | [`f8e8a5f1`](https://github.com/erich04/ai-devflow-studio/commit/f8e8a5f1)、[`55805262`](https://github.com/erich04/ai-devflow-studio/commit/55805262) 和[重排复测](../2026-12-13-memory-lifecycle/README.md)核对长问题延迟、超时和初排回退。留出编码题没有观察到命中提升。 |
 | [#333](https://github.com/erich04/ai-devflow-studio/issues/333) | 部分 | 已有 Worker、事件流和受控委派。角色、技能、智能体、团队和并行协作仍需接入产品。 |
+
+
+后续对 [#327 的移行场景](../2026-12-13-headless-collaboration/README.md#语法错误移了一行)增加了真实解析器和桌面复现。上表保留第一次复核时的判断。

@@ -1,11 +1,12 @@
 import { posix } from 'node:path'
 import ts from 'typescript'
+import { sourceLanguage, localImports } from './languages'
 import type { CodingCandidateWorkspace, CodingFileEntry } from '../coding-candidate-workspace'
 import type { NativeCodingSession } from '../native-coding-session'
 import { isCodingTestInput } from '../coding-test-inputs'
 
 const extensions = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.mjs', '.cts', '.cjs']
-const isSource = (file: string) => extensions.includes(posix.extname(file))
+const isSource = (file: string) => Boolean(sourceLanguage(file))
 
 // A conservative relative-import graph. Never evaluate repository JS, plugins,
 // tsconfig or follow an import outside the visible manifest.
@@ -47,13 +48,14 @@ export async function traceImpact(workspace: CodingCandidateWorkspace, readable:
   signal.throwIfAborted()
   readable(path)
   const manifest = await workspace.inspectCached()
+  const language = sourceLanguage(path)
+  if (!language) return { available: false, reason: 'Use search_text for languages outside JS/TS, Python and Ruby.' }
   const files = new Map<string, CodingFileEntry>()
   for (const entry of manifest.files) {
-    if (!isSource(entry.path)) continue
+    if (sourceLanguage(entry.path) !== language) continue
     try { readable(entry.path) } catch { continue }
     files.set(entry.path, entry)
   }
-  if (!isSource(path)) return { available: false, reason: 'Use search_text for languages outside JS/TS.' }
   if (files.get(path)?.hash !== expectedHash) return { error: 'source_changed', advice: 'Read the current file before tracing again.' }
   const forward = new Map<string, Edge[]>(), reverse = new Map<string, Edge[]>()
   const directory = posix.dirname(path) + '/'
@@ -69,9 +71,16 @@ export async function traceImpact(workspace: CodingCandidateWorkspace, readable:
     if (source.bytes.includes(0)) continue
     scanned++
     const text = source.bytes.toString('utf8')
-    const refs = ts.preProcessFile(text, true, true).importedFiles
+    const refs = language === 'JS/TS' ? ts.preProcessFile(text, true, true).importedFiles : []
+    const local = language === 'JS/TS' ? [] : localImports(files, entry.path, text)
+    if (local.length > 256) truncated = true
+    for (const edge of local.slice(0, 256)) {
+      const callers = reverse.get(edge.path) ?? []
+      callers.push({ path: entry.path, line: edge.line })
+      reverse.set(edge.path, callers)
+    }
     if (refs.length > 256) truncated = true
-    const dependencies: Edge[] = []
+    const dependencies: Edge[] = local.slice(0, 256)
     let position = 0, line = 1
     for (const ref of refs.slice(0, 256)) {
       if (ref.fileName.length > 1000) { truncated = true; continue }
@@ -87,7 +96,7 @@ export async function traceImpact(workspace: CodingCandidateWorkspace, readable:
   }
   signal.throwIfAborted()
   const incoming = neighbors(files, reverse, path, 3), outgoing = neighbors(files, forward, path, 1)
-  return { path, hash: expectedHash, revision: manifest.digest, scanned, scope: 'relative JS/TS imports, direct dependencies and up to three importer hops; inspect actual usage',
+  return { path, hash: expectedHash, revision: manifest.digest, scanned, scope: language === 'JS/TS' ? 'relative JS/TS imports, direct dependencies and up to three importer hops; inspect actual usage' : language + ' literal local import hints only. Check usage, module roots and dynamic dependencies manually.',
     partial: truncated || scanned < files.size || incoming.total > incoming.selected.length || outgoing.total > outgoing.selected.length,
     imports: outgoing.selected, importers: incoming.selected }
 }

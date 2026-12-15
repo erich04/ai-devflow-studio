@@ -3,7 +3,7 @@
 export type SyntaxLocation = { path: string; code: number; line: number; column: number }
 
 export function sameDiagnostic(a: SyntaxLocation, b: SyntaxLocation) {
-  return a.path === b.path && a.code === b.code && a.line === b.line && a.column === b.column
+  return a.path === b.path && a.code === b.code && Math.abs(a.line - b.line) <= 1 && a.column === b.column
 }
 
 const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0
@@ -13,8 +13,31 @@ function location(value: unknown, path: string): SyntaxLocation | undefined {
   if (positive(code) && positive(line) && positive(column)) return { path, code, line, column }
 }
 
+// The parser can surface a new error before the one under repair.
+// Prefer the exact location, then the first adjacent match in report order.
+function selectLocation(path: string, diagnostics: unknown[], prior?: SyntaxLocation) {
+  let first: SyntaxLocation | undefined
+  let adjacent: SyntaxLocation | undefined
+  for (const diagnostic of diagnostics) {
+    const current = location(diagnostic, path)
+    if (!current) continue
+    if (!prior) return current
+    first ??= current
+    if (!sameDiagnostic(prior, current)) continue
+    if (prior.line === current.line) return current
+    adjacent ??= current
+  }
+  return adjacent ?? first
+}
+
+type Finding = { location: SyntaxLocation; repeats: number }
+
 export class SyntaxHistory {
-  private readonly byPath = new Map<string, { location: SyntaxLocation; repeats: number }>()
+  private readonly byPath = new Map<string, Finding>()
+  get pendingFiles() {
+    return this.byPath.size
+  }
+
   update(paths: unknown, reports: unknown) {
     // Accept reports only for files this completed write actually replaced.
     // A path can disappear or become unparseable. Never reapply stale evidence.
@@ -30,7 +53,7 @@ export class SyntaxHistory {
         ? reports.find((r) => r?.path === path && r.scope === 'syntax_only')
         : undefined
       if (report?.status !== 'syntax_error' || !Array.isArray(report.diagnostics)) continue
-      const current = location(report.diagnostics[0], path)
+      const current = selectLocation(path, report.diagnostics, prior?.location)
       if (current)
         this.byPath.set(path, {
           location: current,
@@ -38,7 +61,12 @@ export class SyntaxHistory {
         })
     }
   }
-  latest() {
-    return [...this.byPath.values()].at(-1)
+  latest(options?: { preferRepeated?: boolean }) {
+    // update() reinserts touched entries. On equal counts, the later one wins.
+    let selected: Finding | undefined
+    for (const finding of this.byPath.values()) {
+      if (!options?.preferRepeated || !selected || finding.repeats >= selected.repeats) selected = finding
+    }
+    return selected
   }
 }

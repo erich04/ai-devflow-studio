@@ -1,7 +1,7 @@
 import ts from 'typescript'
 import type { CodingCommandRunner } from '../coding-command-runner'
 import type { CodingCandidateWorkspace, CodingFileOperation } from '../coding-candidate-workspace'
-import { codingSourceDiagnostics } from '../coding-source-diagnostics'
+import { reviewCodingChange } from '../coding-source-diagnostics'
 import type { NativeCodingSession } from '../native-coding-session'
 import {protectedDeliveryPath} from './deliverables'
 import { testDelivery,needsRegression,requiresImplementation } from './instructions'
@@ -64,7 +64,7 @@ function testSignals(file: string, bytes: Buffer) {
 }
 
 const js = /\.(?:[cm]?[jt]s|[jt]sx)$/iu
-const testPath = /(?:\.(?:spec|test)\.[\w]+$|(?:^|\/)(?:tests?|__tests__|spec)\/|(?:^|\/)test_.+\.py$|_test\.(?:go|py|rs)$)/iu
+const testPath = /(?:\.(?:spec|test)\.[\w]+$|(?:^|\/)(?:tests?|__tests__|spec)\/|(?:^|\/)test_.+\.py$|_test\.(?:go|py|rs|rb)$|_spec\.rb$|(?:^|\/)test_.+\.rb$)/iu
 
 export function checkProtectedEdits(delivery:ReturnType<typeof testDelivery>, changes:CodingFileOperation[]){
   const forbidden=changes.find(c=>protectedDeliveryPath(delivery,c.path,Boolean(c.before)))
@@ -99,16 +99,22 @@ export async function inspectProposal(workspace: CodingCandidateWorkspace, sessi
       if (test && after.size && /\.(?:go|py|rb|rs|java|kt|swift|php|cs|cpp|c|sh)$/iu.test(path)) {
         parsed++
         const text = (await workspace.blob(after.hash)).toString('utf8')
-        if (path.endsWith('.py')) possibleTest ||= /^\s*(?:async\s+)?def test_/mu.test(text) && /^\s*(?:assert\s+|self\.assert|with pytest\.(?:raises|warns))/mu.test(text)
+        if (path.endsWith('.py')) possibleTest ||= /^\s*(?:async\s+)?def test_/mu.test(text) && /(?:^\s*|:\s*)(?:assert\s+|self\.assert|with[ \t]+(?:pytest\.(?:raises|warns)|self\.assert(?:Raises|Warns|Logs|NoLogs)))/mu.test(text)
         else if (testPath.test(path)) unexaminedTest = true
       }
       continue
     }
     parsed++
     const bytes = await workspace.blob(after.hash)
-    const check = codingSourceDiagnostics(path, bytes, after.hash)
-    if (check?.status === 'syntax_error' && (!before || before.size <= 1024 * 1024 &&
-      codingSourceDiagnostics(path, await workspace.blob(before.hash), before.hash)?.status !== 'syntax_error')) {
+    const { syntax: check, duplicate, newSyntaxError } = await reviewCodingChange(
+      path, bytes, after.hash, before ?? undefined, hash => workspace.blob(hash),
+    )
+    if (duplicate) {
+      throw new ProposalRepair('duplicate_implementation: ' + JSON.stringify({
+        ...duplicate, path: redactSensitiveText(path).value,
+      }) + '. Review both locations before resubmitting. No revision frozen.')
+    }
+    if (check?.status === 'syntax_error' && newSyntaxError) {
       const location = 'diagnostics' in check ? check.diagnostics[0] : undefined
       throw new ProposalRepair('repair_syntax: ' + JSON.stringify({ path: redactSensitiveText(path).value, hash: after.hash, ...location }) +
         '. Read the surrounding lines, repair the syntax and resubmit. No revision frozen.')

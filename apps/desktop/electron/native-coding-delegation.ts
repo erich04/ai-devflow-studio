@@ -1,5 +1,8 @@
+import { directEdits, fileEdits } from './harness/file-edits'
 import { codingDelegateRoles, redactSensitiveText, type CodingChildRole } from '@ai-devflow/shared'
 import { codingDigest, codingRelativePath, type CodingManifest } from './coding-candidate-workspace'
+import { textRead } from './harness/file-receipt'
+import { row } from './harness/public-checks'
 import type { NativeCodingSession } from './native-coding-session'
 
 type Child = NonNullable<NativeCodingSession['parent']>
@@ -27,10 +30,12 @@ export function activeDelegation(root: NativeCodingSession | null | undefined, c
 const instructions: Record<CodingChildRole, string> = {
   planner: '拆分实现步骤，列出依赖、验收条件和风险。只提供建议，不修改父计划。',
   explorer: '调查代码和调用关系，区分事实与推断。',
-  developer: '在委派路径实现任务。只可运行已授权的项目测试计划。用 propose_changeset 提交候选，父任务决定是否合并。',
+  developer:
+    '在委派路径实现任务。只可运行已授权的项目测试计划。用 propose_changeset 提交候选，父任务决定是否合并。',
   test_author:
     '只在指定的新测试文件里编写回归测试，覆盖正常、边界和反例。先手算少量样例，核对索引与边界、输入和期望值。测试断言只依赖明确约定，避免假定实现细节。让用例简短，用表格或循环生成重复输入。先提交一次小的完整写入，确有需要再用 apply_patch 补充。禁止改已有用例或业务代码。用 propose_changeset 提交给父任务。这些是公开测试，不替代宿主的独立验收。',
-  verifier: '逐项对照任务给出的业务验收标准，列明支持证据、差距和无法判定的内容。不替代真实测试或人工签字。',
+  verifier:
+    '逐项对照任务给出的业务验收标准，列明支持证据、差距和无法判定的内容。有可读的新增或修改文件时，查阅并引用至少一份变更后的文件。只有二进制文件或删除时，查阅并引用相关调用方或测试，说明无法直接核实的内容。不替代真实测试或人工签字。',
   memory_curator: '从可复核来源提炼待确认的经验、适用范围与失效条件。只提供建议，不写入记忆库。',
   reviewer: '对照目标独立审查冻结的修改。关注行为错误、回归及遗漏的验收条件。',
 }
@@ -56,7 +61,7 @@ export function childPrompt(scope: ChildScope, testCommand?: string, objective?:
     role === 'reviewer'
       ? '用 inspect_diff 按路径检查各页差异。必须单独调用 report_findings。ready 需要覆盖每个变更文件，不足时选 inconclusive。'
       : scope.mode === 'read_only'
-        ? '只读。先用 read_file 或 read_ranges 读取引用的文件，单独调用 report_findings 提交有来源的结论。不可将推断当作测试结果。'
+        ? '只读。用 read_file 或 read_ranges 读取至少一个文件，再单独调用 report_findings 提交有来源的结论。不可将推断当作测试结果。'
         : '只处理 writablePaths 里的部分，即使任务还描述了其他人的工作。通过 write_file 新建文件时 expectedHash 传空字符串。完成本职编辑后单独调用 propose_changeset 交回结果，不能与编辑在同一轮。其他人的工作和综合测试由上级处理。没有实际测试回执时明确说明未执行。',
   ].join('\n')
 }
@@ -91,7 +96,8 @@ export function childToolAllowed(scope: ChildScope, name: string) {
   return edits.has(name) || (childRole(scope) === 'developer' && development.has(name))
 }
 
-const testFile = /(?:^|\/)(?:[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|(?:test_[^/]+|[^/]+_test)\.py|[^/]+_test\.go)$/u
+const testFile =
+  /(?:^|\/)(?:[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|(?:test_[^/]+|[^/]+_test)\.py|[^/]+_test\.go|(?:test_[^/]+|[^/]+_(?:test|spec))\.rb)$/u
 export function validateChildScope(scope: ChildScope) {
   const role = childRole(scope)
   const readOnly = role !== 'developer' && role !== 'test_author'
@@ -139,9 +145,11 @@ export function childWriteAllowed(scope: ChildScope, path: string, base: CodingM
 export function childBinding(parent: NativeCodingSession, child: NativeCodingSession, workspaceRoot: string) {
   const binding = structuredClone(parent.binding!)
   delete binding.includeNewTests
+  delete binding.assignment
   delete binding.verifyRegression
   const ctx = binding.context
   delete binding.approvedVerification
+  delete binding.privateLanguage
   delete binding.independentVerificationRequired
   delete binding.independentVerificationVersion
   const { runId, nodeId, projectId, testCommand, branchName, worktreePath } = ctx.brief
@@ -170,48 +178,73 @@ export function childBinding(parent: NativeCodingSession, child: NativeCodingSes
   return binding
 }
 
-export function observedSource(session: NativeCodingSession, path: string, hash: string) {
-  return session.toolReceipts.some((receipt) => {
-    if (
-      receipt.status !== 'completed' ||
-      receipt.error ||
-      receipt.objectiveVersion !== session.objectiveVersion ||
-      (receipt.name !== 'read_file' && receipt.name !== 'read_ranges') ||
-      receipt.input.path !== path
-    )
-      return false
-    type Slice = { startLine?: number; content?: unknown }
-    const result = receipt.result as
-      | (Slice & { path?: string; hash?: string; binary?: boolean; ranges?: Slice[] })
-      | undefined
-    if (!result || result.path !== path || result.hash !== hash || result.binary) return false
-    const observed = (page: Slice) =>
-      typeof page.content === 'string' &&
-      (page.content.length > 0 || (page.startLine === 1 && hash === codingDigest('')))
-    return receipt.name === 'read_ranges' ? result.ranges?.some(observed) : observed(result)
+export function observedSource(
+  session: NativeCodingSession,
+  path: string,
+  hash: string,
+  before = session.toolReceipts.length,
+) {
+  return session.toolReceipts.some((receipt, index) => {
+    if (index >= before) return false
+    const read = textRead(session, receipt, path)
+    if (!read || read.hash !== hash) return false
+    const observed = (value: unknown) => {
+      const page = row(value)
+      return typeof page?.content === 'string' &&
+        (page.content.length > 0 || (page.startLine === 1 && hash === codingDigest('')))
+    }
+    const { result } = read
+    return receipt.name === 'read_ranges'
+      ? Array.isArray(result.ranges) && result.ranges.some(observed)
+      : observed(result)
   })
 }
-export function childFindings(child: NativeCodingSession) {
+// Recheck the persisted receipt chain at collection and at submission.
+// A read that happened after the report cannot support that report.
+export function verifiedChildReport(child: NativeCodingSession) {
+  const parent = child.parent
+  if (!parent || parent.mode !== 'read_only' || child.status !== 'review' || child.pendingInput.length) return
   const receipt = [...child.toolReceipts]
     .reverse()
-    .find(
-      (r) =>
-        r.status === 'completed' &&
-        !r.error &&
-        r.name === 'report_findings' &&
-        r.objectiveVersion === child.objectiveVersion,
-    )
-  const result = receipt?.result as
-    | { summary?: unknown; sources?: Array<{ path: string; hash: string }>; baseDigest?: string }
+    .find((r) => r.name === 'report_findings' && r.objectiveVersion === child.objectiveVersion)
+  if (!receipt || receipt.status !== 'completed' || receipt.error) return
+  const index = child.toolReceipts.indexOf(receipt)
+  const result = receipt.result as
+    | {
+        role?: unknown
+        summary?: unknown
+        sources?: Array<{ path: string; hash: string }>
+        baseDigest?: string
+        revisionDigest?: string
+        error?: unknown
+        denied?: boolean
+        executed?: boolean
+      }
     | undefined
   if (
-    child.status !== 'review' ||
     !result ||
+    result.error ||
+    result.denied ||
+    result.executed === false ||
+    result.role !== childRole(parent) ||
     typeof result.summary !== 'string' ||
+    !result.summary.trim() ||
     !Array.isArray(result.sources) ||
-    result.baseDigest !== child.parent?.baseDigest
+    !result.sources.every((s) => s && typeof s.path === 'string' && typeof s.hash === 'string') ||
+    result.baseDigest !== parent.baseDigest
   )
     return
+  // Frozen peer reviews have their own inspect_diff evidence and verdict checks.
+  if (parent.role === 'reviewer') {
+    if (!parent.reviewRevision || result.revisionDigest !== parent.reviewRevision) return
+  } else if (!result.sources.length || !result.sources.every((s) => observedSource(child, s.path, s.hash, index)))
+    return
+  return { ...result, summary: result.summary, sources: result.sources }
+}
+
+export function childFindings(child: NativeCodingSession) {
+  const result = verifiedChildReport(child)
+  if (!result) return
   return { summary: result.summary, sources: result.sources.map((s) => s.path) }
 }
 
@@ -238,7 +271,7 @@ export function focusDelegatedEdit(
   if (!refused) return turn
   return {
     tools: turn.tools.filter(
-      (t) => !['write_file', 'apply_patch', 'delete_file', 'rename_file'].includes(t.function.name),
+      (t) => !directEdits.has(t.function.name),
     ),
     systemPrompt:
       turn.systemPrompt +
@@ -290,7 +323,7 @@ export function delegatedTestGuidance(session: NativeCodingSession) {
       reportedPass = false
     }
     if (!paths.size) continue
-    if (['write_file', 'apply_patch', 'rename_file', 'delete_file', 'merge_task'].includes(r.name)) {
+    if (fileEdits.has(r.name)) {
       latest = undefined
       reportedPass = false
     }

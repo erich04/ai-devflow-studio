@@ -1,24 +1,39 @@
+import { fileEdits, textEdits } from './file-edits'
 import { deliveryAdvice } from './delivery-repair'
 import { SyntaxHistory } from './syntax-history'
 import { experienceAdvice } from './experience'
-import { decideDevelopment, type DevelopmentFailure, type NativeConversationRequest } from '@ai-devflow/shared'
+import { decideDevelopment, redactSensitiveText, type DevelopmentFailure, type NativeConversationRequest } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
 import { testDelivery, needsRegression, relevantProbes } from './instructions'
 import { nextCheck } from './next-check'
+import { newTestFailure } from './new-test-failure'
 import { checks, completed, isPlan, observedPass, row } from './public-checks'
-
-const edits = new Set(['apply_patch', 'write_file', 'rename_file', 'delete_file', 'merge_task'])
 
 function errorKind(value: string): DevelopmentFailure | undefined {
   if (/^(?:File hash mismatch|Patch context|source_changed)/u.test(value)) return 'stale'
   if (value.startsWith('repair_syntax')) return 'syntax'
+  if (value.startsWith('duplicate_implementation:')) return 'duplicate_implementation'
   if (/^(?:regression_comparison: )?(?:missing|ineffective|unselected)_regression\b/u.test(value)) return 'test_design'
   if (value.startsWith('failed_current_check')) return 'command'
+}
+
+// Retain only verified locations, never raw feedback from the tool or compiler.
+function methodLocations(value: unknown) {
+  const pair = row(value)
+  if (!pair || typeof pair.path !== 'string' || typeof pair.hash !== 'string' || !/^[a-f0-9]{64}$/u.test(pair.hash)) return
+  const point = (item: unknown) => {
+    const p = row(item)
+    if (p && typeof p.line === 'number' && Number.isSafeInteger(p.line) && p.line > 0 &&
+        typeof p.column === 'number' && Number.isSafeInteger(p.column) && p.column > 0) return p.line + ':' + p.column
+  }
+  const first = point(pair.first), second = point(pair.second)
+  if (first && second) return { path: pair.path, first, second }
 }
 
 export function developmentState(session: NativeCodingSession, remaining: number, destination: 'conversation' | 'desktop' = 'conversation') {
   const receipts = completed(session)
   const syntaxHistory = new SyntaxHistory()
+  const conflicts = new Map<string, NonNullable<ReturnType<typeof methodLocations>>>()
   const publicChecks = checks(session, receipts)
   const last = publicChecks.at(-1)
   const sources = new Set<string>(), touched = new Set<string>()
@@ -48,12 +63,28 @@ export function developmentState(session: NativeCodingSession, remaining: number
     // A user-authorized extra command may have changed files. Its output
     // cannot attest to the tree. Wait for an edit receipt or a saved run.
     if (r.name === 'run_command' && !isPlan(r) && data?.id === session.id + ':' + r.id) latestEdit = index
-    if (r.effect === 'write' && edits.has(r.name) && !r.error && data && !data.error && data.executed !== false && !data.denied && !data.conflicts && !data.alreadyMerged) {
+    if (r.effect === 'write' && fileEdits.has(r.name) && !r.error && data && !data.error && data.executed !== false && !data.denied && !data.conflicts && !data.alreadyMerged) {
+      if (Array.isArray(data.changedPaths) && !data.changedPaths.length) {
+        // A no-op cannot fix a failed check or prove another syntax error.
+        // An intervening out-of-band change can still invalidate a pass.
+        if (last && last.index < index && (!last.digest || last.digest !== data.revision)) latestEdit = index
+        continue
+      }
       latestEdit = index
       writes++
       if (Array.isArray(data.changedPaths)) for (const path of data.changedPaths) if (typeof path === 'string') touched.add(path)
       syntaxHistory.update(data.changedPaths,data.sourceDiagnostics)
       priorIssue = ''
+      const changed = data.changedPaths
+      if (Array.isArray(changed)) {
+        for (const path of changed) if (typeof path === 'string') conflicts.delete(path)
+        if (Array.isArray(data.duplicateMethods)) for (const item of data.duplicateMethods) {
+          const pair = methodLocations(item)
+          if (!pair || !changed.includes(pair.path)) continue
+          conflicts.set(pair.path, pair)
+          observeFailure('duplicate_implementation', index, JSON.stringify(pair))
+        }
+      }
     }
   }
   const latestCheck = last && last.index > latestEdit ? last : undefined
@@ -63,10 +94,18 @@ export function developmentState(session: NativeCodingSession, remaining: number
     repeats = 0
     for (let i = publicChecks.length - 1; i >= 0 && publicChecks[i]?.signature === latestCheck.signature; i--) repeats++
   }
-  const outstanding=syntaxHistory.latest()
+  const newFailure = latestCheck && latestCheck.index > issueIndex && failure === 'assertion'
+    ? newTestFailure(session, receipts, publicChecks) : undefined
+  if (newFailure?.repeats !== undefined) repeats = newFailure.repeats
+  const outstanding=syntaxHistory.latest({ preferRepeated: true })
   if (outstanding && (!failure || failure === 'syntax' || issueIndex <= latestEdit)) {
     failure='syntax'
     repeats=outstanding.repeats
+  }
+  const conflict = conflicts.values().next().value
+  if (!failure && conflict) {
+    failure = 'duplicate_implementation'
+    repeats = 1
   }
   const checked = !!latestCheck && observedPass(receipts, latestCheck)
   const stale = !!latestCheck?.passed && !checked
@@ -78,7 +117,13 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const suggested = repair ?? step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
   const experience = experienceAdvice(session,destination)
   const counterexamples = relevantProbes(session)
-  return { ...suggested, ...(outstanding && {syntax:outstanding.location}), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {
+  const method = failure === 'duplicate_implementation' && conflict
+    ? { action: suggested.action + ' Check ' + redactSensitiveText(conflict.path).value + ':' + conflict.first + ' and ' + conflict.second + '.' }
+    : undefined
+  return { ...suggested, ...method, ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(outstanding && { syntax: {
+      ...outstanding.location, repeats: outstanding.repeats,
+      ...(syntaxHistory.pendingFiles > 1 && { pendingFiles: syntaxHistory.pendingFiles }),
+    } }), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {
     next: 'clarify' as const, action: 'Confirm which conflicting directive applies before editing.',
   }), ...(failure && { failure, repeats }), reads: sources.size, changedFiles: touched.size,
     ...(checked && { publicRun: delivery?.publicRun ?? 'passed, pending independent verification' }),
@@ -101,7 +146,7 @@ export function focusDevelopment(session: NativeCodingSession, turn: Turn, state
   const tail = session.transcript.at(-1)
   if (tail?.role !== 'tool' || tail.tool_call_id !== last.id) return turn
   const pause = isPlan(last) || last.name === 'read_command' ? ['run_command', 'run_test_plan'] :
-    last.name === 'propose_changeset' ? ['propose_changeset'] : edits.has(last.name) ? ['apply_patch', 'write_file'] : []
+    last.name === 'propose_changeset' ? ['propose_changeset'] : fileEdits.has(last.name) ? [...textEdits] : []
   if (!pause.length) return turn
   return { ...turn, tools: turn.tools.filter(t => !pause.includes(t.function.name)),
     systemPrompt: turn.systemPrompt + '\n仅本轮暂停重复动作，先换一个证据源核对假设或更新计划。' }

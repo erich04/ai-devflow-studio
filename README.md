@@ -18,7 +18,9 @@ _系统与进程边界动态拓扑图：动态箭头与脉冲光点表示运行�
 
 <a id="from-request-to-acceptance"></a>
 
-第一次体验可跟着[交付演练](docs/guides/devflow-task-lifecycle.zh-CN.md)从工作请求走到回归。要在自己的项目里使用 Native 或 OpenCode，先看[如何从需求写出会失败的用例](docs/guides/devflow-tested-delivery.md)。[实测索引](docs/validation/README.md)把 30 题执行器对照、12 个 Studio 问题、记忆污染、入队压测和故障接管分别连到实现、结果与已知失败。
+第一次体验可跟着[交付演练](docs/guides/devflow-task-lifecycle.zh-CN.md)从工作请求走到回归。想在自己的项目里试用，可以选择[桌面开发与测试](docs/guides/devflow-tested-delivery.md)或[命令行开发与团队交接](docs/guides/devflow-headless-and-team.md)。
+
+想确认 Native 能独立做到哪一步，可以看[它为 Studio 修改检索逻辑的过程](docs/validation/2026-12-13-harness-experience/studio/README.md)。里面保留了第一次被拒的原因、自行改正的测试和审阅后的代码。[整仓对照](docs/validation/2026-12-13-repository-evaluation/README.md)也记录了三种配置在本机小模型下均未交付的 10 道新题。[实测索引](docs/validation/README.md)另列执行器对照、记忆污染、入队压测和故障接管。
 
 **Studio 能不能改好自己的代码？** [一次真实的检索修复](docs/validation/2026-12-13-harness-experience/studio/README.md)里，Native 用 DeepSeek 改了记忆和源码搜索。第一版测试在旧代码上连断言都没跑到。它收到拒绝后自己改用原有接口，重跑时旧版 4 项断言失败，修复版 9 项新测试全过，外部检查通过 27 项。记录包含全部五次尝试、采用的原稿和人工审阅改动。另有[四题对照](docs/validation/2026-12-13-harness-experience/deepseek/README.md)和[本地小模型的失败样本](docs/validation/2026-12-13-repository-evaluation/README.md)，用来核对成功案例之外的表现。
 
@@ -116,6 +118,7 @@ _知识页展示仓库 Markdown 索引与当前任务的引用。同一份文档
 
 当前 Web 界面有我的待办、项目任务、团队、设置四个入口。我的待办列出当前项目中等待你处理的 Gate、交付审批与异常，并写明数据的读取时间；旧的 `projectId + runId` 链接仍直接打开对应任务，历史 `/legacy-shell` 地址会重定向到当前界面。
 
+- **接手与交接** 支持按任务版本接手、释放、留言和交接。Web 按当前成员权限刷新，连接恢复后重新读取。任务负责人不会因此获得执行或审批权限。
 - **项目与请求**：创建团队项目（Team Project），在「项目任务」中提交团队请求（Work Request），再由已配对桌面端明确领取。有效项目成员可以在「设置 › 桌面连接」为自己生成有期限、仅能使用一次的桌面配对码。
 - **Web 审批**：需求确认与方案评审绑定桌面端上传的材料版本；材料版本未同步或已变化时不能批准，但仍可驳回。没有审批权限的成员看到“等待负责人审批”，不显示按钮。
 - **组织**：独立组织、成员关系、邀请、切换、归档/恢复和限定组织范围的 GitHub 仓库分配已实现，由 `DEVFLOW_MULTI_ORGANIZATION_ENABLED=true` 开启。默认入门流程仍为单团队模式。详见[部署指南](docs/guides/multi-organization-deployment.md)。
@@ -172,7 +175,7 @@ _页面区分已保存的团队策略与桌面端上次同步的策略快照；�
 
 ## 架构
 
-DevFlow 是采用 TypeScript/pnpm 的单一仓库，围绕**本地执行、团队治理与共享领域规则**构建。Electron 管理权威开发 Run 和仓库操作；Team API 管理协作权限与共享记录。两端共同使用 `@ai-devflow/shared` 校验流程迁移、证据、策略和版本化契约。
+DevFlow 是采用 TypeScript/pnpm 的单一仓库，围绕**本地执行、团队治理与共享领域规则**构建。桌面流程由 Electron 管理开发 Run 和仓库操作。独立 CLI 在本机运行自己的 Native V3 任务。Team API 管理协作权限与共享记录。各端使用 `@ai-devflow/shared` 校验流程迁移、证据、策略和版本化契约。
 
 <a id="system-and-process-boundaries"></a>
 
@@ -183,6 +186,7 @@ DevFlow 是采用 TypeScript/pnpm 的单一仓库，围绕**本地执行、团�
 | 层次 | 职责 | 代码 |
 | --- | --- | --- |
 | **桌面渲染进程** | 阶段导航、节点阅读区、独立对话、知识与执行控件。仓库操作通过类型化 preload 桥接完成。 | [`App.tsx`](apps/desktop/src/App.tsx)、[`preload.ts`](apps/desktop/electron/preload.ts)、[`ipc-contract.ts`](apps/desktop/electron/ipc-contract.ts) |
+| **独立 CLI** | 从本机 Git 项目启动独立编码任务，在版本化审批后交付到受管工作树。不会自动把代码或会话同步到团队。 | [入口](apps/desktop/cli/main.ts)、[执行](apps/desktop/cli/execution.ts) |
 | **Electron 主进程** | 组装服务、校验 IPC，管理凭据、本地命令、工作树、SQLite、执行恢复与同步。 | [`main.ts`](apps/desktop/electron/main.ts)、[`LocalStore`](apps/desktop/electron/local-store.ts) |
 | **Web** | 通过 Next.js 页面、服务端动作和 API 代理处理团队需求、评审、设置、组织管理与交付批准。 | [`apps/web/app`](apps/web/app)、[API 客户端](apps/web/app/lib/devflow-api.ts) |
 | **Team API** | Node HTTP 请求处理，浏览器签名认证及已配对桌面认证、实时成员资格检查、业务路由、持久化与 GitHub 集成。 | [`server.ts`](apps/api/src/server.ts)、[`server-request.ts`](apps/api/src/server-request.ts)、[存储层](apps/api/src/repositories) |
@@ -210,7 +214,7 @@ DevFlow 是采用 TypeScript/pnpm 的单一仓库，围绕**本地执行、团�
 
 | 入口 | 部署者与团队成员可见的行为 |
 | --- | --- |
-| 多租户控制面 | PostgreSQL 迁移 [0033_multi_tenant_rls_quotas_audit.sql](apps/api/src/db/migrations/0033_multi_tenant_rls_quotas_audit.sql) 对 54 张表强制行级安全策略（FORCE RLS），0035 的 Webhook 收件表使总数达到 55 张。模型调用预留前，API 检查组织月度 USD 与并发配额。安全事件追加到不可变的 `security_audit_events`。 |
+| 多租户控制面 | PostgreSQL 迁移 [0033_multi_tenant_rls_quotas_audit.sql](apps/api/src/db/migrations/0033_multi_tenant_rls_quotas_audit.sql) 对 54 张表强制行级安全策略（FORCE RLS）。0035 新增 Webhook 收件表，[0041](apps/api/src/db/migrations/0041_run_collaboration.sql) 新增任务交接记录表。团队数据库第 41 版共 56 张表启用此策略。模型调用预留前，API 检查组织月度 USD 与并发配额。安全事件追加到不可变的 `security_audit_events`。 |
 | Web 控制台 | `/organizations` 管理组织配额、安全审计和项目 Bank 标识。在「设置 › 云端执行队列」关联工作请求、派发任务、检查租约、验收和资源用量。组织所有者可以按版本隔离或恢复历史经验。[组织治理面板](apps/web/app/OrgQuotaAuditPanel.tsx) · [执行队列](apps/web/app/CloudExecutionJobsPanel.tsx) |
 | 准入与调度 | HTTP 入口按进程隔离普通请求、事件流和续租等控制请求。Postgres 为多个 API 进程共享[组织级入队额度](apps/api/src/repositories/execution-queue-policy.ts)，在活跃租约上限内轮流领取。每次领取递增 `lease_epoch`，旧租约无法覆盖新结果。[任务与租约](apps/api/src/db/migrations/0034_execution_jobs_and_leases.sql) · [容量](apps/api/src/db/migrations/0036_execution_queue_limits.sql) |
 | 云端执行 | Worker 按命令和 Native 各自的空闲槽位领取任务。`DockerSandboxProvider` 提供隔离工作区和可选的一次性预热。`EgressCredentialProxy` 在出站时注入提供方凭据。`DEVFLOW_WORKER_BUDGET_ENABLED=true` 开启按调用预算和成员权限核验，独立验收配置已开启。参见[分布式追踪](packages/shared/src/distributed-trace.ts)与[工具重试策略](packages/shared/src/tool-side-effect.ts)。 |
@@ -307,6 +311,15 @@ git clone https://github.com/erich04/ai-devflow-studio.git
 cd ai-devflow-studio
 corepack pnpm install --frozen-lockfile
 ```
+
+### 在终端使用 Native V3
+
+```bash
+corepack pnpm build:cli
+apps/desktop/dist-cli/devflow.mjs --help
+```
+
+[命令行开发和团队交接](docs/guides/devflow-headless-and-team.md)有一个可以从空目录开始的示例，涵盖本机模型、测试、补丁检查和批准。用同一个构建可以配置 Skill、Agent 和 Squad。Web 任务的负责人和留言另由团队 API 维护。
 
 <a id="try-the-desktop-with-deterministic-demo-runtimes"></a>
 
@@ -439,7 +452,7 @@ CLI 默认创建随机命名的临时 bank。自定义 `--bank-id` 必须以 `de
 ## 当前边界
 
 - 产品面向自行部署的团队工作台；运营托管公共 SaaS 尚不属于当前发布范围。
-- 本地执行由 Electron 负责。Web 批准不提供远程 Shell 能力，答疑对话也不能绕过流程权限。
+- 桌面流程由 Electron 执行。单独的编码任务可在本机用 Node.js 24 运行 CLI。Web 批准不提供远程 Shell 能力，答疑对话也不能绕过流程权限。
 - 桌面项目记忆需要配对、启用和独立的 Hindsight bank。Worker 交付经验仅适用于显式开启复用的审核计划。二者都不能满足 Gate 条件或授权操作。
 - 已实现常驻阶段知识、经过评估的混合检索路径、本机 Hindsight 接入与可信本地 stdio MCP 执行；外部托管向量服务集成和远程 MCP 传输仍延期处理。
 - 任务页 01–04 阶段已统一为决定页，05 PR 交付与 06 业务验收的决定页改造留待后续 UX 第 2b 批。Native 编码、审查和测试对照的验证范围见[使用指南](docs/guides/native-coding-harness-v3.md)。

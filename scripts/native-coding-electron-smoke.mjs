@@ -19,7 +19,9 @@ const liveRoot = process.env.DEVFLOW_CODING_CLOSURE_ROUND
 let liveRelay, liveEvidence, livePage, liveCodingRunId, livePassed = false
 const legacyFixture = buildTestSmoke || process.argv.includes('--legacy-approval')
 const desktopMemory = process.argv.includes('--experience') ? await import('./studio-cases/memory-desktop.mjs') : undefined
-const nativeMode = (desktopMemory || liveRoot || process.argv.includes('--harness-v3') || manualAcceptance) ? 'agent'
+const syntaxRepair = process.argv.includes('--syntax-repair') ? await import('./native-coding-syntax-smoke.mjs') : undefined
+const editEvidence = syntaxRepair?.correction ?? 'native-tool-4'
+const nativeMode = (syntaxRepair || desktopMemory || liveRoot || process.argv.includes('--harness-v3') || manualAcceptance) ? 'agent'
   : process.argv.includes('--fast') ? 'fast' : 'auto'
 if (!desktopMemory && process.argv.includes('--vector-index')) throw new Error('The isolated index requires --experience')
 if (liveRoot && legacyFixture) throw new Error('A compatibility fixture cannot use a live provider')
@@ -28,6 +30,8 @@ const fast = nativeMode === 'fast'
 const auto = nativeMode === 'auto'
 const comparing = process.argv.includes('--compare-tests')
 const weak = process.argv.includes('--weak-regression')
+if (syntaxRepair && (desktopMemory || liveRoot || legacyFixture || manualAcceptance || comparing || process.argv.includes('--fast')))
+  throw new Error('Syntax repair smoke requires an isolated native fixture')
 if (desktopMemory && (comparing || liveRoot || legacyFixture || manualAcceptance || process.argv.includes('--fast')))
   throw new Error('Experience smoke requires an isolated native fixture')
 if (
@@ -204,18 +208,20 @@ const modelServer = createServer(async (request, response) => {
     if (!legacyFixture && (peer || body.tools?.some(tool => tool.function.name === 'read_file'))) {
       const results = body.messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content))
       const read = ['read_file', { path: 'src/message.js' }]
-      const write = ['write_file', { path: 'src/message.js', expectedHash: results[auto || fast ? 0 : 1]?.hash, content: 'export const message = "new"\n' }]
+      const write = ['write_file', { path: 'src/message.js', expectedHash: results[syntaxRepair?.finalRead ?? (auto || fast ? 0 : 1)]?.hash, content: 'export const message = "new"\n' }]
       const operations = desktopMemory?.operationsFor(results) ?? (peer ? [
         ['inspect_diff', { path: 'src/message.js' }],
         ...(comparing ? [['inspect_diff', { path: addedTest }]] : []),
         ['report_findings', { summary: '已查看消息导出，修改与确认的目标一致。', verdict: 'ready', sources: comparing ? ['src/message.js', addedTest] : ['src/message.js'] }],
       ] : fast ? [read, write] : [
         ...(auto ? [read, ['request_agent', { reason: 'more_context' }]] : [['glob_files', { pattern: 'src/**' }], read]),
-        ['update_plan', { objectiveVersion: 1, expectedVersion: 0, id: 'edit-message', kind: 'implement', title: '更新消息导出', status: 'in_progress', writeScope: ['src/message.js'] }],
+        ['update_plan', { objectiveVersion: 1, expectedVersion: 0, id: 'edit-message', kind: 'implement', title: '更新消息导出', status: 'in_progress', writeScope: syntaxRepair?.writeScope ?? ['src/message.js'] }],
+        ...(syntaxRepair?.edits(results, read) ?? []),
         ['request_user_input', { text: 'Should the message become new?', options: ['Yes'] }],
+        ...(syntaxRepair ? [syntaxRepair.cleanup(results), read] : []),
         write,
         ...(comparing ? [['write_file', { path: addedTest, expectedHash: '', content: testSource }]] : []),
-        ['update_plan', { objectiveVersion: 1, expectedVersion: 1, id: 'edit-message', status: 'done', evidenceRefs: ['native-tool-4'] }],
+        ['update_plan', { objectiveVersion: 1, expectedVersion: 1, id: 'edit-message', status: 'done', evidenceRefs: [editEvidence] }],
         ['propose_changeset', { summary: 'Updated the human-confirmed message using source evidence.' }],
       ])
       if (results.some(result => result.error) || results.length >= operations.length) throw new Error(`Unexpected tool history: ${JSON.stringify(results)}`)
@@ -225,6 +231,7 @@ const modelServer = createServer(async (request, response) => {
         expect(body.tools.map((tool) => tool.function.name)).not.toContain('write_file')
       }
       const [name, input] = operations[results.length]
+      if (syntaxRepair) syntaxRepair.checkTurn(results, name, body.tools)
       const args = JSON.stringify(input), half = Math.floor(args.length / 2)
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       for (const delta of [
@@ -636,6 +643,7 @@ try {
         await page.reload()
         await expect.poll(() => page.getByRole('region', { name: '任务计划' }).innerText()).toContain('更新消息导出')
         expect((await get()).plan).toEqual(question.plan)
+        if (syntaxRepair) await syntaxRepair.inspect(page, await get(), process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT)
       }
       await page.getByRole('textbox', { name: '补充说明或回答', exact: true }).fill(liveRoot ? 'Yes. The target is new; preserve double quotes and the trailing newline. Continue with the saved tests.' : 'Yes')
       await page.getByRole('button', { name: '回答并继续', exact: true }).click()
@@ -648,7 +656,7 @@ try {
       await expect(page.getByText(/从 Fast 转入 Agent/)).toBeVisible()
     } else expect(review.policy).toEqual(initial.policy)
     if (!liveRoot && !fast) {
-      expect(review.plan.nodes[0]).toMatchObject({ status: 'done', evidenceRefs: ['native-tool-4'] })
+      expect(review.plan.nodes[0]).toMatchObject({ status: 'done', evidenceRefs: [editEvidence] })
       expect(review.plan.nodes[1]).toMatchObject({ owner: 'host', status: 'pending' })
     }
     expect(review.revision.files.map(file => file.path).sort()).toEqual(comparing ? ['src/message.js', addedTest] : ['src/message.js'])
@@ -656,6 +664,7 @@ try {
     const panel = page.getByRole('region', { name: 'Native 编码任务', exact: true }).first()
     const reviewHeading = panel.getByText(/等待最终改动审查/)
     await expect(reviewHeading).toBeVisible()
+    if (syntaxRepair) await expect(panel.getByLabel('写入时的语法诊断')).toHaveCount(0)
     await expect(page.getByText('等待你审查改动', { exact: true })).toBeVisible()
     if (fast && !manualAcceptance) await expect(panel.getByText(/自动返修 0\/1 轮/)).toBeVisible()
     if (!liveRoot && process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT) {
@@ -747,7 +756,7 @@ try {
     if (liveRoot) {
       await page.screenshot({ path: path.join(liveRelay.directory, 'completed.png'), fullPage: true })
       liveEvidence = { model: 'deepseek-flash', realElectron: true, backend: 'isolated demo team; real SQLite and Git; no claim of PostgreSQL end-to-end coverage', review, approved, codingRun: saved, testEvidence: state.testEvidence.find(item => item.id === saved.testEvidenceId), deliveredContent: await readFile(path.join(workspace.worktreePath, 'src/message.js'), 'utf8') }
-    } else expect(modelRequests.filter(request => request.tools?.some(tool => tool.function.name === 'read_file') && !request.tools?.some(tool => tool.function.name === 'report_findings'))).toHaveLength(fast ? 2 : comparing ? 8 : 7)
+    } else expect(modelRequests.filter(request => request.tools?.some(tool => tool.function.name === 'read_file') && !request.tools?.some(tool => tool.function.name === 'report_findings'))).toHaveLength(syntaxRepair?.calls ?? (fast ? 2 : comparing ? 8 : 7))
     const migrated = await page.evaluate(input => window.aiDevFlowDesktop.saveCodingRuntimeConfiguration(input), { projectId: project.id, executor: 'native-model', providerId: 'deepseek-native-smoke', nativeVersion: 2 })
     expect(migrated.nativeMode).toBe('fast')
     expect(migrated.nativeVersion).toBeUndefined()

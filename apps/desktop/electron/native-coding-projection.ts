@@ -13,7 +13,7 @@ import { codingPolicy } from './harness/policy'
 import { redactSensitiveText, type CodingHarnessSnapshot, type CodingHarnessPage, type ModelCostRecord } from '@ai-devflow/shared'
 import type { LocalStore } from './local-store'
 import type { NativeCodingSession } from './native-coding-session'
-import { CodingCandidateWorkspace, snapshotCodingTree } from './coding-candidate-workspace'
+import { CodingCandidateWorkspace, isBinaryContent, snapshotCodingTree } from './coding-candidate-workspace'
 import { codingActiveMilliseconds } from './coding-activity-clock'
 import { pendingCodingPermission } from './harness/permissions'
 import type { CodingExecutionProfile } from './coding-command-runner'
@@ -52,7 +52,7 @@ export function latestCodingRequest(session: NativeCodingSession): CodingHarness
 }
 
 export async function codingHarnessSnapshot(session: NativeCodingSession, host: {
-  store: LocalStore; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; runtimeUnavailableReason?: string
+  store: Pick<LocalStore, 'getNativeCodingSession' | 'listCodingAgentRuns'>; containerProfile?: Extract<CodingExecutionProfile, { kind: 'container' }>; runtimeUnavailableReason?: string
   costRecords?(projectId: string): Promise<ModelCostRecord[]>
 }, page?: CodingHarnessPage): Promise<CodingHarnessSnapshot> {
     const binding = session.binding!
@@ -103,7 +103,14 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       historyPage: { offset: historyOffset, total: session.transcript.length, previous: historyOffset > 0 ? Math.max(0, historyOffset - 40) : null, next: historyOffset + 40 < session.transcript.length ? historyOffset + 40 : null },
       limits: { maxSteps: session.limits.maxSteps, maxActiveMilliseconds: session.limits.maxActiveMilliseconds },
       ...(plan ? { plan } : {}),
-      ...(advice && { development: { next: advice.next, reads: advice.reads, changedFiles: advice.changedFiles, risks: advice.counterexamples?.length ?? 0 } }),
+      ...(advice && { development: {
+        next: advice.next, reads: advice.reads, changedFiles: advice.changedFiles, risks: advice.counterexamples?.length ?? 0,
+        ...(advice.syntax && { syntax: {
+          path: redactSensitiveText(advice.syntax.path).value, line: advice.syntax.line, column: advice.syntax.column,
+          code: advice.syntax.code, repeats: advice.syntax.repeats,
+          ...(advice.syntax.pendingFiles && { pendingFiles: advice.syntax.pendingFiles }),
+        } }),
+      } }),
       ...(memoryChecks && { memoryChecks }),
       acceptance: session.acceptance.map(({ id, text, sourceRef, resolution }) => ({ id, text, sourceRef, resolution })),
       ...(binding.manualValidationPlan ? { manualValidationPlan: binding.manualValidationPlan } : {}),
@@ -176,7 +183,7 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       result.revision = { id: revision.id, digest: revision.digest, summary: revision.summary, ...(revision.regression ? {regression:revision.regression} : {}), files: await Promise.all(operations.slice(offset, offset + 30).map(async operation => {
         const rename = renames.find(rename => rename.path === operation.path), beforeHash = rename?.hash ?? operation.before?.hash
         const before = beforeHash ? await workspace.blob(beforeHash) : Buffer.alloc(0), after = operation.after ? await workspace.blob(operation.after.hash) : Buffer.alloc(0)
-        const binary = before.includes(0) || after.includes(0)
+        const binary = isBinaryContent(before) || isBinaryContent(after)
         const left=binary?undefined:reviewSource(rename?.sourcePath??operation.path,before.toString())
         const right=binary?undefined:reviewSource(operation.path,after.toString())
         const notation=left?.regexLiterals||right?.regexLiterals?'正则表达式以 ⟦RegExp 模式 · flags=标志⟧ 显示，仅供审查。\n':''

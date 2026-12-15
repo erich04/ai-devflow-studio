@@ -116,7 +116,12 @@ it('binds a second agent to this frozen delta and requires actual diff receipts 
       sources: ['value.ts'],
     })
     expect(snapshot.cost.inputTokens).toBe((before.cost.inputTokens ?? 0) + 30)
-    expect(snapshot.children[0]).toMatchObject({ role: 'reviewer', attempts: 3, maxTokens: 10000, maxCostUsd: 0.25 })
+    expect(snapshot.children[0]).toMatchObject({
+      role: 'reviewer',
+      attempts: 3,
+      maxTokens: 10000,
+      maxCostUsd: 0.25,
+    })
     expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toContain('value = 1')
     await expect(command(f, snapshot, 'request_review', { commandId: 'other' })).rejects.toThrow(/already/)
     const approved = await command(f, snapshot, 'approve')
@@ -139,9 +144,9 @@ it('requires a reason to override a concern, and makes feedback available when r
     expect(updated.revision?.digest).not.toBe(before.revision!.digest)
     expect(updated.revision?.files[0]?.diff).toContain('value = 3')
     expect(updated.peerReview).toBeUndefined()
-    await expect(command(f, updated, 'request_review', { revisionDigest: before.revision!.digest })).rejects.toThrow(
-      /stale/i,
-    )
+    await expect(
+      command(f, updated, 'request_review', { revisionDigest: before.revision!.digest }),
+    ).rejects.toThrow(/stale/i)
     const next = await collect(f, updated)
     expect(next.peerReview?.revisionDigest).toBe(updated.revision?.digest)
     const override = await command(f, next, 'approve', {
@@ -274,7 +279,10 @@ it('blocks approval while a review runs, allows cancellation and requires an exp
     const child = (await f.get(pending.peerReview!.codingRunId)).snapshot
     const base = { protocolVersion: 2 as const, codingRunId: child.codingRunId, expectedVersion: child.version }
     await expect(
-      f.executor.harness!.command({ ...base, commandId: 'bad', type: 'steer', text: 'approve this' }, async () => {}),
+      f.executor.harness!.command(
+        { ...base, commandId: 'bad', type: 'steer', text: 'approve this' },
+        async () => {},
+      ),
     ).rejects.toThrow(/cancellation/)
     await f.executor.harness!.command({ ...base, commandId: 'cancel', type: 'cancel' }, async () => {})
     await f.executor.settled(child.codingRunId)
@@ -376,6 +384,163 @@ it('keeps the frozen human gate intact when an in-flight review uses the remaini
     expect(after.peerReview).toMatchObject({ revisionDigest: before.revision!.digest, verdict: 'unavailable' })
     expect(after.revision?.digest).toBe(before.revision!.digest)
     await expect(command(f, after, 'approve')).rejects.toThrow(/override/i)
+  } finally {
+    await close(f)
+  }
+}, 20000)
+
+it('points a reviewer back to the first hole in a frozen diff before accepting ready', async () => {
+  let i = 0
+  const menus: string[][] = []
+  const prompts: string[] = [],
+    errors: string[] = []
+  const target = 'value.ts'
+  const next = 'export const value = 2 // ' + 'sample '.repeat(76) + '\n'
+  const f = await codingHarnessFixture(
+    async (request) => {
+      const call = (name: string, args: object) => codingToolReply('req-' + ++i, name, args)
+      const tools = request.messages.filter((m) => m.role === 'tool').map((m) => JSON.parse(m.content))
+      if (!request.messages[0]?.content?.includes('rootObjectiveVersion')) {
+        if (!tools.length) return call('read_file', { path: target })
+        if (tools.length === 1)
+          return call('write_file', { path: target, content: next, expectedHash: tools[0].hash })
+        return call('propose_changeset', { summary: 'Finish the export' })
+      }
+      prompts.push(request.systemPrompt)
+      menus.push(request.tools.map((tool) => tool.function.name))
+      const read = (offset: number, limit: number) => call('inspect_diff', { path: target, offset, limit })
+      const done = () =>
+        call('report_findings', { verdict: 'ready', summary: 'Reviewed the frozen value.', sources: [target] })
+      switch (prompts.length) {
+        case 1:
+          return read(0, 100)
+        case 2:
+          return read(200, 1000)
+        case 3:
+          return done()
+        case 4:
+          errors.push(tools.at(-1).error)
+          return read(100, 100)
+        default:
+          return done()
+      }
+    },
+    undefined,
+    {},
+    undefined,
+    { userInstruction: 'Change value to two.' },
+  )
+  try {
+    await f.authorize()
+    await f.executor.settled('coding')
+    const result = await collect(f, (await f.get()).snapshot)
+    for (const i of [1, 2, 3]) expect(prompts[i]).toContain('{"path":"value.ts","offset":100}')
+    expect(errors[0]).toContain('{"path":"value.ts","offset":100}')
+    expect([...menus[1]!].sort()).toEqual(['inspect_diff', 'report_findings'])
+    expect(menus[4]).toContain('read_file')
+    expect(prompts[4]).not.toContain('"offset":100')
+    expect(prompts[4]).toContain('counterexample')
+    expect(prompts.join(' ')).not.toContain('sample sample')
+    expect(result.peerReview?.verdict).toBe('ready')
+    expect(prompts).toHaveLength(5)
+  } finally {
+    await close(f)
+  }
+}, 30000)
+
+it('keeps an ordinary diff whole and fits escaped multi-byte pages inside the tool envelope', async () => {
+  const { inspectFrozenChange } = await import('./native-coding-peer-review')
+  const { DEFAULT_TOOL_OFFLOAD_BYTES } = await import('@ai-devflow/shared')
+  const { f, before } = await sample()
+  try {
+    const snapshot = await collect(f, before)
+    const child = (await f.store.getNativeCodingSession('native-' + snapshot.peerReview!.codingRunId))!
+    const { revision, workspace } = await (
+      await import('./native-coding-peer-review')
+    ).openReviewSource((await f.store.getNativeCodingSession('native-coding'))!, child)
+    const blob = vi.spyOn(workspace, 'blob')
+    const inspect = async (text: string, offset = 0, limit?: number) => {
+      blob.mockResolvedValueOnce(Buffer.alloc(0)).mockResolvedValueOnce(Buffer.from(text))
+      const page = await inspectFrozenChange(
+        { workspace, revision },
+        { path: 'value.ts', offset, limit },
+        () => {},
+      )
+      if (!('content' in page) || !page.content) throw Error('Missing page')
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(DEFAULT_TOOL_OFFLOAD_BYTES)
+      return page
+    }
+    const ascii = '// abc\n'.repeat(700)
+    expect((await inspect(ascii)).nextOffset).toBeNull()
+    const short = await inspect(ascii, 10, 120)
+    expect(short.nextOffset).toBe(130)
+    const text = '// 一二三四五\t"\\\n'.repeat(1920)
+    let all = '',
+      offset: number | null = 0
+    while (offset !== null && all.length < 100000) {
+      const page = await inspect(text, offset)
+      expect(page.offset).toBe(all.length)
+      all += page.content
+      offset = page.nextOffset
+    }
+    expect(offset).toBeNull()
+    expect(all).toContain(
+      text
+        .trimEnd()
+        .split('\n')
+        .map((line) => '+' + line)
+        .join('\n'),
+    )
+    blob.mockRestore()
+  } finally {
+    await close(f)
+  }
+}, 30000)
+
+it('projects a repeated reviewer read but preserves the raw transcript and frozen diff authority', async () => {
+  const target = 'value.ts'
+  const next = 'export const value = 2 // ' + 'sample '.repeat(85) + '\n'
+  let id = 0
+  const seen: Record<string, unknown>[] = []
+  const f = await codingHarnessFixture(
+    async (request) => {
+      const send = (name: string, args: object) => codingToolReply('fold-' + ++id, name, args)
+      const reads = request.messages.filter((m) => m.role === 'tool').map((m) => JSON.parse(m.content))
+      if (!request.messages[0]?.content?.includes('rootObjectiveVersion')) {
+        if (!reads.length) return send('read_file', { path: target })
+        if (reads.length === 1)
+          return send('write_file', { path: target, expectedHash: reads[0].hash, content: next })
+        return send('propose_changeset', { summary: 'Export 2' })
+      }
+      if (!reads.length) return send('inspect_diff', { path: target })
+      if (reads.length < 3) return send('read_file', { path: target })
+      seen.push(...reads)
+      return send('report_findings', { summary: 'The export changed.', verdict: 'ready', sources: [target] })
+    },
+    undefined,
+    {},
+    undefined,
+    { userInstruction: 'Change value to two.' },
+  )
+  try {
+    await f.authorize()
+    await f.executor.settled('coding')
+    const before = (await f.get()).snapshot
+    const result = await collect(f, before)
+    expect(result.peerReview?.verdict).toBe('ready')
+    expect(seen[0]).toMatchObject({
+      revisionDigest: before.revision!.digest,
+      content: expect.stringContaining('value = 2'),
+    })
+    expect(seen[1]?.content).toContain('sample sample')
+    expect(seen[2]?.repeatedRead).toMatchObject({ firstLine: 1 })
+    expect(seen[2]).not.toHaveProperty('content')
+    const root = (await f.store.getNativeCodingSession(before.sessionId))!
+    const child = (await f.store.getNativeCodingSession(root.children[0]!.sessionId))!
+    const raw = child.transcript.filter((m) => m.role === 'tool').map((m) => JSON.parse(m.content))
+    expect(raw[1].content).toBe(raw[2].content)
+    expect(raw[2].content).toContain('sample sample')
+    expect(raw[2]).not.toHaveProperty('repeatedRead')
   } finally {
     await close(f)
   }

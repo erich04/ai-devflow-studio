@@ -1,3 +1,4 @@
+import { assignmentForChild } from './harness/profiles'
 import { delegatedProbes } from './harness/experience'
 import { mkdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -40,6 +41,7 @@ export async function prepareChild(
   const scope = review
     ? { mode: 'read_only' as const, role: 'reviewer' as const, paths: [], reviewRevision: review.revision.digest }
     : delegatedScope(input)
+  const selected = assignmentForChild(parent.binding?.assignment, childRole(scope), scope.paths)
   const childId = childRunId(parent.id, operationId),
     sessionId = 'native-' + childId
   const objective = review ? reviewBrief(parent, review.revision) : String(input.prompt)
@@ -95,6 +97,7 @@ export async function prepareChild(
     })
     if (parent.operatorDeadlineAt) child.operatorDeadlineAt = parent.operatorDeadlineAt
     child.binding = childBinding(parent, child, root)
+    if (selected) child.binding.assignment = selected
     child.parent = {
       sessionId: parent.id,
       codingRunId: parent.codingRunId,
@@ -130,6 +133,7 @@ export async function prepareChild(
   const owner = child.parent
   if (
     !owner ||
+    child.binding?.assignment?.digest !== selected?.digest ||
     owner.codingRunId !== parent.codingRunId ||
     owner.sessionId !== parent.id ||
     owner.objectiveVersion !== parent.objectiveVersion ||

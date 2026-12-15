@@ -1,3 +1,5 @@
+import type { CodingRegressionProof } from '@ai-devflow/shared'
+import { interpreterObserver } from './interpreter-observer'
 import { testObserver } from './node-test-observer'
 import { vitestAssertion } from '../native-coding-vitest-assertions'
 import { testSelection } from './extra-tests'
@@ -55,11 +57,12 @@ export default class RegressionReporter {
  }
 }
 `
-export function regressionObserver(runner: 'node' | 'vitest', command: string, marker: string) {
+export function regressionObserver(runner: CodingRegressionProof['runner'], command: string, marker: string) {
   const selection = testSelection(command)
   if (!/^[a-f0-9]{32}$/u.test(marker) || selection?.runner !== runner) throw Error('Invalid regression command')
-  const stem = '.devflow-regression-' + marker,
-    module = stem + '.mjs',
+  const stem = '.devflow-regression-' + marker
+  if (runner === 'unittest' || runner === 'minitest') return interpreterObserver(runner, command, marker, stem)
+  const module = stem + '.mjs',
     report = stem + '.json'
   return {
     module,

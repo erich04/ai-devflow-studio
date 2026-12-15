@@ -527,3 +527,39 @@ it('shows the exact comparison result on this revision while keeping approval se
  expect(view).toHaveTextContent('仍需审批')
  expect(view).toHaveTextContent('b'.repeat(64))
 })
+
+
+it.each([[1, undefined], [2, undefined], [1, 2], [2, 3]] as const)('explains the selected syntax location (%i repeats, %s pending files)', async (repeats, pendingFiles) => {
+  const snapshot: CodingHarnessSnapshot = {
+    protocolVersion: 2,
+    codingRunId: 'coding',
+    sessionId: 'session',
+    status: 'running',
+    version: 3,
+    objectiveVersion: 1,
+    steps: 4,
+    activeMilliseconds: 10,
+    messages: [],
+    evidence: [],
+    children: [],
+    development: {
+      next: repeats > 1 ? 'replan' : 'repair_syntax',
+      reads: 2,
+      changedFiles: pendingFiles ?? 1,
+      risks: 0,
+      syntax: { path: 'src/dom.js', line: 267, column: 1, code: 1128, repeats, ...(pendingFiles && { pendingFiles }) },
+    },
+    cost: { inputTokens: 0, outputTokens: 0, costUsd: 0, unknownAttempts: 0, pendingSettlements: 0 },
+  }
+  render(<NativeCodingHarnessPanel codingRunId="coding" api={{ codingHarness: async () => snapshot }} />)
+  const diagnostic = await screen.findByLabelText('写入时的语法诊断')
+  expect(diagnostic.textContent).toContain('src/dom.js')
+  expect(diagnostic.textContent).toContain('第 267 行第 1 列')
+  expect(diagnostic.textContent).toContain('TS1128')
+  expect(diagnostic.textContent?.includes('连续 2 次')).toBe(repeats === 2)
+  if (pendingFiles) {
+    expect(diagnostic).toHaveTextContent(`还有 ${pendingFiles} 个文件存在语法错误`)
+    expect(diagnostic).toHaveTextContent(repeats > 1 ? '优先显示重复报错最多的文件' : '当前显示最近报错的文件')
+  } else expect(diagnostic).not.toHaveTextContent(/还有 \d+ 个文件/u)
+  expect(diagnostic.textContent).not.toContain('测试通过')
+})

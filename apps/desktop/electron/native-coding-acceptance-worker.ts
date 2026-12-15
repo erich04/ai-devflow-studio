@@ -17,7 +17,7 @@ export function codingRootRunId(session: NativeCodingSession): string {
   return session.parent?.codingRunId ?? session.privateAcceptanceFor?.rootCodingRunId ?? session.codingRunId
 }
 
-export async function codingAcceptanceWorkers(store: Store, root: NativeCodingSession): Promise<NativeCodingSession[]> {
+export async function codingAcceptanceWorkers(store: Pick<Store, 'getNativeCodingSession'>, root: NativeCodingSession): Promise<NativeCodingSession[]> {
   return Promise.all((root.acceptanceWorkers ?? []).map(async descriptor => {
     const worker = await store.getNativeCodingSession(descriptor.sessionId)
     const owner = worker?.privateAcceptanceFor
@@ -54,6 +54,7 @@ export async function prepareCodingAcceptanceWorker(store: Store, rootId: string
     created.objectiveVersion = root.objectiveVersion
     created.binding = structuredClone(root.binding)
     delete created.binding.includeNewTests
+    delete created.binding.assignment
     delete created.binding.verifyRegression
     created.limits = structuredClone(root.limits)
     created.operatorDeadlineAt = root.operatorDeadlineAt

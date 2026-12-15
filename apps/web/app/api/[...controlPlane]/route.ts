@@ -15,7 +15,9 @@ function mediaType(headers: Headers) {
 
 async function forward(request: NextRequest) {
   const { pathname, search } = request.nextUrl
-  if (!paths[request.method]?.test(pathname)) return new Response(null, { status: 404 })
+  const collaboration = /^(?:GET|POST)$/u.test(request.method) &&
+    /^\/api\/team\/projects\/[\w-]{1,128}\/runs\/[a-zA-Z0-9][a-zA-Z0-9._:-]{0,199}\/collaboration$/u.test(pathname)
+  if (!collaboration && !paths[request.method]?.test(pathname)) return new Response(null, { status: 404 })
   const session = request.cookies.get('devflow_session')?.value
   if (!session || /[;\s\x00-\x1f\x7f]/u.test(session)) return new Response(null, { status: 401 })
   const writing = request.method !== 'GET'

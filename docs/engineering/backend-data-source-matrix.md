@@ -1,6 +1,8 @@
 # DevFlow Desktop 后端真实化数据源矩阵
 
-本清单核对工作台、IPC、桌面存储和云端任务的数据来源。当前基线是 [Team schema v40](../../apps/api/src/db/schema.ts) 与 [Desktop schema v44](../../apps/desktop/electron/local-store-schema.ts)。表中早期版本号表示引入或迁移时间。服务端以提供方确认的过期时间为准，本机时钟和旧记录中的 `NULL` 不能撤销授权。
+本清单核对工作台、IPC、桌面存储和云端任务的数据来源。当前基线是 [Team schema v41](../../apps/api/src/db/schema.ts) 与 [Desktop schema v44](../../apps/desktop/electron/local-store-schema.ts)。表中早期版本号表示引入或迁移时间。服务端以提供方确认的过期时间为准，本机时钟和旧记录中的 `NULL` 不能撤销授权。
+
+团队工作流的负责人、交接说明和版本历史通过团队 API 写入 Postgres 的 `run_collaboration_entries`，按组织启用并强制执行行级安全策略。接手运行不会转移发布授权。操作步骤见[团队交接指南](../guides/devflow-headless-and-team.md)。
 
 发布状态见[路线图](../roadmap.md)。以下标记区分真实接口、本地持久化、演示数据和待补契约。
 

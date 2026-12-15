@@ -108,6 +108,7 @@ import type {
   TeamRepository,
   TeamRepositorySyncContext,
 } from './team-repository'
+import { postgresCollaboration } from './postgres-run-collaboration'
 import { createPostgresWorkRequestRepository } from './postgres-work-request-repository'
 import { createPostgresGateCommandRepository } from './postgres-gate-command-repository'
 import { createPostgresGitHubDeliveryRepository } from './postgres-github-delivery-repository'
@@ -1962,6 +1963,7 @@ function buildPostgresTeamRepository(pool: TeamDbRepositoryClient, options: Post
   }
 
   return {
+    ...postgresCollaboration(inTenant),
     organizations: createOrganizationRepository(db),
     security: createTenantSecurityRepository(db, (principal) =>
       principal.session.source === 'authenticated'

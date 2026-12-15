@@ -70,7 +70,7 @@ it('honours Retry-After on a 429 and re-sends the same step under a new reservat
   // The wait runs to the saved notBefore, so time spent recording the failure is part of it.
   expect(result.waits).toHaveLength(1); expect(result.waits[0]).toBeGreaterThan(6000); expect(result.waits[0]).toBeLessThanOrEqual(7000)
   const [first, second] = result.session.attempts
-  expect(first).toMatchObject({ status: 'completed', step: 1, retry: { reason: 'rate_limited', number: 1, limit: 5, delayMs: 7000, retryAfterMs: 7000 } })
+  expect(first).toMatchObject({ status: 'completed', unbilledResponse: true, step: 1, retry: { reason: 'rate_limited', number: 1, limit: 5, delayMs: 7000, retryAfterMs: 7000 } })
   expect(second).toMatchObject({ status: 'completed', step: 1, retryOf: first!.id })
   expect(second!.operationKey).toBe(first!.operationKey)
   expect(result.reservations.map(quote => quote.id)).toEqual([first!.id, second!.id])
@@ -101,6 +101,7 @@ it('treats a DeepSeek 503 as an unbilled overload and re-sends it', async () => 
   const result = await runWith([httpError(503), httpError(503), blocked()])
   expect(result.session).toMatchObject({ status: 'paused', pauseReason: 'scripted stop', steps: 1 })
   expect(result.session.attempts.map(attempt => attempt.retry?.reason ?? null)).toEqual(['overloaded', 'overloaded', null])
+  expect(result.session.attempts.map(attempt => !!attempt.unbilledResponse)).toEqual([true, true, false])
   expect(result.settlements.map(item => item.state)).toEqual(['not_sent', 'not_sent', 'completed'])
   expect(result.reservations).toHaveLength(3)
 })
@@ -660,4 +661,94 @@ it('reserves headroom for a second delivery step without changing the root grant
     expect(result.taskBudget).toEqual(grant)
     expect(quote.task).toEqual(grant)
   } finally { await store.close() }
+})
+
+
+it('stops before another retry when the shared call allowance has run out, even with steps left', async () => {
+  const { store } = await sessionStore()
+  const network = scripted([httpError(429), blocked()])
+  const model = deepSeek(network.fetcher)
+  const waits: number[] = []
+  const loop = new NativeCodingLoop({
+    store,
+    provider: model.provider,
+    tools: noTools,
+    requestLimit: () => ({ maximum: 1, used: model.reservations.length }),
+    sleep: async (ms) => { waits.push(ms) },
+  })
+  try {
+    expect(await loop.runBatch('session')).toMatchObject({ status: 'paused', pauseReason: 'model_call_limit', steps: 1 })
+    expect(waits).toEqual([])
+    expect(network.sent).toHaveLength(1)
+    expect(model.reservations).toHaveLength(1)
+    expect((await store.getNativeCodingSession('session'))!.attempts).toHaveLength(1)
+  } finally {
+    await store.close()
+  }
+})
+
+it('checkpoints an opted-in dispatch only after durable admission and before transport', async () => {
+  const { store } = await sessionStore()
+  const timeline: string[] = []
+  const inspect = async (event: string) => {
+    const attempt = (await store.getNativeCodingSession('session'))!.attempts.at(-1)!
+    timeline.push(event + '/' + attempt.status + '/' + (attempt.pendingAdmission ? 'waiting' : 'admitted'))
+  }
+  const model = deepSeek(async () => {
+    await inspect('fetch')
+    await expect(
+      mutateNativeCodingSession(store, 'session', (draft) => {
+        draft.attempts.at(-1)!.pendingAdmission = true
+      }),
+    ).rejects.toThrow(/admission cannot be reverted/i)
+    return blocked()
+  })
+  const reserve = model.governance.reserve
+  model.governance.reserve = async (quote) => {
+    await inspect('reserve')
+    return reserve(quote)
+  }
+  model.governance.persist = async (_result, metadata) => {
+    if (!metadata?.final) await inspect('persist')
+  }
+  const provider = { ...model.provider, checkpointNativeAdmission: true as const }
+  try {
+    const loop = new NativeCodingLoop({ store, provider, tools: noTools })
+    await loop.runBatch('session')
+    expect(timeline.slice(0, 3)).toEqual([
+      'reserve/started/waiting',
+      'persist/started/waiting',
+      'fetch/started/admitted',
+    ])
+    const result = (await store.getNativeCodingSession('session'))!
+    expect(result.attempts[0]).toMatchObject({ status: 'completed' })
+    expect(result.attempts[0]).not.toHaveProperty('pendingAdmission')
+    await expect(
+      mutateNativeCodingSession(store, 'session', (draft) => {
+        draft.attempts[0]!.pendingAdmission = true
+      }),
+    ).rejects.toThrow(/admission/i)
+  } finally {
+    await store.close()
+  }
+})
+
+it('blocks transport when saving the admission checkpoint fails', async () => {
+  const network = scripted([blocked()])
+  const model = deepSeek(network.fetcher)
+  const input: NativeConversationRequest = {
+    messages: [{ role: 'user', content: 'fixture' }],
+    tools: [],
+    systemPrompt: 'test',
+  }
+  await expect(
+    model.provider.completeNativeConversation!(input, async () => {
+      throw new Error('write failed')
+    }),
+  ).rejects.toMatchObject({ deliveryState: 'not_sent', billingState: 'not_incurred', retryable: false })
+  expect(network.sent).toHaveLength(0)
+  expect(model.reservations).toHaveLength(1)
+  expect(model.settlements).toEqual([
+    expect.objectContaining({ id: model.reservations[0]!.id, state: 'not_sent' }),
+  ])
 })

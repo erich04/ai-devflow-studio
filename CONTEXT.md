@@ -10,7 +10,7 @@
 
 ## 多租户控制面（Tenant Control Plane）
 
-团队 API 将已认证的组织身份绑定到 Postgres 事务。`0033_multi_tenant_rls_quotas_audit.sql` 在 54 张表启用 FORCE RLS，`0035_ingress_webhooks.sql` 加入投递记录后共 55 张。组织月度 USD 配额按微美元存储，并发配额按活跃模型调用预留计数。安全决定写入只追加的 `security_audit_events`。Web 的 `/organizations` 展示配额、安全审计和 Bank 标识，项目 Bank 由服务端根据当前组织与授权项目派生为 `t:{orgId}:p:{projectId}`。[租户迁移](apps/api/src/db/migrations/0033_multi_tenant_rls_quotas_audit.sql) · [预留准入](apps/api/src/repositories/model-call-budget.ts)
+团队 API 将已认证的组织身份绑定到 Postgres 事务。`0033_multi_tenant_rls_quotas_audit.sql` 在 54 张表启用 FORCE RLS，`0035_ingress_webhooks.sql` 和 `0041_run_collaboration.sql` 分别加入投递记录、任务交接记录。第 41 版共 56 张表强制启用行级安全策略。组织月度 USD 配额按微美元存储，并发配额按活跃模型调用预留计数。安全决定写入只追加的 `security_audit_events`。Web 的 `/organizations` 展示配额、安全审计和 Bank 标识，项目 Bank 由服务端根据当前组织与授权项目派生为 `t:{orgId}:p:{projectId}`。[租户迁移](apps/api/src/db/migrations/0033_multi_tenant_rls_quotas_audit.sql) · [预留准入](apps/api/src/repositories/model-call-budget.ts)
 
 ## 云端执行任务与租约（Execution Job and Lease）
 
@@ -460,13 +460,21 @@ Run、节点、产物、测试证据或 Gate 决策与知识文档之间的关�
 
 Native Coding 在同一会话中使用两种执行策略。Fast 有界调查并提交单文件改动，Agent 可交替调查、编辑、验证和委派。Auto 先采用 Fast，必要时单向转入 Agent。宿主冻结实际候选，人工批准和独立验证仍由 DevFlow 控制。历史记录按原协议解释，见 [ADR 0029](docs/adr/0029-native-coding-harness-v3.md) 和 [ADR 0032](docs/adr/0032-native-coding-strategies.md)。
 
+### 本机命令行与团队任务
+
+[本机 CLI](docs/guides/devflow-headless-and-team.md)在没有 Electron 窗口时运行独立的 Native Agent 任务。它在本地保留会话、授权和受管工作树。创建任务、授权执行、批准修订、导出补丁是不同的动作。云端 Worker 的计划发布与环境授权另行管理。
+
+**Skill** 是任务显式选择的说明材料。自定义 **Agent** 把角色、指令和 Skill 选择放在一起。**Squad** 定义主 Agent 与成员，任务固定当时的配置和摘要。指令无法扩展工具权限。必需成员要提交对应的读写证据，合并或重新修改文件后需重新确认验证者检查的版本。
+
 ### Native 候选与验证身份
 
 B 是不可变输入清单与内容，C 是模型可编辑的独立候选仓库，D 是连接工作流交付的受管工作树，V 是按冻结修订创建的独立验证仓库。C/V 不共享原仓库 Git 元数据；目录隔离本身不代表 OS 沙箱。最终证据绑定精确修订、测试计划、验证前后内容和 D 内容。
 
 ### 公开测试对照、独立审查与独立验收
 
-- **公开测试对照** 用相同的新增 Node 测试分别运行原版与修改版。操作员发起，结果限定于本次冻结修订。两版都通过的测试可能保障兼容行为，却不能证明旧问题已复现。
+- **追加测试** 在授权范围内把合格的新测试文件加入当前候选命令。宿主核对实际选择和首次完成时观察到的版本。命令通过本身不能说明原版会失败。
+- **提交前复现** 另需明确授权。冻结前在四份断网副本运行原版、候选、候选、原版。原版只追加同一组新测试，要求原版两次都有新增用例因断言失败、失败用例集合一致，候选两次均通过。[判断依据](docs/validation/2026-12-13-harness-experience/README.md)。
+- **审查页的公开测试对照** 在断网容器里用相同的新增 Node 测试分别运行原版与修改版。操作员发起，结果限定于本次冻结修订。两版都通过的测试可能保障兼容行为，却不能证明旧问题已复现。
 - **独立审查** 由另一份只读会话检查冻结差异，提交有来源的意见。它可以漏判，不能审批。见[角色权限](docs/adr/0035-scoped-native-delegation.md)。
 - **独立验收** 在候选之外核对已批准标准或隔离准备的检查。人批准修订后仍要通过适用的验证流程。对照结果、审查意见和模型自述都不能替代实际执行。见[测试对照实验](docs/validation/2026-12-13-test-comparison/README.md)。
 
@@ -725,6 +733,12 @@ Coding Agent 运行的脱敏费用摘要，记录服务商、模型、估算或�
 ## 远端状态（Remote State）
 
 由 API/Postgres 管理的团队共享状态，包括身份、项目、脱敏 Run 投影、策略、预算、协作命令、仓库绑定、交付请求、审批、审计和管理摘要。远端状态不掌握本地源码执行或完整的本地证据。
+
+<a id="run-collaboration"></a>
+
+## 团队任务交接（Run Collaboration）
+
+团队成员在 Web 里认领、转交、接管或释放跟进责任，并在同一条任务下留言。服务端同时核对任务版本、协作版本和成员资格，事件通知页面重新获取当前状态。[这项交接](docs/guides/devflow-headless-and-team.md#团队任务交接)不会转移 Worker 租约、本地 CLI 工作区或批准权限。
 
 <a id="cross-platform-desktop"></a>
 
