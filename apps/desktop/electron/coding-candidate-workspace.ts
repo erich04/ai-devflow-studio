@@ -111,8 +111,10 @@ async function filesystemClock(file: string): Promise<{ dev: bigint; settledBefo
   } catch { return null }
 }
 
+type SaveBlob = (bytes: Buffer, hash: string) => Promise<void>
+
 /** Hashes every byte. Every guarantee (B, frozen revisions, capture, inspect, V, D) uses this. */
-export async function snapshotCodingTree(root: string, excludedPaths: string[], saveBlob?: (bytes: Buffer) => Promise<void>): Promise<CodingManifest> {
+export async function snapshotCodingTree(root: string, excludedPaths: string[], saveBlob?: SaveBlob): Promise<CodingManifest> {
   return scanCodingTree(root, excludedPaths, saveBlob)
 }
 
@@ -149,26 +151,32 @@ function* fileBatches<T extends { size: number }>(files: readonly T[]) {
 
 type SnapshotInput = { relative: string; size: number; key: string; stat: BigIntStats }
 
-async function readSnapshotFile(root: string, input: SnapshotInput) {
-  // Recheck every component just before opening. A swap after the size check
-  // must not let us read a symlink target or allocate an unbounded buffer.
-  const full = await codingFilePath(root, input.relative)
+/** Check the opened inode before allocating. Read only the agreed length,
+ * including for private blobs whose on-disk contents might be corrupt. */
+async function readSnapshotBytes(full: string, expectedSize?: number, sourceKey?: string) {
   const handle = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
-    if (statKey(await handle.stat({ bigint: true })) !== input.key) throw new Error('Workspace changed during snapshot')
-    const bytes = Buffer.allocUnsafe(input.size)
+    const stat = await handle.stat({ bigint: true })
+    const size = Number(stat.size)
+    const changed = sourceKey ? 'Workspace changed during snapshot' : 'Corrupt coding blob'
+    if (!stat.isFile() || (sourceKey && statKey(stat) !== sourceKey)) throw new Error(changed)
+    if (expectedSize !== undefined && size !== expectedSize) throw new Error('Snapshot blob size mismatch')
+    if (size > maxFileSize) throw new Error(changed)
+    const bytes = Buffer.allocUnsafe(size)
     let offset = 0
-    while (offset < bytes.length) {
-      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset)
-      if (!bytesRead) throw new Error('Workspace changed during snapshot')
+    while (offset < size) {
+      const { bytesRead } = await handle.read(bytes, offset, size - offset, offset)
+      if (!bytesRead) throw new Error(changed)
       offset += bytesRead
     }
-    if (statKey(await lstat(full, { bigint: true })) !== input.key) throw new Error('Workspace changed during snapshot')
+    if (sourceKey) {
+      if (statKey(await lstat(full, { bigint: true })) !== sourceKey) throw new Error(changed)
+    } else if ((await handle.stat({ bigint: true })).size !== stat.size) throw new Error(changed)
     return bytes
   } finally { await handle.close() }
 }
 
-async function scanCodingTree(root: string, excludedPaths: string[], saveBlob?: (bytes: Buffer) => Promise<void>, cache?: CodingHashCache): Promise<CodingManifest> {
+async function scanCodingTree(root: string, excludedPaths: string[], saveBlob?: SaveBlob, cache?: CodingHashCache): Promise<CodingManifest> {
   const files: CodingFileEntry[] = [], seen = new Set<string>()
   let totalBytes = 0
   const clock = cache ? await filesystemClock(cache.clockFile) : null, hashes: CodingHashCache['files'] = new Map()
@@ -180,7 +188,9 @@ async function scanCodingTree(root: string, excludedPaths: string[], saveBlob?: 
       hashes.set(relative, known)
       return { file: { ...known.file } }
     }
-    const bytes = await readSnapshotFile(root, input)
+    // Check every path component on a cache miss and on all verified reads.
+    const full = await codingFilePath(root, relative)
+    const bytes = await readSnapshotBytes(full, size, key)
     const file = { path: relative, hash: codingDigest(bytes), mode: Number(stat.mode) & 0o111 ? 0o755 : 0o644, size }
     if (clock && stat.dev === clock.dev && stat.mtimeNs < clock.settledBefore && stat.ctimeNs < clock.settledBefore)
       hashes.set(relative, { key, file: { ...file } })
@@ -198,8 +208,8 @@ async function scanCodingTree(root: string, excludedPaths: string[], saveBlob?: 
       throw new Error('Cannot establish complete coding manifest: capacity exceeded')
     for (const batch of fileBatches(inputs)) {
       const loaded = await mapFileBatch(batch, inspect)
-      if (saveBlob) await mapFileBatch(loaded, async ({ bytes }) => {
-        if (bytes) await saveBlob(bytes)
+      if (saveBlob) await mapFileBatch(loaded, async ({ bytes, file }) => {
+        if (bytes) await saveBlob(bytes, file.hash)
       })
       for (const item of loaded) files.push(item.file)
     }
@@ -268,8 +278,7 @@ export class CodingCandidateWorkspace {
     // The entire staging tree is private until the final rename. Flush each
     // unique blob, then persist their directory once before publishing anything.
     const written = new Set<string>()
-    const base = await snapshotCodingTree(input.delivery, input.excludedPaths, async bytes => {
-      const digest = codingDigest(bytes)
+    const base = await snapshotCodingTree(input.delivery, input.excludedPaths, async (bytes, digest) => {
       if (written.has(digest)) return
       written.add(digest)
       await writeSyncedFile(path.join(blobs, digest), bytes, 0o600)
@@ -297,21 +306,21 @@ export class CodingCandidateWorkspace {
     return new CodingCandidateWorkspace(root, identity)
   }
 
-  async blob(hash: string): Promise<Buffer> {
+  async blob(hash: string, expectedSize?: number): Promise<Buffer> {
     if (!/^[a-f0-9]{64}$/u.test(hash)) throw new Error('Invalid blob reference')
-    const bytes = await readFile(path.join(this.root, 'blobs', hash))
+    const bytes = await readSnapshotBytes(path.join(this.root, 'blobs', hash), expectedSize)
     if (codingDigest(bytes) !== hash) throw new Error('Corrupt coding blob')
     return bytes
   }
-  private async storeBlob(bytes: Buffer): Promise<void> {
-    const target = path.join(this.root, 'blobs', codingDigest(bytes))
-    try { await this.blob(codingDigest(bytes)) }
+  private async storeBlob(bytes: Buffer, hash: string): Promise<void> {
+    const target = path.join(this.root, 'blobs', hash)
+    try { await this.blob(hash, bytes.length) }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; await atomicCodingFile(target, bytes) }
   }
   async inspect(): Promise<CodingManifest> { return snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths) }
   /** Same manifest as inspect(), re-hashing only files whose lstat identity changed. For read-only tool results. */
   async inspectCached(): Promise<CodingManifest> { return scanCodingTree(this.candidatePath, this.identity.base.excludedPaths, undefined, this.hashes) }
-  async capture(): Promise<CodingManifest> { return snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths, bytes => this.storeBlob(bytes)) }
+  async capture(): Promise<CodingManifest> { return snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths, (bytes, hash) => this.storeBlob(bytes, hash)) }
   async read(relative: string): Promise<{ hash: string; bytes: Buffer; mode: number }> {
     const full = await codingFilePath(this.candidatePath, relative)
     const bytes = await readFile(full), stat = await lstat(full)
@@ -349,13 +358,13 @@ export class CodingCandidateWorkspace {
       }
       await mapFileBatch(batch, async file => {
         signal?.throwIfAborted()
-        const bytes = await this.blob(file.hash)
-        if (bytes.length !== file.size) throw new Error('Snapshot blob size mismatch')
+        const bytes = await this.blob(file.hash, file.size)
         const target = await codingFilePath(directory, file.path)
         signal?.throwIfAborted()
         await writeFile(target, bytes, { flag: 'wx', mode: file.mode })
         await chmod(target, file.mode)
       })
+      signal?.throwIfAborted()
     }
   }
   async materialize(manifest: CodingManifest, destination: string): Promise<void> {
@@ -416,7 +425,7 @@ export class CodingCandidateWorkspace {
   async freeze(input: Pick<CodingRevision, 'sessionId' | 'codingRunId' | 'objectiveVersion' | 'policyVersion' | 'testPlanDigest' | 'summary'> & { now: string; id?: string },
     beforePublish?: (changes: CodingFileOperation[], target: CodingManifest) => Promise<void | CodingRegressionProof>): Promise<CodingRevision> {
     if (input.id && !/^[a-zA-Z0-9_-]{1,160}$/u.test(input.id)) throw new Error('Invalid revision identity')
-    const target = await snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths, bytes => this.storeBlob(bytes))
+    const target = await snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths, (bytes, hash) => this.storeBlob(bytes, hash))
     const operations = codingManifestChanges(this.identity.base, target)
     const regression = await beforePublish?.(operations, target)
     const deletes = operations.filter(operation => operation.kind === 'delete'), creates = operations.filter(operation => operation.kind === 'create')

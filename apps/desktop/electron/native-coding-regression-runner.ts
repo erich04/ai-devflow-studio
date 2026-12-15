@@ -103,7 +103,9 @@ async function materialize(
 ) {
   await workspace.writeSnapshotFiles(files, directory, signal)
   const reportPath = await codingFilePath(directory, testObserverFile, true)
+  signal.throwIfAborted()
   await writeFile(reportPath, observer, { flag: 'wx', mode: 0o600 })
+  signal.throwIfAborted()
   const snapshot = await snapshotCodingTree(directory, [])
   const expected = [
     ...files,

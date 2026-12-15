@@ -7,6 +7,7 @@ import { CodingCandidateWorkspace, codingDigest, snapshotCodingTree } from './co
 
 const probes = vi.hoisted(() => ({
   beforeRead: vi.fn<(file: string) => Promise<void>>(),
+  afterWrite: vi.fn<(file: string) => void>(),
   beforeCreate: vi.fn<(file: string) => Promise<void>>(),
 }))
 
@@ -19,6 +20,10 @@ vi.mock('node:fs/promises', async (load) => {
       if (flags === 'wx') await probes.beforeCreate(String(file))
       else if (typeof flags === 'number' || flags === 'r') await probes.beforeRead(String(file))
       return fs.open(...args)
+    },
+    async writeFile(...args: Parameters<typeof fs.writeFile>) {
+      await fs.writeFile(...args)
+      probes.afterWrite(String(args[0]))
     },
     async readFile(...args: Parameters<typeof fs.readFile>) {
       await probes.beforeRead(String(args[0]))
@@ -36,6 +41,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   probes.beforeCreate.mockReset()
+  probes.afterWrite.mockReset()
   probes.beforeRead.mockReset()
   await rm(root, { recursive: true, force: true })
 })
@@ -198,4 +204,62 @@ it('halts restoration on cancellation and refuses to overwrite a partial directo
   expect(load.mock.calls.length).toBeLessThanOrEqual(4)
   expect(await readdir(destination)).toEqual([])
   await expect(workspace.writeSnapshotFiles(files, destination)).rejects.toMatchObject({ code: 'EEXIST' })
+})
+
+it('rejects an expanded blob against its declared size before reading all of it', async () => {
+  await writeFile(join(source, 'file'), 'value')
+  const workspace = await createWorkspace()
+  const blob = join(workspace.root, 'blobs', codingDigest('value'))
+  await writeFile(blob, Buffer.alloc(9 * 1024 ** 2))
+  const unbounded = vi.spyOn(await import('node:fs/promises'), 'readFile')
+  const destination = join(root, 'restore')
+  try {
+    await expect(workspace.writeSnapshotFiles(workspace.identity.base.files, destination)).rejects.toThrow(
+      'Snapshot blob size mismatch',
+    )
+    expect(unbounded.mock.calls.some(([file]) => file === blob)).toBe(false)
+    expect(await readdir(destination)).toEqual([])
+  } finally {
+    unbounded.mockRestore()
+  }
+})
+
+it('isolates one large blob and checks its content digest even at the expected size', async () => {
+  const large = Buffer.alloc(9 * 1024 ** 2)
+  const hash = codingDigest(large)
+  await writeFile(join(source, 'a'), 'small')
+  await writeFile(join(source, 'b'), large)
+  await writeFile(join(source, 'c'), 'small')
+  const workspace = await createWorkspace()
+  const { files } = workspace.identity.base
+  const original = workspace.blob.bind(workspace)
+  const active = new Set<string>()
+  vi.spyOn(workspace, 'blob').mockImplementation(async (digest, ...args) => {
+    if (digest === hash) expect(active.size).toBe(0)
+    else expect(active.has(hash)).toBe(false)
+    active.add(digest)
+    try {
+      return await original(digest, ...args)
+    } finally {
+      active.delete(digest)
+    }
+  })
+  await workspace.writeSnapshotFiles(files, join(root, 'good'))
+  large[0] = 1
+  await writeFile(join(workspace.root, 'blobs', hash), large)
+  await expect(workspace.writeSnapshotFiles(files, join(root, 'bad'))).rejects.toThrow('Corrupt coding blob')
+})
+
+it('observes cancellation during the last write before continuing to the observer', async () => {
+  await writeFile(join(source, 'file'), 'input')
+  const workspace = await createWorkspace()
+  const controller = new AbortController()
+  const destination = join(root, 'tests')
+  probes.afterWrite.mockImplementation((file) => {
+    if (file === join(destination, 'file')) controller.abort(new Error('late cancellation'))
+  })
+  await expect(
+    workspace.writeSnapshotFiles(workspace.identity.base.files, destination, controller.signal),
+  ).rejects.toThrow('late cancellation')
+  expect(await readFile(join(destination, 'file'), 'utf8')).toBe('input')
 })
