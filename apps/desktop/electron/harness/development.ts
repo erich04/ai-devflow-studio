@@ -20,12 +20,14 @@ function errorKind(value: string): DevelopmentFailure | undefined {
   if (value.startsWith('failed_current_check')) return 'command'
 }
 
-function omissionHint({ path, line, column, omission }: SyntaxLocation) {
+function omissionHint({ path, line, column, omission }: SyntaxLocation, rethink?: string) {
   if (!omission) return
   const name = { ')': 'closing parenthesis', ']': 'closing bracket', '}': 'closing brace' }[omission]
-  return 'An in-memory parse succeeded after removing just one ' + name + " '" + omission + "' at " +
+  const evidence = 'An in-memory parse succeeded after removing just one ' + name + " '" + omission + "' at " +
     redactSensitiveText(path).value + ':' + line + ':' + column +
-    '. The probe did not edit the file. Verify the grouping, patch locally and preserve every assertion. Rerun the saved checks.'
+    '. The probe did not edit the file.'
+  if (rethink) return rethink + ' ' + evidence + ' Inspect the grouping around this location first.'
+  return evidence + ' Verify the grouping, patch locally and preserve every assertion. Rerun the saved checks.'
 }
 
 // Retain only verified locations, never raw feedback from the tool or compiler.
@@ -138,7 +140,7 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const counterexamples = relevantProbes(session)
   const callerAdvice = failure === 'assertion' && latestCheck && latestCheck.index > issueIndex
     ? failedTestAdvice(session,receipts,latestCheck,latestEdit) : undefined
-  const omission = failure === 'syntax' && outstanding ? omissionHint(outstanding.location) : undefined
+  const omission = failure === 'syntax' && outstanding ? omissionHint(outstanding.location, suggested.next === 'replan' ? suggested.action : undefined) : undefined
   const failedEdit = receipts[issueIndex]
   const repeatedContext = failure === 'stale' && issue === failure && repeats > 1 &&
     failedEdit?.name === 'apply_patch' && String(failedEdit.error || row(failedEdit.result)?.error || '').startsWith('Patch context ')
@@ -146,7 +148,7 @@ export function developmentState(session: NativeCodingSession, remaining: number
     ? { action: suggested.action + ' Check ' + redactSensitiveText(conflict.path).value + ':' + conflict.first + ' and ' + conflict.second + '.' }
     : undefined
   return { ...suggested, ...method, ...(omission && { action: omission }), ...(repeatedContext && {
-    action: 'Stop repeating the unmatched fragment. Read just the intended lines with read_ranges. For one visible unique range, use apply_patch with before="" and beforeRange={startLine,limit}, the current expectedHash and after. Keep all other lines. Never replace the whole file with a fragment.',
+    action: suggested.action + ' Read just the intended lines with read_ranges. Once verified, for one visible unique range use apply_patch with before="" and beforeRange={startLine,limit}, the current expectedHash and after. Keep all other lines. Never replace the whole file with a fragment.',
   }), ...(missingImport && { action: missingImport.action }), ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(callerAdvice && { action: callerAdvice + ' ' + (newFailure?.action ?? suggested.action) }), ...(outstanding && { syntax: {
       ...outstanding.location, repeats: outstanding.repeats,
       ...(syntaxHistory.pendingFiles > 1 && { pendingFiles: syntaxHistory.pendingFiles }),

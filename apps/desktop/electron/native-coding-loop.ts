@@ -11,7 +11,7 @@ import { focusSearchTurn } from './harness/search-turn'
 import { planDelivery, fitWireOutput } from './harness/delivery-budget'
 import { pendingCodingPermission } from './harness/permissions'
 import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './harness/policy'
-import { editOutcome, fileEditGroup, isObservation, recordCodingProgress } from './harness/progress'
+import { editOutcome, fileEditGroup, isObservation, recordCodingProgress, rereadsUnchangedEdit } from './harness/progress'
 import { contextEngineeringState, liveCollapseConfig, NothingToCompact, summaryReceipt } from './context-engineering-state'
 import { DEFAULT_CACHE_TTL_MS, type ContextCollapseConfig, type TtlMicrocompactConfig, type ToolResultOffloadConfig } from '@ai-devflow/shared'
 import { applyTtlMicrocompact, compactAtBoundary, providerOverflowFailure, ReactiveOverflowController, runManualCompact } from './ttl-microcompact'
@@ -936,6 +936,7 @@ export class NativeCodingLoop {
         if (!draft.pendingInput.length && batch.length === pending.length && fileEditGroup(pending, this.host.tools.effects)) {
           recordCodingProgress(draft, 'tool', pending.map(call => editOutcome(call, results.get(call.id))))
         } else if (!draft.pendingInput.length && batch.length === pending.length && isObservation(pending, this.host.tools.effects)) {
+          if (rereadsUnchangedEdit(draft, pending)) return
           // Use the result before offload adds a call-specific path. Ignore
           // tool call IDs, transport formatting and unrelated older results.
           recordCodingProgress(draft, 'read', pending.map((call, i) => [

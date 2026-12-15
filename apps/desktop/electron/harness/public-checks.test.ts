@@ -587,6 +587,8 @@ it.each([
   const repeated = write('again', '\n' + before)
   expect(repeated.next).toBe('replan')
   expect(repeated.action).toContain('unit.test.mjs:3:' + (index + 1))
+  expect(repeated.action).toContain('Discard the failed assumption')
+  expect(repeated.action).not.toContain('patch locally')
   const corrected = write('corrected', before.replace(closer + closer, closer))
   expect(corrected.action).not.toContain(hint)
   expect(corrected).not.toHaveProperty('syntax')

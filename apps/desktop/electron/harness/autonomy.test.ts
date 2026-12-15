@@ -331,6 +331,66 @@ it('compares the outcomes of unchanged patches and offers a way out before anoth
 }, 20000)
 
 
+it.each(['repeat', 'repair', 'other-source'] as const)(
+  'recognizes unchanged edits interleaved with one read and lets progress through (%s)',
+  async (outcome) => {
+    const value = 'export const value = 1\n'
+    const path = 'value.ts'
+    const hash = codingDigest(value)
+    const unchanged = (id: number) =>
+      call('patch-' + id, 'apply_patch', { path, expectedHash: hash, before: 'value = 1', after: 'value = 1' })
+    const steps = [
+      unchanged(1),
+      call('initial', 'read_file', { path, startLine: 1, limit: 1 }),
+      unchanged(2),
+      call('evidence', 'read_ranges', {
+        path: outcome === 'other-source' ? 'caller.js' : path,
+        ranges: [{ startLine: 1, limit: 2 }],
+      }),
+      unchanged(3),
+      call('check', 'read_file', { path }),
+      ...(outcome !== 'repair' ? [unchanged(4)] : []),
+      write('fix', path, 'export const value = 2\n', value),
+      propose('done'),
+    ]
+    const warned: number[] = []
+    let turn = 0
+    const fixture = await codingHarnessFixture(
+      async (request) => {
+        turn++
+        if (JSON.stringify(request.messages.at(-1)).includes('结果没有变化')) warned.push(turn)
+        return steps.shift() ?? call('stop', 'report_blocked', { reason: 'unexpected loop' })
+      },
+      undefined,
+      {},
+      undefined,
+      { userInstruction: 'Update the value', mode: 'agent', baselineFiles: { 'caller.js': 'use(value)' } },
+    )
+    try {
+      await fixture.authorize()
+      await fixture.executor.settled('coding')
+      const session = (await fixture.store.getNativeCodingSession('native-coding'))!
+      expect(session.toolReceipts.slice(0, 6).every((r) => !r.error && !(r.result as { error?: string }).error)).toBe(true)
+      expect(warned).toEqual(outcome === 'other-source' ? [] : [6])
+      if (outcome === 'repeat') {
+        expect(session).toMatchObject({ status: 'paused', pauseReason: 'no_progress' })
+        expect(turn).toBe(7)
+        expect(session.revisions).toEqual([])
+      } else {
+        expect(session.status).toBe('review')
+        expect(session.revisions[0]?.target.files).toContainEqual(
+          expect.objectContaining({ path, hash: codingDigest('export const value = 2\n') }),
+        )
+      }
+    } finally {
+      await fixture.executor.shutdown()
+      await fixture.store.close()
+      await rm(fixture.root, { recursive: true, force: true })
+    }
+  },
+  20000,
+)
+
 it('shows the shifted parser error before approval and clears it only after a valid rewrite', async () => {
   const path = 'dom.js'
   const broken = '\n'.repeat(265) + '}\n'

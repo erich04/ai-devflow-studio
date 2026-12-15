@@ -173,7 +173,9 @@ it('tracks the rejected replacement on these bytes across reads and suggests a b
   s.toolReceipts.at(-1)!.input.additional = [{ before: 'delete this', after: '' }]
   expect(rejectedFragment(s, path, current, Buffer.alloc(0))).toBe(true)
   expect(rejectedFragment(s, path, current, Buffer.from('\r\n'))).toBe(true)
-  expect(developmentState(s, 6)).toMatchObject({ next: 'replan', action: expect.stringContaining('beforeRange') })
+  const repeat = developmentState(s, 6)
+  expect(repeat).toMatchObject({ next: 'replan', action: expect.stringContaining('beforeRange') })
+  expect(repeat.action).toContain('Discard the failed assumption')
   s.objectiveVersion++
   expect(rejectedFragment(s, path, current, content)).toBe(false)
   expect(developmentState(s, 6).action).not.toContain('beforeRange')
