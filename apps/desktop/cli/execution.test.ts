@@ -219,9 +219,11 @@ it.skipIf(process.platform !== 'darwin').each(executions)(
       await writeFile(join(repo, item.test), item.body)
       if (item.language === 'minitest') {
         await installMinitestFixture(repo)
-        // Some installed versions ship this build helper next to the runtime.
-        // It must stay tracked but never run as a project test.
-        await writeFile(join(repo, 'vendor/minitest/lib/minitest/test_task.rb'), "raise 'loaded build helper'\n")
+        // Some installs include a read-only minitest/test_task.rb. Keep
+        // every runtime file intact and put our own guard in the load path.
+        await writeFile(join(repo, 'vendor/minitest/lib/test_devflow_helper.rb'), "raise 'loaded build helper'\n", {
+          flag: 'wx',
+        })
       }
       await git('init', '-b', 'main')
       await git('add', '.')
