@@ -5,7 +5,7 @@ import { focusReviewTurn } from './native-coding-peer-review'
 import { agentGuidance } from './harness/profiles'
 import { retryEditReference } from './harness/edit-reference'
 import { childPrompt, childRole, focusDelegatedEdit } from './native-coding-delegation'
-import { nextHarnessTurn } from '@ai-devflow/shared'
+import { modelExecutionRollout, nextHarnessTurn } from '@ai-devflow/shared'
 import { deferCodingSummary, preserveCodingResults, warmCodingPrefix } from './harness/context-priority'
 import { focusSearchTurn } from './harness/search-turn'
 import { planDelivery, fitWireOutput } from './harness/delivery-budget'
@@ -563,15 +563,23 @@ export class NativeCodingLoop {
           }
           void collapse.schedule(reduced?.messages ?? active)
         }
+        const prepareCoding = () => codingContext(session, provider, normalInput, JSON.stringify(runtimeState),
+          { warm, delivery: session.parent || session.privateAcceptanceFor ? undefined : delivery.advice })
         const context = planning ? { request: { ...planning.request, messages: planning.repair || planning.freshCaseDraft ? planning.request.messages : continuePrivateAuthor(planning.source, planning.request.messages, session.independentVerification, planning.request.tools[0]?.function.name), ...requestOptions }, compact: undefined, local: undefined }
-          : codingContext(session, provider, normalInput, JSON.stringify(runtimeState),
-            { warm, delivery: session.parent || session.privateAcceptanceFor ? undefined : delivery.advice })
+          : prepareCoding()
         const request: NativeConversationRequest = context.request
         const maxOutput = provider.resolveRequestPolicy?.(request).maxOutputTokens ?? request.maxOutputTokens ?? 8192
         request.maxOutputTokens = context.compact ? Math.min(maxOutput, request.maxOutputTokens ?? 4096) : maxOutput
         validateNativeHistory(request.messages)
-        const expanded = planning && expandedAuthorRequest(session, planning.source, provider, request, delivery)
-        if (expanded) request.maxOutputTokens = expanded.maxOutputTokens
+        const expanded = planning && expandedAuthorRequest(session, planning.source, provider, request, delivery, () => {
+          if (this.host.stopAfterIndependentChecks || session.privateAcceptanceFor) return
+          const preview = prepareCoding()
+          return preview.compact ? undefined : preview.request
+        })
+        if (expanded) {
+          request.maxOutputTokens = expanded.maxOutputTokens
+          request.systemPrompt = expanded.systemPrompt
+        }
         let serialized = expanded?.serialized ?? provider.serializeNativeRequest(request)
         if (session.taskBudget && !planning && !context.compact) {
           const output = fitWireOutput(delivery, serialized, request.maxOutputTokens)
@@ -787,7 +795,8 @@ export class NativeCodingLoop {
           if (planning && failure.kind === 'invalid_batch') failure = { kind: 'pause', reason: 'independent_verification_plan_invalid' }
           if (failure.kind === 'invalid_batch' && context.compact) failure = { kind: 'pause', reason: 'invalid_model_response' }
           const responseReceived = received || error instanceof AgentProviderRequestError && error.deliveryState === 'response_received'
-          const retry = failure.kind === 'retry' ? this.retrySchedule(session, attemptId, failure) : undefined
+          const allowRecovery = !planning || modelExecutionRollout().stepRecovery
+          const retry = allowRecovery && failure.kind === 'retry' ? this.retrySchedule(session, attemptId, failure) : undefined
           session = await this.change(id, draft => {
             const attempt = draft.attempts.find(item => item.id === attemptId)!
             const unsent = attempt.pendingAdmission || (error instanceof AgentProviderRequestError && error.deliveryState === 'not_sent')
@@ -818,8 +827,8 @@ export class NativeCodingLoop {
                 ...(outputTruncated && { truncated: true as const }),
                 ...(error instanceof FixtureCaseCorrection ? {partial:error.partial} : {}),
                 ...(error instanceof NoFixtureChangeWitness ? {reselect:true} : {}),
-                feedback: `${invalidEnvelope ? `Invalid tool call envelope: ${invalidEnvelope}. ` : ''}${outputTruncated ? `The prior reply reached its ${request.maxOutputTokens} token output limit before completing a tool call. Keep the analysis concise and emit the requested structured result within that limit. ` : ''}` + (planning.phase ? `${error instanceof InvalidFixtureDraft ? error.message + '. ' : ''}Return one valid ${planning.request.tools[0]!.function.name} call. Use the exact listed IDs and return a single well-formed JSON object. ${planning.phase === 'cases' ? 'Return only the displayed pending batch. Other valid cases stay retained, and the host checks full coverage before freezing.' : 'Cover every approved source unit in the selection.'} No private checks have run in this attempt.` : error instanceof IndependentCoverageMismatch ? error.feedback : 'The last response did not contain one valid submit_independent_checks call with exactly the approved criteria. Return concise executable checks using valid JSON string escaping. Ordinary text, truncated output, empty checks and invalid JSON are not acceptance plans.') })
-              if (canRepairDraft(draft.independentVerification.drafts, planning.source)) return
+                feedback: `${invalidEnvelope ? `Invalid tool call envelope: ${invalidEnvelope}. ` : ''}${outputTruncated ? `The prior reply reached its ${request.maxOutputTokens} token output limit before completing a tool call. Keep the analysis concise and emit the requested structured result within this request's output allowance. ` : ''}` + (planning.phase ? `${error instanceof InvalidFixtureDraft ? error.message + '. ' : ''}Return one valid ${planning.request.tools[0]!.function.name} call. Use the exact listed IDs and return a single well-formed JSON object. ${planning.phase === 'cases' ? 'Return only the displayed pending batch. Other valid cases stay retained, and the host checks full coverage before freezing.' : 'Cover every approved source unit in the selection.'} No private checks have run in this attempt.` : error instanceof IndependentCoverageMismatch ? error.feedback : 'The last response did not contain one valid submit_independent_checks call with exactly the approved criteria. Return concise executable checks using valid JSON string escaping. Ordinary text, truncated output, empty checks and invalid JSON are not acceptance plans.') })
+              if (allowRecovery && canRepairDraft(draft.independentVerification.drafts, planning.source)) return
               if (outputTruncated) {
                 draft.status = 'paused'
                 draft.pauseReason = 'output_length'

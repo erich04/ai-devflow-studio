@@ -76,9 +76,17 @@ function state() {
     feedback: 'cut off',
   }))
   session.independentVerification = { drafts, plans: [], humanInputs: [] }
-  const expand = (scope = [session]) =>
-    expandedAuthorRequest(session, source, provider, request, planDelivery(session, scope, clock))
-  return { provider, session, drafts, expand }
+  const coding = { ...request, systemPrompt: 'Developer prompt' }
+  const expand = (scope = [session], steps = 12) =>
+    expandedAuthorRequest(
+      session,
+      source,
+      provider,
+      request,
+      planDelivery(session, scope, { ...clock, steps }),
+      () => coding,
+    )
+  return { provider, session, drafts, coding, expand }
 }
 
 afterEach(() => vi.unstubAllEnvs())
@@ -179,4 +187,39 @@ it('serializes the amount accepted by the host instead of requesting the full do
   expect(result?.maxOutputTokens).toBe(10_000)
   expect(JSON.parse(result!.serialized).maxOutputTokens).toBe(10_000)
   expect(request.maxOutputTokens).toBe(8192)
+})
+
+it('prices the actual developer history separately and keeps it out of the private request', () => {
+  const { session, coding, expand } = state()
+  session.taskBudget!.maxCostUsd = 0.075
+  const prompt = 'private-to-developer'
+  coding.systemPrompt = prompt
+  expect(expand()?.serialized).not.toContain(prompt)
+  coding.messages = [{ role: 'user', content: 'x'.repeat(100_000) }]
+  expect(expand()).toBeUndefined()
+})
+
+it('reserves exactly one more step without treating a short runway notice as a four-step minimum', () => {
+  const { expand } = state()
+  expect([1, 2, 3, 4].map((steps) => expand(undefined, steps)?.maxOutputTokens)).toEqual([
+    undefined,
+    16_384,
+    16_384,
+    16_384,
+  ])
+})
+
+it('keeps the original request when the provider rejects the larger wire or the developer preview', () => {
+  const { provider, expand } = state()
+  const serialize = provider.serializeNativeRequest!
+  for (const fail of ['private', 'developer']) {
+    provider.serializeNativeRequest = (r) => {
+      if (fail === 'private' ? r.maxOutputTokens! > 8192 : r.systemPrompt === 'Developer prompt')
+        throw new Error('preview unavailable')
+      return serialize(r)
+    }
+    expect(expand()).toBeUndefined()
+    expect(request.maxOutputTokens).toBe(8192)
+    expect(request.systemPrompt).toBe('Private author')
+  }
 })
