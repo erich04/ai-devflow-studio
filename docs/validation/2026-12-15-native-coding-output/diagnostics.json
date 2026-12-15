@@ -1,0 +1,864 @@
+{
+  "date": "2026-12-15",
+  "scope": "Diagnostics on a previously used whole-repository task. Keep primary runs, pauses, operator resumes and this comparison separate.",
+  "provider": "DeepSeek",
+  "model": "deepseek-flash",
+  "build": "1214 release window, alias only",
+  "effort": "high",
+  "source": "6234c121a665365ee27d23c29327766aaaf4007f",
+  "tree": "d32a982731111bef4479c7809e23f76c341b5346",
+  "tracked": 2960,
+  "limitCny": 0.9,
+  "attemptLimit": 32,
+  "initialOutput": 8192,
+  "maximumConditionalOutput": 16384,
+  "pricesPerMillion": {
+    "inputHit": 0.04,
+    "inputMiss": 2,
+    "output": 8
+  },
+  "usageOrder": [
+    "inputHit",
+    "inputMiss",
+    "output"
+  ],
+  "locked": "8cfad206612727614e36ab39ceadd681ea592cdea07f535ad8f5928a82404707",
+  "resumeLock": "69ff4bb41fe020c9ded85a30b955a1dc50ed5200ab5d363f021db235037fd191",
+  "runs": [
+    {
+      "arm": "PA",
+      "cli": "5fe436c82121045cf4a5304397cd41acb1a9968f",
+      "manifest": "ec0fc656bffc5d73244fc0f2ce19c585f4e6b175216ef38e1219a5863ee39335",
+      "elapsedToFirstStopMs": 198488,
+      "firstStop": {
+        "reason": "cost admission",
+        "changed": 3
+      },
+      "operatorResumes": 0,
+      "manualCodeHints": 0,
+      "manualEdits": 0,
+      "firstConfirmedWriteIncludingPausesMs": 164412,
+      "firstConfirmedWriteExcludingPauseMs": 164412,
+      "elapsedIncludingPausesMs": 198488,
+      "elapsedExcludingPauseMs": 198488,
+      "cliActiveMs": 183934,
+      "events": [
+        "read_file",
+        "read_file",
+        "read_file",
+        "read_file",
+        "search_text",
+        "search_text",
+        "glob_files",
+        "read_file",
+        "search_text",
+        "list_directory",
+        "find_symbol",
+        "search_text",
+        "glob_files",
+        "glob_files",
+        "apply_patch*",
+        "apply_patch*",
+        "apply_patch!",
+        "apply_patch*",
+        "write_file*",
+        "run_test_plan-failed",
+        "read_command",
+        "apply_patch*",
+        "apply_patch!",
+        "read_file",
+        "apply_patch*",
+        "run_test_plan-passed",
+        "glob_files",
+        "search_text",
+        "search_text"
+      ],
+      "independentPlan": "frozen",
+      "submission": false,
+      "delivery": false,
+      "publicAndExternal": {
+        "source": "118b02ae117010081a2fab676a0050a510a622051a8af8d1d5e3a9090512ed49",
+        "caller": "500144bc3385f25c5c4ff7d5111af45053d88279154fc054618b5cf211223b6a",
+        "generated": "f11116bff609ce7ade8ba1c60af17ffd0768c668c55d076b57cd254bfe24f0ef",
+        "public": {
+          "passed": 3,
+          "total": 3,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "77014a6d2744af389204d5e254d033e285a0f4a5a62d7a3f254adb8c1570b86b"
+        },
+        "held": {
+          "passed": 29,
+          "total": 29,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "1163b502212d847a5a5d7eac53c7ee73fb1865cff13cc9eae087821483755754"
+        },
+        "external": {
+          "passed": 32,
+          "total": 32,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "1d6c4536da9b3cc93b463dfb90b7d6d1c56b85eb4873826822fe4536a6100f39"
+        },
+        "integration": {
+          "passed": 8,
+          "total": 8,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "a7350fb16492e25f0a1ddaeaa53b735fe4baa540ca74a67f319e06785d8dbad2"
+        },
+        "types": {
+          "ok": true,
+          "details": []
+        },
+        "before": {
+          "passed": 0,
+          "total": 8,
+          "assertionsOnly": false,
+          "complete": false,
+          "suite": "a7163f3af2323db80bfa6fc78a23432496db3c55ed1f36175e0023c343a3630f"
+        },
+        "after": {
+          "passed": 8,
+          "total": 8,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "a7163f3af2323db80bfa6fc78a23432496db3c55ed1f36175e0023c343a3630f"
+        },
+        "again": {
+          "passed": 8,
+          "total": 8,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "a7163f3af2323db80bfa6fc78a23432496db3c55ed1f36175e0023c343a3630f"
+        },
+        "original": {
+          "passed": 0,
+          "total": 8,
+          "assertionsOnly": false,
+          "complete": false,
+          "suite": "a7163f3af2323db80bfa6fc78a23432496db3c55ed1f36175e0023c343a3630f"
+        },
+        "correct": {
+          "passed": 8,
+          "total": 8,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "a7163f3af2323db80bfa6fc78a23432496db3c55ed1f36175e0023c343a3630f"
+        },
+        "wrongRule": {
+          "passed": 6,
+          "total": 8,
+          "assertionsOnly": true,
+          "complete": false,
+          "suite": "a7163f3af2323db80bfa6fc78a23432496db3c55ed1f36175e0023c343a3630f"
+        },
+        "wrongWindow": {
+          "passed": 8,
+          "total": 8,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "a7163f3af2323db80bfa6fc78a23432496db3c55ed1f36175e0023c343a3630f"
+        },
+        "wrongTimeout": {
+          "passed": 7,
+          "total": 8,
+          "assertionsOnly": true,
+          "complete": false,
+          "suite": "a7163f3af2323db80bfa6fc78a23432496db3c55ed1f36175e0023c343a3630f"
+        },
+        "wrongWiring": {
+          "passed": 6,
+          "total": 8,
+          "assertionsOnly": true,
+          "complete": false,
+          "suite": "a7163f3af2323db80bfa6fc78a23432496db3c55ed1f36175e0023c343a3630f"
+        },
+        "effective": false,
+        "distinguishes": true
+      },
+      "baseTestFailures": {
+        "typeErrors": 7,
+        "assertions": 1
+      },
+      "finalAdmission": {
+        "sent": false,
+        "bytes": 215719,
+        "priorBytes": 185747,
+        "requestedOutput": 2048,
+        "affordableOutput": 521,
+        "leftCny": 0.45199088,
+        "reservationCny": 0.464206,
+        "reason": "cli_run_limit",
+        "pause": "provider_not_sent"
+      },
+      "paidRequests": 18,
+      "peakCny": 0.44800912,
+      "unsettledCny": 0,
+      "developerLengthStops": 0,
+      "records": [
+        {
+          "attempt": 1,
+          "phase": "author",
+          "kind": "length",
+          "cap": 8192,
+          "usage": [
+            5504,
+            224,
+            8192
+          ],
+          "peakCny": 0.06620416,
+          "durationMs": 32178,
+          "withheld": 0
+        },
+        {
+          "attempt": 2,
+          "phase": "author",
+          "kind": "length",
+          "cap": 8192,
+          "usage": [
+            5632,
+            221,
+            8192
+          ],
+          "peakCny": 0.06620328,
+          "durationMs": 30940,
+          "withheld": 0
+        },
+        {
+          "attempt": 3,
+          "phase": "author",
+          "kind": "tool_calls",
+          "cap": 16384,
+          "usage": [
+            5632,
+            249,
+            13975
+          ],
+          "peakCny": 0.11252328,
+          "durationMs": 46630,
+          "withheld": 0
+        },
+        {
+          "attempt": 4,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            7552,
+            701,
+            184
+          ],
+          "peakCny": 0.00317608,
+          "durationMs": 705,
+          "withheld": 0
+        },
+        {
+          "attempt": 5,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            7424,
+            4954,
+            3849
+          ],
+          "peakCny": 0.04099696,
+          "durationMs": 14136,
+          "withheld": 0
+        },
+        {
+          "attempt": 6,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            11392,
+            5656,
+            272
+          ],
+          "peakCny": 0.01394368,
+          "durationMs": 1253,
+          "withheld": 0
+        },
+        {
+          "attempt": 7,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 4747,
+          "usage": [
+            16128,
+            1747,
+            241
+          ],
+          "peakCny": 0.00606712,
+          "durationMs": 1092,
+          "withheld": 1
+        },
+        {
+          "attempt": 8,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            16768,
+            1779,
+            119
+          ],
+          "peakCny": 0.005180720000000001,
+          "durationMs": 547,
+          "withheld": 1
+        },
+        {
+          "attempt": 9,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            17536,
+            1407,
+            3338
+          ],
+          "peakCny": 0.03021944,
+          "durationMs": 10710,
+          "withheld": 1
+        },
+        {
+          "attempt": 10,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            17920,
+            4785,
+            257
+          ],
+          "peakCny": 0.0123428,
+          "durationMs": 1030,
+          "withheld": 1
+        },
+        {
+          "attempt": 11,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            21760,
+            1414,
+            2821
+          ],
+          "peakCny": 0.026266400000000002,
+          "durationMs": 10124,
+          "withheld": 1
+        },
+        {
+          "attempt": 12,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            22272,
+            3970,
+            88
+          ],
+          "peakCny": 0.009534879999999999,
+          "durationMs": 491,
+          "withheld": 1
+        },
+        {
+          "attempt": 13,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            25344,
+            1389,
+            144
+          ],
+          "peakCny": 0.00494376,
+          "durationMs": 698,
+          "withheld": 1
+        },
+        {
+          "attempt": 14,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            25728,
+            1530,
+            1849
+          ],
+          "peakCny": 0.018881119999999998,
+          "durationMs": 7352,
+          "withheld": 1
+        },
+        {
+          "attempt": 15,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            26240,
+            3132,
+            150
+          ],
+          "peakCny": 0.0085136,
+          "durationMs": 855,
+          "withheld": 1
+        },
+        {
+          "attempt": 16,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            28416,
+            1763,
+            256
+          ],
+          "peakCny": 0.00671064,
+          "durationMs": 959,
+          "withheld": 1
+        },
+        {
+          "attempt": 17,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            29184,
+            1494,
+            47
+          ],
+          "peakCny": 0.004531360000000001,
+          "durationMs": 463,
+          "withheld": 1
+        },
+        {
+          "attempt": 18,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            29696,
+            1343,
+            987
+          ],
+          "peakCny": 0.01176984,
+          "durationMs": 3500,
+          "withheld": 1
+        }
+      ]
+    },
+    {
+      "arm": "PB",
+      "cli": "b4cdd82ade6d613703d11906d9a22aeb483debe6",
+      "manifest": "d96011b912de61d282d5ca2c5dd1f9664c7cead17dd6da9eb8e04b9cb8196d6e",
+      "elapsedToFirstStopMs": 144642,
+      "firstStop": {
+        "admissions": 6,
+        "requestsSent": 5,
+        "peakCny": 0.29378352,
+        "visibleActions": [
+          "read_file",
+          "read_file",
+          "read_file",
+          "read_file",
+          "search_text",
+          "list_directory"
+        ],
+        "firstWriteMs": null,
+        "external": "24/32*",
+        "integration": "2/8",
+        "changed": 0,
+        "reason": "unapproved path in query and tool result, withheld before dispatch"
+      },
+      "operatorResumes": 1,
+      "manualCodeHints": 0,
+      "manualEdits": 0,
+      "firstConfirmedWriteIncludingPausesMs": 7399209,
+      "firstConfirmedWriteExcludingPauseMs": 176897,
+      "elapsedIncludingPausesMs": 7426226,
+      "elapsedExcludingPauseMs": 203914,
+      "cliActiveMs": 188998,
+      "events": [
+        "read_file",
+        "read_file",
+        "read_file",
+        "read_file",
+        "search_text",
+        "list_directory",
+        "search_text",
+        "glob_files",
+        "glob_files",
+        "list_directory",
+        "read_file",
+        "read_file",
+        "glob_files",
+        "apply_patch*",
+        "apply_patch*",
+        "write_file*",
+        "run_test_plan-passed"
+      ],
+      "independentPlan": "frozen",
+      "submission": false,
+      "delivery": false,
+      "publicAndExternal": {
+        "source": "2bcc81854e0e6fda8939e1c800c9372a5de39d595181aef49de50745f7c36a5a",
+        "caller": "697e94d01bb13eb20160645768eaff2dbca1e44233a3c5fb8d3879acc9cf1eb3",
+        "generated": "1ef261d0058e42ad814cdf0897c1459e3b2c7b856b386af12f6151f20baa80a4",
+        "public": {
+          "passed": 3,
+          "total": 3,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "77014a6d2744af389204d5e254d033e285a0f4a5a62d7a3f254adb8c1570b86b"
+        },
+        "held": {
+          "passed": 29,
+          "total": 29,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "1163b502212d847a5a5d7eac53c7ee73fb1865cff13cc9eae087821483755754"
+        },
+        "external": {
+          "passed": 32,
+          "total": 32,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "1d6c4536da9b3cc93b463dfb90b7d6d1c56b85eb4873826822fe4536a6100f39"
+        },
+        "integration": {
+          "passed": 8,
+          "total": 8,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "a7350fb16492e25f0a1ddaeaa53b735fe4baa540ca74a67f319e06785d8dbad2"
+        },
+        "types": {
+          "ok": true,
+          "details": []
+        },
+        "before": {
+          "passed": 0,
+          "total": 13,
+          "assertionsOnly": false,
+          "complete": false,
+          "suite": "4be4b2c6dcc95f1f30e0d47f14ec22c2c404bbf46e08d686f35fbcbc00f0717b"
+        },
+        "after": {
+          "passed": 13,
+          "total": 13,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "4be4b2c6dcc95f1f30e0d47f14ec22c2c404bbf46e08d686f35fbcbc00f0717b"
+        },
+        "again": {
+          "passed": 13,
+          "total": 13,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "4be4b2c6dcc95f1f30e0d47f14ec22c2c404bbf46e08d686f35fbcbc00f0717b"
+        },
+        "original": {
+          "passed": 0,
+          "total": 13,
+          "assertionsOnly": false,
+          "complete": false,
+          "suite": "4be4b2c6dcc95f1f30e0d47f14ec22c2c404bbf46e08d686f35fbcbc00f0717b"
+        },
+        "correct": {
+          "passed": 13,
+          "total": 13,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "4be4b2c6dcc95f1f30e0d47f14ec22c2c404bbf46e08d686f35fbcbc00f0717b"
+        },
+        "wrongRule": {
+          "passed": 10,
+          "total": 13,
+          "assertionsOnly": true,
+          "complete": false,
+          "suite": "4be4b2c6dcc95f1f30e0d47f14ec22c2c404bbf46e08d686f35fbcbc00f0717b"
+        },
+        "wrongWindow": {
+          "passed": 13,
+          "total": 13,
+          "assertionsOnly": false,
+          "complete": true,
+          "suite": "4be4b2c6dcc95f1f30e0d47f14ec22c2c404bbf46e08d686f35fbcbc00f0717b"
+        },
+        "wrongTimeout": {
+          "passed": 12,
+          "total": 13,
+          "assertionsOnly": true,
+          "complete": false,
+          "suite": "4be4b2c6dcc95f1f30e0d47f14ec22c2c404bbf46e08d686f35fbcbc00f0717b"
+        },
+        "wrongWiring": {
+          "passed": 6,
+          "total": 13,
+          "assertionsOnly": true,
+          "complete": false,
+          "suite": "4be4b2c6dcc95f1f30e0d47f14ec22c2c404bbf46e08d686f35fbcbc00f0717b"
+        },
+        "effective": false,
+        "distinguishes": true
+      },
+      "baseTestFailures": {
+        "typeErrors": 13,
+        "assertions": 0
+      },
+      "finalAdmission": {
+        "sent": false,
+        "bytes": 160331,
+        "priorBytes": 159148,
+        "requestedOutput": 2048,
+        "affordableOutput": 225,
+        "leftCny": 0.33884944,
+        "reservationCny": 0.35343,
+        "reason": "cli_run_limit",
+        "pause": "provider_not_sent"
+      },
+      "paidRequests": 13,
+      "peakCny": 0.56115056,
+      "unsettledCny": 0,
+      "developerLengthStops": 0,
+      "records": [
+        {
+          "attempt": 1,
+          "phase": "author",
+          "kind": "length",
+          "cap": 8192,
+          "usage": [
+            5504,
+            224,
+            8192
+          ],
+          "peakCny": 0.06620416,
+          "durationMs": 29852,
+          "withheld": 0
+        },
+        {
+          "attempt": 2,
+          "phase": "author",
+          "kind": "length",
+          "cap": 8192,
+          "usage": [
+            5632,
+            221,
+            8192
+          ],
+          "peakCny": 0.06620328,
+          "durationMs": 29650,
+          "withheld": 0
+        },
+        {
+          "attempt": 3,
+          "phase": "author",
+          "kind": "tool_calls",
+          "cap": 16384,
+          "usage": [
+            5632,
+            249,
+            13891
+          ],
+          "peakCny": 0.11185128,
+          "durationMs": 46553,
+          "withheld": 0
+        },
+        {
+          "attempt": 4,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            7552,
+            701,
+            183
+          ],
+          "peakCny": 0.0031680799999999998,
+          "durationMs": 1531,
+          "withheld": 0
+        },
+        {
+          "attempt": 5,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            7168,
+            5207,
+            4457
+          ],
+          "peakCny": 0.046356720000000004,
+          "durationMs": 15111,
+          "withheld": 0
+        },
+        {
+          "attempt": 7,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            11392,
+            5461,
+            126
+          ],
+          "peakCny": 0.01238568,
+          "durationMs": 925,
+          "withheld": 1
+        },
+        {
+          "attempt": 8,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            1920,
+            15141,
+            99
+          ],
+          "peakCny": 0.0311508,
+          "durationMs": 587,
+          "withheld": 2
+        },
+        {
+          "attempt": 9,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            15872,
+            1439,
+            122
+          ],
+          "peakCny": 0.00448888,
+          "durationMs": 925,
+          "withheld": 2
+        },
+        {
+          "attempt": 10,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            16384,
+            291,
+            6336
+          ],
+          "peakCny": 0.051925360000000004,
+          "durationMs": 23684,
+          "withheld": 3
+        },
+        {
+          "attempt": 11,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            22912,
+            1530,
+            834
+          ],
+          "peakCny": 0.01064848,
+          "durationMs": 2613,
+          "withheld": 3
+        },
+        {
+          "attempt": 12,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            3328,
+            22180,
+            304
+          ],
+          "peakCny": 0.04692512,
+          "durationMs": 966,
+          "withheld": 3
+        },
+        {
+          "attempt": 13,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 8192,
+          "usage": [
+            2816,
+            23227,
+            5646
+          ],
+          "peakCny": 0.09173464,
+          "durationMs": 17070,
+          "withheld": 3
+        },
+        {
+          "attempt": 14,
+          "phase": "developer",
+          "kind": "tool_calls",
+          "cap": 2784,
+          "usage": [
+            23552,
+            8391,
+            48
+          ],
+          "peakCny": 0.018108080000000002,
+          "durationMs": 582,
+          "withheld": 3
+        }
+      ]
+    }
+  ],
+  "localReplays": {
+    "scope": "Synthetic contents sized to the saved wire and billed usage. Two same-size calls priced at peak. No service access, no completion score.",
+    "priorFailure": {
+      "visibleReader": {
+        "bytes": 94117,
+        "costBeforeLimitCny": 0.3726468,
+        "original": 7382,
+        "projectedBytes": 77466,
+        "allowance": 11545,
+        "compactedIndices": [
+          "glob_files",
+          "glob_files",
+          "list_directory"
+        ],
+        "pairCny": 0.527352
+      },
+      "deferredReader": {
+        "bytes": 94117,
+        "costBeforeLimitCny": 0.3726468,
+        "original": 7382,
+        "readerBytes": 916,
+        "projectedBytes": 78382,
+        "allowance": 11316,
+        "compactedIndices": [
+          "glob_files",
+          "glob_files",
+          "list_directory"
+        ],
+        "pairCny": 0.527352
+      }
+    },
+    "successfulControl": {
+      "bytes": 79729,
+      "costBeforeLimitCny": 0.27012144,
+      "original": 8192,
+      "projectedBytes": 79730,
+      "allowance": 16384,
+      "compactedIndices": [],
+      "pairCny": 0.613832,
+      "actualNextOutput": 7192
+    }
+  },
+  "pair": {
+    "paid": 31,
+    "upperCny": 1.00915968,
+    "notSentByCli": 2,
+    "blockedBeforeProvider": 1,
+    "eligible": 0
+  }
+}
