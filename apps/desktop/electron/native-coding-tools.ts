@@ -1,3 +1,4 @@
+import { isolatedTypes } from './harness/type-preview'
 import { nodeImportHint } from './harness/node-import-repair'
 import { retryWrite, directEdits } from './harness/file-edits'
 import { requireContributions } from './harness/squad'
@@ -252,7 +253,11 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           { id: host.sessionId, objectiveVersion: effect.objectiveVersion }, edit.path, edit.afterHash,
         ) }
       : undefined
-    effect.result = { changedPaths, revision: current.digest, ...(nextPatch && { nextPatch }),
+    const typePreview = nextPatch && edit?.content && !host.child && host.includeNewTests && !duplicateMethods.length &&
+      sourceDiagnostics[0]?.status === 'no_syntax_errors'
+      ? await isolatedTypes(edit.path, edit.content, nextPatch.hash, workspace.identity.base.files.find(f => f.path === edit.path),
+        hash => workspace.blob(hash), signal) : undefined
+    effect.result = { changedPaths, revision: current.digest, ...(nextPatch && { nextPatch }), ...(typePreview && { typePreview }),
       ...(!changedPaths.length && { unchanged: 'No file changed. Content and mode were identical. Do not repeat the edit. Check the failing case and compare the current file with the intended change.' }),
       ...(duplicateMethods.length ? { duplicateMethods } : {}),
       ...(sourceDiagnostics.length ? { sourceDiagnostics } : {}), ...(baselineCalls && { baselineCalls }), ...(effect.reviewRewrite && { reviewRewrite: effect.reviewRewrite }) }

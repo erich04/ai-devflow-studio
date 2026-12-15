@@ -3,6 +3,7 @@ import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { defineConfig } from 'vite'
+import { es2022Library } from './electron/harness/typescript-library'
 
 export default defineConfig({
   define: { __filename: 'import.meta.filename', __dirname: 'import.meta.dirname' },
@@ -19,6 +20,7 @@ export default defineConfig({
         asset('README.md', './cli/README.md')
         asset('licenses/zod.txt', './node_modules/zod/LICENSE')
         asset('licenses/typescript.txt', '../../node_modules/typescript/LICENSE.txt')
+        this.emitFile({ type: 'asset', fileName: 'typescript-es2022.d.ts', source: es2022Library() })
       },
       writeBundle(output, bundle) {
         const directory = output.dir
@@ -42,10 +44,19 @@ export default defineConfig({
     outDir: 'dist-cli',
     emptyOutDir: true,
     minify: false,
-    lib: { entry: 'cli/main.ts', formats: ['es'] },
+    lib: {
+      entry: { devflow: 'cli/main.ts', 'type-preview-worker': 'electron/harness/type-preview-worker.ts' },
+      formats: ['es'],
+    },
     rollupOptions: {
       external: ['sql.js', ...builtinModules.flatMap((m) => [m, 'node:' + m])],
-      output: { entryFileNames: 'devflow.mjs', inlineDynamicImports: true, banner: '#!/usr/bin/env node' },
+      output: {
+        entryFileNames: '[name].mjs',
+        // Host and TypeScript chunks locate the worker, ES declarations and
+        // tokenizer next to their own import.meta.url in a detached bundle.
+        chunkFileNames: '[name]-[hash].mjs',
+        banner: chunk => chunk.name === 'devflow' ? '#!/usr/bin/env node' : '',
+      },
     },
   },
 })

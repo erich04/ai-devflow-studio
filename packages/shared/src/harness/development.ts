@@ -13,7 +13,7 @@ interface DevelopmentFacts {
 /** Deterministic from public receipts. This can guide a turn, never accept
  * delivery, authorize a command, or request extra tokens. */
 export type DevelopmentStep = 'clarify' | 'investigate' | 'implement' | 'verify' | 'propose' | 'refresh' | 'repair_syntax' |
-  'repair_behavior' | 'repair_implementation' | 'repair_import' | 'inspect_environment' | 'narrow_check' | 'diagnose' | 'add_regression' | 'replan' | 'reconcile'
+  'repair_behavior' | 'repair_implementation' | 'repair_import' | 'inspect_types' | 'inspect_environment' | 'narrow_check' | 'diagnose' | 'add_regression' | 'replan' | 'reconcile'
 
 export function decideDevelopment(facts: DevelopmentFacts): { next: DevelopmentStep; action: string } {
   const { failure, reads, writes, remaining, consecutiveReads, repeats } = facts

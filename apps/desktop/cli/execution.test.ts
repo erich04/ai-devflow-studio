@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { DatabaseSync } from 'node:sqlite'
 import { cp, mkdtemp, readFile, writeFile, mkdir, rename, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -907,6 +908,23 @@ it.runIf(process.env.DEVFLOW_TEST_BUILT_CLI === '1')(
       )
       expect(manifest.sort()).toEqual(expected.sort())
       expect(files.filter((f) => f.isSymbolicLink())).toHaveLength(0)
+
+      // Neither the boot script nor the worker may rely on ancestor node_modules.
+      const { Worker } = await import('node:worker_threads')
+      const worker = new Worker(join(standalone, 'type-preview-worker.mjs'), {
+        workerData: {
+          standard: await readFile(join(standalone, 'typescript-es2022.d.ts'), 'utf8'),
+          source: 'export function count(xs: string[]) {return xs[0].length}',
+        },
+        execArgv: [],
+        env: {},
+      })
+      try {
+        const [issues] = await once(worker, 'message')
+        expect(issues).toEqual([{ code: 2532, line: 1, column: 45 }])
+      } finally {
+        await worker.terminate()
+      }
     } finally {
       await rm(folder, { recursive: true, force: true })
     }
