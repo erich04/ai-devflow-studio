@@ -73,3 +73,28 @@ it('still runs credential checks on the entire expression and every sibling key'
   expect(raw).not.toContain('never-send')
   expect(raw).toContain('[REDACTED:openai_api_key]')
 })
+
+it('preserves balanced backtick spans in JS regex arguments, not paths, quoted strings, or unbound logs', () => {
+  const inline = 'text.split(/(`[^`\\r\\n]{1,80}`|[\\w$]+\\([^()]*\\))/gu)'
+  const read = { path: 'parser.ts', hash, content: inline }
+  expect(redactSourceRead(read)).toEqual({ value: read, redacted: false })
+  expect(redactSensitiveValue(read).redacted).toBe(true)
+  for (const content of [
+    'text.split(/(`alpha|beta)/gu)',
+    'text.split(/(`private`)/gu)',
+    'text.split(/(`/Users/example/home`)/gu)',
+    'text.split("/(`private`)/gu")',
+    'text.split(/(`file`)/private/folder)',
+    inline + ' // /Users/example/private',
+    'text.split(/(`abc\\\\path`)/gu)',
+    'text.split(/(`[^\n]`)/gu)',
+  ]) {
+    const clean = redactSourceRead({ ...read, content })
+    expect(clean.redacted).toBe(true)
+    expect(JSON.stringify(clean.value)).not.toContain('/Users/example')
+  }
+  const token = 'sk-' + 'x'.repeat(26)
+  const guarded = redactSourceRead({ ...read, content: inline.replace('80', token) })
+  expect(guarded.redacted).toBe(true)
+  expect(JSON.stringify(guarded.value)).not.toContain(token)
+})

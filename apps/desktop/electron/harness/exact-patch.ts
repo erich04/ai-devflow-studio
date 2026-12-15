@@ -20,6 +20,9 @@ export const patchFields = {
 const reasons = {
   retry_unavailable: 'has no matching rejected write. Read the file again and submit a fresh edit.',
   missing_context: 'was not found. Re-read the affected lines and use their exact text.',
+  protected_context:
+    'includes a redacted placeholder. Use a smaller visible fragment and preserve the protected text.',
+  escaped_context: 'contains doubled backslashes. Match the decoded source, escaping only once for JSON.',
   ambiguous_context: 'matched more than once. Use a longer unique before fragment.',
   empty: 'requires a nonempty before fragment and an existing file.',
   overlap: 'must not overlap another edit in the same file.',
@@ -83,7 +86,12 @@ export function applyExactPatch(bytes: Buffer, patch: Patch) {
       }
       if (!needle) reject('empty')
       const start = text.indexOf(needle)
-      if (start < 0) reject('missing_context')
+      if (start < 0) {
+        // Never retry with other bytes. These comparisons select a hint only.
+        if (/\[REDACTED:[a-z_]+\]/iu.test(needle)) reject('protected_context')
+        if (needle.includes('\\\\') && text.includes(needle.replaceAll('\\\\', '\\'))) reject('escaped_context')
+        reject('missing_context')
+      }
       if (text.indexOf(needle, start + 1) >= 0) reject('ambiguous_context')
       return { start, end: start + needle.length, content: lines(after), index }
     })

@@ -5,7 +5,9 @@ import { codingHarnessFixture, codingToolReply as call } from '../native-coding-
 import { DEFAULT_TOOL_OFFLOAD_BYTES, redactSensitiveText } from '@ai-devflow/shared'
 import { sourceDiff, sourceSearchPage, codingToolOutput } from './source-redaction'
 
-const expression = String.raw`const words = text.replace(/([A-Z])([A-Z][a-z])/gu, '$1 $2').split(/[ _./|-]+/u)`
+const markdown = '.map(line => line.split(/(`[^`\\r\\n]{1,512}`|[a-z_$][\\w$]{0,127}\\([^()\\r\\n]{0,512}\\))/gu))'
+const expression =
+  String.raw`const words = text.replace(/([A-Z])([A-Z][a-z])/gu, '$1 $2').split(/[ _./|-]+/u)` + markdown
 const condition = String.raw`if (/^(?:export\s+)?(?:class|type)\s+/u.test(line)) return /\.(?:test|spec)\./u.test(file)`
 const hidden = '/Users/fixture/private/example.json'
 const fake = 'sk-' + 'a'.repeat(25)
@@ -37,8 +39,8 @@ it('sends complete JS pattern literals through file reads, ranges, search, and a
           return call('edit', 'apply_patch', {
             path,
             expectedHash: replies.full?.editRef ?? '',
-            before: expression,
-            after: expression.replace('const words', 'const parts'),
+            before: replies.full!.content.split('\n')[0]!,
+            after: replies.full!.content.split('\n')[0]!.replace('const words', 'const parts'),
           })
         case 4:
           return call('after', 'read_file', { path })
