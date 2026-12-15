@@ -41,6 +41,11 @@
         "修复搜索联想",
         "保留 render(load(key, opts)",
         "fallback) 的接口"
+      ],
+      "recordedSimple": [
+        "修复搜索联想",
+        "保留 render(data, fallback) 的接口",
+        "注释用英文"
       ]
     },
     {
@@ -54,6 +59,11 @@
         "修复网关重试",
         "保持 route(select(region, cluster)",
         "defaultHost) 参数兼容"
+      ],
+      "recordedSimple": [
+        "修复网关重试",
+        "保持 route(target, defaultHost) 参数兼容",
+        "发布窗口遵循项目规定"
       ]
     },
     {
@@ -67,6 +77,11 @@
         "实现离线同步",
         "继续调用 send(pack(items, state)",
         "options)"
+      ],
+      "recordedSimple": [
+        "实现离线同步",
+        "继续调用 send(payload, options)",
+        "日志保留期限按项目约定"
       ]
     },
     {
@@ -80,6 +95,11 @@
         "修复批量导入",
         "保留 importRows(read(source, encoding)",
         "format) 的接口"
+      ],
+      "recordedSimple": [
+        "修复批量导入",
+        "保留 importRows(data, format) 的接口",
+        "缓存按租户隔离"
       ]
     }
   ]

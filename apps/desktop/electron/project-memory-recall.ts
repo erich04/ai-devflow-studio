@@ -244,6 +244,27 @@ export function rankMemoryCandidates(query: string, hits: readonly HindsightMemo
     items: [revised[index]!, ...revised.slice(0, index), ...revised.slice(index + 1)] }
 }
 
+// Keep retrieval and offline evaluation on the same ordering policy.
+// A local scorer must not undo an exact match or a revision promotion.
+export function prepareMemoryLane(
+  query: string,
+  hits: readonly HindsightMemory[],
+  wholeRequestWithIntents: boolean,
+  now = Date.now(),
+) {
+  const lane = rankMemoryCandidates(query, hits, now)
+  return {
+    ...lane,
+    query,
+    protected:
+      wholeRequestWithIntents ||
+      lane.revisionPromoted ||
+      lane.literalPromoted ||
+      historicalQuestion.test(query) ||
+      codeLiterals(query).size > 0,
+  }
+}
+
 /** Respect best rank before using reciprocal rank to break ties. Even a
  * three-way consensus far down long recall lists must not displace the first
  * few hits of a single intent. At rank 1 preserve the original intent order.
@@ -396,13 +417,11 @@ export function createProjectMemoryRecall(deps: {
       const all = results.flatMap(item => item.memories)
       const primaryFailed = results[0]!.degraded
       const compatible = new Set(resolveAssignments(all,configuration))
-      const lanes = results.map((item, index) => rankMemoryCandidates(plan[index]!.query, item.memories.filter(hit=>compatible.has(hit))))
+      const lanes = results.map((item, index) =>
+        prepareMemoryLane(plan[index]!.query, item.memories.filter((hit) => compatible.has(hit)), index === 0 && plan.length > 1),
+      )
       const primaryStatus = primaryFailed ? (results[0]!.timedOut ? 'timeout' : 'failed') : results[0]!.memories.length ? 'hits' : 'empty'
-      const reranked = await rerankMemoryLanes(lanes.map((lane, i) => {
-        const query = plan[i]!.query
-        return { query, items: lane.items, protected: (i === 0 && plan.length > 1) || lane.revisionPromoted || lane.literalPromoted ||
-          historicalQuestion.test(query) || codeLiterals(query).size > 0 }
-      }), primaryFailed ? undefined : deps.reranker, start, input.signal)
+      const reranked = await rerankMemoryLanes(lanes, primaryFailed ? undefined : deps.reranker, start, input.signal)
       const { memories, conflictingIds } = fuseRecalledMemories(reranked.lists)
       const items = primaryFailed ? [] : memories.map(memory => ({ ...projectMemoryIdentity(memory, projectMemoryStatement(memory)),
         ...(input.experience && passingCitation(configuration, memory.id, memoryFingerprint(memory.text))),

@@ -1,6 +1,6 @@
 {
   "origin": "Project fix written and tested separately from agent runs. The two developer attempts and two retests are kept out of these scores.",
-  "commit": "6aca3fcb06e6ae9e3754a879a7fdf26a05863131",
+  "commit": "630b0623b49786feb90f5091c904fe576a35ef15",
   "baselineMain": "0272dac7a31b00738271b3705fc724b6bb930ed8",
   "source": "packages/shared/src/recall-intents.ts",
   "controlProtocolSha256": "16b8c0a94bf4833dcd67a65abf1ed9dbcba9fd5e116cdc3560e903e059d8f710",
@@ -46,7 +46,7 @@
       "externalPassCount": 18
     },
     "project": {
-      "sourceSha256": "30b07cf64a3af78d7d585d82ca3b352679596b793dbfde28f7d65ae136c57632",
+      "sourceSha256": "ace67c178a5b4f2ec4a957c34d67a55cc64df17bfe004383796fd06c651025f2",
       "publicPassed": 6,
       "heldOutPassed": 12,
       "isolatedTypes": true,
@@ -56,16 +56,16 @@
   },
   "newProjectSuite": {
     "file": "packages/shared/src/recall-intents.test.ts",
-    "hash": "f80ded49a6a3e9734f4ebc96ca9b28bbd30f6934c368f8fada49e776ba95dee8",
-    "orderedTitlesSha256": "cb3c9890ee80b15a9f5952c8fc6db724c87616b6b90fca12fd1680c224bc6b38",
+    "hash": "eebcf81b73a5f73152f4ebf8fd54f0c292d0ff3a4dd3b7f40fb679e3b47c4d1a",
+    "orderedTitlesSha256": "eb84dc11036ca2bbea29a0e122580cd81ae62bdac7a708af3b1e33698efe9758",
     "originalCount": 7,
-    "additional": 8,
+    "additional": 15,
     "controls": 2,
-    "controlsDescription": "Discussion and coding host recall with simulated index hits, a per-test SQLite store and both real budgets. Separate from the 15 shared cases below.",
+    "controlsDescription": "Discussion and coding host recall with simulated index hits, a per-test SQLite store and both real budgets. Separate from the 22 shared cases below.",
     "runs": [
       {
         "version": "baseline",
-        "passed": 7,
+        "passed": 8,
         "failedAssertions": [
           8,
           9,
@@ -74,22 +74,28 @@
           12,
           13,
           14,
-          15
+          15,
+          16,
+          17,
+          19,
+          20,
+          21,
+          22
         ]
       },
       {
         "version": "project",
-        "passed": 15,
+        "passed": 22,
         "failedAssertions": []
       },
       {
         "version": "project",
-        "passed": 15,
+        "passed": 22,
         "failedAssertions": []
       },
       {
         "version": "baseline",
-        "passed": 7,
+        "passed": 8,
         "failedAssertions": [
           8,
           9,
@@ -98,32 +104,53 @@
           12,
           13,
           14,
-          15
+          15,
+          16,
+          17,
+          19,
+          20,
+          21,
+          22
         ]
       },
       {
         "version": "balancedWithoutQuotes",
-        "passed": 10,
+        "passed": 12,
         "failedAssertions": [
           9,
           10,
           11,
           13,
-          15
+          15,
+          16,
+          17,
+          19,
+          21,
+          22
         ]
       },
       {
         "version": "joinedCalls",
-        "passed": 13,
+        "passed": 17,
         "failedAssertions": [
           8,
-          15
+          15,
+          16,
+          17,
+          21
         ]
       },
       {
         "version": "reference",
-        "passed": 15,
-        "failedAssertions": []
+        "passed": 16,
+        "failedAssertions": [
+          16,
+          17,
+          18,
+          19,
+          21,
+          22
+        ]
       }
     ]
   }
