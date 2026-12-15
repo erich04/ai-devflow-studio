@@ -13,7 +13,18 @@ import { restoreCodingDependencySeed } from './coding-dependency-seed'
 import { CodingCommandRunner } from './coding-command-runner'
 
 const fixtures: Awaited<ReturnType<typeof codingHarnessFixture>>[] = []
+const releases: (() => void)[] = []
+function heldResponse() {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  releases.push(release)
+  return { gate, release }
+}
+
 afterEach(async () => {
+  // A timed-out test may still be inside its try block. Never ask a worker
+  // to drain a provider response that this test is still holding.
+  for (const release of releases.splice(0)) release()
   for (const fixture of fixtures.splice(0)) {
     await fixture.executor.shutdown()
     await fixture.store.close()
@@ -34,12 +45,18 @@ function parallelReadiness(tool: 'propose_changeset' | 'run_test_plan') {
       if (name === tool) toolStarted()
     },
     async wait(fixture: Awaited<ReturnType<typeof codingHarnessFixture>>) {
-      await Promise.race([
-        Promise.all([planning, started]),
-        fixture.executor.settled('coding').then(() => {
-          throw new Error('Coding stopped before private planning overlapped ' + tool)
-        }),
-      ])
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          Promise.all([planning, started]),
+          fixture.executor.settled('coding').then(() => {
+            throw new Error('Coding stopped before private planning overlapped ' + tool)
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Missing parallel checkpoint for ' + tool)), 4000)
+          }),
+        ])
+      } finally { clearTimeout(timer) }
       const root = (await fixture.store.getNativeCodingSession('native-coding'))!
       expect(root.toolReceipts).toContainEqual(expect.objectContaining({ name: tool, status: 'started' }))
     },
@@ -62,8 +79,7 @@ const timebox = async (fixture: Awaited<ReturnType<typeof codingHarnessFixture>>
 it.each(['complete', 'pause'] as const)('overlaps baseline preparation with authoring and coding, waits before candidate tests and drains on %s', async (outcome) => {
   let markPreparing!: () => void
   const preparing = new Promise<void>(resolve => { markPreparing = resolve })
-  let releaseDependencies!: () => void
-  const gate = new Promise<void>(resolve => { releaseDependencies = resolve })
+  const { gate, release: releaseDependencies } = heldResponse()
   const packageFile = '.cache/devflow-pnpm-store/v3/files/ab/package-content'
   const managerFile = '.cache/devflow-corepack/v1/pnpm/9.15.0/bin/pnpm.cjs'
   const prepare = vi.spyOn(dependencies, 'prepareCodingDependencies').mockImplementation(async input => {
@@ -140,8 +156,7 @@ it.each(['complete', 'pause'] as const)('overlaps baseline preparation with auth
 })
 
 it('codes against C while the private author sees B, then waits for its frozen plan before review and delivery', async () => {
-  let releaseAuthor!: () => void
-  const gate = new Promise<void>(resolve => { releaseAuthor = resolve })
+  const { gate, release: releaseAuthor } = heldResponse()
   let authorRequest: NativeConversationRequest | undefined
   const ready = parallelReadiness('propose_changeset')
   const author = vi.fn(async (request: NativeConversationRequest) => {
@@ -196,8 +211,7 @@ it('codes against C while the private author sees B, then waits for its frozen p
 })
 
 it.each(['current', 'legacy-pause'])('stops on a %s unknown private request until root retry', async checkpoint => {
-  let releaseAuthor!: () => void
-  const gate = new Promise<void>(resolve => { releaseAuthor = resolve })
+  const { gate, release: releaseAuthor } = heldResponse()
   const ready = parallelReadiness('propose_changeset')
   const author = vi.fn(async () => {
     ready.authorStarted()
@@ -289,9 +303,9 @@ it('pauses both workers during a pending submission and resumes a definitively u
 })
 
 it('reserves a single shared step ceiling for coding and private preparation', async () => {
-  let authorStarted!: () => void, releaseAuthor!: () => void
+  let authorStarted!: () => void
   const started = new Promise<void>(resolve => { authorStarted = resolve })
-  const gate = new Promise<void>(resolve => { releaseAuthor = resolve })
+  const { gate, release: releaseAuthor } = heldResponse()
   const author = vi.fn(async (request: NativeConversationRequest) => {
     request.signal!.addEventListener('abort', releaseAuthor, { once: true })
     authorStarted(); await gate; return plan()
@@ -313,8 +327,8 @@ it('reserves a single shared step ceiling for coding and private preparation', a
 })
 
 it('discards a late old-objective plan and prepares the changed objective from the original baseline', async () => {
-  let releaseOld!: () => void, noticeAbort!: () => void
-  const oldGate = new Promise<void>(resolve => { releaseOld = resolve })
+  let noticeAbort!: () => void
+  const { gate: oldGate, release: releaseOld } = heldResponse()
   const aborted = new Promise<void>(resolve => { noticeAbort = resolve })
   const ready = parallelReadiness('propose_changeset')
   const author = vi.fn(async (request: NativeConversationRequest) => {
@@ -371,8 +385,8 @@ it('discards a late old-objective plan and prepares the changed objective from t
 
 
 it.each(['returned', 'lost'] as const)('drains a sent coding request when the private plan is exhausted and its response is %s', async outcome => {
-  let release!: () => void, started!: () => void
-  const gate = new Promise<void>(resolve => { release = resolve })
+  let started!: () => void
+  const { gate, release } = heldResponse()
   const running = new Promise<void>(resolve => { started = resolve })
   let aborted = false
   const author = vi.fn(async () => {
