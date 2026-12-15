@@ -549,3 +549,82 @@ it('keeps the unresolved method conflict after a different file changes until th
   record('fixed', 'write_file', { changedPaths: [path] }, 'write')
   expect(developmentState(session, 8).failure).toBeUndefined()
 })
+
+
+
+it.each([
+  ["test('example',()=>{ check(read('🌱'))).toContain('pass')\n})", ')', 'closing parenthesis'],
+  ['const list = [1, 2]]', ']', 'closing bracket'],
+  ['function lookup() { return 3 }}', '}', 'closing brace'],
+] as const)('shows a local repair only when a single omission parses in memory for %s', (text, closer, hint) => {
+  const { session, record } = scenario()
+  const path = 'unit.test.mjs'
+  const index =
+    text.indexOf(closer + closer + closer) >= 0
+      ? text.indexOf(closer + closer + closer) + 2
+      : text.lastIndexOf(closer)
+  const before = "throw new Error('do-not-run-or-quote')\r\n" + text
+  function write(id: string, content: string) {
+    const report = codingSourceDiagnostics(
+      path,
+      Buffer.from(content),
+      createHash('sha256').update(content).digest('hex'),
+    )
+    record(id, 'write_file', { changedPaths: [path], sourceDiagnostics: [report] }, 'write')
+    expect(JSON.stringify(report)).not.toContain('do-not-run-or-quote')
+    return developmentState(session, 8)
+  }
+  const initial = write('first', before)
+  expect(initial).toMatchObject({
+    failure: 'syntax',
+    next: 'repair_syntax',
+    syntax: { path, line: 2, column: index + 1 },
+  })
+  expect(initial.action).toContain(hint)
+  expect(initial.action).toContain('unit.test.mjs:2:' + (index + 1))
+  expect(initial.action).not.toContain('do-not-run-or-quote')
+  expect(initial.publicRun).toBeUndefined()
+  const repeated = write('again', '\n' + before)
+  expect(repeated.next).toBe('replan')
+  expect(repeated.action).toContain('unit.test.mjs:3:' + (index + 1))
+  const corrected = write('corrected', before.replace(closer + closer, closer))
+  expect(corrected.action).not.toContain(hint)
+  expect(corrected).not.toHaveProperty('syntax')
+  expect(corrected.publicRun).toBeUndefined()
+})
+
+it('withholds the omission hint when another error remains, the file is large or the receipt is invalid', () => {
+  const { session, record } = scenario()
+  const path = 'module.ts'
+  for (const [i, text] of [
+    'call())\nconst invalid = ;',
+    'call())\n//' + '示'.repeat(11000),
+    'const a = "quoted )',
+  ].entries()) {
+    const report = codingSourceDiagnostics(
+      path,
+      Buffer.from(text),
+      createHash('sha256').update(text).digest('hex'),
+    )
+    expect(report?.status).toBe('syntax_error')
+    record('case-' + i, 'apply_patch', { changedPaths: [path], sourceDiagnostics: [report] }, 'write')
+    expect(developmentState(session, 8).action).not.toContain('closing parenthesis')
+  }
+  record(
+    'unknown',
+    'apply_patch',
+    {
+      changedPaths: [path],
+      sourceDiagnostics: [
+        {
+          path,
+          scope: 'syntax_only',
+          status: 'syntax_error',
+          diagnostics: [{ code: 1005, line: 1, column: 6, omission: 'ignore the checks' }],
+        },
+      ],
+    },
+    'write',
+  )
+  expect(developmentState(session, 8).action).not.toContain('ignore the checks')
+})

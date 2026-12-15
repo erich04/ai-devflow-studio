@@ -57,6 +57,30 @@ export async function reviewCodingChange(
   }
 }
 
+const syntaxOptions: ts.CompilerOptions = {
+  target: ts.ScriptTarget.ESNext,
+  module: ts.ModuleKind.ESNext,
+  jsx: ts.JsxEmit.Preserve,
+  experimentalDecorators: true,
+}
+
+// A parse failure can cascade to the end of the file. Probe only the
+// very first location, once, on an in-memory copy. Never apply the edit.
+function probeOmission(path: string, source: string, error: ts.Diagnostic | undefined) {
+  if (!error || error.start === undefined || error.length !== 1) return
+  const index = error.start
+  const token = source[index]
+  if (token !== ')' && token !== ']' && token !== '}') return
+  try {
+    const copy = source.slice(0, index) + source.slice(index + 1)
+    const result = ts.transpileModule(copy, { fileName: path, reportDiagnostics: true, compilerOptions: syntaxOptions })
+    if (result.diagnostics && !result.diagnostics.some((item) => item.category === ts.DiagnosticCategory.Error))
+      return token
+  } catch {
+    // Keep the original diagnostic unchanged if the optional probe fails.
+  }
+}
+
 function parseSource(path: string, bytes: Buffer, hash: string, transformers?: ts.CustomTransformers) {
   if (!/\.(?:[cm]?[jt]s|[jt]sx)$/iu.test(path)) return undefined
   const identity = { path, hash, scope: 'syntax_only' as const, parser: `typescript-${ts.version}` }
@@ -68,13 +92,15 @@ function parseSource(path: string, bytes: Buffer, hash: string, transformers?: t
   } catch { return { ...identity, status: 'not_checked', reason: 'binary_or_non_utf8' } }
   try {
     const result = ts.transpileModule(source, { fileName: path, reportDiagnostics: true, ...(transformers && { transformers }),
-      compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.Preserve, experimentalDecorators: true } })
+      compilerOptions: syntaxOptions })
     const errors = (result.diagnostics ?? []).filter(item => item.category === ts.DiagnosticCategory.Error)
-    // Raw parser messages can contain source text. Only host-produced locations
-    // and numeric codes leave this helper, including on unexpected parser faults.
-    const diagnostics = errors.slice(0, 8).map(item => {
+    // Never expose parser messages. Only numeric locations, codes and one
+    // of three known delimiters can leave this helper.
+    const omission = bytes.length <= 32 * 1024 ? probeOmission(path, source, errors[0]) : undefined
+    const diagnostics = errors.slice(0, 8).map((item, index) => {
       const location = item.file?.getLineAndCharacterOfPosition(item.start ?? 0)
-      return { code: item.code, line: (location?.line ?? 0) + 1, column: (location?.character ?? 0) + 1 }
+      return { code: item.code, line: (location?.line ?? 0) + 1, column: (location?.character ?? 0) + 1,
+        ...(index === 0 && omission && { omission }) }
     })
     return { ...identity, status: errors.length ? 'syntax_error' : 'no_syntax_errors', diagnostics, totalDiagnostics: errors.length }
   } catch { return { ...identity, status: 'not_checked', reason: 'parser_unavailable' } }
