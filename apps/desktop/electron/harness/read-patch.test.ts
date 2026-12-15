@@ -169,6 +169,10 @@ it('tracks the rejected replacement on these bytes across reads and suggests a b
   expect(rejectedFragment(s, 'other.ts', current, content)).toBe(false)
   s.toolReceipts.at(-1)!.input.additional = [{ before: 'other', after: 'second fragment' }]
   expect(rejectedFragment(s, path, current, Buffer.from('second fragment'))).toBe(true)
+  expect(rejectedFragment(s, path, current, Buffer.alloc(0))).toBe(false)
+  s.toolReceipts.at(-1)!.input.additional = [{ before: 'delete this', after: '' }]
+  expect(rejectedFragment(s, path, current, Buffer.alloc(0))).toBe(true)
+  expect(rejectedFragment(s, path, current, Buffer.from('\r\n'))).toBe(true)
   expect(developmentState(s, 6)).toMatchObject({ next: 'replan', action: expect.stringContaining('beforeRange') })
   s.objectiveVersion++
   expect(rejectedFragment(s, path, current, content)).toBe(false)
@@ -279,3 +283,27 @@ it.each(['search_text', 'inspect_diff'] as const)(
     expect(copiedPlaceholder(s, path, current, after)).toBe(false)
   },
 )
+
+it('recognises a marker split over several diff pages only within one path and snapshot', () => {
+  const { s, current } = page()
+  const marker = '[REDACTED:local_absolute_path]'
+  const replacement = Buffer.from('copied ' + marker)
+  const diff = JSON.stringify({ before: 'a', after: 'prefix ' + marker + ' suffix' })
+  const part = (offset: number, limit: number, hash = current.hash) => ({
+    ...s.toolReceipts[0]!,
+    name: 'inspect_diff',
+    id: 'diff-' + offset,
+    input: { path, offset, limit },
+    result: { path, afterHash: hash, content: diff.slice(offset, offset + limit) },
+  })
+  const start = diff.indexOf(marker)
+  const copied = () => copiedPlaceholder(s, path, current, replacement)
+  s.toolReceipts.push(part(start + 20, 17), part(start - 5, 16), part(start + 9, 5))
+  expect(copied()).toBe(false)
+  s.toolReceipts.push(part(start + 10, 10, 'a'.repeat(64)))
+  expect(copied()).toBe(false)
+  s.toolReceipts.push(part(start + 12, 9))
+  expect(copied()).toBe(true)
+  s.objectiveVersion++
+  expect(copied()).toBe(false)
+})

@@ -10,6 +10,7 @@ import { textWrite } from './file-receipt'
 import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
 import { row } from './public-checks'
 import { es2022Library } from './typescript-library'
+import type { TestImport, TypePreviewInput } from './type-preview-worker'
 
 const maxBytes = 32 * 1024
 const advice = new Map([
@@ -37,18 +38,13 @@ function standalone(source: string) {
 
 let standard: string | undefined
 type Location = { code: number; line: number; column: number }
-async function locations(
-  source: string,
-  baseline: string | undefined,
-  signal?: AbortSignal,
-  test?: { source: string; specifier: string },
-) {
+async function locations(source: string, baseline: string | undefined, signal?: AbortSignal, test?: TestImport) {
   const script = fileURLToPath(import.meta.url)
   const dev = extname(script) === '.ts'
   const dir = dirname(script)
   standard ??= dev ? es2022Library() : readFileSync(join(dir, 'typescript-es2022.d.ts'), 'utf8')
   const worker = new Worker(join(dir, dev ? 'type-preview-worker.ts' : 'type-preview-worker.mjs'), {
-    workerData: { source, baseline, standard, test },
+    workerData: { source, baseline, standard, test } satisfies TypePreviewInput,
     execArgv: [],
     env: {},
     resourceLimits: { maxOldGenerationSizeMb: 112, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 },
@@ -103,12 +99,7 @@ export async function isolatedTypes(
   }
 }
 
-export async function compareTestTypes(
-  source: string,
-  baseline: string,
-  test: { source: string; specifier: string },
-  signal?: AbortSignal,
-) {
+export async function compareTestTypes(source: string, baseline: string, test: TestImport, signal?: AbortSignal) {
   if (signal?.aborted || !standalone(source) || !standalone(baseline)) return
   const issues = await locations(source, baseline, signal, test)
   if (!signal?.aborted && issues.length && issues.every((issue) => advice.has(issue.code))) return issues

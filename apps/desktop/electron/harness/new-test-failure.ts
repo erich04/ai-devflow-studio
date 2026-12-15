@@ -37,6 +37,12 @@ function assertionPosition(location?: string, title?: string, error?: string) {
   if (match) return { file: match[1]!, line: Number(match[2]) }
 }
 
+export function selectedAssertionFailed(receipts: CodingToolReceipt[], run: PublicCheck, path: string) {
+  const parsed = report(receipts, run)
+  return parsed?.files.includes(path) &&
+    parsed.blocks.some((block) => assertionPosition(...block.split('\n', 3))?.file === path)
+}
+
 function inspectedAfterFailure(
   session: NativeCodingSession,
   receipts: CodingToolReceipt[],

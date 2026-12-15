@@ -95,7 +95,6 @@ export function rejectedFragment(session: Session, path: string, current: Curren
   if (replacement.length * 2 >= current.bytes.length || replacement.length > 120000 || replacement.includes(0))
     return false
   const content = replacement.toString('utf8').trim()
-  if (!content) return false
   for (const r of session.toolReceipts.slice(-16).reverse()) {
     if (
       r.objectiveVersion !== session.objectiveVersion ||
@@ -137,11 +136,9 @@ export function copiedPlaceholder(session: Session, path: string, current: Curre
     if (delta.has(s)) delta.set(s, delta.get(s)! - 1)
   }
   if (![...delta.values()].some((count) => count > 0)) return false
-  for (const receipt of session.toolReceipts) {
-    for (const content of sourcePreviews(session, receipt, path)) {
-      for (const [s] of redactionMarkers(content)) {
-        if ((delta.get(s) ?? 0) > 0) return true
-      }
+  for (const content of sourcePreviews(session, path)) {
+    for (const [s] of redactionMarkers(content)) {
+      if ((delta.get(s) ?? 0) > 0) return true
     }
   }
   return false

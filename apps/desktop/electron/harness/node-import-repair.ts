@@ -64,13 +64,12 @@ export async function nodeImportHint(
     const files = new Set(tree.files.map((file) => file.path))
     let hint: { index: number; line: number; extension: string } | undefined
     for (const stmt of parsed.statements) {
-      if (
-        !ts.isImportDeclaration(stmt) ||
-        stmt.importClause?.isTypeOnly ||
-        !ts.isStringLiteral(stmt.moduleSpecifier)
-      )
-        continue
-      const name = stmt.moduleSpecifier.text
+      if (!ts.isImportDeclaration(stmt) && !ts.isExportDeclaration(stmt)) continue
+      if (ts.isImportDeclaration(stmt) ? stmt.importClause?.isTypeOnly : stmt.isTypeOnly) continue
+      const specifier = stmt.moduleSpecifier
+      if (!specifier) continue
+      if (!ts.isStringLiteral(specifier)) return
+      const name = specifier.text
       if (!/^\.\.?\//u.test(name)) continue
       // The reporter names the failed file, not the broken import. Any
       // second unresolved local import makes this recommendation ambiguous.
@@ -84,7 +83,7 @@ export async function nodeImportHint(
       if (!extension || siblings.length !== 1) return
       readable(local + extension)
       if (hint) return
-      const { line } = parsed.getLineAndCharacterOfPosition(stmt.moduleSpecifier.getStart(parsed))
+      const { line } = parsed.getLineAndCharacterOfPosition(specifier.getStart(parsed))
       hint = { index: plan.candidateTests.indexOf(path), line: line + 1, extension }
     }
     return hint

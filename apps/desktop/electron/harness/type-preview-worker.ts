@@ -1,12 +1,15 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import ts from 'typescript'
 
-const { standard, source, baseline, test } = workerData as {
+export type TestImport = { source: string; specifier: string }
+export type TypePreviewInput = {
   standard: string
   source: string
-  baseline?: string
-  test?: { source: string; specifier: string }
+  baseline: string | undefined
+  test: TestImport | undefined
 }
+
+const { standard, source, baseline, test } = workerData as TypePreviewInput
 const options: ts.CompilerOptions = {
   noLib: true,
   noResolve: true,

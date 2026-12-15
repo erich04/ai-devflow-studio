@@ -5,8 +5,9 @@ import { isCodingTestInput } from '../coding-test-inputs'
 import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-session'
 import { expectedFileDigest, patchReference } from './edit-reference'
 import { eligibleNewTest, testSelection } from './extra-tests'
-import { textRead } from './file-receipt'
-import { observedSelection, row, type checks } from './public-checks'
+import { observedSource } from './file-receipt'
+import { selectedAssertionFailed } from './new-test-failure'
+import { row, type checks } from './public-checks'
 import { compareTestTypes, typeReview } from './type-preview'
 
 const limit = 32 * 1024
@@ -65,7 +66,7 @@ export async function testUsage(
     const before = files.find((file) => file.path === dependency)
     const after = current.files.find((file) => file.path === dependency)
     if (!before || !after || before.size > limit || after.size > limit || before.hash === after.hash) return
-    if (!session.toolReceipts.some((r) => textRead(session, r, dependency)?.hash === before.hash)) return
+    if (!observedSource(session, dependency, before.hash)) return
     const written = patchReference(session, dependency, after.hash)
     if (expectedFileDigest(session, 'apply_patch', dependency, written) !== after.hash) return
     const visible = await workspace.read(dependency)
@@ -92,14 +93,12 @@ export function failedTestAdvice(
   lastEdit: number,
 ) {
   const edit = receipts[lastEdit]
-  if (!edit || !observedSelection(receipts, run)) return
+  if (!edit || typeof edit.input.path !== 'string') return
   const data = row(edit.result)
-  const tests = row(receipts[run.index]?.result)?.candidateTests
   if (
     data?.revision !== run.digest ||
     row(data?.typePreview)?.scope !== 'test_usage' ||
-    !Array.isArray(tests) ||
-    !tests.includes(edit.input.path)
+    !selectedAssertionFailed(receipts, run, edit.input.path)
   )
     return
   return typeReview(session, edit)?.action

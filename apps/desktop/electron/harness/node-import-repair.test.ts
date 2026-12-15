@@ -214,3 +214,11 @@ it.runIf(process.platform === 'darwin').each(['inline', 'paged'])(
   },
   30000,
 )
+
+it('checks re-exports for competing unresolved dependencies before naming a local import', async () => {
+  const example = (first: string) =>
+    fixture(first + "\nimport '../src/box'", ['src/box.ts', 'src/index.ts']).hint()
+  expect(await example("export * from '../src/missing.js'")).toBeUndefined()
+  expect(await example("export { f as g } from '../src/missing'")).toBeUndefined()
+  expect(await example("export * from '../src/index.ts'")).toEqual({ index: 0, line: 2, extension: '.ts' })
+})

@@ -85,6 +85,11 @@ it.runIf(process.platform === 'darwin')(
       expect(receipts[4]?.result).not.toHaveProperty('typePreview')
       expect(state(5).action).not.toContain('TS2339')
       expect(state(6).action).not.toContain('TS2339')
+      const otherTest = structuredClone(receipts.slice(0, 4))
+      const outcome = otherTest[3]!.result as { output: string }
+      outcome.output = outcome.output.replaceAll('test at ' + testPath, 'test at another.test.mjs')
+      expect(outcome.output).toContain('test at another.test.mjs')
+      expect.soft(developmentState({ ...session, toolReceipts: otherTest }, 8).action).not.toContain('TS2339')
       const snapshot = { ...session, toolReceipts: receipts.slice(0, 2) }
       const base = { path, hash: codingDigest(original), size: Buffer.byteLength(original), mode: 0o644 }
       const current = { ...base, hash: codingDigest(updated), size: Buffer.byteLength(updated) }
@@ -96,6 +101,15 @@ it.runIf(process.platform === 'darwin')(
       const input = { path: testPath, content: added, afterHash: codingDigest(added) }
       const view = { files: [current] }
       const readable = vi.fn()
+      const page = { startLine: 90, content: '', nextLine: null }
+      for (const partial of [page, { ranges: [page] }]) {
+        const first = {
+          ...receipts[0]!,
+          name: 'ranges' in partial ? 'read_ranges' : 'read_file',
+          result: { path, hash: base.hash, ...partial },
+        }
+        await testUsage(input, { ...snapshot, toolReceipts: [first, receipts[1]!] }, workspace, view, readable)
+      }
       await testUsage(input, { ...snapshot, toolReceipts: receipts.slice(1, 2) }, workspace, view, readable)
       await testUsage(input, { ...snapshot, toolReceipts: receipts.slice(0, 1) }, workspace, view, readable)
       await testUsage(
