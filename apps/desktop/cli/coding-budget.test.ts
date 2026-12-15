@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { createOpenAiCompatibleAgentProvider, governAgentProvider, type ModelCallQuote } from '@ai-devflow/shared'
+import { savedSearchPage } from '../electron/harness/test-fixtures/search-page'
+import { archivedToolResult } from '../electron/archived-tool-result'
 import { codingHistory, runtimeStateKey } from '../electron/native-coding-context'
 import { NativeCodingLoop, type CodingLoopTools } from '../electron/native-coding-loop'
 import { createNativeCodingSession, parseNativeCodingSession } from '../electron/native-coding-session'
@@ -12,6 +14,7 @@ import { openBudget } from './budget'
 it.each([
   { maxUsd: 1, expected: 'whole' },
   { maxUsd: 0.012, expected: 'shortened' },
+  { maxUsd: 0.01, expected: 'after edit' },
   { maxUsd: 0.0001, expected: 'refused' },
 ])('admits one actual CLI quote under $maxUsd with the request $expected', async ({ maxUsd, expected }) => {
   const root = await mkdtemp(join(tmpdir(), 'devflow-admission-'))
@@ -42,27 +45,35 @@ it.each([
     rootMaxCostUsd: maxUsd,
   }
   const grant = structuredClone(session.taskBudget)
+  const afterEdit = expected === 'after edit'
+  const reduced = expected === 'shortened' || afterEdit
   function finished(id: string, name: string, result: Record<string, unknown>) {
+    const input = name === 'search_text' ? { query: 'value' } : {}
     session.transcript.push(
       {
         role: 'assistant',
         content: null,
-        tool_calls: [{ id, type: 'function', function: { name, arguments: '{}' } }],
+        tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(input) } }],
       },
       { role: 'tool', tool_call_id: id, content: JSON.stringify(result) },
     )
     session.toolReceipts.push({
       id,
       name,
-      input: {},
+      input,
       inputDigest: 'a'.repeat(64),
       objectiveVersion: 1,
-      effect: 'read',
+      effect: name === 'write_file' ? 'write' : 'read',
       status: 'completed',
       result,
     })
   }
-  finished('old', 'glob_files', { files: ['value.ts' + 'x'.repeat(42000)] })
+  if (afterEdit) {
+    const page = { revision: 'b'.repeat(64), offset: 0, nextOffset: null, returned: 1, totalMatches: 1 }
+    finished('old', 'search_text', savedSearchPage('value', 'value.ts', page.revision))
+    finished('new', 'search_text', { ...page, matches: [{ path: 'value.ts', text: 'recent value' }] })
+    finished('edit', 'write_file', { revision: 'c'.repeat(64), changedPaths: ['value.ts'] })
+  } else finished('old', 'glob_files', { files: ['value.ts' + 'x'.repeat(42000)] })
   finished('source', 'read_file', { path: 'value.ts', content: 'value = 42' })
   finished('last', 'list_directory', { entries: ['result.ts'] })
   const original = structuredClone(session.transcript)
@@ -144,7 +155,7 @@ it.each([
     expect(quotes).toHaveLength(1)
     expect(quotes[0]?.task).toEqual(grant)
     expect(result.attempts).toHaveLength(1)
-    expect(result.compactions).toHaveLength(expected === 'shortened' ? 1 : 0)
+    expect(result.compactions).toHaveLength(reduced ? 1 : 0)
     ledger.requireCoverage(result.attempts)
     if (expected === 'refused') {
       expect(result.pauseReason).toBe('provider_not_sent')
@@ -162,7 +173,15 @@ it.each([
     expect(sent[0]).toContain('value = 42')
     expect(sent[0]).toContain('result.ts')
     expect(sent[0]).toContain(runtimeStateKey)
-    if (expected === 'shortened') {
+    if (afterEdit) {
+      expect(sent[0]).toContain('recent value')
+      const pointer = body.messages.find((m: { tool_call_id?: string }) => m.tool_call_id === 'old')
+      const page = archivedToolResult(result.transcript, 'old', 0, 16000)
+      expect(page?.content).toContain('value 16 ' + 'x'.repeat(340))
+      expect(page?.nextOffset).toBeNull()
+      expect(JSON.parse(pointer.content)).toMatchObject({ historyTool: 'search_text', sha256: page?.sourceDigest })
+    }
+    if (reduced) {
       expect(sent[0]).not.toContain('x'.repeat(100))
       expect(body.tools.map((t: { function: { name: string } }) => t.function.name)).toContain('read_history')
       expect(result.compactions[0]?.projection?.receipt).toMatchObject({

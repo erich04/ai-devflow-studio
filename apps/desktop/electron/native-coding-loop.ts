@@ -593,7 +593,7 @@ export class NativeCodingLoop {
         if (session.taskBudget && !planning && !recovery && !context.compact) {
           serialized = fitTurnOutput(delivery, provider, request, serialized)
           const fitted = !context.local && fitTaskBudget(session, provider, request, delivery, {
-            serialized, originalOutput: maxOutput, registered: this.host.tools.definitions,
+            serialized, cold, originalOutput: maxOutput, registered: this.host.tools.definitions,
           })
           if (fitted) {
             request = fitted.request
