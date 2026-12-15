@@ -1,0 +1,250 @@
+{
+  "trial": "HB",
+  "baselineTree": "e988189267935b54d69e266a2d04616b78d7069f",
+  "export": {
+    "revision": "945f48b732c22c73686028fad5847bc34930e56f670f900b49747574721d1742",
+    "pages": 4,
+    "delivery": "technical_completed",
+    "test": "passed",
+    "patchSha256": "1c79207a696ccdd883863858c3f748481f1c8ae847ed33d0757952320e2a9168",
+    "patchBytes": 8925,
+    "bytesMatch": true,
+    "gitApplyCheck": true,
+    "additionalCalls": 0
+  },
+  "originalCommit": "0d70294ae7a0b7e3a8f0a1fc1bf94f718f836b54",
+  "vitestPort": "7c6660f252c16f3ac5b293cb210bcde3ca4f14cc",
+  "reviewedCommit": "812d67c551dbc920ceb1c88d2dd438bffdd97af4",
+  "ordering": "Original Node tests run on baseline, subject, subject, baseline, correct reference, and a negative control that drops duplicates too early. The before subject is the unchanged baseline. No model calls in replays.",
+  "replays": {
+    "before": {
+      "sourceSha256": "5481f42296cc75cf2ad3ca1f8e0a0354ebaeae103553ef1a9990fad2d0b15c2b",
+      "callerSha256": "674c49f224b22ce24bc2214b024b4ebc38c60e3b62eed25048e437c1d737dc52",
+      "originalTestsSha256": "08548e79ae5c729d3f13b37412ff143f4905016ff0839cc77dc436cb627a88cf",
+      "types": true,
+      "external": {
+        "passed": 5,
+        "total": 12,
+        "sha256": "247b2915489f552075dd794845b203fbdb708fa418f2dfab0b2881627760a484"
+      },
+      "consumer": {
+        "ok": false,
+        "failed": 5,
+        "passed": 2,
+        "evidence": "3b87a6f68b23ba3cc5b477f6c61504527e8fd2433fa2138d27508aa57d4c1efc",
+        "assertions": true
+      },
+      "originalSuite": [
+        {
+          "run": "before",
+          "passed": 3,
+          "total": 8,
+          "failedAssertions": 5,
+          "sha256": "1677f6522ff5447130f31a1985ade6ce1d31562b6c87a2071bca8cc78110c1de"
+        },
+        {
+          "run": "after",
+          "passed": 3,
+          "total": 8,
+          "failedAssertions": 5,
+          "sha256": "ec0f1cc20dc1550b31df79e4515e822afd300f74c00b549998c7e0ef20b6d3ec"
+        },
+        {
+          "run": "again",
+          "passed": 3,
+          "total": 8,
+          "failedAssertions": 5,
+          "sha256": "2a64a5b44168713c6fcbfc44427f6ff6ecbe5c1c43c72f07872e52976aa5e711"
+        },
+        {
+          "run": "original",
+          "passed": 3,
+          "total": 8,
+          "failedAssertions": 5,
+          "sha256": "3142258fe4ee0a44e64d95d4ba4b1778295827ea3e5d83cee65f649e46164f3b"
+        },
+        {
+          "run": "correct",
+          "passed": 8,
+          "total": 8,
+          "failedAssertions": 0,
+          "sha256": "f853e51b286803be6e614210834d5742aa943d9261e439cc09e69dda289e9d37"
+        },
+        {
+          "run": "wrongRule",
+          "passed": 4,
+          "total": 8,
+          "failedAssertions": 4,
+          "sha256": "80c7e0cdfe30c14180fe70ca1a4df56b8d7c6d8770d1e8b6e44f8aa1e93cbf6d"
+        }
+      ]
+    },
+    "original": {
+      "sourceSha256": "d62eae1fc54b8b18d7d065267122a9aca61a9cd82949848241d7f0a2b60bca2d",
+      "callerSha256": "89da93780b151faa1488376e2b427226f1d063c2e18e05e99565f653fd64a8fe",
+      "originalTestsSha256": "08548e79ae5c729d3f13b37412ff143f4905016ff0839cc77dc436cb627a88cf",
+      "types": true,
+      "external": {
+        "passed": 12,
+        "total": 12,
+        "sha256": "73cf540b56489f6621fdd287e8ac8cd881b89f87e7a2b53d2130c502b5bfe794"
+      },
+      "consumer": {
+        "ok": true,
+        "failed": 0,
+        "passed": 7,
+        "evidence": "5da4303b83bd483f36de59922b8fa869aecb818378075929dac05a81fcfbae37",
+        "assertions": false
+      },
+      "originalSuite": [
+        {
+          "run": "before",
+          "passed": 3,
+          "total": 8,
+          "failedAssertions": 5,
+          "sha256": "acdd0e5a1c2defc812486b04364fc97d718633374df8937f65283e27446df350"
+        },
+        {
+          "run": "after",
+          "passed": 8,
+          "total": 8,
+          "failedAssertions": 0,
+          "sha256": "f21a12f7f9831386b7ab95e7c4840187f7c757ea96eb529347c34d75bb1ff9bc"
+        },
+        {
+          "run": "again",
+          "passed": 8,
+          "total": 8,
+          "failedAssertions": 0,
+          "sha256": "5edafdeb8bf1abe36457bc003a84ea1dfe8b0f7b411475b579dfb1bec9f018e9"
+        },
+        {
+          "run": "original",
+          "passed": 3,
+          "total": 8,
+          "failedAssertions": 5,
+          "sha256": "5dbd89df555f3df69e2c4c3006ae255d8d831bf0efa3a25aeba810cdc556602c"
+        },
+        {
+          "run": "correct",
+          "passed": 8,
+          "total": 8,
+          "failedAssertions": 0,
+          "sha256": "4315b567c9cbbdee3e6c6021d1946c2fbeb77d0c1fc92b912edf572721053acd"
+        },
+        {
+          "run": "wrongRule",
+          "passed": 4,
+          "total": 8,
+          "failedAssertions": 4,
+          "sha256": "6e7b6de10cd153a8faf5e1cc3cbeca1a1b93acdbc64ac6fc9c270692f735f612"
+        }
+      ]
+    },
+    "reviewed": {
+      "sourceSha256": "9ac2335a5c9090bc3977acdff0428bb314eef855b06607faa44ab3f11599ae0c",
+      "callerSha256": "7dac9843225b57a9a48633338b628db45fff6097099f4f4099a0c1b264a8e749",
+      "originalTestsSha256": "08548e79ae5c729d3f13b37412ff143f4905016ff0839cc77dc436cb627a88cf",
+      "types": true,
+      "external": {
+        "passed": 12,
+        "total": 12,
+        "sha256": "a3779efb268f9c4a729ffe5c47ac1d8851b76d308e9402a057f4c61dc366ab86"
+      },
+      "consumer": {
+        "ok": true,
+        "failed": 0,
+        "passed": 7,
+        "evidence": "17657cbeb4d4380b2f2326bc017b01cddd420cff1ed1fd338e5ba49b7b961cdf",
+        "assertions": false
+      },
+      "originalSuite": [
+        {
+          "run": "before",
+          "passed": 3,
+          "total": 8,
+          "failedAssertions": 5,
+          "sha256": "25a35f56ff6920e684c2a39a84afbc7c69599e43641f4352c84d130456d49855"
+        },
+        {
+          "run": "after",
+          "passed": 8,
+          "total": 8,
+          "failedAssertions": 0,
+          "sha256": "20ddc1aebcb19ad7d027784cc127499e441b3ff9740d29fbf73789d16ae0de97"
+        },
+        {
+          "run": "again",
+          "passed": 8,
+          "total": 8,
+          "failedAssertions": 0,
+          "sha256": "4ae659bbf0c43dffd21656834ae3abd787d0b0f437b4871f4c89be69ccbbdd90"
+        },
+        {
+          "run": "original",
+          "passed": 3,
+          "total": 8,
+          "failedAssertions": 5,
+          "sha256": "9300c66bfd9fa16faa2e28cad25a173e3137d4f4a9dd206b2cb7b2bc99bc6bd6"
+        },
+        {
+          "run": "correct",
+          "passed": 8,
+          "total": 8,
+          "failedAssertions": 0,
+          "sha256": "3d3e47cf3b8d40952be0224e7588efe1842b67ea5e3379b360e926af380454c7"
+        },
+        {
+          "run": "wrongRule",
+          "passed": 4,
+          "total": 8,
+          "failedAssertions": 4,
+          "sha256": "149bf42a7ca96fe681caa04f7fb5c0396f376c4b786e07a32b9cb6391ee90b0b"
+        }
+      ]
+    }
+  },
+  "newCallerCases": [
+    "Earlier match vs adjacent copy",
+    "Different whitespace survives",
+    "Repeated non-adjacent matches leave room for a distant hit",
+    "Short list points to the adjacent match without forcing unrelated text"
+  ],
+  "extraCheck": "Run the four additional caller examples outside Vitest with the same data and assertions. noSelector omits only distinctBy at the call site. One-based failure positions. Outside the original score.",
+  "localChecks": {
+    "baseline": {
+      "total": 4,
+      "assertionFailures": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "resultSha256": "68ea683b9748aecc376a7e29264106e4f42c4cdce50f310a7a4c1b14c8856c32",
+      "testSha256": "7aea20b011beb5a261545dd7ac5fe0851748627b6c501eb8b604376f84f1ce2c"
+    },
+    "HB": {
+      "total": 4,
+      "assertionFailures": [
+        4
+      ],
+      "resultSha256": "cce4989d012215544c1e8ecb20b45afe52550b0b0d04141a7de3f5f8bd25be45",
+      "testSha256": "7aea20b011beb5a261545dd7ac5fe0851748627b6c501eb8b604376f84f1ce2c"
+    },
+    "noSelector": {
+      "total": 4,
+      "assertionFailures": [
+        3,
+        4
+      ],
+      "resultSha256": "0664cad482cef7c52fc61224828961a4dbd986477108388855f341f746d510b3",
+      "testSha256": "7aea20b011beb5a261545dd7ac5fe0851748627b6c501eb8b604376f84f1ce2c"
+    },
+    "final": {
+      "total": 4,
+      "assertionFailures": [],
+      "resultSha256": "0e6093547d6b18e47c83f9b1d096b75ac61507e229141f3d6d7855bcfc52a16c",
+      "testSha256": "7aea20b011beb5a261545dd7ac5fe0851748627b6c501eb8b604376f84f1ce2c"
+    }
+  }
+}
