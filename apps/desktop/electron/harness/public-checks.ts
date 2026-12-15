@@ -50,13 +50,18 @@ export function checks(session: NativeCodingSession, receipts: CodingToolReceipt
   return [...results.values()]
 }
 
+export function publicCommandData(receipt: CodingToolReceipt | undefined) {
+  const page=row(receipt?.result)
+  return receipt?.name === 'read_command' ? row(page?.receipt) : page
+}
+
 /** Use the first terminal page, even after a later read on restored bytes.
  * A launch receipt or a status from a different selection cannot certify the run. */
 export function observedSelection(receipts:CodingToolReceipt[],command:ReturnType<typeof checks>[number]) {
   const launch=row(receipts[command.index]?.result)
   const terminal=receipts[command.observedAt]
   if(!launch||!terminal||!command.digest||!launch.selectionDigest||!Array.isArray(launch.candidateTests)||!launch.candidateTests.length)return
-  const end=terminal.name==='read_command'?row(row(terminal.result)?.receipt):row(terminal.result)
+  const end=publicCommandData(terminal)
   if(!end||end.id!==command.id||end.startRevision!==command.digest||end.planDigest!==launch.planDigest||
      end.selectionDigest!==launch.selectionDigest||end.stableCandidate!==true||
      JSON.stringify(end.candidateTests)!==JSON.stringify(launch.candidateTests)||

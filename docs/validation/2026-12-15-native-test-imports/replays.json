@@ -1,0 +1,71 @@
+{
+  "scenario": "Offline CLI, HB original patch, fixed public actions. Inspect the model input before the scripted proposal. No inference, approval or export.",
+  "inputTree": "e988189267935b54d69e266a2d04616b78d7069f",
+  "patch": "1c79207a696ccdd883863858c3f748481f1c8ae847ed33d0757952320e2a9168",
+  "actionScriptSha256": "4ef869e5c9431b5e508a568e0cbbfaf63c5d4c844ea9fa00bb35bb9def3e7305",
+  "observerSha256": "5b8dd3ffdd386685e5d24e30bcd2e886af4b1171ae1b3757a9f8353974f3d829",
+  "status": "review",
+  "independent": "frozen",
+  "baselineFailed": 1,
+  "actions": [
+    "submit_independent_checks",
+    "read_file",
+    "read_file",
+    "write_file",
+    "write_file",
+    "write_file",
+    "run_test_plan",
+    "propose_changeset",
+    "exit"
+  ],
+  "afterHashes": [
+    "08548e79ae5c729d3f13b37412ff143f4905016ff0839cc77dc436cb627a88cf",
+    "89da93780b151faa1488376e2b427226f1d063c2e18e05e99565f653fd64a8fe",
+    "d62eae1fc54b8b18d7d065267122a9aca61a9cd82949848241d7f0a2b60bca2d"
+  ],
+  "regression": {
+    "controls": 4,
+    "newTests": 8,
+    "failedBefore": 5,
+    "runner": "node",
+    "runs": 4,
+    "caseDigest": "987c83ed84fe6292871210b72b7b29f07bdb985d305383296d697f4b3e1ff6c2",
+    "failuresDigest": "a68d6e4b4e81d8e6f3de8718d6422afcdd80b3d4e044ee2ca6cccff4a741ac6f",
+    "selectionDigest": "08f30d623aee0cd206945198536e69da501e155a4cfc7273f9bdeb144ccb588c"
+  },
+  "data": [
+    {
+      "version": "baseline",
+      "source": "fdfe97dacd0f3fd3e04663913897480ebf610eeb",
+      "cliManifestSha256": "9d9eca6283ecd98ac43cf3b0cc846ccefce444a8f5ea574f807d855e2832b71b",
+      "review": "review",
+      "steps": 8,
+      "suggestedCallerInTestResult": false,
+      "reviewInstructionVisible": false,
+      "privateReportSha256": "327393f5ca38d8531704eb6fee3db098f52235544989af2367a94e99dd03f77f",
+      "observationsSha256": "f03739864f6bb42397c0e8cfdb385dfa9e12e2221087ebfcea2e588765cb8892"
+    },
+    {
+      "version": "initial",
+      "source": "a2e9e5d7002d5ba4994660f7b001f797945e5a35",
+      "cliManifestSha256": "8c1c5e01583c70c2b2d5de7cf648ba7c55a5d201f41d77bdf4d334d789bb3e8c",
+      "review": "review",
+      "steps": 8,
+      "suggestedCallerInTestResult": true,
+      "reviewInstructionVisible": true,
+      "privateReportSha256": "c88e0f4b6edf59c58fbe89ddac5fdff031fa16b6777136b075463431d3b82af5",
+      "observationsSha256": "f6d1a7932b8491c381c6dde8e1de6395bc41d8bd3b435ab316b77356f1a2fd21"
+    },
+    {
+      "version": "reviewed",
+      "source": "b624d08080b3199a0250eff7b051417d56b40e4d",
+      "cliManifestSha256": "c7b1a3d8210144a66013292a2f7f8ab3270153b8e90ea039f5cb5b794c0fe603",
+      "review": "review",
+      "steps": 8,
+      "suggestedCallerInTestResult": true,
+      "reviewInstructionVisible": true,
+      "privateReportSha256": "4b833cb254340b031a8b4c68e03b1f41b27aa087ef86545fcaffcf5ec357a026",
+      "observationsSha256": "f6d1a7932b8491c381c6dde8e1de6395bc41d8bd3b435ab316b77356f1a2fd21"
+    }
+  ]
+}

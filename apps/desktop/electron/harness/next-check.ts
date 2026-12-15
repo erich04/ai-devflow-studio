@@ -3,7 +3,8 @@ import type { CodingToolReceipt, NativeCodingSession } from '../native-coding-se
 import type { TestDelivery } from './deliverables'
 import { eligibleNewTest } from './extra-tests'
 import { regressionPolicy, requiresImplementation } from './instructions'
-import { row, type checks } from './public-checks'
+import { safeNodeModule } from './node-test-reach'
+import { observedSelection, publicCommandData, row, type checks } from './public-checks'
 
 const run = {
   next: 'verify',
@@ -70,6 +71,22 @@ export function nextCheck(
         next: 'implement',
         action:
           'Only new tests changed. Check the requested implementation against the original. Repair a demonstrated gap or explain why the behavior already exists.',
+      }
+  }
+  if (binding.includeNewTests && latest.observedAt === receipts.length - 1) {
+    const gaps = publicCommandData(observedSelection(receipts, latest))?.newTestGap
+    if (
+      Array.isArray(gaps) &&
+      gaps.length &&
+      gaps.length <= 4 &&
+      gaps.every((name) => typeof name === 'string' && touched.has(name) && safeNodeModule(name))
+    )
+      return {
+        next: 'verify',
+        action:
+          'New tests have no literal import path to ' +
+          gaps.join(', ') +
+          '. This is a static hint only. Check the changed caller at a public boundary if in scope. Add a distinguishing case and rerun if feasible, otherwise note the gap in your proposal.',
       }
   }
 }

@@ -321,6 +321,13 @@ export class CodingCandidateWorkspace {
   /** Same manifest as inspect(), re-hashing only files whose lstat identity changed. For read-only tool results. */
   async inspectCached(): Promise<CodingManifest> { return scanCodingTree(this.candidatePath, this.identity.base.excludedPaths, undefined, this.hashes) }
   async capture(): Promise<CodingManifest> { return snapshotCodingTree(this.candidatePath, this.identity.base.excludedPaths, (bytes, hash) => this.storeBlob(bytes, hash)) }
+  /** Bounded follow-up read for an optional hint on an already inspected tree. */
+  async readManifestEntry(file: CodingFileEntry) {
+    const full = await codingFilePath(this.candidatePath, file.path)
+    const bytes = await readSnapshotBytes(full, file.size)
+    if (codingDigest(bytes) !== file.hash) throw new Error('Workspace changed since inspection')
+    return bytes
+  }
   async read(relative: string): Promise<{ hash: string; bytes: Buffer; mode: number }> {
     const full = await codingFilePath(this.candidatePath, relative)
     const bytes = await readFile(full), stat = await lstat(full)

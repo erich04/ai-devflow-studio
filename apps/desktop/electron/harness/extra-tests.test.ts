@@ -111,6 +111,107 @@ test('cart',()=>assert.equal(total(${input}),${expected}))
 `
 
 it.runIf(process.platform === 'darwin')(
+  'reviews the untested caller once after a green public run, then follows a test through its re-export',
+  async () => {
+    const before = "import {total} from './cart.mjs'\nexport const display=values=>String(total(values))"
+    const after = "import {total} from './cart.mjs'\nexport const display=values=>'$' + total(values)"
+    const file = 'multiple.test.mjs'
+    const unit = test('[2,3]', 5)
+    const integrated =
+      unit + "import {display} from './index.mjs'\ntest('display',()=>assert.equal(display([2,3]),'$5'))\n"
+    const calls = [
+      call('cart', 'read_file', { path: 'cart.mjs' }),
+      call('display', 'read_file', { path: 'display.mjs' }),
+      call('total', 'write_file', { path: 'cart.mjs', content: updated, expectedHash: codingDigest(old) }),
+      call('price', 'write_file', { path: 'display.mjs', content: after, expectedHash: codingDigest(before) }),
+      call('unit', 'write_file', { path: file, content: unit, expectedHash: '' }),
+      call('first', 'run_test_plan', { waitMs: 9000 }),
+      call('reopen', 'read_command', { id: 'native-coding:first', waitMs: 1000 }),
+      call('inspect', 'read_file', { path: file }),
+      call('more', 'write_file', { path: file, content: integrated, expectedHash: codingDigest(unit) }),
+      call('second', 'run_test_plan', { waitMs: 9000 }),
+      call('done', 'propose_changeset', { summary: 'Fix cart and display together' }),
+    ]
+    const f = await codingHarnessFixture(
+      async () => calls.shift() ?? call('stop', 'report_blocked', { reason: 'stop' }),
+      command,
+      {},
+      undefined,
+      {
+        mode: 'agent',
+        userInstruction:
+          'Sum all cart items. Prefix prices with $. Add a new regression test and run the saved tests.',
+        baselineFiles: {
+          'cart.mjs': old,
+          'public.test.mjs': test('[2]', 2),
+          'display.mjs': before,
+          'index.mjs': "export {display} from './display.mjs'",
+        },
+      },
+    )
+    try {
+      await f.authorize({ profile: profile.kind, network: 'none', includeNewTests: true })
+      await f.executor.settled('coding')
+      const session = (await f.store.getNativeCodingSession('native-coding'))!
+      const seen = session.toolReceipts
+      const at = (id: string) => ({
+        ...session,
+        toolReceipts: seen.slice(0, seen.findIndex((row) => row.id === id) + 1),
+      })
+      const first = at('first')
+      expect(first.toolReceipts.at(-1)?.result).toMatchObject({ status: 'passed', newTestGap: ['display.mjs'] })
+      expect(developmentState(first, 12)).toMatchObject({
+        next: 'verify',
+        action: expect.stringContaining('display.mjs'),
+      })
+      const reopened = at('reopen').toolReceipts.at(-1)!.result
+      expect(reopened).toMatchObject({ receipt: { status: 'passed' } })
+      expect(reopened).not.toHaveProperty('receipt.newTestGap')
+      expect(developmentState(at('inspect'), 12)?.action).not.toContain('display.mjs')
+      const late = structuredClone(first)
+      const launch = late.toolReceipts.at(-1)!
+      const receipt = launch.result as Record<string, unknown>
+      launch.result = {
+        ...receipt,
+        status: 'running',
+        exitCode: null,
+        stableCandidate: undefined,
+        newTestGap: undefined,
+      }
+      late.toolReceipts.push({
+        ...launch,
+        id: 'observed',
+        name: 'read_command',
+        effect: 'read',
+        input: { id: receipt.id },
+        result: { receipt },
+      })
+      expect(developmentState(late, 12)?.action).toContain('display.mjs')
+      for (const invalid of [
+        { newTestGap: ['another.mjs'] },
+        { newTestGap: ['../../display.mjs'] },
+        { stableCandidate: false },
+        { selectionDigest: '0'.repeat(64) },
+        { planDigest: '0'.repeat(64) },
+        { startRevision: '0'.repeat(64) },
+      ]) {
+        late.toolReceipts.at(-1)!.result = { receipt: { ...receipt, ...invalid } }
+        expect(developmentState(late, 12)?.action).not.toMatch(/literal import path/)
+      }
+      const second = at('second')
+      expect(second.toolReceipts.at(-1)?.result).toMatchObject({ status: 'passed' })
+      expect(second.toolReceipts.at(-1)?.result).not.toHaveProperty('newTestGap')
+      expect(developmentState(second, 8)?.next).toBe('propose')
+      expect(session.status).toBe('review')
+    } finally {
+      await f.store.close()
+      await rm(f.root, { recursive: true, force: true })
+    }
+  },
+  30000,
+)
+
+it.runIf(process.platform === 'darwin')(
   'a narrow saved command can reproduce a new regression in the sandbox, then run both suites after repair',
   async () => {
     const calls = [
