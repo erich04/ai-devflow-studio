@@ -23,6 +23,7 @@ const inputs = {
     'native-coding-output/diagnostics.json',
     'bfdf2ea855e8edeaef85bd2126a6a0b07c820da68879d8d0cf49817050b5b76e',
   ],
+  cases: ['flash-report/failure-sets.json', 'f41b447ba7cd050dde9fe3916ee8b9035e8689f978449274941c1ab4c55739e4'],
   final: ['native-original-api/baseline.json', 'fff67a47d434e1679830c2ef594d3fbac28f9cef1de4f82d91d8c83794fb7f60'],
 }
 
@@ -101,7 +102,15 @@ function combined(tests, published, held) {
 }
 
 function behavior(b, anchor) {
-  assert.equal(suite(b.combined), anchor)
+  for (const [part, frozen] of [
+    [b.public, anchor.public],
+    [b.held ?? b.hidden, anchor.hidden],
+    [b.combined, anchor.combined],
+  ]) {
+    assert.equal(suite(part), suite(frozen))
+    assert.equal(part.total, frozen.total)
+  }
+  assert.equal(b.caller.total, anchor.caller.total)
   return (
     combined(b.combined, b.public, b.held ?? b.hidden) &&
     b.types === true &&
@@ -111,30 +120,52 @@ function behavior(b, anchor) {
   )
 }
 
-// The same generated suite must fail by assertion on the base twice, pass
-// the draft twice and pass the reference. The mutant is a separate question.
-function regression([before, after, again, original, correct], variants) {
-  const valid = (r) => {
-    assert.equal(suite(r), suite(before))
-    assert.equal(r.total, before.total)
-    return check(r)
+function checkCaseNumbers(ids, total, count) {
+  assert.equal(ids.length, count)
+  assert(ids.every((id, i) => Number.isInteger(id) && id > (ids[i - 1] ?? 0) && id <= total))
+}
+
+// The same case numbers must fail twice on the base. A TypeError does
+// not demonstrate the wrong behavior, even if a mutant fails too.
+function regression(runs, variants, evidence) {
+  const { before, original } = runs
+  const { suite: digest, failures, typeErrors } = evidence
+  const errors = typeErrors?.before ?? []
+  checkCaseNumbers(errors, before.total, errors.length)
+  assert.deepEqual(typeErrors?.original ?? [], errors)
+  assert(errors.every((x) => failures.before.includes(x)))
+  assert.deepEqual(failures.original, failures.before)
+  assert.deepEqual(failures.both, failures.before)
+  assert.deepEqual(Object.keys(failures).sort(), [...Object.keys(runs), ...Object.keys(variants), 'both'].sort())
+  const validate = (name, result) => {
+    assert.equal(suite(result), digest)
+    assert.equal(result.total, before.total)
+    checkCaseNumbers(failures[name], result.total, result.total - result.passed)
+    if (check(result)) return true
+    const baseline = name === 'before' || name === 'original'
+    assert.equal(
+      result.assertionFailuresOnly ?? result.assertions ?? result.assertionsOnly,
+      !baseline || errors.length === 0,
+    )
+    return false
   }
-  const red = (r) => !valid(r) && (r.assertionFailuresOnly ?? r.assertions ?? r.assertionsOnly) === true
-  assert.equal(before.passed, original.passed)
-  const first = red(before),
-    repeated = red(original)
-  const effective = [after, again, correct].every(valid) && first && repeated
-  const detected = variants.filter(red).length
+  const basePassed = validate('before', before)
+  assert.equal(validate('original', original), basePassed)
+  for (const name of ['after', 'again', 'correct']) assert(validate(name, runs[name]))
+  const faults = Object.entries(variants)
+  const detected = faults.filter(([name, r]) => !validate(name, r)).length
   return {
-    effective,
-    failedOnOriginal: before.total - before.passed,
+    effective: !basePassed && !errors.length,
+    failedOnOriginal: failures.before.length,
+    failedCases: failures.before,
+    setupErrors: errors.length,
     detectedCounterexample: detected > 0,
     detected,
-    variants: variants.length,
+    variants: faults.length,
   }
 }
 
-function initial(row, anchor, open = false) {
+function initial(row, anchor, positions, open = false) {
   const { id, attempts: calls, upperCny: peakCny, elapsedMs } = row
   if (open) {
     verifyUsage(
@@ -179,17 +210,31 @@ function initial(row, anchor, open = false) {
   const test = open ? row.regressions : row.authored
   const claim = open ? row.externalDelivery : row.approvedAndExported
   if (!test) {
-    assert(!claim && !row.proof && !row.patch && firstWriteMs === null)
+    assert(!positions && !claim && !row.proof && !row.patch && firstWriteMs === null)
     return { ...common, delivered: false, detectedCounterexample: false }
   }
   const proof = open
     ? regression(
-        [test.original, test.candidate, test.candidateRepeat, test.originalRepeat, test.reference],
-        Object.values(test.faults),
+        {
+          before: test.original,
+          after: test.candidate,
+          again: test.candidateRepeat,
+          original: test.originalRepeat,
+          correct: test.reference,
+        },
+        test.faults,
+        positions,
       )
     : regression(
-        [test.baseFirst, test.candidateFirst, test.candidateSecond, test.baseSecond, test.onCorrectImplementation],
-        test.onCounterexample.total ? [test.onCounterexample] : Object.values(test.onCounterexample),
+        {
+          before: test.baseFirst,
+          after: test.candidateFirst,
+          again: test.candidateSecond,
+          original: test.baseSecond,
+          correct: test.onCorrectImplementation,
+        },
+        test.onCounterexample.total ? { wrongRule: test.onCounterexample } : test.onCounterexample,
+        positions,
       )
   assert.equal(test.effective ?? test.reproducible, proof.effective)
   if (typeof test.distinguishes === 'boolean') assert.equal(test.distinguishes, proof.detectedCounterexample)
@@ -234,7 +279,7 @@ function group(engine, trials, fresh, commit, opencode) {
     trials,
   }
 }
-function laterTask(task, pair, trial) {
+function laterTask(task, pair, trial, cases) {
   for (const record of [task, pair, trial]) {
     assert.equal(record.model, alias)
     assert.equal(record.effort, 'high')
@@ -258,10 +303,12 @@ function laterTask(task, pair, trial) {
     const passed = combined(s.external, s.public, s.held)
     return check(s.integration) && passed && (s.types?.ok ?? s.types) === true
   }
-  function generated(s) {
+  function generated(s, positions) {
+    const { before, after, again, original, correct, wrongRule, wrongTimeout, wrongWindow, wrongWiring } = s
     const result = regression(
-      [s.before, s.after, s.again, s.original, s.correct],
-      [s.wrongRule, s.wrongTimeout, s.wrongWindow, s.wrongWiring],
+      { before, after, again, original, correct },
+      { wrongRule, wrongTimeout, wrongWindow, wrongWiring },
+      positions,
     )
     assert.equal(result.effective, s.effective)
     assert.equal(result.detectedCounterexample, s.distinguishes)
@@ -292,7 +339,7 @@ function laterTask(task, pair, trial) {
       assert(!passed && i.changes === 0 && i.firstWriteMs === null)
       return { ...attempt, delivered: false }
     }
-    const tests = generated(s)
+    const tests = generated(s, cases.PO)
     assert.match(a.patch.sha256, /^[a-f0-9]{64}$/)
     assert(i.firstWriteMs > 0 && i.firstWriteMs <= i.elapsedToStatusMs)
     assert(
@@ -325,7 +372,8 @@ function laterTask(task, pair, trial) {
     verifyUsage(r.records, calls, r.peakCny)
     assert.equal(r.unsettledCny ?? r.reservedCny, 0)
     assert(r.delivery === false && !r.submission && !r.revisionProposed)
-    const tests = generated(s)
+    const tests = generated(s, cases[id === 'last' ? 'last' : 'diagnostic' + id])
+    assert.equal(tests.setupErrors, errors.typeErrors)
     assert.equal(tests.failedOnOriginal, errors.typeErrors + errors.assertions)
     assert(errors.typeErrors > 0 && !tests.effective)
     assert([s.after, s.again, s.correct].every(check))
@@ -345,7 +393,7 @@ function laterTask(task, pair, trial) {
       peakCny: r.peakCny,
       operatorResumes: r.operatorResumes,
       draftPassed: draft(s),
-      setupErrors: errors.typeErrors,
+      ...tests,
       delivered: false,
     }
   }
@@ -382,7 +430,41 @@ function laterTask(task, pair, trial) {
   return { first, continuation, diagnostics, withheld }
 }
 
-export function summarizeFlash({ native, open, retry, task, pair, final }) {
+// GA and GB labels are local to each round. Verify the archived first-run
+// observations in the adapter comparison before adding any later calls.
+function separateRounds(native, open, retry, first) {
+  const finished = Math.max(...native.trials.map((r) => Date.parse(r.startedAt) + r.elapsedMs))
+  assert(retry.trials.every((r) => Date.parse(r.startedAt) > finished))
+  const witnesses = unique(
+    Object.values(open.native).flat(),
+    first.map((r) => r.id),
+    'label',
+  )
+  first.forEach((r, i) => {
+    const w = witnesses[i]
+    assert.equal(w.attempts, r.calls)
+    assert.equal(w.upperCny, r.peakCny)
+    assert.equal(w.elapsedMs, r.elapsedMs)
+    assert.equal(w.firstWriteMs, r.firstWriteMs)
+    assert.equal(w.submitted, r.delivered)
+    assert.equal(w.reproduces, r.failedOnOriginal ?? null)
+  })
+  const cost = round(native.totals.upperCny + retry.totals.upperCny)
+  assert.equal(cost, retry.method.accountedWithPrecedingGroupPeakCny)
+  assert.equal(round(cost + open.totals.upperCny), open.totals.accountedWithPrecedingGroupsCny)
+}
+
+function reconcile(trials, totals) {
+  assert.equal(
+    sum(trials, (t) => t.calls),
+    totals.calls ?? totals.attempts,
+  )
+  assert.equal(round(sum(trials, (t) => t.peakCny)), totals.upperCny)
+  assert.equal(totals.reservedCny ?? totals.heldCny, 0)
+  assert.equal(trials.filter((t) => t.delivered).length, totals.completed ?? totals.eligible)
+}
+
+export function summarizeFlash({ native, open, retry, task, pair, final, cases }) {
   for (const protocol of [native.method, open.protocol, retry.method]) {
     assert.equal(protocol.sentModel, alias)
     assert.equal(protocol.responseAlias, alias)
@@ -404,24 +486,30 @@ export function summarizeFlash({ native, open, retry, task, pair, final }) {
     sameTask(native.tasks[id], open.tasks[id])
     assert.equal(open.tasks[id].originalNativeLockSha256, native.tasks[id].preRunLockSha256)
     assert.equal(open.tasks[id].timing, native.tasks[id].timing)
-    anchors[id] = suite(native.trials.find((t) => t.task === id).beforeApproval.combined)
+    anchors[id] = native.trials.find((t) => t.task === id).beforeApproval
   }
   sameTask(native.tasks.G, retry.tasks.G)
   assert.deepEqual(native.versions.B, retry.versions.A)
+  assert.equal(native.tasks.G.preRunLockSha256, retry.compareTo.previousLock)
+  const positions = open.regressionSets.trials
   const nativeRows = unique(native.trials, ['HA', 'TA', 'GA', 'HB', 'TB', 'GB']).map((t) =>
-    initial(t, anchors[t.id[0]]),
+    initial(t, anchors[t.id[0]], positions[t.id]),
   )
-  const oc = unique(open.runs, ['HO', 'TO', 'GO']).map((t) => initial(t, anchors[t.id[0]], true))
+  const oc = unique(open.runs, ['HO', 'TO', 'GO']).map((t) => initial(t, anchors[t.id[0]], positions[t.id], true))
   const first = [
     group('Native A', nativeRows.slice(0, 3), fresh, native.versions.A.commit),
     group('Native B', nativeRows.slice(3), fresh, native.versions.B.commit),
     group('OpenCode', oc, fresh, open.build, open.protocol.opencode),
   ]
   const repeat = unique(retry.trials, ['GA', 'GB']).map((t) => ({
-    ...initial(t, anchors.G),
+    ...initial(t, anchors.G, cases['retry' + t.id]),
     commit: retry.versions[t.release].commit,
   }))
-  const deferred = laterTask(task, pair, final.trial)
+  separateRounds(native, open, retry, nativeRows)
+  reconcile(nativeRows, native.totals)
+  reconcile(oc, open.totals)
+  reconcile(repeat, retry.totals)
+  const deferred = laterTask(task, pair, final.trial, cases)
   assert.equal(deferred.first[2].opencode, open.protocol.opencode)
   assert.equal(deferred.first[0].commit, native.versions.A.commit)
   const rows = [...first, ...repeat, ...deferred.first, ...deferred.diagnostics]

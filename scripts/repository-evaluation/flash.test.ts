@@ -89,7 +89,56 @@ describe('Flash delivery report', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+  it('shows the distinction between failing an invalid test and finding a real mutant', () => {
+    const { deferred, repeat } = summarizeFlash(archives)
+    expect(deferred.diagnostics.map((r) => [r.effective, r.detected, r.variants])).toEqual(
+      Array(3).fill([false, 3, 4]),
+    )
+    expect(deferred.first[2].failedCases).toEqual([1, 2, 3, 6])
+    expect(repeat[1].failedCases).toEqual([1, 2, 4, 5])
+  })
   it.each([
+    [
+      'reused timestamp across rounds',
+      (d) =>
+        (d.retry.trials.find((x) => x.id === 'GA').startedAt = d.native.trials.find(
+          (x) => x.id === 'GA',
+        ).startedAt),
+    ],
+    ['different first-round witness', (d) => d.open.native.G[0].attempts++],
+    ['different P rerun failure', (d) => (d.cases.PO.failures.original = [2, 3, 4, 5])],
+    ['a type error on a passing case', (d) => (d.cases.last.typeErrors = { before: [2], original: [2] })],
+    ['hidden setup error', (d) => delete d.cases.diagnosticPB.typeErrors],
+    ['different identities of setup errors', (d) => (d.cases.last.typeErrors.original = [1])],
+    ['missing retry evidence', (d) => delete d.cases.retryGB],
+    ['contradictory third-party charge', (d) => d.open.totals.accountedWithPrecedingGroupsCny++],
+    [
+      'a repeat charged as the first try',
+      (d) => {
+        const i = d.native.trials.findIndex((x) => x.id === 'GB')
+        d.native.trials[i] = d.retry.trials.find((x) => x.id === 'GB')
+      },
+    ],
+    [
+      'different failed cases at the same pass rate',
+      (d) => (d.open.regressionSets.trials.HO.failures.original = [2, 3]),
+    ],
+    ['partial match between original failures', (d) => d.open.regressionSets.trials.HB.failures.both.pop()],
+    ['missing control', (d) => d.open.regressionSets.trials.TA.failures.after.push(1)],
+    ['renamed test', (d) => (d.open.regressionSets.trials.TO.suite = 'f'.repeat(64))],
+    ['out-of-range case number', (d) => (d.open.regressionSets.trials.HO.failures.wrongRule = [99])],
+    ['duplicated case number', (d) => (d.open.regressionSets.trials.TB.failures.wrongRule = [3, 3])],
+    [
+      'smaller caller set',
+      (d) => {
+        const b = d.open.runs[0].behavior.caller
+        b.passed = b.total = 1
+      },
+    ],
+    ['changed held probes', (d) => (d.open.runs[0].behavior.held.suiteSha256 = 'b'.repeat(64))],
+    ['changed lock', (d) => (d.retry.compareTo.previousLock = 'e'.repeat(64))],
+    ['overlapping Native accounting', (d) => d.retry.totals.calls++],
+    ['missing original charges', (d) => d.open.totals.upperCny--],
     ['mixed engine', (d) => (d.task.actors[2].opencode = 'other')],
     ['missing sample label', (d) => (d.native.trials[0].task = 'G')],
     ['unreviewed resume', (d) => d.task.continued.manualEdits++],
