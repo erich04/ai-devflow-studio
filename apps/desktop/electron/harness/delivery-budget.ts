@@ -118,23 +118,32 @@ export function planDelivery(session: NativeCodingSession, scope: NativeCodingSe
   return { remainingTokens, remainingUsd, prices, advice, steps: clock.steps, local, pendingSettlement }
 }
 
+function affordableOutput(plan: ReturnType<typeof planDelivery>, inputBound: number, turns: 1 | 2) {
+  const { remainingTokens, remainingUsd, prices } = plan
+  if (remainingTokens === null) return
+  const tokens = remainingTokens / turns - inputBound
+  if (plan.local) return Math.floor(tokens)
+  if (!prices || remainingUsd === null) return
+  const cost =
+    ((remainingUsd * 1e6) / turns - inputBound * prices.cacheMissInputUsdPerMillion) / prices.outputUsdPerMillion
+  return Math.floor(Math.min(tokens, cost))
+}
+
+// An optional increase needs room for a second call of equal size. Unlike
+// ordinary dispatch, neither a one-turn fallback nor a minimum is appropriate.
+export function pairedOutputLimit(plan: ReturnType<typeof planDelivery>, wire: string) {
+  if (plan.local || plan.steps < 2 || plan.pendingSettlement || (plan.advice && plan.advice.estimatedCalls < 2)) return
+  return affordableOutput(plan, requestInputTokenBound(wire), 2)
+}
+
 // Keep room for a subsequent submission when the same wire size would fit
 // twice. This can only lower the requested output; never change a grant or
 // pretend that an unaffordable minimum has been admitted.
 export function fitCodingOutput(plan: ReturnType<typeof planDelivery>, inputBound: number, requested: number) {
-  const { remainingTokens, remainingUsd, prices } = plan
-  if (remainingTokens === null) return requested
-  const output = (turns: number) => {
-    const tokens = remainingTokens / turns - inputBound
-    if (plan.local) return Math.floor(tokens)
-    if (!prices || remainingUsd === null) return requested
-    const cost =
-      ((remainingUsd * 1e6) / turns - inputBound * prices.cacheMissInputUsdPerMillion) / prices.outputUsdPerMillion
-    return Math.floor(Math.min(tokens, cost))
-  }
   const minimum = Math.min(2048, requested)
-  const share = plan.steps > 1 && output(2) >= minimum ? output(2) : output(1)
-  return Math.min(requested, Math.max(minimum, share))
+  const pair = plan.steps > 1 ? affordableOutput(plan, inputBound, 2) : undefined
+  const share = pair !== undefined && pair >= minimum ? pair : affordableOutput(plan, inputBound, 1)
+  return share === undefined ? requested : Math.min(requested, Math.max(minimum, share))
 }
 
 export function fitWireOutput(plan: ReturnType<typeof planDelivery>, serialized: string, requested: number) {

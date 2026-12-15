@@ -10,6 +10,7 @@ import { deferCodingSummary, preserveCodingResults, warmCodingPrefix } from './h
 import { focusSearchTurn } from './harness/search-turn'
 import { planDelivery, fitWireOutput } from './harness/delivery-budget'
 import { expandedAuthorRequest } from './harness/author-output'
+import { recoverToolOutput } from './harness/tool-output'
 import { pendingCodingPermission } from './harness/permissions'
 import { checkFastBatch, codingPolicy, codingTurn, fastBoundary, fastRound, fastSubmission } from './harness/policy'
 import { editOutcome, fileEditGroup, isObservation, recordCodingProgress, rereadsUnchangedEdit } from './harness/progress'
@@ -580,10 +581,18 @@ export class NativeCodingLoop {
           request.maxOutputTokens = expanded.maxOutputTokens
           request.systemPrompt = expanded.systemPrompt
         }
+        let local = context.local
         let serialized = expanded?.serialized ?? provider.serializeNativeRequest(request)
         if (session.taskBudget && !planning && !context.compact) {
           const output = fitWireOutput(delivery, serialized, request.maxOutputTokens)
-          if (output < request.maxOutputTokens) {
+          const recovery = !local && recoverToolOutput(session, provider, request, delivery, output, this.host.tools.definitions)
+          if (recovery) {
+            request.maxOutputTokens = recovery.maxOutputTokens
+            request.messages = recovery.messages
+            request.tools = recovery.tools
+            local = recovery.local
+            serialized = recovery.serialized
+          } else if (output < request.maxOutputTokens) {
             request.maxOutputTokens = output
             serialized = provider.serializeNativeRequest(request)
           }
@@ -593,8 +602,8 @@ export class NativeCodingLoop {
         const capacity = codingRequestBudget(provider, request, serialized)
         assertCodingCapacity(capacity)
         provider.validateNativeRequest?.(request)
-        if (context.local) {
-          const projection = codingProjection(session, context.local, attemptId)
+        if (local) {
+          const projection = codingProjection(session, local, attemptId)
           session = await this.change(id, draft => {
             if (draft.compactions.length !== session.compactions.length || draft.transcript.length !== session.transcript.length)
               throw new Error('Coding transport projection changed')
@@ -837,6 +846,7 @@ export class NativeCodingLoop {
             }
             if (writing && retry) { attempt.retry = retry; return }
             if (writing && failure.kind === 'invalid_batch') {
+              if (stoppedBeforeTools && !unsent && !attempt.unbilledResponse) attempt.toolOutputTruncated = true
               // The rejected reply is not history. Tell the model why once; a second invalid batch in a row pauses.
               draft.invalidToolBatches = (draft.invalidToolBatches ?? 0) + 1
               if (draft.invalidToolBatches >= 2) { draft.status = 'paused'; draft.pauseReason = stoppedBeforeTools ? 'output_length' : 'invalid_tool_batch' }
