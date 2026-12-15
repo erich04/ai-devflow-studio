@@ -98,3 +98,38 @@ it('preserves balanced backtick spans in JS regex arguments, not paths, quoted s
   expect(guarded.redacted).toBe(true)
   expect(JSON.stringify(guarded.value)).not.toContain(token)
 })
+
+it('preserves complete Unicode pattern declarations without treating paths as expressions', () => {
+  const quoteSet = '[\x60\'"]'
+  const safe = [
+    'const list = /[，,]+|(?:and|or)/gu',
+    '  const heading = /^(?:ask|offer)\\s*$/iu;',
+    'const names = /^' + quoteSet + '?[\\w./-]+\\.[\\w-]+' + quoteSet + '?$/iu',
+    'const answer = /^(?:yes|no|okay)$/u',
+  ].join('\n')
+  const read = { path: 'lexer.ts', hash, content: safe }
+  expect(redactSourceRead(read)).toEqual({ value: read, redacted: false })
+  expect(redactSensitiveValue(read).redacted).toBe(true)
+  for (const content of [
+    'const value = "/^[cache]/u"',
+    '// const value = /[cache]/u',
+    'const p = /[cache]/Users/person/private',
+    'const scan = /[cache]/u/private',
+    'const scan = /[cache]/u; // /home/user',
+    'const scan = /[a-z/Users/example/name]/u',
+    'let scan = /[private]/u',
+    'const scan = /[private]/g',
+    'const scan = /[private]/u + x',
+    'const scan = /^\x60/Users/example/name\x60$/u',
+    'const scan = /^"quoted"$/u',
+    "const scan = /^'quoted'$/u",
+    'const scan = /^' + 'z'.repeat(1100) + '$/u',
+  ]) {
+    const result = redactSourceRead({ ...read, content })
+    expect(result.redacted, content).toBe(true)
+  }
+  const token = 'sk-' + 'd'.repeat(32)
+  const clean = redactSourceRead({ ...read, content: 'const pattern = /^' + token + '$/u' })
+  expect(JSON.stringify(clean)).not.toContain(token)
+  expect(clean.redacted).toBe(true)
+})
