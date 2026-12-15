@@ -369,6 +369,14 @@ it('uses the saved Node entry point in a project whose test path also contains t
     const plan = await independentCheckRequest(session, workspace)
     expect(plan.source.adapter).toBeUndefined()
     expect(plan.source.nodeBaseline).toBe(true)
+    const criteria: typeof session.acceptance = [{
+      id: 'search', text: '优先相关性，同分时按日期排序。', sourceRef: 'approved@v1', objectiveVersion: 1,
+      confirmation: 'approved_source', resolution: 'unresolved',
+    }]
+    const ordering = await independentCheckRequest({ ...session, acceptance: criteria }, workspace)
+    expect(ordering.source.criteria).toHaveLength(1)
+    expect(ordering.request.messages[0]?.content).toContain('reverse only the secondary order')
+    expect(plan.request.messages[0]?.content).not.toContain('reverse only the secondary order')
     expect((await f.get()).snapshot.independentVerification?.sandboxNodeChecks).toBe(true)
   } finally {
     await f.executor.shutdown()

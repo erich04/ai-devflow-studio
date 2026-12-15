@@ -529,7 +529,9 @@ it('shows the exact comparison result on this revision while keeping approval se
 })
 
 
-it.each([[1, undefined], [2, undefined], [1, 2], [2, 3]] as const)('explains the selected syntax location (%i repeats, %s pending files)', async (repeats, pendingFiles) => {
+it.each([
+  [1, undefined, 1128], [2, undefined, 1128], [1, 2, 1128], [2, 3, 1128], [1, undefined, 'invalid_regexp'],
+] as const)('explains the selected syntax location (%i repeats, %s pending files, %s)', async (repeats, pendingFiles, code) => {
   const snapshot: CodingHarnessSnapshot = {
     protocolVersion: 2,
     codingRunId: 'coding',
@@ -547,7 +549,7 @@ it.each([[1, undefined], [2, undefined], [1, 2], [2, 3]] as const)('explains the
       reads: 2,
       changedFiles: pendingFiles ?? 1,
       risks: 0,
-      syntax: { path: 'src/dom.js', line: 267, column: 1, code: 1128, repeats, ...(pendingFiles && { pendingFiles }) },
+      syntax: { path: 'src/dom.js', line: 267, column: 1, code, repeats, ...(pendingFiles && { pendingFiles }) },
     },
     cost: { inputTokens: 0, outputTokens: 0, costUsd: 0, unknownAttempts: 0, pendingSettlements: 0 },
   }
@@ -555,7 +557,8 @@ it.each([[1, undefined], [2, undefined], [1, 2], [2, 3]] as const)('explains the
   const diagnostic = await screen.findByLabelText('写入时的语法诊断')
   expect(diagnostic.textContent).toContain('src/dom.js')
   expect(diagnostic.textContent).toContain('第 267 行第 1 列')
-  expect(diagnostic.textContent).toContain('TS1128')
+  expect(diagnostic.textContent).toContain(code === 'invalid_regexp' ? '正则表达式无效' : 'TS1128')
+  expect(diagnostic.textContent).not.toContain('TSinvalid_regexp')
   expect(diagnostic.textContent?.includes('连续 2 次')).toBe(repeats === 2)
   if (pendingFiles) {
     expect(diagnostic).toHaveTextContent(`还有 ${pendingFiles} 个文件存在语法错误`)

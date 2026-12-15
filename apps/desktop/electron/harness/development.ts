@@ -21,7 +21,11 @@ function errorKind(value: string): DevelopmentFailure | undefined {
   if (value.startsWith('failed_current_check')) return 'command'
 }
 
-function omissionHint({ path, line, column, omission }: SyntaxLocation, rethink?: string, correction?: string) {
+function syntaxAdvice({ path, line, column, code, omission }: SyntaxLocation, rethink?: string, correction?: string) {
+  if (code === 'invalid_regexp')
+    return (rethink ? rethink + ' ' : '') + 'The host could not compile a regular expression literal at ' +
+      redactSensitiveText(path).value + ':' + line + ':' + column +
+      '. Check the escapes, character classes and flags against the original. Preserve the intended matches. Run the saved tests.'
   if (!omission) return
   const name = { ')': 'closing parenthesis', ']': 'closing bracket', '}': 'closing brace' }[omission]
   const evidence = 'An in-memory parse succeeded after removing just one ' + name + " '" + omission + "' at " +
@@ -145,8 +149,8 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const counterexamples = relevantProbes(session)
   const callerAdvice = failure === 'assertion' && latestCheck && latestCheck.index > issueIndex
     ? failedTestAdvice(session,receipts,latestCheck,latestEdit) : undefined
-  const omission = failure === 'syntax' && outstanding
-    ? omissionHint(outstanding.location, suggested.next === 'replan' ? suggested.action : undefined,
+  const syntaxAction = failure === 'syntax' && outstanding
+    ? syntaxAdvice(outstanding.location, suggested.next === 'replan' ? suggested.action : undefined,
         diagnosticAdvice(session, receipts[latestEdit], outstanding.location.path))
     : undefined
   const failedEdit = receipts[issueIndex]
@@ -155,7 +159,7 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const method = failure === 'duplicate_implementation' && conflict
     ? { action: suggested.action + ' Check ' + redactSensitiveText(conflict.path).value + ':' + conflict.first + ' and ' + conflict.second + '.' }
     : undefined
-  return { ...suggested, ...method, ...(omission && { action: omission }), ...(repeatedContext && {
+  return { ...suggested, ...method, ...(syntaxAction && { action: syntaxAction }), ...(repeatedContext && {
     action: suggested.action + ' Read just the intended lines with read_ranges. Once verified, for one visible unique range use apply_patch with before="" and beforeRange={startLine,limit}, the current expectedHash and after. Keep all other lines. Never replace the whole file with a fragment.',
   }), ...(missingImport && { action: missingImport.action }), ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(callerAdvice && { action: callerAdvice + ' ' + (newFailure?.action ?? suggested.action) }), ...(outstanding && { syntax: {
       ...outstanding.location, repeats: outstanding.repeats,

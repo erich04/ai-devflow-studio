@@ -20,7 +20,7 @@ import { validateMemoryCitations } from './project-memory-feedback'
 import { unfinishedPlanWork } from './harness/plan'
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { extendedTestPlan } from './harness/extra-tests'
+import { extendedTestPlan, testSelection } from './harness/extra-tests'
 import { privateCodingInput, excludedCodingInput } from './harness/input-policy'
 import { createAgentRuntime, resumeAgentRuntime, requestAgentAction, validateNativeToolValue, redactSensitiveValue, type AgentRuntimeScope, type NativeToolDefinition, type NativeToolJsonSchema } from '@ai-devflow/shared'
 import { createNativeToolRegistry, digestNativeToolValue, NativeToolExecutionError, type NativeToolRegistration } from './native-tool-registry'
@@ -231,12 +231,13 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       else await workspace.write(edit.path, edit.encoding === 'base64' ? Buffer.from(edit.content!, 'base64') : edit.content!, edit.beforeHash, edit.mode)
     }
     const reviews = []
+    const nodeLiterals = testSelection(owner?.binding?.context.project.testCommand ?? '')?.runner === 'node'
     for (const edit of effect.edits) {
       if (edit.afterHash === null) continue
       const bytes = edit.encoding === 'base64' ? Buffer.from(edit.content!, 'base64') : Buffer.from(edit.content!)
       const before = workspace.identity.base.files.find(file => file.path === edit.path)
       reviews.push(await reviewCodingChange(edit.path, bytes, edit.afterHash, before,
-        hash => workspace.blob(hash).catch(() => undefined)))
+        hash => workspace.blob(hash).catch(() => undefined), nodeLiterals))
     }
     const sourceDiagnostics = reviews.flatMap(r => r.syntax ? [r.syntax] : [])
     const duplicateMethods = reviews.flatMap(r => r.duplicate ? [r.duplicate] : [])
@@ -263,7 +264,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       ? edit.path.endsWith('.mjs')
         ? await testUsage({ path: edit.path, content: edit.content, afterHash: nextPatch.hash }, owner, workspace, current, readable, signal)
         : await isolatedTypes(edit.path, edit.content, nextPatch.hash, workspace.identity.base.files.find(f => f.path === edit.path),
-          hash => workspace.blob(hash), signal)
+          hash => workspace.blob(hash), signal, owner)
       : undefined
     function testPatch() {
       if (!nextPatch || !edit?.content || host.child || !host.includeNewTests ||

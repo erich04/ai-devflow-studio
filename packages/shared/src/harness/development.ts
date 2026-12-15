@@ -44,7 +44,7 @@ export function decideDevelopment(facts: DevelopmentFacts): { next: DevelopmentS
 }
 
 export type RequirementProbe = {
-  risk: 'incompatible' | 'target_removed' | 'filtered_total' | 'stale_result' | 'boundary' | 'unspecified'
+  risk: 'incompatible' | 'target_removed' | 'filtered_total' | 'stale_result' | 'tie_break' | 'boundary' | 'unspecified'
   sources: number[]
   example: string
 }
@@ -79,6 +79,9 @@ export function challengeRequirements(source: readonly string[]): RequirementPro
     'Use a view hiding one item. Compare the rendered total before and after filtering against the intended population.')
   probe('stale_result', /异步|请求|搜索|加载|并发|\b(?:async|request|fetch|search|concurrent)/iu, /结果|列表|覆盖|取消|刷新|更新|搜索|\b(?:result|update|cancel|refresh|search)/iu,
     'Start A, then B. Complete B first, then resolve or reject A. Which value and loading state remain visible?')
+  probe('tie_break',
+    /\b(?:break(?:ing)?\s+(?:the\s+)?ties?\s+(?:by|using|with)|(?:as\s+(?:a|the)\s+)?tie[- ]breaker|ties?\s+(?:are\s+)?(?:broken|resolved)\s+(?:by|using|with))\b|(?:同分|平分|平局|并列|相同|相等)(?:时|的情况下|则)[，, ]*(?:再|优先|按|根据|比较|选|以)/iu, undefined,
+    'Tie the primary values. Keep the same identifiers and reverse only the secondary order. Does the winner switch? Then change only the primary value so the two rules disagree. Check which one wins.')
   probe('boundary', /限额|上限|最[大小]|字节|长度|超时|\b(?:limit|maximum|minimum|bytes?|timeout)\b/iu, undefined,
     'Compare just below, at, and above the bound. Check units and the outcome on rejection.')
   probe('unspecified', /待定|待确认|尚未确定|\b(?:TBD|undecided)\b/iu, undefined,

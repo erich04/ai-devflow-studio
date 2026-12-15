@@ -541,3 +541,22 @@ it('compares duplicates by class and method instead of exempting a file with a d
   })
   expect(result.files).toContainEqual(expect.objectContaining({ path, hash: codingDigest(fixed) }))
 })
+
+it('does not use this host regexp dialect to veto a non-Node runner', async () => {
+  const path = 'browser.js'
+  const { receipts } = await exercise(
+    'Update the filter in browser.js.',
+    [write('regex', path, String.raw`export const target = /[\"]/u`), propose('submit')],
+    'npm test',
+  )
+  expect(receipts[0]?.result).toMatchObject({ changedPaths: [path] })
+})
+
+it('gives the implementer a discriminating tie test without making it a separate criterion', async () => {
+  const { inputs } = await exercise('Rank products by price, breaking ties by the highest rating.', [
+    write('sort', 'rank.js', 'export const rank = (a, b) => a.price - b.price || b.rating - a.rating'),
+    propose('ready'),
+  ])
+  expect(inputs[0]).toContain('reverse only the secondary order')
+  expect(inputs[0]).not.toContain('submit_independent_checks')
+})

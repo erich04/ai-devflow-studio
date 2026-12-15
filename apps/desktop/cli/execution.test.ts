@@ -919,20 +919,28 @@ it.runIf(process.env.DEVFLOW_TEST_BUILT_CLI === '1')(
 
       // Neither the boot script nor the worker may rely on ancestor node_modules.
       const { Worker } = await import('node:worker_threads')
-      const worker = new Worker(join(standalone, 'type-preview-worker.mjs'), {
-        workerData: {
-          standard: await readFile(join(standalone, 'typescript-es2022.d.ts'), 'utf8'),
-          source: 'export function count(xs: string[]) {return xs[0].length}',
-        },
-        execArgv: [],
-        env: {},
-      })
-      try {
-        const [issues] = await once(worker, 'message')
-        expect(issues).toEqual([{ code: 2532, line: 1, column: 45 }])
-      } finally {
-        await worker.terminate()
+      const standard = await readFile(join(standalone, 'typescript-es2022.d.ts'), 'utf8')
+      async function preview(input: { source: string; baseline?: string; preserveShape?: boolean }) {
+        const worker = new Worker(join(standalone, 'type-preview-worker.mjs'), {
+          workerData: { ...input, standard },
+          execArgv: [],
+          env: {},
+        })
+        try {
+          const [result] = await once(worker, 'message')
+          return result
+        } finally {
+          await worker.terminate()
+        }
       }
+      expect(await preview({ source: 'export function count(xs: string[]) {return xs[0].length}' })).toEqual([
+        { code: 2532, line: 1, column: 45 },
+      ])
+      expect(await preview({
+        source: 'export function order() { return { cost: 1 } }',
+        baseline: 'export function order() { return { item: { cost: 1 } } }',
+        preserveShape: true,
+      })).toEqual({ line: 1, column: 34, added: 1, removed: 1 })
     } finally {
       await rm(folder, { recursive: true, force: true })
     }

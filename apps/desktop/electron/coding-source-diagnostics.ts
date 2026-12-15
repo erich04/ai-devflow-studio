@@ -1,4 +1,5 @@
 import ts from 'typescript'
+import { checkLiterals } from './harness/regexp-literal'
 import { addedBody, duplicateMethods } from './harness/duplicate-methods'
 
 /** Parse only the bytes owned by this edit. Never load project configuration,
@@ -9,18 +10,25 @@ export function codingSourceDiagnostics(path: string, bytes: Buffer, hash: strin
 
 // Reuse the parser's in-memory tree. Structural findings stay separate from
 // syntax and cannot grant a type check, a test pass or delivery.
-function inspect(path: string, bytes: Buffer, hash: string) {
+function inspect(path: string, bytes: Buffer, hash: string, nodeLiterals = false) {
   let groups: ReturnType<typeof duplicateMethods> | undefined
   const typescript = /\.(?:[cm]?ts|tsx)$/iu.test(path) && !/\.d\.[cm]?ts$/iu.test(path)
-  const syntax = parseSource(path, bytes, hash, typescript ? {
+  let literal: ReturnType<typeof checkLiterals>
+  const parsed = parseSource(path, bytes, hash, typescript || nodeLiterals ? {
     before: [() => file => {
-      try { groups = duplicateMethods(file) } catch { /* Optional review cannot suppress parser diagnostics. */ }
+      if (typescript) {
+        try { groups = duplicateMethods(file) } catch { /* Keep independent findings. */ }
+      }
+      if (nodeLiterals) {
+        try { literal = checkLiterals(file) } catch { /* Preserve the parser diagnostics. */ }
+      }
       return file
     }],
   } : undefined)
-  // Keep recoverable declarations from a broken baseline for comparison.
-  // Only a clean current parse can introduce a structural finding.
-  return { syntax, groups }
+  const syntax = parsed?.status === 'no_syntax_errors' && literal
+    ? { ...parsed, parser: 'v8-regexp' as const, status: 'syntax_error', diagnostics: [literal], totalDiagnostics: 1 }
+    : parsed
+  return { syntax, groups, literalsClean: literal === null && parsed?.status === 'no_syntax_errors' }
 }
 
 function finding(report: ReturnType<typeof inspect>, prior?: ReturnType<typeof inspect>) {
@@ -41,19 +49,19 @@ export async function reviewCodingChange(
   path: string, bytes: Buffer, hash: string,
   before: { size: number; hash: string } | undefined,
   load: (hash: string) => Promise<Buffer | undefined>,
+  nodeLiterals = false,
 ) {
-  if (!before) {
-    const report = reviewCodingSource(path, bytes, hash)
-    return { ...report, newSyntaxError: report.syntax?.status === 'syntax_error' }
-  }
-  const current = inspect(path, bytes, hash)
+  const current = inspect(path, bytes, hash, nodeLiterals)
   const syntaxError = current.syntax?.status === 'syntax_error'
+  if (!before) return { syntax: current.syntax, duplicate: finding(current), newSyntaxError: syntaxError }
   const oldBytes = (current.groups?.size || syntaxError) && before.size <= 1024 * 1024 ? await load(before.hash) : undefined
-  const previous = oldBytes ? inspect(path, oldBytes, before.hash) : undefined
+  const previous = oldBytes ? inspect(path, oldBytes, before.hash, nodeLiterals) : undefined
   return {
     syntax: current.syntax,
     duplicate: previous ? finding(current, previous) : undefined,
-    newSyntaxError: syntaxError && !!previous && previous.syntax?.status !== 'syntax_error',
+    newSyntaxError: syntaxError && !!previous && (current.syntax?.parser === 'v8-regexp'
+      ? previous.literalsClean
+      : previous.syntax?.status !== 'syntax_error' || previous.syntax.parser === 'v8-regexp'),
   }
 }
 
