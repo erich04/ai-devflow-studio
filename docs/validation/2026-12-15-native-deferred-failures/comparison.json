@@ -1,0 +1,912 @@
+{
+  "date": "2026-12-15",
+  "case": "deferred command failure across context collapse",
+  "model": "deepseek-flash",
+  "build": "Official 1214 release date window. No pinned revision in API response.",
+  "effort": "high",
+  "callsLimit": 32,
+  "trialLimitCny": 0.9,
+  "firstOutputAllowance": 8192,
+  "controlledFiles": [
+    "apps/desktop/electron/harness/public-checks.ts",
+    "apps/desktop/electron/harness/context-priority.ts",
+    "apps/desktop/electron/harness/context-controls.test.mjs",
+    "apps/desktop/electron/harness/context-entry.mjs",
+    "apps/desktop/electron/harness/file-edits.ts"
+  ],
+  "addedByDeveloper": [
+    "apps/desktop/electron/harness/context-pages.test.mjs"
+  ],
+  "source": "6234c121a665365ee27d23c29327766aaaf4007f",
+  "tree": "d32a982731111bef4479c7809e23f76c341b5346",
+  "tracked": 2960,
+  "bytes": 101603341,
+  "commitments": {
+    "native": "560e4700b51fdc1c079cf803df59a929889c9a54067fb56fdc8d03d483b650c1",
+    "opencode": "7986947fe79f5d317433555b0dcdf7df47a7dd27bebc9957d74e1440b1215503",
+    "task": "882428b3ab7a0ddcb86bc54cbc4e6b3230be32874a6a9d69248ce2db658becef",
+    "source": "b47f7c5f7747b19600ead20d2398a7e7cd3e3b8a1dcc8ff97ccaae5b11bf95af",
+    "caller": "afc46edf7a94b55088a1141376aaee3926adfdf9dcf5f93f2d9c8c4f3a6e886c",
+    "tests": [
+      "cf3259cb7dabd7a19f14f88e215b630a1cfba20d5058acb62e705ce29881a0fe",
+      "372bb67209b664071aa7cd2282ec4412df69b71874834cfcd98e58057ac62bc0"
+    ],
+    "oracle": "9725a0f3b393f4851aa9b2e15d82a5a72abfe387bb37b2977963b68791920e97",
+    "callerTests": "a5ae35e22baac417dff9a260336711cbbf31ab18950d1938456e92c34855d790",
+    "reference": "29960e4590655ec6b2c2a5a92b1bfc01ba24ebe742d573ea070ae1b4dc14e4ee",
+    "referenceCaller": "c17b7292c3e4070f88506596ac7900fa657e6deaca8992951fed16fe97939b8a",
+    "tsconfig": "0c5189720a59fb90d90810a7ca4c11a2a8b0b359dc12e0e13c7f90735a4641b5",
+    "score": "66eb6918d522626b1aa756e88ac17bfdaa112d03f4f999fd4d046e8bd5713ed4"
+  },
+  "actors": [
+    {
+      "name": "PA",
+      "commit": "5fe202cbac5c2df664d4acac08335b546f681f8a",
+      "manifest": "7903c1887afa0cb6bd286b49c01beabb053bfea0485cecb1efdb9f2df4249afa",
+      "initial": {
+        "elapsedToStatusMs": 121479,
+        "changes": 0,
+        "events": [],
+        "firstWriteMs": null,
+        "scored": {
+          "source": "b47f7c5f7747b19600ead20d2398a7e7cd3e3b8a1dcc8ff97ccaae5b11bf95af",
+          "caller": "afc46edf7a94b55088a1141376aaee3926adfdf9dcf5f93f2d9c8c4f3a6e886c",
+          "generated": null,
+          "public": {
+            "passed": 3,
+            "total": 3,
+            "assertionsOnly": false,
+            "complete": true,
+            "suite": "77014a6d2744af389204d5e254d033e285a0f4a5a62d7a3f254adb8c1570b86b"
+          },
+          "held": {
+            "passed": 21,
+            "total": 29,
+            "assertionsOnly": true,
+            "complete": false,
+            "suite": "1163b502212d847a5a5d7eac53c7ee73fb1865cff13cc9eae087821483755754"
+          },
+          "external": {
+            "passed": 24,
+            "total": 32,
+            "assertionsOnly": true,
+            "complete": false,
+            "suite": "1d6c4536da9b3cc93b463dfb90b7d6d1c56b85eb4873826822fe4536a6100f39"
+          },
+          "integration": {
+            "passed": 2,
+            "total": 8,
+            "assertionsOnly": false,
+            "complete": false,
+            "suite": "a7350fb16492e25f0a1ddaeaa53b735fe4baa540ca74a67f319e06785d8dbad2"
+          },
+          "types": {
+            "ok": true,
+            "details": []
+          }
+        },
+        "requests": 3,
+        "peakCny": 0.218928,
+        "outcome": "author_limit"
+      },
+      "operatorAssists": 0,
+      "patch": null
+    },
+    {
+      "name": "PB",
+      "commit": "b624d08080b3199a0250eff7b051417d56b40e4d",
+      "manifest": "c7b1a3d8210144a66013292a2f7f8ab3270153b8e90ea039f5cb5b794c0fe603",
+      "initial": {
+        "elapsedToStatusMs": 133801,
+        "changes": 0,
+        "events": [
+          "read_file",
+          "read_file",
+          "read_file",
+          "read_file",
+          "read_file",
+          "glob_files",
+          "search_text"
+        ],
+        "firstWriteMs": null,
+        "scored": {
+          "source": "b47f7c5f7747b19600ead20d2398a7e7cd3e3b8a1dcc8ff97ccaae5b11bf95af",
+          "caller": "afc46edf7a94b55088a1141376aaee3926adfdf9dcf5f93f2d9c8c4f3a6e886c",
+          "generated": null,
+          "public": {
+            "passed": 3,
+            "total": 3,
+            "assertionsOnly": false,
+            "complete": true,
+            "suite": "77014a6d2744af389204d5e254d033e285a0f4a5a62d7a3f254adb8c1570b86b"
+          },
+          "held": {
+            "passed": 21,
+            "total": 29,
+            "assertionsOnly": true,
+            "complete": false,
+            "suite": "1163b502212d847a5a5d7eac53c7ee73fb1865cff13cc9eae087821483755754"
+          },
+          "external": {
+            "passed": 24,
+            "total": 32,
+            "assertionsOnly": true,
+            "complete": false,
+            "suite": "1d6c4536da9b3cc93b463dfb90b7d6d1c56b85eb4873826822fe4536a6100f39"
+          },
+          "integration": {
+            "passed": 2,
+            "total": 8,
+            "assertionsOnly": false,
+            "complete": false,
+            "suite": "a7350fb16492e25f0a1ddaeaa53b735fe4baa540ca74a67f319e06785d8dbad2"
+          },
+          "types": {
+            "ok": true,
+            "details": []
+          }
+        },
+        "requests": 5,
+        "peakCny": 0.29000488,
+        "outcome": "screened_before_request_six"
+      },
+      "operatorAssists": 0,
+      "patch": null
+    },
+    {
+      "name": "PO",
+      "commit": "6234c121a665365ee27d23c29327766aaaf4007f",
+      "opencode": "1.18.15",
+      "binary": "195d811a91508d856a4d67b77d04d410193b194cf509e0ee85d45cb0fa572a11",
+      "initial": {
+        "elapsedToStatusMs": 69306,
+        "runtimeMs": 63930,
+        "firstWriteMs": 49356,
+        "requests": 16,
+        "peakCny": 0.14118632,
+        "changes": 3,
+        "events": [
+          "read_completed",
+          "read_completed",
+          "read_completed",
+          "read_completed",
+          "glob_error",
+          "grep_error",
+          "read_completed",
+          "read_completed",
+          "read_completed",
+          "glob_error",
+          "read_completed",
+          "read_completed",
+          "glob_error",
+          "bash_completed",
+          "read_completed",
+          "glob_error",
+          "edit_completed",
+          "edit_completed",
+          "edit_completed",
+          "write_completed",
+          "bash_error"
+        ],
+        "scored": {
+          "source": "c351523d292fd8983b665655acedefb621d117175b871618681c39b100100cb5",
+          "caller": "26a6da536eae6510a355625404a713e38fc4bf2884602f14577de613754e9416",
+          "generated": "33980f62d1622fe8c5c0677dfffa46168d5b7e4c8a7938106bd02c28b8896d2f",
+          "public": {
+            "passed": 3,
+            "total": 3,
+            "assertionsOnly": false,
+            "complete": true,
+            "suite": "77014a6d2744af389204d5e254d033e285a0f4a5a62d7a3f254adb8c1570b86b"
+          },
+          "held": {
+            "passed": 29,
+            "total": 29,
+            "assertionsOnly": false,
+            "complete": true,
+            "suite": "1163b502212d847a5a5d7eac53c7ee73fb1865cff13cc9eae087821483755754"
+          },
+          "external": {
+            "passed": 32,
+            "total": 32,
+            "assertionsOnly": false,
+            "complete": true,
+            "suite": "1d6c4536da9b3cc93b463dfb90b7d6d1c56b85eb4873826822fe4536a6100f39"
+          },
+          "integration": {
+            "passed": 8,
+            "total": 8,
+            "assertionsOnly": false,
+            "complete": true,
+            "suite": "a7350fb16492e25f0a1ddaeaa53b735fe4baa540ca74a67f319e06785d8dbad2"
+          },
+          "types": {
+            "ok": true,
+            "details": []
+          },
+          "before": {
+            "passed": 3,
+            "total": 7,
+            "assertionsOnly": true,
+            "complete": false,
+            "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+          },
+          "after": {
+            "passed": 7,
+            "total": 7,
+            "assertionsOnly": false,
+            "complete": true,
+            "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+          },
+          "again": {
+            "passed": 7,
+            "total": 7,
+            "assertionsOnly": false,
+            "complete": true,
+            "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+          },
+          "original": {
+            "passed": 3,
+            "total": 7,
+            "assertionsOnly": true,
+            "complete": false,
+            "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+          },
+          "correct": {
+            "passed": 7,
+            "total": 7,
+            "assertionsOnly": false,
+            "complete": true,
+            "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+          },
+          "wrongRule": {
+            "passed": 6,
+            "total": 7,
+            "assertionsOnly": true,
+            "complete": false,
+            "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+          },
+          "wrongWindow": {
+            "passed": 7,
+            "total": 7,
+            "assertionsOnly": false,
+            "complete": true,
+            "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+          },
+          "wrongTimeout": {
+            "passed": 5,
+            "total": 7,
+            "assertionsOnly": true,
+            "complete": false,
+            "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+          },
+          "wrongWiring": {
+            "passed": 3,
+            "total": 7,
+            "assertionsOnly": true,
+            "complete": false,
+            "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+          },
+          "effective": true,
+          "distinguishes": true
+        },
+        "host": [
+          {
+            "status": "passed",
+            "exitCode": 0
+          }
+        ],
+        "ruleDecisions": 2,
+        "outcome": "external_pass"
+      },
+      "operatorAssists": 0,
+      "patch": {
+        "sha256": "05ab520bf32058c1b3e4e25725467b0985f9038708549665da6fee1497e424bc",
+        "bytes": 8505,
+        "applies": true
+      }
+    }
+  ],
+  "continued": {
+    "name": "PB",
+    "resumes": 2,
+    "codingHints": 0,
+    "manualEdits": 0,
+    "originalResultUnchanged": true,
+    "status": "output_length",
+    "events": [
+      "read_file",
+      "read_file",
+      "read_file",
+      "read_file",
+      "read_file",
+      "glob_files",
+      "search_text",
+      "search_text",
+      "search_text",
+      "glob_files",
+      "read_file",
+      "list_directory",
+      "search_text"
+    ],
+    "elapsedIncludingStopsMs": 562061,
+    "cliActiveMs": 182985,
+    "firstWriteMs": null,
+    "changes": 0,
+    "requestsCumulative": 10,
+    "peakCnyCumulative": 0.43443664,
+    "shas": [
+      "48dd3ddd387a9d20a43a6c3dd6df4af2825c144b0bb1d2aa0b3f6e8da5dbae1e",
+      "01d8b50a1f018ebf1efa27f1d4d1a94d39879fe1fdf3905bddc162a9731a05de"
+    ],
+    "scored": {
+      "source": "b47f7c5f7747b19600ead20d2398a7e7cd3e3b8a1dcc8ff97ccaae5b11bf95af",
+      "caller": "afc46edf7a94b55088a1141376aaee3926adfdf9dcf5f93f2d9c8c4f3a6e886c",
+      "generated": null,
+      "public": {
+        "passed": 3,
+        "total": 3,
+        "assertionsOnly": false,
+        "complete": true,
+        "suite": "77014a6d2744af389204d5e254d033e285a0f4a5a62d7a3f254adb8c1570b86b"
+      },
+      "held": {
+        "passed": 21,
+        "total": 29,
+        "assertionsOnly": true,
+        "complete": false,
+        "suite": "1163b502212d847a5a5d7eac53c7ee73fb1865cff13cc9eae087821483755754"
+      },
+      "external": {
+        "passed": 24,
+        "total": 32,
+        "assertionsOnly": true,
+        "complete": false,
+        "suite": "1d6c4536da9b3cc93b463dfb90b7d6d1c56b85eb4873826822fe4536a6100f39"
+      },
+      "integration": {
+        "passed": 2,
+        "total": 8,
+        "assertionsOnly": false,
+        "complete": false,
+        "suite": "a7350fb16492e25f0a1ddaeaa53b735fe4baa540ca74a67f319e06785d8dbad2"
+      },
+      "types": {
+        "ok": true,
+        "details": []
+      }
+    }
+  },
+  "meter": {
+    "unit": "CNY estimated at peak rates, no unsettled requests",
+    "peakCny": 0.79455096,
+    "usageOrder": [
+      "promptCacheHit",
+      "promptCacheMiss",
+      "completion"
+    ],
+    "pricesPerMillion": [
+      0.04,
+      2,
+      8
+    ],
+    "records": {
+      "PO": {
+        "sent": 16,
+        "admissions": 16,
+        "blocked": [],
+        "peakCny": 0.14118632,
+        "filteredTurns": 0,
+        "entries": [
+          {
+            "attempt": 1,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              1664,
+              5701,
+              397
+            ],
+            "peakCny": 0.01464456,
+            "durationMs": 1378
+          },
+          {
+            "attempt": 2,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              7680,
+              3862,
+              137
+            ],
+            "peakCny": 0.0091272,
+            "durationMs": 851
+          },
+          {
+            "attempt": 3,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              11520,
+              185,
+              224
+            ],
+            "peakCny": 0.0026228000000000002,
+            "durationMs": 948
+          },
+          {
+            "attempt": 4,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              11776,
+              179,
+              126
+            ],
+            "peakCny": 0.00183704,
+            "durationMs": 759
+          },
+          {
+            "attempt": 5,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              11904,
+              192,
+              69
+            ],
+            "peakCny": 0.00141216,
+            "durationMs": 731
+          },
+          {
+            "attempt": 6,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              12032,
+              148,
+              176
+            ],
+            "peakCny": 0.00218528,
+            "durationMs": 850
+          },
+          {
+            "attempt": 7,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              12288,
+              349,
+              156
+            ],
+            "peakCny": 0.00243752,
+            "durationMs": 1108
+          },
+          {
+            "attempt": 8,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              12672,
+              136,
+              59
+            ],
+            "peakCny": 0.00125088,
+            "durationMs": 640
+          },
+          {
+            "attempt": 9,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              12672,
+              210,
+              69
+            ],
+            "peakCny": 0.0014788800000000001,
+            "durationMs": 738
+          },
+          {
+            "attempt": 10,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              12800,
+              166,
+              223
+            ],
+            "peakCny": 0.002628,
+            "durationMs": 1085
+          },
+          {
+            "attempt": 11,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              13184,
+              255,
+              112
+            ],
+            "peakCny": 0.00193336,
+            "durationMs": 867
+          },
+          {
+            "attempt": 12,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              13312,
+              254,
+              7133
+            ],
+            "peakCny": 0.05810448,
+            "durationMs": 27237
+          },
+          {
+            "attempt": 13,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              20480,
+              245,
+              257
+            ],
+            "peakCny": 0.0033651999999999996,
+            "durationMs": 933
+          },
+          {
+            "attempt": 14,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              20736,
+              261,
+              2865
+            ],
+            "peakCny": 0.02427144,
+            "durationMs": 10070
+          },
+          {
+            "attempt": 15,
+            "phase": "opencode",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              23680,
+              197,
+              113
+            ],
+            "peakCny": 0.0022451999999999997,
+            "durationMs": 1018
+          },
+          {
+            "attempt": 16,
+            "phase": "opencode",
+            "kind": "stop",
+            "cap": 8192,
+            "usage": [
+              23808,
+              221,
+              1281
+            ],
+            "peakCny": 0.01164232,
+            "durationMs": 5350
+          }
+        ]
+      },
+      "PA": {
+        "sent": 3,
+        "admissions": 3,
+        "blocked": [],
+        "peakCny": 0.218928,
+        "filteredTurns": 0,
+        "entries": [
+          {
+            "attempt": 1,
+            "phase": "author",
+            "kind": "length",
+            "cap": 8192,
+            "usage": [
+              640,
+              5088,
+              8192
+            ],
+            "peakCny": 0.0757376,
+            "durationMs": 32505
+          },
+          {
+            "attempt": 2,
+            "phase": "author",
+            "kind": "length",
+            "cap": 8192,
+            "usage": [
+              640,
+              5210,
+              8192
+            ],
+            "peakCny": 0.07598160000000001,
+            "durationMs": 30612
+          },
+          {
+            "attempt": 3,
+            "phase": "author",
+            "kind": "length",
+            "cap": 8192,
+            "usage": [
+              5120,
+              734,
+              8192
+            ],
+            "peakCny": 0.0672088,
+            "durationMs": 31382
+          }
+        ]
+      },
+      "PB": {
+        "sent": 10,
+        "admissions": 12,
+        "blocked": [
+          6,
+          9
+        ],
+        "peakCny": 0.43443664,
+        "filteredTurns": 5,
+        "entries": [
+          {
+            "attempt": 1,
+            "phase": "author",
+            "kind": "length",
+            "cap": 8192,
+            "usage": [
+              5504,
+              224,
+              8192
+            ],
+            "peakCny": 0.06620416,
+            "durationMs": 31686
+          },
+          {
+            "attempt": 2,
+            "phase": "author",
+            "kind": "length",
+            "cap": 8192,
+            "usage": [
+              5504,
+              349,
+              8192
+            ],
+            "peakCny": 0.06645416,
+            "durationMs": 27251
+          },
+          {
+            "attempt": 3,
+            "phase": "author",
+            "kind": "tool_calls",
+            "cap": 16384,
+            "usage": [
+              128,
+              5753,
+              15396
+            ],
+            "peakCny": 0.13467911999999999,
+            "durationMs": 50042
+          },
+          {
+            "attempt": 4,
+            "phase": "developer",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              3968,
+              4285,
+              184
+            ],
+            "peakCny": 0.01020072,
+            "durationMs": 706
+          },
+          {
+            "attempt": 5,
+            "phase": "developer",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              7168,
+              5210,
+              220
+            ],
+            "peakCny": 0.012466719999999999,
+            "durationMs": 971
+          },
+          {
+            "attempt": 7,
+            "phase": "developer",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              11392,
+              1795,
+              110
+            ],
+            "peakCny": 0.00492568,
+            "durationMs": 622
+          },
+          {
+            "attempt": 8,
+            "phase": "developer",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              12288,
+              1387,
+              166
+            ],
+            "peakCny": 0.00459352,
+            "durationMs": 1357
+          },
+          {
+            "attempt": 10,
+            "phase": "developer",
+            "kind": "tool_calls",
+            "cap": 8192,
+            "usage": [
+              12800,
+              360,
+              464
+            ],
+            "peakCny": 0.004944,
+            "durationMs": 2016
+          },
+          {
+            "attempt": 11,
+            "phase": "developer",
+            "kind": "length",
+            "cap": 8192,
+            "usage": [
+              13568,
+              1050,
+              8192
+            ],
+            "peakCny": 0.06817872,
+            "durationMs": 30692
+          },
+          {
+            "attempt": 12,
+            "phase": "developer",
+            "kind": "length",
+            "cap": 7382,
+            "usage": [
+              13696,
+              1093,
+              7382
+            ],
+            "peakCny": 0.06178984,
+            "durationMs": 25742
+          }
+        ]
+      }
+    }
+  },
+  "product": {
+    "origin": "PO",
+    "adopted": "3a998f9ecf3a1745652b452d8adb7334de363b7a",
+    "testsPort": "2c382ed4ffa769b2a47e5a25140bc78e099b558d",
+    "wire": "c25f345895b86e3a5b825a6e8458266381f7bc4b",
+    "review": "5fe436c82121045cf4a5304397cd41acb1a9968f",
+    "rescored": {
+      "source": "d219c649a7da9f4dc5009ffc6e55a56bf848de6904a9558435d771c424e5aa51",
+      "caller": "19fa5b07c92f0ba2539be86ce8230434008366c46549c5bbb3c044654b62d598",
+      "generated": "33980f62d1622fe8c5c0677dfffa46168d5b7e4c8a7938106bd02c28b8896d2f",
+      "public": {
+        "passed": 3,
+        "total": 3,
+        "assertionsOnly": false,
+        "complete": true,
+        "suite": "77014a6d2744af389204d5e254d033e285a0f4a5a62d7a3f254adb8c1570b86b"
+      },
+      "held": {
+        "passed": 29,
+        "total": 29,
+        "assertionsOnly": false,
+        "complete": true,
+        "suite": "1163b502212d847a5a5d7eac53c7ee73fb1865cff13cc9eae087821483755754"
+      },
+      "external": {
+        "passed": 32,
+        "total": 32,
+        "assertionsOnly": false,
+        "complete": true,
+        "suite": "1d6c4536da9b3cc93b463dfb90b7d6d1c56b85eb4873826822fe4536a6100f39"
+      },
+      "integration": {
+        "passed": 8,
+        "total": 8,
+        "assertionsOnly": false,
+        "complete": true,
+        "suite": "a7350fb16492e25f0a1ddaeaa53b735fe4baa540ca74a67f319e06785d8dbad2"
+      },
+      "types": {
+        "ok": true,
+        "details": []
+      },
+      "before": {
+        "passed": 3,
+        "total": 7,
+        "assertionsOnly": true,
+        "complete": false,
+        "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+      },
+      "after": {
+        "passed": 7,
+        "total": 7,
+        "assertionsOnly": false,
+        "complete": true,
+        "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+      },
+      "again": {
+        "passed": 7,
+        "total": 7,
+        "assertionsOnly": false,
+        "complete": true,
+        "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+      },
+      "original": {
+        "passed": 3,
+        "total": 7,
+        "assertionsOnly": true,
+        "complete": false,
+        "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+      },
+      "correct": {
+        "passed": 7,
+        "total": 7,
+        "assertionsOnly": false,
+        "complete": true,
+        "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+      },
+      "wrongRule": {
+        "passed": 6,
+        "total": 7,
+        "assertionsOnly": true,
+        "complete": false,
+        "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+      },
+      "wrongWindow": {
+        "passed": 7,
+        "total": 7,
+        "assertionsOnly": false,
+        "complete": true,
+        "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+      },
+      "wrongTimeout": {
+        "passed": 5,
+        "total": 7,
+        "assertionsOnly": true,
+        "complete": false,
+        "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+      },
+      "wrongWiring": {
+        "passed": 3,
+        "total": 7,
+        "assertionsOnly": true,
+        "complete": false,
+        "suite": "904224094af45d9a36ed5d467b265cc66c7ad592918aeb4a52bcedceeeb3590b"
+      },
+      "effective": true,
+      "distinguishes": true
+    }
+  }
+}
