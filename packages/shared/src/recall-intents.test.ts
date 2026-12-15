@@ -104,3 +104,44 @@ it('keeps malformed calls and ordinary parentheses on the normal splitting path'
   const span = 'Keep `show(a,b), refresh()` and write(join(x,y), label)'
   expect(splitRecallIntents(span + '；keep logs')).toEqual([span, 'keep logs'])
 })
+
+it.each([
+  '渲染(加载(配置, 参数), 默认主题)',
+  'προσθήκη(τιμή, επιλογές)',
+  'text.replace(/\'/g, "")',
+  'save(text.replace(/[)\'"/]/g, ""), next)',
+  'save(match(/x\\/\\)\\(/i, subject), next)',
+])('keeps the arguments inside %s when looking up the next instruction', (call) => {
+  const change = '保留 ' + call + ' 的接口'
+  expect(splitRecallIntents('修复搜索联想。' + change + '。注释用英文。')).toEqual(['修复搜索联想', change, '注释用英文'])
+  expect(splitRecallIntents(change)).toEqual([])
+})
+
+it('keeps separate questions inside prose, even after an acronym or a Chinese word', () => {
+  for (const prefix of ['核对 API', '上线要求']) {
+    expect(splitRecallIntents(prefix + '(兼容 iOS(v2)？上线窗口是什么？)。日志保留多久？')).toEqual([
+      prefix + '(兼容 iOS(v2)',
+      '上线窗口是什么',
+      '日志保留多久',
+    ])
+  }
+  expect(splitRecallIntents('操作清单(检查配置，部署前留份备份)，测试用英文')).toEqual([
+    '操作清单(检查配置',
+    '部署前留份备份)',
+    '测试用英文',
+  ])
+  expect(splitRecallIntents('修复搜索联想同时保留渲染(主题, 规格)，注释用英文。')).toEqual([
+    '修复搜索联想',
+    '保留渲染(主题, 规格)',
+    '注释用英文',
+  ])
+})
+
+it('distinguishes a regex argument from division and counts its characters in the same limit', () => {
+  const division = '检查 read(total / divisor, fallback)'
+  expect(splitRecallIntents(division + '，保留默认值')).toEqual([division, '保留默认值'])
+  const regex = '/[)]/, ' + 'a'.repeat(505)
+  const literal = 'Keep test(' + regex + ')'
+  expect(splitRecallIntents(literal + ', preserve logs')).toEqual([literal, 'preserve logs'])
+  expect(splitRecallIntents('Keep test(' + regex + 'a), preserve logs')).toHaveLength(3)
+})

@@ -32,10 +32,15 @@ function comparisonSubject(part: string): string {
 // character to allow the closing parenthesis just after the last argument.
 const MAX_CALL_ARGUMENTS_LENGTH = 512
 function callEnd(text: string, start: number) {
+  // Most unmatched openers in pasted text have no possible closer in
+  // range. Reject them before attempting a character-by-character scan.
+  if (!text.slice(start, start + MAX_CALL_ARGUMENTS_LENGTH * 2 + 1).includes(')')) return
   let depth = 1
   let end = start
   let quote: string | undefined
   let escaped = false
+  let regexArgument = true
+  let inClass = false
   for (let count = 0; count <= MAX_CALL_ARGUMENTS_LENGTH && end < text.length; count++) {
     const ch = text[end]!
     if (ch === '\n' || ch === '\r') return
@@ -43,12 +48,19 @@ function callEnd(text: string, start: number) {
     if (quote) {
       if (escaped) escaped = false
       else if (ch === '\\') escaped = true
-      else if (ch === quote) quote = undefined
+      else if (quote === '/' && ch === '[') inClass = true
+      else if (quote === '/' && ch === ']') inClass = false
+      else if (ch === quote && !inClass) quote = undefined
       continue
     }
-    if (ch === '"' || ch === "'" || ch === '`') quote = ch
+    // A question in prose such as API(兼容吗？何时上线？) needs its own lookup.
+    if ('。？！，；'.includes(ch)) return
+    if (ch === '"' || ch === "'" || ch === '`' || (ch === '/' && regexArgument)) quote = ch
     else if (ch === '(') depth++
     else if (ch === ')' && --depth === 0) return end
+    // Only allow a regex at the start of an argument. A slash after a
+    // value can be division, so it must not hide the rest of the call.
+    if (!/\s/u.test(ch)) regexArgument = ch === '(' || ch === ','
   }
 }
 
@@ -62,10 +74,13 @@ function recallClauses(text: string) {
     parts[parts.length - 1] += first ?? ''
     for (const part of rest) parts.push(part)
   }
-  const opener = /`[^`\r\n]{1,512}`|[A-Za-z_$][\w$]{0,127}\(/gu
+  const opener = /`[^`\r\n]{1,512}`|(?<=[$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]{0,127})\(/gu
   for (let match = opener.exec(text); match; match = opener.exec(text)) {
-    const end = match[0].startsWith('`') ? opener.lastIndex : callEnd(text, opener.lastIndex)
+    const inline = match[0].startsWith('`')
+    const end = inline ? opener.lastIndex : callEnd(text, opener.lastIndex)
     if (end === undefined) continue
+    // A Unicode identifier can run straight into words like “同时”.
+    // Leave the text before the opening parenthesis available to split.
     prose(match.index)
     parts[parts.length - 1] += text.slice(match.index, end)
     from = end
