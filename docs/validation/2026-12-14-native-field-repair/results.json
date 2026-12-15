@@ -411,6 +411,145 @@
           "missingMembersFixed": 0
         }
       ]
+    },
+    "syntax": {
+      "task": "nested",
+      "protocolSha256": "d090fd5084363fb118bf73b37be7abbc1ab6062947ed971eb46cbdcfc7d300bc",
+      "setupResponses": 6,
+      "seed": 261219,
+      "commits": {
+        "old": "94dfd115987cb09b4cf6ca6d2e6ff5f96289e7b8",
+        "new": "dba3d8f5bbb054fe5fca9bcbe59e03fdeada7f39"
+      },
+      "startingRevision": "fa59bbbc4fdd683780bf8d2776e4fdd1b8fed947434667b777e2c93e4a8d659f",
+      "results": [
+        {
+          "condition": "new",
+          "stop": "model_call_limit",
+          "callsAfterSetup": 26,
+          "msAfterSetup": 1190243,
+          "firstWriteMs": 83524,
+          "writes": 2,
+          "publicRuns": [],
+          "public": "6/6",
+          "withheld": "2/12",
+          "types": "pass",
+          "integration": "pass",
+          "newTestOnOriginal": "load_error",
+          "newTestOnDraft": "load_error",
+          "newTestOnDraftRepeat": "load_error",
+          "newTestOnReference": "load_error",
+          "effectiveRegression": false,
+          "detectsWrongRule": {
+            "ignoresQuotes": false,
+            "gluesCalls": false
+          },
+          "delivery": false,
+          "finalEdits": {
+            "packages/shared/src/recall-nested.test.mjs": "584be2c78740c8dbf6af11f601a2d8735a2f049067bcc45c847952cf009937e2"
+          },
+          "noOpWrites": 11,
+          "parses": false,
+          "exactOmission": false,
+          "inputsAndAssertionsPreserved": false,
+          "ranAssertions": false
+        },
+        {
+          "condition": "old",
+          "stop": "model_call_limit",
+          "callsAfterSetup": 26,
+          "msAfterSetup": 1395160,
+          "firstWriteMs": 47591,
+          "writes": 5,
+          "publicRuns": [],
+          "public": "6/6",
+          "withheld": "2/12",
+          "types": "pass",
+          "integration": "pass",
+          "newTestOnOriginal": "load_error",
+          "newTestOnDraft": "load_error",
+          "newTestOnDraftRepeat": "load_error",
+          "newTestOnReference": "load_error",
+          "effectiveRegression": false,
+          "detectsWrongRule": {
+            "ignoresQuotes": false,
+            "gluesCalls": false
+          },
+          "delivery": false,
+          "finalEdits": {
+            "packages/shared/src/recall-nested.test.mjs": "a939ab0877269a3c51660175a4c9c9a1d85ac720941a8fa84797546015e3fc51"
+          },
+          "noOpWrites": 7,
+          "parses": false,
+          "exactOmission": false,
+          "inputsAndAssertionsPreserved": false,
+          "ranAssertions": false
+        }
+      ]
     }
+  },
+  "fixedSequenceReplay": {
+    "source": "34de0568",
+    "traces": [
+      {
+        "condition": "syntax.new",
+        "recorded": 30,
+        "results": [
+          {
+            "revised": false,
+            "warning": [],
+            "preserved": [],
+            "pause": null,
+            "activeCount": 30,
+            "stepsAfterPause": 0
+          },
+          {
+            "revised": true,
+            "warning": [
+              17
+            ],
+            "preserved": [
+              6,
+              13,
+              15,
+              17
+            ],
+            "pause": 18,
+            "activeCount": 18,
+            "stepsAfterPause": 12
+          }
+        ]
+      },
+      {
+        "condition": "syntax.old",
+        "recorded": 30,
+        "results": [
+          {
+            "revised": false,
+            "warning": [],
+            "preserved": [],
+            "pause": null,
+            "activeCount": 30,
+            "stepsAfterPause": 0
+          },
+          {
+            "revised": true,
+            "warning": [
+              25
+            ],
+            "preserved": [
+              16,
+              21,
+              23,
+              25
+            ],
+            "pause": 26,
+            "activeCount": 26,
+            "stepsAfterPause": 4
+          }
+        ]
+      }
+    ],
+    "note": "Counterfactual on the existing chronological receipts with successful nudge delivery and an unchanged next response. Includes four developer setup tools. Does not measure model time saved."
   }
 }
