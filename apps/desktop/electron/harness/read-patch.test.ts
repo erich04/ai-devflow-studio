@@ -167,6 +167,8 @@ it('tracks the rejected replacement on these bytes across reads and suggests a b
   expect(rejectedFragment(s, path, current, Buffer.from('a different edit'))).toBe(false)
   expect(rejectedFragment(s, path, { ...current, hash: '0'.repeat(64) }, content)).toBe(false)
   expect(rejectedFragment(s, 'other.ts', current, content)).toBe(false)
+  s.toolReceipts.at(-1)!.input.additional = [{ before: 'other', after: 'second fragment' }]
+  expect(rejectedFragment(s, path, current, Buffer.from('second fragment'))).toBe(true)
   expect(developmentState(s, 6)).toMatchObject({ next: 'replan', action: expect.stringContaining('beforeRange') })
   s.objectiveVersion++
   expect(rejectedFragment(s, path, current, content)).toBe(false)
@@ -255,3 +257,25 @@ it('does not block an existing test literal, a different task or a marker never 
   s.objectiveVersion++
   expect(copiedPlaceholder(s, path, next, Buffer.from(tag))).toBe(false)
 })
+
+it.each(['search_text', 'inspect_diff'] as const)(
+  'includes %s previews without granting line replacement authority',
+  (name) => {
+    const { s, current, execute } = page()
+    const marker = '[REDACTED:local_absolute_path]'
+    const after = Buffer.from('// ' + marker + '\nnew text')
+    const receipt = s.toolReceipts[0]!
+    const info = { path, hash: current.hash }
+    receipt.name = name
+    receipt.input = name === 'inspect_diff' ? { path } : { query: 'gamma' }
+    receipt.result =
+      name === 'inspect_diff'
+        ? { path, beforeHash: current.hash, content: JSON.stringify({ before: marker }) }
+        : { matches: [{ ...info, text: 'nearby', context: [marker, 'nearby'] }] }
+    expect(copiedPlaceholder(s, path, current, after)).toBe(true)
+    expect(copiedPlaceholder(s, 'other.ts', current, after)).toBe(false)
+    expect(execute).toThrow(/unmasked range/)
+    receipt.result = { ...(receipt.result as object), denied: true }
+    expect(copiedPlaceholder(s, path, current, after)).toBe(false)
+  },
+)

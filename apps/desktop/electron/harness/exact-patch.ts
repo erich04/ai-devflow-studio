@@ -1,6 +1,9 @@
 import type { NativeToolJsonSchema } from '@ai-devflow/shared'
 type Fragment = { before: string; after: string }
 export type Patch = Fragment & { additional?: Fragment[] }
+export function redactionMarkers(text: string) {
+  return text.matchAll(/\[REDACTED:[a-z0-9_]{1,80}\]/giu)
+}
 const limit = 60_000
 const maxAdditional = 7
 const properties = {
@@ -98,10 +101,10 @@ export function applyExactPatch(bytes: Buffer, patch: Patch) {
         throw new CodingEditPreconditionError(kind, parts.length > 1 ? index : undefined)
       }
       if (!needle) reject('empty')
+      if (!redactionMarkers(needle).next().done) reject('protected_context')
       const start = text.indexOf(needle)
       if (start < 0) {
         // Never retry with other bytes. These comparisons select a hint only.
-        if (/\[REDACTED:[a-z_]+\]/iu.test(needle)) reject('protected_context')
         if (needle.includes('\\\\') && text.includes(needle.replaceAll('\\\\', '\\'))) reject('escaped_context')
         reject('missing_context')
       }

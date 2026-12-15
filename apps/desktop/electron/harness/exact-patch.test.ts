@@ -53,3 +53,16 @@ it('distinguishes copied placeholders and duplicated escapes without replacing n
   // A literal is a valid anchor when it really is present.
   expect(applyExactPatch(Buffer.from(escaped.before), escaped)).toBe('changed')
 })
+
+it('does not use a masked path as an anchor when another line includes the marker literally', () => {
+  const marker = '[REDACTED:local_absolute_path]'
+  const bytes = Buffer.from('const path = "/private/fixture/folder"\nconst expected = "' + marker + '"')
+  expect(() => applyExactPatch(bytes, { before: marker, after: 'elsewhere' })).toThrow(/redacted placeholder/)
+  expect(() =>
+    applyExactPatch(bytes, {
+      before: 'const path',
+      after: 'const target',
+      additional: [{ before: marker, after: 'elsewhere' }],
+    }),
+  ).toThrow(/redacted placeholder/)
+})

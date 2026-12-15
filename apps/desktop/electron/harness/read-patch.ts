@@ -1,7 +1,7 @@
 import type { NativeCodingSession } from '../native-coding-session'
 import { expectedFileDigest } from './edit-reference'
-import { applyExactPatch, CodingEditPreconditionError, type Patch } from './exact-patch'
-import { textRead } from './file-receipt'
+import { applyExactPatch, CodingEditPreconditionError, redactionMarkers, type Patch } from './exact-patch'
+import { sourcePreviews, textRead } from './file-receipt'
 import { row } from './public-checks'
 
 type Current = { hash: string; bytes: Buffer }
@@ -48,7 +48,7 @@ function visibleLines(session: Session, path: string, hash: string, { startLine,
       const lines = data.content.split('\n').slice(first, first + limit)
       if (lines.length !== limit) continue
       const before = lines.join('\n')
-      if (before.trim() && !before.includes('[REDACTED:')) return before
+      if (before.trim() && redactionMarkers(before).next().done) return before
     }
   }
 }
@@ -106,17 +106,20 @@ export function rejectedFragment(session: Session, path: string, current: Curren
     )
       continue
     const error = r.error || row(r.result)?.error
-    const { expectedHash, before, after } = r.input
-    if (
-      typeof error !== 'string' ||
-      !error.startsWith('Patch context ') ||
-      typeof expectedHash !== 'string' ||
-      typeof before !== 'string' ||
-      Buffer.byteLength(before) * 2 >= current.bytes.length ||
-      typeof after !== 'string' ||
-      after.trim() !== content
-    )
+    const { expectedHash, additional } = r.input
+    if (typeof error !== 'string' || !error.startsWith('Patch context ') || typeof expectedHash !== 'string')
       continue
+    const pieces = [r.input, ...(Array.isArray(additional) ? additional : [])]
+    const matches = pieces.some((piece) => {
+      const part = row(piece)
+      return (
+        typeof part?.before === 'string' &&
+        Buffer.byteLength(part.before) * 2 < current.bytes.length &&
+        typeof part.after === 'string' &&
+        part.after.trim() === content
+      )
+    })
+    if (!matches) continue
     if (expectedFileDigest(session, 'apply_patch', path, expectedHash) === current.hash) return true
   }
   return false
@@ -127,23 +130,16 @@ export function rejectedFragment(session: Session, path: string, current: Curren
 // contains a literal placeholder or adding a new test remains possible.
 export function copiedPlaceholder(session: Session, path: string, current: Current, replacement: Buffer) {
   if (!replacement.includes('[REDACTED:') || replacement.includes(0)) return false
-  const markers = /\[REDACTED:[a-z0-9_]{1,80}\]/gu
   const delta = new Map<string, number>()
-  for (const [s] of replacement.toString('utf8').matchAll(markers)) delta.set(s, (delta.get(s) ?? 0) + 1)
+  for (const [s] of redactionMarkers(replacement.toString('utf8'))) delta.set(s, (delta.get(s) ?? 0) + 1)
   if (!delta.size) return false
-  for (const [s] of current.bytes.toString('utf8').matchAll(markers)) {
+  for (const [s] of redactionMarkers(current.bytes.toString('utf8'))) {
     if (delta.has(s)) delta.set(s, delta.get(s)! - 1)
   }
   if (![...delta.values()].some((count) => count > 0)) return false
   for (const receipt of session.toolReceipts) {
-    const read = textRead(session, receipt, path)
-    if (!read) continue
-    const pages = receipt.name === 'read_ranges' ? read.result.ranges : [read.result]
-    if (!Array.isArray(pages)) continue
-    for (const page of pages) {
-      const content = row(page)?.content
-      if (typeof content !== 'string') continue
-      for (const [s] of content.matchAll(markers)) {
+    for (const content of sourcePreviews(session, receipt, path)) {
+      for (const [s] of redactionMarkers(content)) {
         if ((delta.get(s) ?? 0) > 0) return true
       }
     }
