@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { request } from 'node:http'
-import { compatibleInputEstimate, requestInputTokenBound, type ModelCallGovernance, type ModelCallSettlement } from '@ai-devflow/shared'
+import { compatibleInputEstimate, MODEL_INPUT_BYTES, requestInputTokenBound, type ModelCallGovernance, type ModelCallSettlement } from '@ai-devflow/shared'
 import { createGovernedOpencodeProxy, summarizeRelayedUsage, type RelayedCodingCallTrace } from './governed-opencode-proxy'
 import { OpencodeMessageResponseError, sendOpencodeMessage } from './opencode-http-adapter'
 import { classifyOpencodeFailure } from './opencode-failure'
@@ -69,12 +69,29 @@ describe('OpenCode governed relay', () => {
     expect(budget.reserve).toHaveBeenCalledTimes(1)
     expect(budget.settle).toHaveBeenCalledTimes(1)
   })
-  it('ties each measured admission and trace to the normalized UTF-8 body including new tool history', async () => {
+  it('rejects a body that only exceeds the byte limit after normalization before it reserves or sends', async () => {
+    const f = await setup()
+    const message = { role: 'user', content: '界' }
+    const request = { model: binding.modelId, messages: [message] }
+    message.content += 'x'.repeat(MODEL_INPUT_BYTES - Buffer.byteLength(JSON.stringify(request)))
+    expect(Buffer.byteLength(JSON.stringify(request))).toBe(MODEL_INPUT_BYTES)
+
+    const response = await f.send(request)
+    expect(response.status).toBe(400)
+    expect(f.proxy.failureForRequest(response.headers.get('x-devflow-relay-request')!, 0)?.code).toBe('input_limit')
+    expect(f.budget.reserve).not.toHaveBeenCalled()
+    expect(f.upstream).not.toHaveBeenCalled()
+    expect(f.proxy.usageAfter(0)).toMatchObject({ inputTokens: 0, outputTokens: 0, missingUsageCount: 0, budgetAttemptIds: [] })
+  })
+  it.each([
+    ['known', binding.baseUrl],
+    ['compatible', 'https://example.org/v1'],
+  ] as const)('traces the %s upstream UTF-8 body on every round while retaining the endpoint pricing policy', async (kind, baseUrl) => {
     const traces: RelayedCodingCallTrace[] = []
     const budget = governance()
     const sent: string[] = []
     const proxy = await createGovernedOpencodeProxy({
-      binding, projectId: 'project', governance: budget,
+      binding: { ...binding, baseUrl }, projectId: 'project', governance: budget,
       resolveCodingCall: async () => ({
         operation: { id: 'turn', version: 'a'.repeat(64), purpose: 'native-tool' },
         report: async (trace) => { traces.push(trace) },
@@ -89,19 +106,23 @@ describe('OpenCode governed relay', () => {
     close.push(proxy.close)
     const messages = [{ role: 'user', content: '核对行号 🧭' }]
     for (let round = 0; round < 2; round++) {
+      const requestBody = JSON.stringify({ model: binding.modelId, messages, max_completion_tokens: 4096, stream: false })
       const response = await fetch(proxy.binding.baseUrl + '/chat/completions', {
         method: 'POST', headers: {
           authorization: 'Bearer ' + proxy.binding.apiKey, 'content-type': 'application/json',
           'x-devflow-coding-run': 'run', 'x-devflow-workspace': 'work',
           'x-devflow-root-session': 'root', 'x-devflow-session': 'root',
         },
-        body: JSON.stringify({ model: binding.modelId, messages, max_completion_tokens: 4096, stream: false }),
+        body: requestBody,
       })
       expect(response.status).toBe(200)
       await response.text()
       const body = sent[round]!
+      const pricing = kind === 'known'
+        ? { boundBasis: 'deepseek-request-bytes-v1', inputTokens: requestInputTokenBound(body) }
+        : { billingProvider: 'openai_compatible', inputTokens: compatibleInputEstimate(requestBody) }
       expect(budget.reserve).toHaveBeenNthCalledWith(round + 1, expect.objectContaining({
-        boundBasis: 'deepseek-request-bytes-v1', inputTokens: requestInputTokenBound(body), maxOutputTokens: 4096,
+        ...pricing, maxOutputTokens: 4096,
       }), expect.any(AbortSignal))
       const trace = traces.filter(t => t.attempt === round + 1)
       expect(trace.length).toBeGreaterThan(1)

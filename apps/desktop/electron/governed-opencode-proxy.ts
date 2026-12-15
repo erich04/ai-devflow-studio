@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
-import { AgentProviderRequestError, readProviderResponse, ProviderResponseReadError, resolveRequestPolicy, classifyProviderTransportError, describeStageAgentFailure, governedModelCall, modelCallMetadata, parseOpenAiCompatibleProviderUsage, stageAgentFailureDetails, type AgentProviderUsage, type ModelCallGovernance, type ModelCallQuote, type StageAgentFailureDetails } from '@ai-devflow/shared'
+import { AgentProviderRequestError, MODEL_INPUT_BYTES, readProviderResponse, ProviderResponseReadError, resolveRequestPolicy, classifyProviderTransportError, describeStageAgentFailure, governedModelCall, modelCallMetadata, parseOpenAiCompatibleProviderUsage, stageAgentFailureDetails, type AgentProviderUsage, type ModelCallGovernance, type ModelCallQuote, type StageAgentFailureDetails } from '@ai-devflow/shared'
 import type { OpencodeProviderBinding } from './opencode-provider-binding'
 import { providerFailureDetails } from './opencode-failure.js'
 import type { CodingProviderCallTrace } from './coding-engine.js'
@@ -36,6 +36,14 @@ export function summarizeRelayedUsage(
 }
 
 const NOT_SENT_USAGE: AgentProviderUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheMissTokens: 0, cacheStatus: 'complete' }
+
+function excessiveRequest() {
+  return new AgentProviderRequestError({
+    code: 'invalid_model_output', sanitizedCause: 'input_capacity_exceeded',
+    deliveryState: 'not_sent', billingState: 'not_incurred', retryable: false,
+    usage: { budgetAttemptIds: [] },
+  })
+}
 
 /** OpenCode's internal model rounds traverse this authenticated, loopback-only relay. */
 export async function createGovernedOpencodeProxy(input:{binding:OpencodeProviderBinding;projectId:string;governance:ModelCallGovernance;fetcher?:typeof fetch;approvalId?:string;maxOutputTokens?:number;assertContextCurrent?:()=>Promise<void>;resolveOperation?:()=>Promise<NonNullable<ModelCallQuote['operation']>>;resolveCodingCall?:(session:CodingRelaySession)=>Promise<CodingRelayCallContext>}) {
@@ -74,7 +82,7 @@ export async function createGovernedOpencodeProxy(input:{binding:OpencodeProvide
       latestCall = call
       activeCalls.add(call.sequence)
       let size = 0; const chunks: Buffer[] = []
-      for await (const chunk of req) { const bytes = Buffer.from(chunk); size += bytes.length; if (size > 4 * 1024 * 1024) throw new Error('模型请求超过接收容量。'); chunks.push(bytes) }
+      for await (const chunk of req) { const bytes = Buffer.from(chunk); size += bytes.length; if (size > MODEL_INPUT_BYTES) throw excessiveRequest(); chunks.push(bytes) }
       const raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
       const body=JSON.parse(raw) as Record<string,unknown>
       if(body.model!==input.binding.modelId)throw new Error('OpenCode 模型与当前项目选择不一致。')
@@ -96,8 +104,9 @@ export async function createGovernedOpencodeProxy(input:{binding:OpencodeProvide
         stream: policy.stream,
         stream_options: policy.stream ? { include_usage: true } : undefined,
       })
+      const upstreamBytes = Buffer.byteLength(upstreamBody)
+      if (upstreamBytes > policy.maxInputBytes) throw excessiveRequest()
       const measured = policy.capability === 'deepseek-2026-10-10'
-      const quotedPrompt = measured ? upstreamBody : raw
       if (input.resolveCodingCall) {
         const header = (name: string) => {
           const value = req.headers[name]
@@ -114,7 +123,7 @@ export async function createGovernedOpencodeProxy(input:{binding:OpencodeProvide
         stateVersion: 1, requestId: call.requestId, phase: 'initial', attempt: call.sequence,
         providerId: input.binding.providerId, model: input.binding.modelId, targetHost: new URL(input.binding.baseUrl).hostname,
         status: 'started', startedAt: new Date().toISOString(), timeoutMs: 300_000,
-        promptChars: quotedPrompt.length, promptBytes: Buffer.byteLength(quotedPrompt), promptDigest: createHash('sha256').update(quotedPrompt).digest('hex'),
+        promptChars: upstreamBody.length, promptBytes: upstreamBytes, promptDigest: createHash('sha256').update(upstreamBody).digest('hex'),
         manifestPathCount: 0, excerptCount: 0, maxOutputTokens: policy.maxOutputTokens,
         deliveryState: 'not_sent', billingState: 'not_incurred', retryable: false, redacted: true,
       }
@@ -134,7 +143,7 @@ export async function createGovernedOpencodeProxy(input:{binding:OpencodeProvide
         },
       } : input.governance
       const result=await governedModelCall({governance,projectId:input.projectId,provider:modelCallMetadata(input.binding),
-        prompt: quotedPrompt, signal: controller.signal,
+        prompt: measured ? upstreamBody : raw, signal: controller.signal,
         operation, ...(measured ? { boundBasis: 'deepseek-request-bytes-v1' as const } : {}),
         ...(input.approvalId?{approvalId:input.approvalId}:{}),
         ...(typeof body.max_tokens==='number'?{maxOutputTokens:body.max_tokens}:{}),action:async(observe)=>{

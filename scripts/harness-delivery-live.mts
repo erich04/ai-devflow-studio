@@ -119,7 +119,8 @@ const fetcher: typeof fetch = async (url, init) => {
   const body = JSON.parse(String(init?.body))
   assert.equal(String(url), baseUrl + '/chat/completions')
   assert(body.model === model && body.max_tokens >= 1 && body.max_tokens <= maxOutputTokens)
-  const wire = JSON.stringify({ ...body, thinking: { type:'disabled' } })
+  if (activeArm === 'opencode') assert.equal(body.thinking?.type, 'disabled', 'OpenCode must disable thinking before budget admission')
+  const wire = activeArm === 'opencode' ? String(init?.body) : JSON.stringify({ ...body, thinking: { type:'disabled' } })
   const size = Buffer.byteLength(wire)
   const preflight = isNative(activeArm) ? pendingNative.get(codingDigest(wire)) : undefined
   if (isNative(activeArm) && !preflight) {
@@ -419,7 +420,11 @@ async function opencode(root: string) {
     },
   })
   try {
-    const env = { PATH:process.env.PATH, ...isolatedOpencodeProfileEnv(root, { isolateHome:true }), ...opencodeProviderBindingEnv(proxy.binding) }
+    const env: NodeJS.ProcessEnv = { PATH:process.env.PATH, ...isolatedOpencodeProfileEnv(root, { isolateHome:true }), ...opencodeProviderBindingEnv(proxy.binding) }
+    // Bind this fixture's thinking mode before the relay measures the upstream body.
+    const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT!)
+    config.provider[providerID].models[model].options = { thinking: { type: 'disabled' } }
+    env.OPENCODE_CONFIG_CONTENT = JSON.stringify(config)
     const policy = { owner:'lab',providerID,modelID:model,maxTasks:1,maxToolTurns:modelLimit,maxModelCalls:modelLimit,parentRules:rules,childRules:rules }
     metrics.stage = 'startup'
     const server = await manager.ensure({projectId:'lab',binaryPath,env,profile:'coding',taskPolicy:policy})
