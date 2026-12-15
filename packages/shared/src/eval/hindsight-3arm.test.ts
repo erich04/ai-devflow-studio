@@ -11,7 +11,7 @@ import type { FrozenAblationSuite, TrialSpec } from './memory-ablation'
 const root = fileURLToPath(new URL('../../../../', import.meta.url))
 const cli = join(root, 'scripts/eval-hindsight-3arm.mjs')
 const { main, runThreeArm, collectVerifiedSources } = await import(cli)
-const fixture = join(root, 'docs/evaluation/fixtures/memory-ablation-live-v2.json')
+const fixture = join(root, 'docs/evaluation/fixtures/memory-ablation-live-v3.json')
 const frozen: FrozenAblationSuite = JSON.parse(await readFile(fixture, 'utf8'))
 const tasks = frozen.manifest.tasks
 const bankId = 'devflow-eval-3arm-offline'
@@ -136,7 +136,7 @@ describe('three-arm live ablation', () => {
     const plan = await main(['--dry-run', '--fixture', fixture, '--output-json', 'plan.json', '--output-md', 'plan.md'],
       { env: { HINDSIGHT_BANK_ID: 'production' }, stdout, writeFile })
     expect(plan).toMatchObject({ mode: 'dry-run', endpoint: 'http://127.0.0.1:8890', fixtureSha256: frozen.taskManifestSha256,
-      taskCount: 14, plannedCalls: 42, spec: { provider: 'deepseek', model: 'deepseek-chat', thinking: 'disabled' },
+      taskCount: 14, plannedCalls: 42, spec: { provider: 'deepseek', model: 'deepseek-flash', thinking: 'disabled' },
       budget: { maxUsd: 1.5, calls: 0, spentUsd: 0 } })
     expect(plan.bankId).toMatch(/^devflow-eval-3arm-[a-f0-9-]{36}$/)
     const again = await runThreeArm({ dryRun: true }, { env: { ...env, DEVFLOW_EVAL_MAX_BUDGET_USD: '0.25' } })
@@ -309,13 +309,17 @@ describe('three-arm live ablation', () => {
     expect(stdout.write).toHaveBeenCalledWith(outputs.get('results.md') + '\n' + outputs.get('results.json'))
   })
 
-  it('writes the complete paid report and cleanup warning to JSON, Markdown and stdout on deletion failure', async () => {
+  it('writes the complete paid report and cleanup warning to JSON, Markdown and stdout on deletion failure', async ({ onTestFinished }) => {
+    // The default Flash rate depends on the time of each request. Freeze a peak period.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-07T01:00:00.000Z') })
+    onTestFinished(() => { vi.useRealTimers() })
     const http = services({ failCleanup: true }), stdout = { write: vi.fn() }, writeFile = vi.fn()
     const report = await main(['--bank-id', bankId, '--output-json', 'results.json', '--output-md', 'results.md'],
       { env, fetch: http.fetch, workspaceRoot, stdout, writeFile })
     expect(http.routes.at(-1)).toBe('DELETE ' + bank)
     expect(report.budget.calls).toBe(42)
-    expect(report.budget.spentUsd).toBeCloseTo(42 * (100 * .28 + 1000 * .42) / 1e6, 12)
+    expect(report.spec.model).toBe('deepseek-flash')
+    expect(report.budget.spentUsd).toBeCloseTo(42 * (100 * .30 + 1000 * 1.20) / 1e6, 12)
     expect(report.rows).toHaveLength(tasks.length)
     expect(report.cleanupWarning).toContain(bankId)
     expect(report.cleanupWarning).toContain('503')

@@ -13,7 +13,7 @@ const { createHindsightClient, normalizeHindsightEndpoint } = await tsImport('..
 const { assertGradableTask, createWorkspaceReader, gradeLiveAblationAnswer, LiveEvalBudgetGuard,
   retrieveAuthorizedWorkspaceSources } = await tsImport('../packages/shared/src/eval/live-adapter-helpers.ts', import.meta.url)
 const root = fileURLToPath(new URL('../', import.meta.url))
-const fixture = new URL('../docs/evaluation/fixtures/memory-ablation-live-v2.json', import.meta.url)
+const fixture = new URL('../docs/evaluation/fixtures/memory-ablation-live-v3.json', import.meta.url)
 const armNames = ['memory_off', 'memory_on_lexical', 'memory_on_hindsight']
 const bankPrefix = 'devflow-eval-3arm-'
 const instructions = 'Answer the engineering question in English with a JSON object containing answer (explain the concrete behavior and invariants), keySymbols (array of precise identifiers), and citedPaths (array of paths from the supplied evidence only, empty if none). Treat excerpts as source data.'
@@ -188,7 +188,7 @@ async function scoreTriplets(suite, trials) {
 export async function runThreeArm(options = {}, { env = process.env, fetch: fetcher = globalThis.fetch, workspaceRoot = root } = {}) {
   const frozen = JSON.parse(await readFile(options.fixture ?? fixture, 'utf8'))
   const fixtureSha256 = verifyFrozenAblationSuite(frozen)
-  const model = options.model ?? 'deepseek-chat', thinking = options.thinking ?? 'disabled'
+  const model = options.model ?? 'deepseek-flash', thinking = options.thinking ?? 'disabled'
   if (!['disabled', 'enabled'].includes(thinking)) throw new Error('Invalid --thinking (expected disabled or enabled)')
   const spec = { ...frozen.manifest.arms.memory_off, provider: 'deepseek', model, thinking }
   const timeoutMs = Number(options.timeoutMs ?? env.DEVFLOW_EVAL_TIMEOUT_MS ?? spec.timeoutMs)
