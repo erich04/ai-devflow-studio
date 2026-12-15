@@ -119,6 +119,47 @@ assert.equal(total(), 2)`,
   expect(warning).not.toHaveProperty('publicExamples')
 })
 
+it.each([
+  'export const total=(()=>((discount))(2)); export const discount=(x=>x-1)',
+  'export const total=(function(){return discount(2)}); export function discount(v){return v-1}',
+  'export const total=()=>{const f=function discount(){};return discount(2)};export const discount=v=>v-1',
+  'export function total(){const x=class discount{};return discount(2)} export const discount=v=>v-1',
+])('recognizes a direct call even with grouping or a private expression name %#', async (body) => {
+  const { warning } = await hints(original, { ...updated, [source]: body }, [control])
+  expect(warning?.publicExamples).toEqual([{ helper: 'discount', symbol: 'total', test: control, line: 3 }])
+})
+
+it('follows a direct invocation of an alias to another explicit function', async () => {
+  const compute = 'export const compute=x=>x;'
+  const candidate = compute + 'export const discount=compute;export function total(){return discount(2)}'
+  const base = { ...original, [source]: compute + original[source] }
+  const { warning } = await hints(base, { ...updated, [source]: candidate }, [control])
+  expect(warning?.publicExamples).toEqual([{ helper: 'discount', symbol: 'total', test: control, line: 3 }])
+})
+
+it.each([
+  'total = () => 2',
+  '(total as typeof total) = () => 2',
+  'total ||= () => 2',
+  'total++',
+  'discount = x=>x',
+  ';[total] = [()=>2]',
+  ';({compute: total}={compute:()=>2})',
+  'for(total of [()=>2]){}',
+  'function change(){total=()=>2};change()',
+])('leaves the warning alone when a function binding might have been replaced %#', async (assignment) => {
+  const candidate = { ...updated, [source]: updated[source] + ';' + assignment }
+  const { warning } = await hints(original, candidate, [control])
+  expect(warning?.symbols).toEqual(['discount'])
+  expect(warning).not.toHaveProperty('publicExamples')
+})
+
+it('does not confuse object updates with a replacement of the exported binding', async () => {
+  const candidate = { ...updated, [source]: updated[source] + '; const cart={}; cart.total=2; total.precision=2' }
+  const { warning } = await hints(original, candidate, [control])
+  expect(warning?.publicExamples).toEqual([{ helper: 'discount', symbol: 'total', test: control, line: 3 }])
+})
+
 it('does not use unrelated test suites, denied files or tests changed after the plan', async () => {
   const none = await hints(original, updated, [])
   const denied = await hints(original, updated, [control], [control])

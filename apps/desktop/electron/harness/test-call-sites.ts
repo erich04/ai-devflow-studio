@@ -145,7 +145,48 @@ export function namedCalls(source: ts.SourceFile, mode: 'all' | 'compared' = 'al
   }
 }
 
+function wrapper(n: ts.Node) {
+  return (
+    ts.isParenthesizedExpression(n) ||
+    ts.isNonNullExpression(n) ||
+    ts.isAsExpression(n) ||
+    ts.isTypeAssertionExpression(n) ||
+    ts.isSatisfiesExpression(n)
+  )
+}
+
+function ungroup(expression: ts.Expression) {
+  while (wrapper(expression)) expression = expression.expression
+  return expression
+}
+
+type Exported = ts.FunctionDeclaration | ts.Expression
+
+// An exported function declaration is mutable. Drop a name on any possible
+// replacement, even in another scope. Property writes do not replace it.
+function discardTargets(values: Map<string, Exported>, target: ts.Node) {
+  const pending = [target]
+  while (pending.length) {
+    const item = pending.pop()!
+    if (ts.isIdentifier(item)) values.delete(item.text)
+    else if (ts.isArrayLiteralExpression(item) || ts.isObjectLiteralExpression(item)) {
+      ts.forEachChild(item, (child) => {
+        pending.push(child)
+      })
+    } else if (ts.isShorthandPropertyAssignment(item)) pending.push(item.name)
+    else if (ts.isPropertyAssignment(item)) pending.push(item.initializer)
+    else if (wrapper(item) || ts.isSpreadElement(item) || ts.isSpreadAssignment(item))
+      pending.push(item.expression)
+  }
+}
+
+// Cache only by immutable parse tree. Repeated public assertions in a saved
+// test share one assignment scan of the candidate and original module.
+const bySource = new WeakMap<ts.SourceFile, Map<string, Exported>>()
 function exportedValue(source: ts.SourceFile, symbol: string) {
+  const known = bySource.get(source)
+  if (known) return known.get(symbol)
+  const values = new Map<string, Exported>()
   for (const s of source.statements) {
     if (!ts.isFunctionDeclaration(s) && !ts.isVariableStatement(s)) continue
     if (
@@ -154,12 +195,34 @@ function exportedValue(source: ts.SourceFile, symbol: string) {
     )
       continue
     if (ts.isFunctionDeclaration(s)) {
-      if (s.body && s.name?.text === symbol) return s
+      if (s.body && s.name) values.set(s.name.text, s)
     } else if (s.declarationList.flags & ts.NodeFlags.Const) {
       for (const d of s.declarationList.declarations)
-        if (ts.isIdentifier(d.name) && d.name.text === symbol) return d.initializer
+        if (ts.isIdentifier(d.name) && d.initializer) values.set(d.name.text, ungroup(d.initializer))
     }
   }
+  const pending: ts.Node[] = [source]
+  while (pending.length && values.size) {
+    const node = pending.pop()!
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    )
+      discardTargets(values, node.left)
+    else if (ts.isForOfStatement(node) || ts.isForInStatement(node)) discardTargets(values, node.initializer)
+    else if (
+      ts.isPostfixUnaryExpression(node) ||
+      (ts.isPrefixUnaryExpression(node) &&
+        (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken))
+    )
+      discardTargets(values, node.operand)
+    ts.forEachChild(node, (child) => {
+      pending.push(child)
+    })
+  }
+  bySource.set(source, values)
+  return values.get(symbol)
 }
 
 function callable(value: ReturnType<typeof exportedValue>) {
@@ -176,21 +239,21 @@ export function publicCaller(previous: ts.SourceFile, current: ts.SourceFile, sy
   // A re-exporting facade does not define the implementation locally.
   if (!helper) return true
   const added = exportedValue(current, helper)
-  if (added && ts.isIdentifier(added)) return added.text === symbol
-  if (!callable(added)) return false
+  if (added && ts.isIdentifier(added)) {
+    if (added.text === symbol) return true
+    if (!callable(exportedValue(current, added.text))) return false
+  } else if (!callable(added)) return false
   let called = false
   const pending: ts.Node[] = [fn]
   while (pending.length) {
     const node = pending.pop()!
+    if (node !== fn && (ts.isFunctionExpression(node) || ts.isClassExpression(node))) continue
     if (declaredName(node) === helper) return false
     if (node !== fn && (ts.isFunctionLike(node) || ts.isClassLike(node))) continue
-    if (
-      ts.isCallExpression(node) &&
-      !node.questionDotToken &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === helper
-    )
-      called = true
+    if (ts.isCallExpression(node) && !node.questionDotToken) {
+      const target = ungroup(node.expression)
+      if (ts.isIdentifier(target) && target.text === helper) called = true
+    }
     ts.forEachChild(node, (child) => {
       pending.push(child)
     })
