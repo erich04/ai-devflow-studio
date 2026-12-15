@@ -5,21 +5,23 @@ import { codingHarnessFixture, codingToolReply } from '../native-coding-test-fix
 import type { NativeCodingSession } from '../native-coding-session'
 
 const terms = ['first', 'next', 'then', 'later', 'finally', 'finished']
-async function explore(mode: 'empty' | 'same' | 'different' | 'no-read' | 'range' | 'empty-range') {
+async function explore(mode: 'empty' | 'same' | 'different' | 'no-read' | 'range' | 'empty-range' | 'paginated') {
   const turns: Array<{ names: string[]; prompt: string }> = []
-  const queries = terms.slice(0, mode === 'same' || mode === 'different' ? 6 : 4)
+  const queries = terms.slice(0, mode === 'same' || mode === 'different' || mode === 'paginated' ? 6 : 4)
   const sequence = [
     ...(mode === 'no-read'
       ? []
       : [
-          mode === 'range' || mode === 'empty-range'
+          mode === 'range' || mode === 'empty-range' || mode === 'paginated'
             ? codingToolReply('prior', 'read_ranges', {
                 path: 'entry.txt',
-                ranges: [{ startLine: mode === 'range' ? 1 : 40, limit: 1 }],
+                ranges: [{ startLine: mode === 'empty-range' ? 40 : 1, limit: 1 }],
               })
             : codingToolReply('prior', 'read_file', { path: 'entry.txt' }),
         ]),
-    ...queries.map((query, i) => codingToolReply('q' + i, 'search_text', { query })),
+    ...queries.map((query, i) =>
+      codingToolReply('q' + i, 'search_text', { query, ...(mode === 'paginated' && i === 5 && { limit: 1 }) }),
+    ),
     codingToolReply('inspect', 'read_file', { path: 'entry.txt' }),
     codingToolReply('stop', 'report_blocked', { reason: 'Synthetic stop after checking discovery switch' }),
   ]
@@ -35,7 +37,8 @@ async function explore(mode: 'empty' | 'same' | 'different' | 'no-read' | 'range
     {
       userInstruction: 'Follow the repository instructions.',
       baselineFiles: {
-        'entry.txt': mode === 'same' ? terms.join(' ') : 'source BODY_PRIVATE',
+        'entry.txt': mode === 'same' || mode === 'paginated' ? terms.join(' ') : 'source BODY_PRIVATE',
+        ...(mode === 'paginated' ? { 'extra.txt': 'finished' } : {}),
         ...(mode === 'different'
           ? Object.fromEntries(terms.map((query, i) => ['src/file' + i + '.txt', query]))
           : {}),
@@ -74,7 +77,7 @@ it.each(['empty', 'same', 'range'] as const)(
   },
   25000,
 )
-it.each(['different', 'no-read', 'empty-range'] as const)(
+it.each(['different', 'no-read', 'empty-range', 'paginated'] as const)(
   'allows useful investigation (%s)',
   async (mode) => {
     const { turns } = await explore(mode)

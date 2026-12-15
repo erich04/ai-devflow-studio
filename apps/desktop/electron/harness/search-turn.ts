@@ -72,7 +72,8 @@ export function stalledSearch(session: NativeCodingSession) {
       }
       // Explicit pagination and incomplete results are not repeated searches.
       const rows = receipt.name === 'search_text' ? data.matches : data.files
-      if (data.offset !== 0 || !Array.isArray(rows) || data.returned !== rows.length) return false
+      if (data.offset !== 0 || data.nextOffset !== null || !Array.isArray(rows) || data.returned !== rows.length)
+        return false
       for (const row of rows) {
         if (!object(row) || typeof row.path !== 'string') return false
         paths.push(row.path)

@@ -71,12 +71,17 @@ export async function nodeImportHint(
       )
         continue
       const name = stmt.moduleSpecifier.text
-      if (!/^\.\.?\/[\w./-]+$/u.test(name) || name.endsWith('/') || posix.extname(name)) continue
+      if (!/^\.\.?\//u.test(name)) continue
+      // The reporter names the failed file, not the broken import. Any
+      // second unresolved local import makes this recommendation ambiguous.
+      if (!/^\.\.?\/[\w./-]+$/u.test(name) || name.endsWith('/')) return
       const local = posix.join(posix.dirname(path), name)
-      if (local.startsWith('../') || files.has(local)) continue
+      if (local === '..' || local.startsWith('../')) return
+      if (files.has(local)) continue
+      if (posix.extname(name)) return
       const siblings = extensions.filter((ext) => files.has(local + ext))
       const extension = siblings[0]
-      if (!extension || siblings.length !== 1) continue
+      if (!extension || siblings.length !== 1) return
       readable(local + extension)
       if (hint) return
       const { line } = parsed.getLineAndCharacterOfPosition(stmt.moduleSpecifier.getStart(parsed))
