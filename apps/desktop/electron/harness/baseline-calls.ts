@@ -7,7 +7,7 @@ import { exportsOf, type Baseline } from './entry-points'
 
 type Read = (path: string) => Promise<{ hash: string; bytes: Buffer }>
 
-type ImportedUse = { localModule: string; symbol: string; namespace?: string }
+type ImportedUse = { localModule: string; symbol: string; forwardedExport?: string }
 
 // Match an actual call through an imported binding. A local with the same
 // name anywhere in this small file is enough to abstain from the hint.
@@ -57,22 +57,22 @@ function namedCalls(source: ts.SourceFile) {
     for (const item of ts.isNamedImports(names) ? names.elements : [names]) {
       const local = item.name.text
       if (shadowed.has(local)) continue
-      let namespace: string | undefined
+      let forwardedExport: string | undefined
       if (ts.isImportSpecifier(item)) {
         if (item.isTypeOnly) continue
-        namespace = (item.propertyName ?? item.name).text
-        if (!namespace) continue
-        if (called.has(local) && safe(namespace)) uses.push({ localModule, symbol: namespace })
-        if (uses.length === limit) return uses
+        forwardedExport = (item.propertyName ?? item.name).text
+        if (!forwardedExport) continue
+        if (called.has(local) && safe(forwardedExport)) uses.push({ localModule, symbol: forwardedExport })
+        if (uses.length === limit) return { direct: uses, members: [] as ImportedUse[] }
       }
       for (const symbol of members.get(local) ?? []) {
         if (methods.length === limit) break
-        if (safe(symbol)) methods.push({ localModule, symbol, ...(namespace && { namespace }) })
+        if (safe(symbol)) methods.push({ localModule, symbol, ...(forwardedExport && { forwardedExport }) })
       }
     }
   }
   // Reserve the existing direct-import hints before trying forwarded methods.
-  return [...uses, ...methods].slice(0, limit)
+  return { direct: uses, members: methods.slice(0, limit - uses.length) }
 }
 
 // Recognize one unchanged public facade. Never run an import or guess the
@@ -116,6 +116,29 @@ function forwardedNamespace(file: ts.SourceFile, name: string) {
   }
 }
 
+// Explicit exports outrank every star. An unresolved name behind several
+// stars is not sufficient evidence of a dependency on any one of them.
+function forwardedSymbol(tree: ts.SourceFile, symbol: string) {
+  if (exportsOf(tree).has(symbol)) return
+  const stars: string[] = []
+  for (const item of tree.statements) {
+    if (!ts.isExportDeclaration(item) || item.isTypeOnly) continue
+    const path =
+      item.moduleSpecifier && ts.isStringLiteral(item.moduleSpecifier) ? item.moduleSpecifier.text : undefined
+    if (!item.exportClause) {
+      if (path) stars.push(path)
+      continue
+    }
+    if (ts.isNamespaceExport(item.exportClause)) {
+      if (item.exportClause.name.text === symbol) return
+      continue
+    }
+    const explicit = item.exportClause.elements.find((e) => e.name.text === symbol)
+    if (explicit) return explicit.isTypeOnly || explicit.propertyName ? undefined : path
+  }
+  if (stars.length === 1 && !tree.text.includes(symbol)) return stars[0]
+}
+
 // Fresh test files often invoke a new helper directly. A crash on the original
 // code is different from an assertion failure. This is only a hint. Never run
 // generated code, change the test plan, or refuse a submission based on it.
@@ -131,22 +154,24 @@ export async function baselineCallWarning(
   const before = new Map(base.files.map((f) => [f.path, f]))
   const after = new Map(files.map((f) => [f.path, f]))
   const cached = new Map<string, ts.SourceFile>()
-  let budget = 768 * 1024
+  let budget = 768 * 1024,
+    remainingFiles = 14
   async function parse(file: string, original = false) {
     const meta = (original ? before : after).get(file)
     if (!meta || !/\.[cm]?[jt]sx?$/u.test(file)) return
     const key = (original ? 'old:' : 'new:') + file
     const known = cached.get(key)
     if (known) return known
-    if (meta.size > budget || cached.size >= 14) return
+    if (meta.size > budget || remainingFiles === 0) return
     try {
       readable(file)
     } catch {
       return
     }
+    remainingFiles--
     budget -= meta.size
     const input = original ? { hash: meta.hash, bytes: await base.blob(meta.hash) } : await read(file)
-    if (input.hash !== meta.hash || input.bytes.includes(0)) return
+    if (input.hash !== meta.hash || input.bytes.length !== meta.size || input.bytes.includes(0)) return
     const tree = ts.createSourceFile(file, input.bytes.toString('utf8'), ts.ScriptTarget.Latest, false)
     cached.set(key, tree)
     return tree
@@ -165,48 +190,31 @@ export async function baselineCallWarning(
     )
   }
   const symbols = new Set<string>()
-  for (const file of tests.slice(0, 2)) {
-    if (before.has(file)) continue
+  async function check(file: string, { localModule, symbol, forwardedExport }: ImportedUse) {
+    const name = resolveFile(after, file, localModule, 'unique')
+    if (!name || isCodingTestInput(name)) return
+    if (!forwardedExport && (await introduced(name, symbol))) {
+      symbols.add(symbol)
+      return
+    }
+    if (forwardedExport && added(name)) return
+    const entry = await parse(name)
+    if (!entry) return
+    const specifier = forwardedExport ? forwardedNamespace(entry, forwardedExport) : forwardedSymbol(entry, symbol)
+    const target = specifier && resolveFile(after, name, specifier, 'unique')
+    if (target && (await introduced(target, symbol))) symbols.add(symbol)
+  }
+  // The saved Node plan selects at most eight new files. Give existing
+  // direct-import warnings first use of the shared file and byte limits.
+  const pending: { file: string; use: ImportedUse }[] = []
+  for (const file of tests.filter((p) => !before.has(p)).slice(0, 8)) {
     const tree = await parse(file)
     if (!tree) continue
-    for (const { localModule, symbol, namespace } of namedCalls(tree)) {
-      const name = resolveFile(after, file, localModule)
-      if (!name || isCodingTestInput(name)) continue
-      if (namespace) {
-        if (added(name)) continue
-        const entry = await parse(name)
-        const specifier = entry && forwardedNamespace(entry, namespace)
-        const target = specifier && resolveFile(after, name, specifier)
-        if (target && (await introduced(target, symbol))) symbols.add(symbol)
-        continue
-      }
-      if (await introduced(name, symbol)) {
-        symbols.add(symbol)
-        continue
-      }
-      const barrel = await parse(name)
-      for (const n of barrel?.statements ?? []) {
-        if (
-          !ts.isExportDeclaration(n) ||
-          n.isTypeOnly ||
-          !n.moduleSpecifier ||
-          !ts.isStringLiteral(n.moduleSpecifier)
-        )
-          continue
-        if (
-          n.exportClause &&
-          (!ts.isNamedExports(n.exportClause) ||
-            !n.exportClause.elements.some((e) => e.name.text === symbol && !(e.propertyName || e.isTypeOnly)))
-        )
-          continue
-        const target = resolveFile(after, name, n.moduleSpecifier.text)
-        if (target && (await introduced(target, symbol))) {
-          symbols.add(symbol)
-          break
-        }
-      }
-    }
+    const uses = namedCalls(tree)
+    for (const use of uses.direct) await check(file, use)
+    for (const use of uses.members) pending.push({ file, use })
   }
+  for (const { file, use } of pending) await check(file, use)
   if (symbols.size)
     return {
       symbols: [...symbols].slice(0, 4),
