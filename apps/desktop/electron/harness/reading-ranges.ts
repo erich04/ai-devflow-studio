@@ -28,10 +28,11 @@ export function suggestReadingRanges(lines: readonly string[], read: Page, objec
   const adjacent =
     pages.find((page) => page.startLine === next) ??
     pages.find((page) => page.startLine + page.limit === read.startLine)
-  // A duplicate above the cursor can win the tie. Keep the adjacent page's actual coordinates.
+  // On short lists there is no reserved slot. Retain the rank of a matching block,
+  // but point at the adjacent copy if a duplicate above the cursor won the tie.
   const chosen =
     pages.length > 3 && adjacent
       ? [adjacent, ...matches.filter((page) => page.text !== adjacent.text)]
-      : matches
+      : matches.map((page) => (adjacent && page.text === adjacent.text ? adjacent : page))
   return chosen.slice(0, 3).map(({ startLine, limit }) => ({ startLine, limit }))
 }

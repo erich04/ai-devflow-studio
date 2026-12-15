@@ -53,9 +53,12 @@ it('reserves the adjacent block only once even when it ranks first', () => {
   ])
 })
 
+function pages(...titles: string[]) {
+  return titles.flatMap((title) => [title, ...Array<string>(31).fill('')])
+}
+
 it('keeps the coordinates of the block next to the cursor when an earlier match repeats it', () => {
-  const lines = ['cacheKey', 'cache', 'setup', 'setup', 'cacheKey', 'cursor']
-    .flatMap((text) => [text, ...Array<string>(31).fill('')])
+  const lines = pages('cacheKey', 'cache', 'setup', 'setup', 'cacheKey', 'cursor')
   expect(suggestReadingRanges(lines, { startLine: 161, limit: 32 }, 'cacheKey')).toEqual([
     { startLine: 129, limit: 32 },
     { startLine: 33, limit: 32 },
@@ -63,11 +66,29 @@ it('keeps the coordinates of the block next to the cursor when an earlier match 
 })
 
 it('deduplicates exact text before limiting the result and leaves similar text available', () => {
-  const lines = ['read', 'refreshTask', 'refreshTask', 'refreshTask', 'refreshTask ', 'refresh']
-    .flatMap((text) => [text, ...Array<string>(31).fill('')])
+  const lines = pages('read', 'refreshTask', 'refreshTask', 'refreshTask', 'refreshTask ', 'refresh')
   expect(suggestReadingRanges(lines, { startLine: 1, limit: 32 }, 'refreshTask')).toEqual([
     { startLine: 33, limit: 32 },
     { startLine: 129, limit: 32 },
     { startLine: 161, limit: 32 },
+  ])
+})
+
+it('leaves room for a distant hit after repeated matches away from the cursor', () => {
+  const lines = pages('cursor', 'setup', 'refreshTask', 'refreshTask', 'refreshTask', 'refresh')
+  expect(suggestReadingRanges(lines, { startLine: 1, limit: 32 }, 'refreshTask')).toEqual([
+    { startLine: 33, limit: 32 },
+    { startLine: 65, limit: 32 },
+    { startLine: 161, limit: 32 },
+  ])
+})
+
+it('uses the adjacent coordinates for an equal match without adding irrelevant pages on short lists', () => {
+  const cursor = { startLine: 97, limit: 32 }
+  expect(suggestReadingRanges(pages('fetchData', 'setup', 'fetchData', 'cursor'), cursor, 'fetchData')).toEqual([
+    { startLine: 65, limit: 32 },
+  ])
+  expect(suggestReadingRanges(pages('fetchData', 'setup', 'other', 'cursor'), cursor, 'fetchData')).toEqual([
+    { startLine: 1, limit: 32 },
   ])
 })
