@@ -4,7 +4,7 @@
  * language") falls out of a small budget. The request is split into its clauses; each clause gets
  * its own recall next to the whole request, and the results are merged in turn.
  */
-const CLAUSE_SEPARATORS = /[。？！?!；;\n，,]+|(?:另外|此外|同时|并且|还有|以及|顺便)[，,]?/u
+const CLAUSE_SEPARATORS = /[。？！?!；;\r\n\u2028\u2029，,]+|(?:另外|此外|同时|并且|还有|以及|顺便)[，,]?/u
 /** Clauses recalled beside the whole request, at most. */
 export const RECALL_INTENTS_MAX = 3
 const MIN_INTENT_CHARACTERS = 4
@@ -39,11 +39,12 @@ function callEnd(text: string, start: number) {
   let end = start
   let quote: string | undefined
   let escaped = false
+  let questions = 0
   let regexArgument = true
   let inClass = false
   for (let count = 0; count <= MAX_CALL_ARGUMENTS_LENGTH && end < text.length; count++) {
     const ch = text[end]!
-    if (ch === '\n' || ch === '\r') return
+    if (/[\r\n\u2028\u2029]/u.test(ch)) return
     end += text.codePointAt(end)! > 0xffff ? 2 : 1
     if (quote) {
       if (escaped) escaped = false
@@ -56,8 +57,12 @@ function callEnd(text: string, start: number) {
     // A question in prose such as API(兼容吗？何时上线？) needs its own lookup.
     if ('。？！，；'.includes(ch)) return
     if (ch === '"' || ch === "'" || ch === '`' || (ch === '/' && regexArgument)) quote = ch
+    // A bare question mark can be a conditional operator, unlike optional
+    // access and nullish coalescing. Unpaired questions belong to prose.
+    else if (ch === '?' && text[end - 2] !== '?' && text[end] !== '?' && text[end] !== '.') questions++
+    else if (ch === ':' && questions) questions--
     else if (ch === '(') depth++
-    else if (ch === ')' && --depth === 0) return end
+    else if (ch === ')' && --depth === 0) return questions ? undefined : end
     // Only allow a regex at the start of an argument. A slash after a
     // value can be division, so it must not hide the rest of the call.
     if (!/\s/u.test(ch)) regexArgument = ch === '(' || ch === ','
@@ -74,15 +79,21 @@ function recallClauses(text: string) {
     parts[parts.length - 1] += first ?? ''
     for (const part of rest) parts.push(part)
   }
-  const opener = /`[^`\r\n]{1,512}`|(?<=[$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]{0,127})\(/gu
+  const opener = /`[^`\r\n\u2028\u2029]{1,512}`|(?<=([$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]{0,127}))\(/gu
   for (let match = opener.exec(text); match; match = opener.exec(text)) {
     const inline = match[0].startsWith('`')
     const end = inline ? opener.lastIndex : callEnd(text, opener.lastIndex)
     if (end === undefined) continue
-    // A Unicode identifier can run straight into words like “同时”.
-    // Leave the text before the opening parenthesis available to split.
-    prose(match.index)
-    parts[parts.length - 1] += text.slice(match.index, end)
+    // Protect a separately written name such as “读取以及处理”. Without
+    // a word boundary, keep a complete leading request before “同时”.
+    const name = match[1] ?? ''
+    const at = match.index - name.length
+    const first = name.split(CLAUSE_SEPARATORS, 1)[0] ?? ''
+    const separate = first.length > 0 &&
+      (/[\s.]/u.test(text[at - 1] ?? '') || [...first].length < MIN_INTENT_CHARACTERS)
+    const start = separate ? at : match.index
+    prose(start)
+    parts[parts.length - 1] += text.slice(start, end)
     from = end
     opener.lastIndex = end
   }

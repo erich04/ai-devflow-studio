@@ -145,3 +145,37 @@ it('distinguishes a regex argument from division and counts its characters in th
   expect(splitRecallIntents(literal + ', preserve logs')).toEqual([literal, 'preserve logs'])
   expect(splitRecallIntents('Keep test(' + regex + 'a), preserve logs')).toHaveLength(3)
 })
+
+
+it('keeps identifiers distinct from Chinese conjunctions in the surrounding prose', () => {
+  const call = '读取以及处理(参数, 配置)'
+  const next = '注释用英文'
+  const detail = '保留 ' + call + ' 的接口'
+  expect(splitRecallIntents('修复搜索联想。' + detail + '。' + next + '。')).toEqual(['修复搜索联想', detail, next])
+  expect(splitRecallIntents(call + '。' + next)).toEqual([call, next])
+  expect(splitRecallIntents('修复搜索联想。同时load(item, mode)。' + next)).toEqual([
+    '修复搜索联想', 'load(item, mode)', next,
+  ])
+  expect(splitRecallIntents('使用 store.读取以及处理(项目, 版本)，' + next)).toEqual([
+    '使用 store.读取以及处理(项目, 版本)', next,
+  ])
+})
+
+it('keeps mixed-language questions separate without breaking optional access or conditional arguments', () => {
+  expect(splitRecallIntents('上线要求(兼容旧版吗?何时可以部署?)。日志保留多久？')).toEqual([
+    '上线要求(兼容旧版吗', '何时可以部署', '日志保留多久',
+  ])
+  const change = 'Keep save(read(x?.key ?? alt, flags), ready ? a : b)'
+  expect(splitRecallIntents(change + ', keep logs')).toEqual([change, 'keep logs'])
+})
+
+it('respects Unicode line and paragraph breaks inside examples', () => {
+  for (const separator of ['\u2028', '\u2029', '\r']) {
+    expect(splitRecallIntents('Keep list(alpha' + separator + 'documentation, next)')).toEqual([
+      'Keep list(alpha', 'documentation', 'next)',
+    ])
+    expect(splitRecallIntents('Keep `alpha' + separator + 'documentation, next`')).toEqual([
+      'Keep `alpha', 'documentation', 'next`',
+    ])
+  }
+})
