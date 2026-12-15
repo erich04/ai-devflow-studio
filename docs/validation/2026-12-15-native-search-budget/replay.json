@@ -1,0 +1,399 @@
+{
+  "date": "2026-12-15",
+  "description": "Offline replay of one denied coding request and two earlier controls. A separate one-line manual test change only in the isolated copy. No model answers, proposed revision, approval or delivery.",
+  "callsToProvider": 0,
+  "snapshot": {
+    "previous": "927068e142dfdad11d63be33f237669809223fab",
+    "current": "5bed5a1bcc4044ca64f6232533967110d628b77c",
+    "originalLock": "d12291cfef0505685094e58af91d64e476a715afd048fd4d04c95f2081e34700",
+    "previousManifest": "00cf9d8dcb71dd8ba3f69680e6f88e9797b7b9ee089c406ed45340a56d5fae19",
+    "currentManifest": "75b02fece5111a66542998682fd579c00d064e634b57a864f8b3a9d9167754f4"
+  },
+  "replay": {
+    "immediateElapsedMs": 1600,
+    "coldElapsedMs": 301000,
+    "previous": [
+      {
+        "arm": "PB",
+        "cold": false,
+        "initialPointers": 6,
+        "capAtStop": 2048,
+        "priorBytes": 202689,
+        "inputAtDecision": 202689,
+        "output": 2048,
+        "remainingCny": 0.4371152,
+        "quoteCny": 0.438146,
+        "admitted": false,
+        "scriptedReplies": 0,
+        "readerVisible": null,
+        "folded": [
+          "list_directory",
+          "list_directory",
+          "glob_files",
+          "glob_files",
+          "glob_files",
+          "glob_files"
+        ],
+        "retained": 54,
+        "messages": 54,
+        "wireMatches": null,
+        "verifiedPointers": 0,
+        "reloaded": 0,
+        "tags": 0,
+        "originalFilesUnchanged": true
+      },
+      {
+        "arm": "PB",
+        "cold": true,
+        "initialPointers": 6,
+        "capAtStop": 2048,
+        "priorBytes": 202689,
+        "inputAtDecision": 132870,
+        "output": 8192,
+        "remainingCny": 0.4371152,
+        "quoteCny": 0.34766,
+        "admitted": true,
+        "scriptedReplies": 1,
+        "readerVisible": true,
+        "folded": [
+          "read_file",
+          "read_file",
+          "read_file",
+          "read_file",
+          "search_text",
+          "list_directory",
+          "search_text",
+          "read_file",
+          "search_text",
+          "list_directory",
+          "glob_files",
+          "glob_files",
+          "glob_files",
+          "read_file",
+          "search_text",
+          "glob_files",
+          "read_file",
+          "search_text",
+          "search_text",
+          "apply_patch",
+          "apply_patch",
+          "write_file",
+          "apply_patch",
+          "run_test_plan"
+        ],
+        "retained": 36,
+        "messages": 54,
+        "wireMatches": true,
+        "verifiedPointers": 18,
+        "reloaded": 18,
+        "tags": 0,
+        "originalFilesUnchanged": true
+      }
+    ],
+    "current": [
+      {
+        "arm": "PB",
+        "cold": false,
+        "touched": [
+          6,
+          8,
+          14
+        ],
+        "initialPointers": 6,
+        "capAtStop": 2048,
+        "priorBytes": 202689,
+        "inputAtDecision": 183100,
+        "output": 6816,
+        "remainingCny": 0.4371152,
+        "quoteCny": 0.437112,
+        "admitted": true,
+        "scriptedReplies": 1,
+        "readerVisible": true,
+        "folded": [
+          "list_directory",
+          "search_text",
+          "search_text",
+          "list_directory",
+          "glob_files",
+          "glob_files",
+          "glob_files",
+          "search_text",
+          "glob_files"
+        ],
+        "retained": 51,
+        "messages": 54,
+        "wireMatches": true,
+        "verifiedPointers": 3,
+        "reloaded": 3,
+        "tags": 0,
+        "originalFilesUnchanged": true
+      },
+      {
+        "arm": "PB",
+        "cold": true,
+        "touched": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          13,
+          14,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ],
+        "initialPointers": 6,
+        "capAtStop": 2048,
+        "priorBytes": 202689,
+        "inputAtDecision": 132870,
+        "output": 8192,
+        "remainingCny": 0.4371152,
+        "quoteCny": 0.34766,
+        "admitted": true,
+        "scriptedReplies": 1,
+        "readerVisible": true,
+        "folded": [
+          "read_file",
+          "read_file",
+          "read_file",
+          "read_file",
+          "search_text",
+          "list_directory",
+          "search_text",
+          "read_file",
+          "search_text",
+          "list_directory",
+          "glob_files",
+          "glob_files",
+          "glob_files",
+          "read_file",
+          "search_text",
+          "glob_files",
+          "read_file",
+          "search_text",
+          "search_text",
+          "apply_patch",
+          "apply_patch",
+          "write_file",
+          "apply_patch",
+          "run_test_plan"
+        ],
+        "retained": 36,
+        "messages": 54,
+        "wireMatches": true,
+        "verifiedPointers": 18,
+        "reloaded": 18,
+        "tags": 0,
+        "originalFilesUnchanged": true
+      }
+    ],
+    "priorPairsReproduced": [
+      {
+        "arm": "PA",
+        "cold": false,
+        "reservationCny": 0.451988,
+        "reloaded": 4,
+        "admitted": true,
+        "allFieldsMatch": true
+      },
+      {
+        "arm": "PB",
+        "cold": false,
+        "reservationCny": 0.338842,
+        "reloaded": 5,
+        "admitted": true,
+        "allFieldsMatch": true
+      },
+      {
+        "arm": "PA",
+        "cold": true,
+        "reservationCny": 0.339384,
+        "reloaded": 21,
+        "admitted": true,
+        "allFieldsMatch": true
+      },
+      {
+        "arm": "PB",
+        "cold": true,
+        "reservationCny": 0.305842,
+        "reloaded": 13,
+        "admitted": true,
+        "allFieldsMatch": true
+      }
+    ]
+  },
+  "isolatedControl": {
+    "host": {
+      "isolated": true,
+      "manualChange": "one helper redirected to an existing caller",
+      "original": "missing_function",
+      "paidCalls": 0,
+      "testsUnchanged": 9,
+      "assertionsUnchanged": 29,
+      "score": {
+        "controls": 3,
+        "newTests": 9,
+        "runs": 4,
+        "runner": "node",
+        "failedBefore": 4
+      },
+      "previous": "d4ccc6d5bec98a79bb4faecfa013065d1ceb09a71c0a287a30b9eae9466eb98e",
+      "newDigest": "22e1f2cbddd4d3dbc6989e381e724fd6aff460a1be87d1f5e43b64d52ac7766a",
+      "unchangedImplementation": true,
+      "originalUnchanged": true
+    },
+    "sameTestIdentities": true,
+    "types": true,
+    "prior": {
+      "public": {
+        "passed": 3,
+        "total": 3,
+        "failedByAssertionsOnly": false
+      },
+      "held": {
+        "passed": 29,
+        "total": 29,
+        "failedByAssertionsOnly": false
+      },
+      "external": {
+        "passed": 32,
+        "total": 32,
+        "failedByAssertionsOnly": false
+      },
+      "integration": {
+        "passed": 8,
+        "total": 8,
+        "failedByAssertionsOnly": false
+      },
+      "before": {
+        "passed": 4,
+        "total": 9,
+        "failedByAssertionsOnly": false
+      },
+      "after": {
+        "passed": 9,
+        "total": 9,
+        "failedByAssertionsOnly": false
+      },
+      "again": {
+        "passed": 9,
+        "total": 9,
+        "failedByAssertionsOnly": false
+      },
+      "original": {
+        "passed": 4,
+        "total": 9,
+        "failedByAssertionsOnly": false
+      },
+      "wrongWindow": {
+        "passed": 9,
+        "total": 9,
+        "failedByAssertionsOnly": false
+      },
+      "wrongRule": {
+        "passed": 6,
+        "total": 9,
+        "failedByAssertionsOnly": true
+      },
+      "wrongTimeout": {
+        "passed": 8,
+        "total": 9,
+        "failedByAssertionsOnly": true
+      },
+      "wrongWiring": {
+        "passed": 5,
+        "total": 9,
+        "failedByAssertionsOnly": true
+      },
+      "correct": {
+        "passed": 9,
+        "total": 9,
+        "failedByAssertionsOnly": false
+      }
+    },
+    "manual": {
+      "public": {
+        "passed": 3,
+        "total": 3,
+        "failedByAssertionsOnly": false
+      },
+      "held": {
+        "passed": 29,
+        "total": 29,
+        "failedByAssertionsOnly": false
+      },
+      "external": {
+        "passed": 32,
+        "total": 32,
+        "failedByAssertionsOnly": false
+      },
+      "integration": {
+        "passed": 8,
+        "total": 8,
+        "failedByAssertionsOnly": false
+      },
+      "before": {
+        "passed": 5,
+        "total": 9,
+        "failedByAssertionsOnly": true
+      },
+      "after": {
+        "passed": 9,
+        "total": 9,
+        "failedByAssertionsOnly": false
+      },
+      "again": {
+        "passed": 9,
+        "total": 9,
+        "failedByAssertionsOnly": false
+      },
+      "original": {
+        "passed": 5,
+        "total": 9,
+        "failedByAssertionsOnly": true
+      },
+      "wrongWindow": {
+        "passed": 9,
+        "total": 9,
+        "failedByAssertionsOnly": false
+      },
+      "wrongRule": {
+        "passed": 6,
+        "total": 9,
+        "failedByAssertionsOnly": true
+      },
+      "wrongTimeout": {
+        "passed": 8,
+        "total": 9,
+        "failedByAssertionsOnly": true
+      },
+      "wrongWiring": {
+        "passed": 5,
+        "total": 9,
+        "failedByAssertionsOnly": true
+      },
+      "correct": {
+        "passed": 9,
+        "total": 9,
+        "failedByAssertionsOnly": false
+      }
+    },
+    "manualMeetsRegression": true,
+    "priorMeetsRegression": false,
+    "callPathChanged": true,
+    "oneEditedTestLine": true,
+    "unchangedProduction": [
+      "0c6adb08778d1b797a38944c7225557223952b12010ee3bdaf4eae8e815cbde3",
+      "697e94d01bb13eb20160645768eaff2dbca1e44233a3c5fb8d3879acc9cf1eb3"
+    ]
+  }
+}
