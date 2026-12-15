@@ -1,4 +1,4 @@
-export type DevelopmentFailure = 'syntax' | 'duplicate_implementation' | 'assertion' | 'test_design' | 'environment' | 'preparation' | 'timeout' | 'stale' | 'interrupted' | 'command'
+export type DevelopmentFailure = 'syntax' | 'duplicate_implementation' | 'assertion' | 'test_design' | 'test_import' | 'environment' | 'preparation' | 'timeout' | 'stale' | 'interrupted' | 'command'
 
 interface DevelopmentFacts {
   remaining: number
@@ -13,7 +13,7 @@ interface DevelopmentFacts {
 /** Deterministic from public receipts. This can guide a turn, never accept
  * delivery, authorize a command, or request extra tokens. */
 export type DevelopmentStep = 'clarify' | 'investigate' | 'implement' | 'verify' | 'propose' | 'refresh' | 'repair_syntax' |
-  'repair_behavior' | 'repair_implementation' | 'inspect_environment' | 'narrow_check' | 'diagnose' | 'add_regression' | 'replan' | 'reconcile'
+  'repair_behavior' | 'repair_implementation' | 'repair_import' | 'inspect_types' | 'inspect_environment' | 'narrow_check' | 'diagnose' | 'add_regression' | 'replan' | 'reconcile'
 
 export function decideDevelopment(facts: DevelopmentFacts): { next: DevelopmentStep; action: string } {
   const { failure, reads, writes, remaining, consecutiveReads, repeats } = facts
@@ -25,6 +25,7 @@ export function decideDevelopment(facts: DevelopmentFacts): { next: DevelopmentS
     case 'duplicate_implementation': return { next: 'repair_implementation', action: 'Inspect both reported declarations. If the edit introduced a second body, combine the behaviors in one implementation. Keep any needed overload signatures.' }
     case 'assertion': return { next: 'repair_behavior', action: 'Trace the failing input from its public call site. Compare expected and observed behavior. Preserve the failing assertion.' }
     case 'test_design': return { next: 'add_regression', action: 'Exercise the changed public route. Include an input distinguishing the old behavior. Assert an observable output.' }
+    case 'test_import': return { next: 'repair_import', action: 'Check the extension in the new test import. Keep the assertions and rerun the saved tests.' }
     case 'environment': return { next: 'inspect_environment', action: 'Check the missing dependency, working directory or denied resource in the log. Use only granted paths. Preserve the tests and sandbox.' }
     case 'preparation': return { next: 'inspect_environment', action: 'The suite did not run. Check dependencies, runner and working directory. Avoid speculative product changes.' }
     case 'timeout': return { next: 'narrow_check', action: 'Check whether a process is still running. Isolate a single failing case within existing limits.' }

@@ -1,8 +1,12 @@
+import { testUsage } from './harness/test-types'
+import { isolatedTypes } from './harness/type-preview'
+import { nodeImportHint } from './harness/node-import-repair'
 import { retryWrite, directEdits } from './harness/file-edits'
 import { requireContributions } from './harness/squad'
 import { codingToolOutput, sourceDiff, sourceLines, sourceSearchPage } from './harness/source-redaction'
 import { reviewRewrite } from './harness/rewrite-review'
-import { applyExactPatch, CodingEditPreconditionError, patchFields, type Patch } from './harness/exact-patch'
+import { applyReadPatch, copiedPlaceholder, rejectedFragment } from './harness/read-patch'
+import { CodingEditPreconditionError, patchFields, type Patch } from './harness/exact-patch'
 import { retryWriteDescription, retryContentHint, resolveRetryWrite } from './harness/rejected-write'
 import { directoryPageSize, menuTool, toolMenu } from './harness/tool-menu'
 import { inspectFrozenChange, reviewFinding, type ReviewSource } from './native-coding-peer-review'
@@ -22,7 +26,7 @@ import { createNativeToolRegistry, digestNativeToolValue, NativeToolExecutionErr
 import { CodingCandidateWorkspace, atomicCodingFile, codingDigest, isBinaryContent, codingFilePath, codingRelativePath, codingManifestChanges, snapshotCodingTree } from './coding-candidate-workspace'
 import { CodingCommandRunner, type CodingCommandPlan, type CodingCommandReceipt } from './coding-command-runner'
 import type { LocalStore } from './local-store'
-import { mutateNativeCodingSession, type CodingToolReceipt } from './native-coding-session'
+import { mutateNativeCodingSession, type CodingToolReceipt, type NativeCodingSession } from './native-coding-session'
 import type { CodingLoopTools } from './native-coding-loop'
 import { codingCommandWithDependencyCache, codingDependencyCacheOptions, codingDependencyPlan } from './coding-dependency-preparation'
 import { restoreCodingDependencySeed } from './coding-dependency-seed'
@@ -100,8 +104,8 @@ const builtinDefinitions = [
   definition('repo_status', '读取当前候选的真实内容身份和变化。', {}, []),
   definition('memory_search', '按需查询当前项目中与实现有关的历史决定，优先用文件中读到的准确名称或标识符查询。单独查询驼峰、下划线或点分键时只返回完整同名结果，想了解相关决定请用自然语言。每次 1 到 8 条，默认 4 条，每个根任务最多 4 次。只传问题，勿传凭证或源文件。结果仅作背景。', { query: string(500), limit: { type:'integer', minimum:1, maximum:8 } }, ['query']),
   definition('read_history', '按 toolCallId 查折叠前的原始返回，或按 messageIndex 查摘要中的原消息序号（从 0 开始），二选一。已知标识符、关键字或报错时优先传 needle（原始字面量，区分大小写），不要从头翻页。默认共 480 字，content 与 moreMatches 最多显示三处，nextMatchOffset 非空时可作为 offset 查下一处。需要全文时省略 needle，默认 6000 字，按 nextOffset 续读。两者均省略时仅分页读会话历史。', { messageIndex: integer(1000000), toolCallId: string(160), needle: string(ARCHIVE_NEEDLE_LIMIT), offset: integer(100000000), limit: integer(16000) }, []),
-  definition('write_file', '新建文件或有意整份重写时使用。已有文件优先 apply_patch 一次改多处，避免误改无关逻辑。改写时 expectedHash 用同路径最新读取的 editRef 或完整 hash；新建用空字符串；mode 可为 644/755。JS/TS 写入后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), content: string(120000), encoding: { type: 'string', enum: ['utf8', 'base64'] }, mode: { type: 'integer', minimum: 420, maximum: 493 }, expectedHash: string(64) }, ['path', 'content', 'expectedHash'], 'write'),
-  definition('apply_patch', '修改已有文件首选。精确替换唯一 before 为 after，多处修改把其余 {before,after} 放进 additional。最多 8 处，均匹配同一原文，互不重叠，任一失败全不写入。expectedHash 原样填同路径最新读取的 editRef、刚写入后返回的 nextPatch.expectedHash 或完整 hash。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), ...patchFields }, ['path', 'expectedHash', 'before', 'after'], 'write'),
+  definition('write_file', '新建文件或有意整份重写时使用。禁止用失败的局部补丁替代整个文件。已有文件优先 apply_patch 一次改多处，避免误改无关逻辑。改写时 expectedHash 用同路径最新读取的 editRef 或完整 hash；新建用空字符串；mode 可为 644/755。JS/TS 写入后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), content: string(120000), confirmWholeFile: { type: 'boolean' }, encoding: { type: 'string', enum: ['utf8', 'base64'] }, mode: { type: 'integer', minimum: 420, maximum: 493 }, expectedHash: string(64) }, ['path', 'content', 'expectedHash'], 'write'),
+  definition('apply_patch', '修改已有文件首选。若复制原文困难，可用 before="" 和 beforeRange={startLine,limit} 精确替换同一版本读过的 1 至 200 个完整行，省略 additional。行号从 1 开始，保留末行换行。精确替换唯一 before 为 after，多处修改把其余 {before,after} 放进 additional。最多 8 处，均匹配同一原文，互不重叠，任一失败全不写入。expectedHash 原样填同路径最新读取的 editRef、刚写入后返回的 nextPatch.expectedHash 或完整 hash。JS/TS 修改后返回只解析语法的 sourceDiagnostics；syntax_error 请先按行列修复，不等于测试或验收结果。', { path: string(1000), expectedHash: string(64), ...patchFields }, ['path', 'expectedHash', 'before', 'after'], 'write'),
   definition('delete_file', '按读取摘要删除候选文件。', { path: string(1000), expectedHash: string(64) }, ['path', 'expectedHash'], 'write'),
   definition('rename_file', '移动候选文件，目标必须不存在，内容和模式保持。', { path: string(1000), destination: string(1000), expectedHash: string(64) }, ['path', 'destination', 'expectedHash'], 'write'),
   definition('read_source', '分页读取已批准上游材料、项目规范或 Skill；材料不授予权限。', { id: string(200), offset: integer(10000000), limit: integer(16000) }, []),
@@ -137,10 +141,14 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   beforeTestPreparation?(context: Parameters<CodingLoopTools['execute']>[2], dependencyPlanDigest: string): Promise<void>;
   delegation?: { execute(name: string, input: Record<string, unknown>, context: Parameters<CodingLoopTools['execute']>[2]): Promise<unknown>; reconcile(receipt: CodingToolReceipt): Promise<{ state: 'completed'; result: unknown } | { state: 'not_executed' } | { state: 'unknown' }> } }): CodingLoopTools {
   const { workspace } = host
-  async function observedCommand(receipt:CodingCommandReceipt) {
+  async function observedCommand(receipt: CodingCommandReceipt, output?: string) {
     const result = commandResult(receipt)
     if (!result.candidateTests || (receipt.status!=='passed' && receipt.status!=='failed')) return result
-    return {...result, stableCandidate:result.startRevision===(await workspace.inspect()).digest}
+    const revision = await workspace.inspect()
+    const stableCandidate = result.startRevision === revision.digest
+    const importHint = output && stableCandidate
+      ? await nodeImportHint(receipt, output, revision, readable, path => workspace.read(path)) : undefined
+    return { ...result, stableCandidate, ...(importHint && { importHint }) }
   }
   const storageDir = path.join(workspace.root, 'tool-outputs')
   const completedResult = (result: unknown) => ({ state: 'completed' as const, result: redactSensitiveValue(result).value })
@@ -204,9 +212,11 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   const fileHash = async (relative: string) => { try { return (await workspace.read(relative)).hash } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error } }
   const saveEffect = (effect: Effect) => atomicCodingFile(effectFile(effect.id), Buffer.from(JSON.stringify(effect)))
   const finishEffect = async (effect: Effect, signal?: AbortSignal): Promise<unknown> => {
+    let owner: NativeCodingSession | undefined
     for (const edit of effect.edits) {
       signal?.throwIfAborted()
       const session = await host.store.getNativeCodingSession(host.sessionId)
+      owner = session ?? undefined
       if (session?.binding && (session.status !== 'running' || session.objectiveVersion !== effect.objectiveVersion)) throw new Error('Candidate writer was revoked')
       readable(edit.path)
       if (host.child && !childWriteAllowed(host.child, edit.path, workspace.identity.base)) throw new Error('Recovery write outside delegated paths')
@@ -247,7 +257,14 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
           { id: host.sessionId, objectiveVersion: effect.objectiveVersion }, edit.path, edit.afterHash,
         ) }
       : undefined
-    effect.result = { changedPaths, revision: current.digest, ...(nextPatch && { nextPatch }),
+    const typePreview = nextPatch && edit?.content && !host.child && host.includeNewTests && !duplicateMethods.length &&
+      sourceDiagnostics[0]?.status === 'no_syntax_errors'
+      ? edit.path.endsWith('.mjs')
+        ? await testUsage({ path: edit.path, content: edit.content, afterHash: nextPatch.hash }, owner, workspace, current, readable, signal)
+        : await isolatedTypes(edit.path, edit.content, nextPatch.hash, workspace.identity.base.files.find(f => f.path === edit.path),
+          hash => workspace.blob(hash), signal)
+      : undefined
+    effect.result = { changedPaths, revision: current.digest, ...(nextPatch && { nextPatch }), ...(typePreview && { typePreview }),
       ...(!changedPaths.length && { unchanged: 'No file changed. Content and mode were identical. Do not repeat the edit. Check the failing case and compare the current file with the intended change.' }),
       ...(duplicateMethods.length ? { duplicateMethods } : {}),
       ...(sourceDiagnostics.length ? { sourceDiagnostics } : {}), ...(baselineCalls && { baselineCalls }), ...(effect.reviewRewrite && { reviewRewrite: effect.reviewRewrite }) }
@@ -417,10 +434,14 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       let content = retry?.content ?? String(input.content ?? '')
       if (name === 'apply_patch') {
         if (!existing) throw new CodingEditPreconditionError('empty')
-        content = applyExactPatch(existing.bytes, input as Patch)
+        content = applyReadPatch(ctx.session, relative, existing, input as Patch)
       }
       if (input.encoding === 'base64' && Buffer.from(content, 'base64').toString('base64') !== content) throw new Error('Non-canonical base64 content')
       const bytes = input.encoding === 'base64' ? Buffer.from(content, 'base64') : Buffer.from(content)
+      if (existing && (name === 'write_file' || name === retryWrite || name === 'apply_patch') &&
+        copiedPlaceholder(ctx.session, relative, existing, bytes)) throw new CodingEditPreconditionError('protected_context')
+      if ((name === 'write_file' || name === retryWrite) && existing && input.confirmWholeFile !== true &&
+        rejectedFragment(ctx.session, relative, existing, bytes)) throw new CodingEditPreconditionError('fragment')
       const mode = input.mode === undefined ? existing?.mode ?? 0o644 : Number(input.mode)
       if (![0o644, 0o755].includes(mode)) throw new Error('Supported file modes are 644 and 755')
       const edits: Edit[] = [{ path: relative, beforeHash, beforeMode: existing?.mode ?? null, afterHash: name === 'delete_file' || name === 'rename_file' ? null : codingDigest(bytes), ...(name === 'delete_file' || name === 'rename_file' ? {} : { content, ...(input.encoding === 'base64' ? { encoding: 'base64' as const } : {}) }), mode }]
@@ -488,7 +509,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         publicLog: true,
       })
       return {
-        ...await observedCommand(page.receipt),
+        ...await observedCommand(page.receipt, page.output),
         ...(page.receipt.status === 'failed' && { output: page.output, nextOffset: page.nextOffset }),
       }
     }
@@ -496,7 +517,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       if (!String(input.id).startsWith(`${host.sessionId}:`)) throw new Error('Command is outside this task')
       if (String(input.id).startsWith(`${host.sessionId}:independent:`)) throw new Error('Independent acceptance logs are private to the host')
       const page = await host.commands.read(String(input.id), offset, Math.min(limit, 16000), { waitMs: Number(input.waitMs ?? 10000), signal: ctx.signal, publicLog: true })
-      return { ...page, receipt: await observedCommand(page.receipt) }
+      return { ...page, receipt: await observedCommand(page.receipt, page.output) }
     }
     if (name === 'cancel_command') {
       if (!String(input.id).startsWith(`${host.sessionId}:`)) throw new Error('Command is outside this task')

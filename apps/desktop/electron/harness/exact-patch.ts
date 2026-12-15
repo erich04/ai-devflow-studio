@@ -1,6 +1,9 @@
 import type { NativeToolJsonSchema } from '@ai-devflow/shared'
 type Fragment = { before: string; after: string }
 export type Patch = Fragment & { additional?: Fragment[] }
+export function redactionMarkers(text: string) {
+  return text.matchAll(/\[REDACTED:[a-z0-9_]{1,80}\]/giu)
+}
 const limit = 60_000
 const maxAdditional = 7
 const properties = {
@@ -9,6 +12,15 @@ const properties = {
 } satisfies Record<string, NativeToolJsonSchema>
 export const patchFields = {
   ...properties,
+  beforeRange: {
+    type: 'object',
+    properties: {
+      startLine: { type: 'integer', minimum: 1, maximum: 10000000 },
+      limit: { type: 'integer', minimum: 1, maximum: 200 },
+    },
+    required: ['startLine', 'limit'],
+    additionalProperties: false,
+  },
   additional: {
     type: 'array',
     maxItems: maxAdditional,
@@ -18,8 +30,15 @@ export const patchFields = {
 
 // Only host-authored messages, hashes, confirmed read references and fragment indices may cross this boundary.
 const reasons = {
+  range:
+    'requires a single visible, unmasked range from a read of this file and hash. Use read_ranges first. Set before="" and beforeRange={startLine,limit} for 1 to 200 lines. Omit additional.',
+  fragment:
+    'was rejected earlier and its replacement is only a fragment. Use apply_patch with before="" and beforeRange={startLine,limit} for explicitly read lines. Only use write_file with confirmWholeFile=true if you intend to discard the rest of this file.',
   retry_unavailable: 'has no matching rejected write. Read the file again and submit a fresh edit.',
   missing_context: 'was not found. Re-read the affected lines and use their exact text.',
+  protected_context:
+    'includes a redacted placeholder. Use a smaller visible fragment and preserve the protected text.',
+  escaped_context: 'contains doubled backslashes. Match the decoded source, escaping only once for JSON.',
   ambiguous_context: 'matched more than once. Use a longer unique before fragment.',
   empty: 'requires a nonempty before fragment and an existing file.',
   overlap: 'must not overlap another edit in the same file.',
@@ -82,8 +101,13 @@ export function applyExactPatch(bytes: Buffer, patch: Patch) {
         throw new CodingEditPreconditionError(kind, parts.length > 1 ? index : undefined)
       }
       if (!needle) reject('empty')
+      if (!redactionMarkers(needle).next().done) reject('protected_context')
       const start = text.indexOf(needle)
-      if (start < 0) reject('missing_context')
+      if (start < 0) {
+        // Never retry with other bytes. These comparisons select a hint only.
+        if (needle.includes('\\\\') && text.includes(needle.replaceAll('\\\\', '\\'))) reject('escaped_context')
+        reject('missing_context')
+      }
       if (text.indexOf(needle, start + 1) >= 0) reject('ambiguous_context')
       return { start, end: start + needle.length, content: lines(after), index }
     })

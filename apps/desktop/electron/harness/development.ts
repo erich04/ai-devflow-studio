@@ -1,11 +1,14 @@
 import { fileEdits, textEdits } from './file-edits'
 import { deliveryAdvice } from './delivery-repair'
-import { SyntaxHistory } from './syntax-history'
+import { SyntaxHistory, type SyntaxLocation } from './syntax-history'
 import { experienceAdvice } from './experience'
 import { decideDevelopment, redactSensitiveText, type DevelopmentFailure, type NativeConversationRequest } from '@ai-devflow/shared'
 import type { NativeCodingSession } from '../native-coding-session'
 import { testDelivery, needsRegression, relevantProbes } from './instructions'
 import { nextCheck } from './next-check'
+import { failedTestAdvice } from './test-types'
+import { typeReview } from './type-preview'
+import { importRepair } from './node-import-repair'
 import { newTestFailure } from './new-test-failure'
 import { checks, completed, isPlan, observedPass, row } from './public-checks'
 
@@ -15,6 +18,16 @@ function errorKind(value: string): DevelopmentFailure | undefined {
   if (value.startsWith('duplicate_implementation:')) return 'duplicate_implementation'
   if (/^(?:regression_comparison: )?(?:missing|ineffective|unselected)_regression\b/u.test(value)) return 'test_design'
   if (value.startsWith('failed_current_check')) return 'command'
+}
+
+function omissionHint({ path, line, column, omission }: SyntaxLocation, rethink?: string) {
+  if (!omission) return
+  const name = { ')': 'closing parenthesis', ']': 'closing bracket', '}': 'closing brace' }[omission]
+  const evidence = 'An in-memory parse succeeded after removing just one ' + name + " '" + omission + "' at " +
+    redactSensitiveText(path).value + ':' + line + ':' + column +
+    '. The probe did not edit the file.'
+  if (rethink) return rethink + ' ' + evidence + ' Inspect the grouping around this location first.'
+  return evidence + ' Verify the grouping, patch locally and preserve every assertion. Rerun the saved checks.'
 }
 
 // Retain only verified locations, never raw feedback from the tool or compiler.
@@ -107,6 +120,13 @@ export function developmentState(session: NativeCodingSession, remaining: number
     failure = 'duplicate_implementation'
     repeats = 1
   }
+  const missingImport = failure === 'environment' && latestCheck && latestCheck.index > issueIndex
+    && session.binding?.includeNewTests && session.binding.executionGranted
+    ? importRepair(receipts, publicChecks) : undefined
+  if (missingImport) {
+    failure = 'test_import'
+    repeats = missingImport.repeats
+  }
   const checked = !!latestCheck && observedPass(receipts, latestCheck)
   const stale = !!latestCheck?.passed && !checked
   const requested = testDelivery(session)
@@ -114,13 +134,22 @@ export function developmentState(session: NativeCodingSession, remaining: number
   const repair = failure ? undefined : delivery?.step
   failure ??= delivery?.failure
   const step = failure ? undefined : nextCheck(session, requested, touched, latestCheck, receipts, stale)
-  const suggested = repair ?? step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
+  const inspectTypes = !failure && !latestCheck && remaining > 2 ? typeReview(session, receipts[latestEdit]) : undefined
+  const suggested = inspectTypes ?? repair ?? step ?? decideDevelopment({ reads: sources.size, writes, consecutiveReads, remaining, ...(failure && { failure }), repeats, checked })
   const experience = experienceAdvice(session,destination)
   const counterexamples = relevantProbes(session)
+  const callerAdvice = failure === 'assertion' && latestCheck && latestCheck.index > issueIndex
+    ? failedTestAdvice(session,receipts,latestCheck,latestEdit) : undefined
+  const omission = failure === 'syntax' && outstanding ? omissionHint(outstanding.location, suggested.next === 'replan' ? suggested.action : undefined) : undefined
+  const failedEdit = receipts[issueIndex]
+  const repeatedContext = failure === 'stale' && issue === failure && repeats > 1 &&
+    failedEdit?.name === 'apply_patch' && String(failedEdit.error || row(failedEdit.result)?.error || '').startsWith('Patch context ')
   const method = failure === 'duplicate_implementation' && conflict
     ? { action: suggested.action + ' Check ' + redactSensitiveText(conflict.path).value + ':' + conflict.first + ' and ' + conflict.second + '.' }
     : undefined
-  return { ...suggested, ...method, ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(outstanding && { syntax: {
+  return { ...suggested, ...method, ...(omission && { action: omission }), ...(repeatedContext && {
+    action: suggested.action + ' Read just the intended lines with read_ranges. Once verified, for one visible unique range use apply_patch with before="" and beforeRange={startLine,limit}, the current expectedHash and after. Keep all other lines. Never replace the whole file with a fragment.',
+  }), ...(missingImport && { action: missingImport.action }), ...(newFailure && failure === 'assertion' && { action: newFailure.action, ...(newFailure.replan && { next: 'replan' as const }) }), ...(callerAdvice && { action: callerAdvice + ' ' + (newFailure?.action ?? suggested.action) }), ...(outstanding && { syntax: {
       ...outstanding.location, repeats: outstanding.repeats,
       ...(syntaxHistory.pendingFiles > 1 && { pendingFiles: syntaxHistory.pendingFiles }),
     } }), ...(experience && { experience }), ...(counterexamples.some(item => item.risk === 'incompatible') && {

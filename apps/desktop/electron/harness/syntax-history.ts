@@ -1,6 +1,6 @@
 // Parse locations are investigation hints. Only the final workspace checks
 // and independent acceptance decide whether the candidate can be delivered.
-export type SyntaxLocation = { path: string; code: number; line: number; column: number }
+export type SyntaxLocation = { path: string; code: number; line: number; column: number; omission?: ')' | ']' | '}' }
 
 export function sameDiagnostic(a: SyntaxLocation, b: SyntaxLocation) {
   return a.path === b.path && a.code === b.code && Math.abs(a.line - b.line) <= 1 && a.column === b.column
@@ -9,8 +9,11 @@ export function sameDiagnostic(a: SyntaxLocation, b: SyntaxLocation) {
 const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0
 function location(value: unknown, path: string): SyntaxLocation | undefined {
   if (!value || typeof value !== 'object') return
-  const { code, line, column } = value as Record<string, unknown>
-  if (positive(code) && positive(line) && positive(column)) return { path, code, line, column }
+  const { code, line, column, omission } = value as Record<string, unknown>
+  if (!positive(code) || !positive(line) || !positive(column)) return
+  const point: SyntaxLocation = { path, code, line, column }
+  if (omission === ')' || omission === ']' || omission === '}') point.omission = omission
+  return point
 }
 
 // The parser can surface a new error before the one under repair.

@@ -1,8 +1,7 @@
 import { directEdits, fileEdits } from './harness/file-edits'
 import { codingDelegateRoles, redactSensitiveText, type CodingChildRole } from '@ai-devflow/shared'
-import { codingDigest, codingRelativePath, type CodingManifest } from './coding-candidate-workspace'
-import { textRead } from './harness/file-receipt'
-import { row } from './harness/public-checks'
+import { codingRelativePath, type CodingManifest } from './coding-candidate-workspace'
+import { observedSource } from './harness/file-receipt'
 import type { NativeCodingSession } from './native-coding-session'
 
 type Child = NonNullable<NativeCodingSession['parent']>
@@ -178,27 +177,7 @@ export function childBinding(parent: NativeCodingSession, child: NativeCodingSes
   return binding
 }
 
-export function observedSource(
-  session: NativeCodingSession,
-  path: string,
-  hash: string,
-  before = session.toolReceipts.length,
-) {
-  return session.toolReceipts.some((receipt, index) => {
-    if (index >= before) return false
-    const read = textRead(session, receipt, path)
-    if (!read || read.hash !== hash) return false
-    const observed = (value: unknown) => {
-      const page = row(value)
-      return typeof page?.content === 'string' &&
-        (page.content.length > 0 || (page.startLine === 1 && hash === codingDigest('')))
-    }
-    const { result } = read
-    return receipt.name === 'read_ranges'
-      ? Array.isArray(result.ranges) && result.ranges.some(observed)
-      : observed(result)
-  })
-}
+export { observedSource }
 // Recheck the persisted receipt chain at collection and at submission.
 // A read that happened after the report cannot support that report.
 export function verifiedChildReport(child: NativeCodingSession) {

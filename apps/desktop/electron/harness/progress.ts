@@ -1,3 +1,5 @@
+import { expectedFileDigest } from './edit-reference'
+import { textRead, textWrite } from './file-receipt'
 import { textEdits } from './file-edits'
 import { codingDigest } from '../coding-candidate-workspace'
 import type { NativeCodingSession } from '../native-coding-session'
@@ -19,14 +21,44 @@ export function fileEditGroup(calls: NativeToolCall[], effects: CodingLoopTools[
     textEdits.has(name) && effects[name] === 'write')
 }
 
+function unchanged(path: unknown, revision: string) {
+  return ['unchanged', path, revision]
+}
+
 export function editOutcome(call: NativeToolCall, result: unknown) {
   const outcome = result as { revision?: unknown; changedPaths?: unknown; error?: unknown; denied?: unknown; executed?: unknown } | undefined
   if (outcome && typeof outcome.revision === 'string' && !outcome.error && !outcome.denied &&
       outcome.executed !== false && Array.isArray(outcome.changedPaths) && !outcome.changedPaths.length) {
     // Rewriting the same bytes in a different-sized hunk is still a no-op.
-    return ['unchanged', JSON.parse(call.function.arguments).path, outcome.revision]
+    return unchanged(JSON.parse(call.function.arguments).path, outcome.revision)
   }
   return [call.function, result]
+}
+
+// In one observed loop the model kept alternating a no-op and a fresh
+// view of the same bytes. Keep the edit warning for this one observation.
+// A different file, another read, any real edit or steering breaks the chain.
+export function rereadsUnchangedEdit(session: NativeCodingSession, calls: NativeToolCall[]) {
+  const prior = session.progressFingerprints.at(-1)
+  if (!prior || session.progressReads || calls.length !== 1) return false
+  const latest = session.toolReceipts.at(-1)
+  const edit = session.toolReceipts.at(-2)
+  if (!latest || latest.id !== calls[0]?.id || !edit) return false
+  const { path, expectedHash } = edit.input
+  if (typeof path !== 'string' || typeof expectedHash !== 'string') return false
+  const read = textRead(session, latest, path)
+  const result = textWrite(session, edit, path)
+  if (
+    !read ||
+    !result ||
+    typeof result.revision !== 'string' ||
+    result.revision !== read.result.revision ||
+    !Array.isArray(result.changedPaths) ||
+    result.changedPaths.length !== 0
+  ) return false
+  const group = [unchanged(path, result.revision)]
+  return prior === codingDigest(JSON.stringify(group)) &&
+    read.hash === expectedFileDigest(session, edit.name, path, expectedHash)
 }
 
 export function recordCodingProgress(session: NativeCodingSession, kind: 'read' | 'text' | 'tool', identity: unknown): void {

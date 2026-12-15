@@ -8,7 +8,14 @@ import { codingDigest } from '../coding-candidate-workspace'
 import { codingHarnessFixture, codingToolReply as call } from '../native-coding-test-fixture'
 import { codingShellPlan } from '../coding-dependency-preparation'
 import { developmentState } from './development'
-import { extendedTestPlan, testSelection, nodeTestFiles, unverifiedNewTests } from './extra-tests'
+import {
+  extendedTestPlan,
+  testSelection,
+  nodeTestFiles,
+  minitestRunner,
+  rubyRunner,
+  unverifiedNewTests,
+} from './extra-tests'
 
 const command = 'node --test public.test.mjs'
 const profile = { kind: 'os_sandbox' as const, network: 'none' as const }
@@ -318,3 +325,30 @@ it('keeps literal path rules common without expanding a grant to append candidat
     expect(testSelection('node --test ' + path)).toBeUndefined()
   }
 })
+
+it.each([minitestRunner, rubyRunner])(
+  'does not auto-select a newly vendored build helper or accept it as regression evidence',
+  async (loader) => {
+    const testCommand = loader + ' test/original_test.rb'
+    const saved = codingShellPlan(testCommand, profile)
+    const files = [entry('test/original_test.rb')]
+    const helper = entry('vendor/minitest/lib/minitest/test_task.rb')
+    const project = entry('test/test_task.rb')
+    const session = {
+      binding: { includeNewTests: true, context: { project: { testCommand } } },
+      toolReceipts: [],
+    } as unknown as Parameters<typeof unverifiedNewTests>[0]
+    const pending = (after: typeof helper) =>
+      unverifiedNewTests(session, [{ kind: 'create', path: after.path, before: null, after }], 'revision', {
+        get: async () => undefined,
+      })
+    expect.soft(await pending(helper)).toBe(false)
+    expect(await pending(project)).toBe(true)
+    expect(extendedTestPlan(saved, files, [...files, helper])).toBe(saved)
+    expect(extendedTestPlan(saved, files, [...files, helper, project])).toMatchObject({
+      candidateTests: [project.path],
+      controlsPreserved: false,
+      onlyNewTests: false,
+    })
+  },
+)
