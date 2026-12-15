@@ -1,0 +1,559 @@
+{
+  "boundary": "window_threshold",
+  "modelCalls": 0,
+  "simulatedTools": true,
+  "probe": "be4214aa13f7b0c50186436ced82ef01d3e7e4a135e277dd9a4ec61182149575",
+  "before": [
+    {
+      "variant": "sync",
+      "publicCheck": "failed",
+      "pinned": true,
+      "exact": true,
+      "archive": true,
+      "folded": 7
+    },
+    {
+      "variant": "deferred",
+      "publicCheck": "failed",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "timeout",
+      "publicCheck": "timed_out",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "passed",
+      "publicCheck": "passed",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "no-launch",
+      "publicCheck": "none",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "unrelated",
+      "publicCheck": "running",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "stale",
+      "publicCheck": "none",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "mismatch",
+      "publicCheck": "failed",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "interleaved",
+      "publicCheck": "failed",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    }
+  ],
+  "adopted": [
+    {
+      "variant": "sync",
+      "publicCheck": "failed",
+      "pinned": true,
+      "exact": true,
+      "archive": true,
+      "folded": 7
+    },
+    {
+      "variant": "deferred",
+      "publicCheck": "failed",
+      "pinned": true,
+      "exact": true,
+      "archive": true,
+      "folded": 7
+    },
+    {
+      "variant": "timeout",
+      "publicCheck": "timed_out",
+      "pinned": true,
+      "exact": true,
+      "archive": true,
+      "folded": 7
+    },
+    {
+      "variant": "passed",
+      "publicCheck": "passed",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "no-launch",
+      "publicCheck": "none",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "unrelated",
+      "publicCheck": "running",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "stale",
+      "publicCheck": "none",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "mismatch",
+      "publicCheck": "failed",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "interleaved",
+      "publicCheck": "failed",
+      "pinned": true,
+      "exact": true,
+      "archive": true,
+      "folded": 7
+    }
+  ],
+  "reviewed": [
+    {
+      "variant": "sync",
+      "publicCheck": "failed",
+      "pinned": true,
+      "exact": true,
+      "archive": true,
+      "folded": 7
+    },
+    {
+      "variant": "deferred",
+      "publicCheck": "failed",
+      "pinned": true,
+      "exact": true,
+      "archive": true,
+      "folded": 7
+    },
+    {
+      "variant": "timeout",
+      "publicCheck": "timed_out",
+      "pinned": true,
+      "exact": true,
+      "archive": true,
+      "folded": 7
+    },
+    {
+      "variant": "passed",
+      "publicCheck": "passed",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "no-launch",
+      "publicCheck": "none",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "unrelated",
+      "publicCheck": "running",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "stale",
+      "publicCheck": "none",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "mismatch",
+      "publicCheck": "failed",
+      "pinned": false,
+      "exact": false,
+      "archive": true,
+      "folded": 8
+    },
+    {
+      "variant": "interleaved",
+      "publicCheck": "failed",
+      "pinned": true,
+      "exact": true,
+      "archive": true,
+      "folded": 7
+    }
+  ],
+  "bytes": {
+    "probe": "30ec9f8f157457feed9333955d5f36fda9ceb0e334237b19bb0aeb8b093472c0",
+    "before": [
+      {
+        "withPage": false,
+        "limit": 36000,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 35011,
+        "kept": true
+      },
+      {
+        "withPage": false,
+        "limit": 20000,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 8633,
+        "kept": false
+      },
+      {
+        "withPage": false,
+        "limit": 14000,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 8633,
+        "kept": false
+      },
+      {
+        "withPage": false,
+        "limit": 9500,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": false,
+        "flag": true,
+        "actual": 8633,
+        "kept": false
+      },
+      {
+        "withPage": true,
+        "limit": 36000,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": true,
+        "flag": false,
+        "actual": 35370,
+        "kept": true
+      },
+      {
+        "withPage": true,
+        "limit": 20000,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": true,
+        "flag": false,
+        "actual": 8978,
+        "kept": false
+      },
+      {
+        "withPage": true,
+        "limit": 14000,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": true,
+        "flag": false,
+        "actual": 8978,
+        "kept": false
+      },
+      {
+        "withPage": true,
+        "limit": 9500,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": false,
+        "flag": false,
+        "actual": 8978,
+        "kept": false
+      }
+    ],
+    "onlyTransportChange": [
+      {
+        "withPage": false,
+        "limit": 36000,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 35011,
+        "kept": true
+      },
+      {
+        "withPage": false,
+        "limit": 20000,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 11897,
+        "kept": true
+      },
+      {
+        "withPage": false,
+        "limit": 14000,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 11897,
+        "kept": true
+      },
+      {
+        "withPage": false,
+        "limit": 9500,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": false,
+        "flag": true,
+        "actual": 8633,
+        "kept": false
+      },
+      {
+        "withPage": true,
+        "limit": 36000,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": true,
+        "flag": false,
+        "actual": 35370,
+        "kept": true
+      },
+      {
+        "withPage": true,
+        "limit": 20000,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": true,
+        "flag": false,
+        "actual": 8978,
+        "kept": false
+      },
+      {
+        "withPage": true,
+        "limit": 14000,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": true,
+        "flag": false,
+        "actual": 8978,
+        "kept": false
+      },
+      {
+        "withPage": true,
+        "limit": 9500,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": false,
+        "flag": false,
+        "actual": 8978,
+        "kept": false
+      }
+    ],
+    "adopted": [
+      {
+        "withPage": false,
+        "limit": 36000,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 35011,
+        "kept": true
+      },
+      {
+        "withPage": false,
+        "limit": 20000,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 11897,
+        "kept": true
+      },
+      {
+        "withPage": false,
+        "limit": 14000,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 11897,
+        "kept": true
+      },
+      {
+        "withPage": false,
+        "limit": 9500,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": false,
+        "flag": true,
+        "actual": 8633,
+        "kept": false
+      },
+      {
+        "withPage": true,
+        "limit": 36000,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 35370,
+        "kept": true
+      },
+      {
+        "withPage": true,
+        "limit": 20000,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 12256,
+        "kept": true
+      },
+      {
+        "withPage": true,
+        "limit": 14000,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 12256,
+        "kept": true
+      },
+      {
+        "withPage": true,
+        "limit": 9500,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": false,
+        "flag": true,
+        "actual": 8978,
+        "kept": false
+      }
+    ],
+    "reviewed": [
+      {
+        "withPage": false,
+        "limit": 36000,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 35011,
+        "kept": true
+      },
+      {
+        "withPage": false,
+        "limit": 20000,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 11897,
+        "kept": true
+      },
+      {
+        "withPage": false,
+        "limit": 14000,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 11897,
+        "kept": true
+      },
+      {
+        "withPage": false,
+        "limit": 9500,
+        "full": 35011,
+        "preferred": 11897,
+        "preferredFits": false,
+        "flag": true,
+        "actual": 8633,
+        "kept": false
+      },
+      {
+        "withPage": true,
+        "limit": 36000,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 35370,
+        "kept": true
+      },
+      {
+        "withPage": true,
+        "limit": 20000,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 12256,
+        "kept": true
+      },
+      {
+        "withPage": true,
+        "limit": 14000,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": true,
+        "flag": true,
+        "actual": 12256,
+        "kept": true
+      },
+      {
+        "withPage": true,
+        "limit": 9500,
+        "full": 35370,
+        "preferred": 12256,
+        "preferredFits": false,
+        "flag": true,
+        "actual": 8978,
+        "kept": false
+      }
+    ]
+  }
+}
