@@ -24,7 +24,18 @@ export async function nodeEvidencePaths(
     if (visible.has(name)) named.add(name)
   }
   if (![...named].some((name) => !isCodingTestInput(name))) return
-  const paths = new Set(selected.files)
+  const paths = await literalNodeImports(selected.files, visible, (file) => read(file.hash))
+  if (paths && [...named].every((name) => paths.has(name))) return [...paths]
+}
+
+// Used independently on the author's original snapshot and on the developer's
+// current public tests. Nothing is cached or transferred between those roles.
+export async function literalNodeImports(
+  roots: readonly string[],
+  visible: ReadonlyMap<string, CodingFileEntry>,
+  read: (entry: CodingFileEntry) => Promise<Buffer>,
+) {
+  const paths = new Set(roots)
   let remaining = 32 * 1024
   for (const path of paths) {
     const file = visible.get(path)
@@ -36,7 +47,7 @@ export async function nodeEvidencePaths(
       file.size > remaining
     )
       return
-    const raw = await read(file.hash)
+    const raw = await read(file)
     remaining -= raw.length
     const text = raw.toString('utf8')
     if (
@@ -57,5 +68,5 @@ export async function nodeEvidencePaths(
       paths.add(local)
     }
   }
-  if ([...named].every((name) => paths.has(name))) return [...paths]
+  return paths
 }

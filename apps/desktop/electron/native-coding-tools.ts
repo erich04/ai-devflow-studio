@@ -1,3 +1,4 @@
+import { newTestGaps } from './harness/node-test-reach'
 import { testUsage } from './harness/test-types'
 import { isolatedTypes } from './harness/type-preview'
 import { nodeImportEdit, nodeImportHint } from './harness/node-import-repair'
@@ -142,14 +143,16 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
   beforeTestPreparation?(context: Parameters<CodingLoopTools['execute']>[2], dependencyPlanDigest: string): Promise<void>;
   delegation?: { execute(name: string, input: Record<string, unknown>, context: Parameters<CodingLoopTools['execute']>[2]): Promise<unknown>; reconcile(receipt: CodingToolReceipt): Promise<{ state: 'completed'; result: unknown } | { state: 'not_executed' } | { state: 'unknown' }> } }): CodingLoopTools {
   const { workspace } = host
-  async function observedCommand(receipt: CodingCommandReceipt, output?: string) {
+  async function observedCommand(receipt: CodingCommandReceipt, output?: string, session?: NativeCodingSession) {
     const result = commandResult(receipt)
     if (!result.candidateTests || (receipt.status!=='passed' && receipt.status!=='failed')) return result
     const revision = await workspace.inspect()
     const stableCandidate = result.startRevision === revision.digest
     const importHint = output && stableCandidate
       ? await nodeImportHint(receipt, output, revision, readable, path => workspace.read(path)) : undefined
-    return { ...result, stableCandidate, ...(importHint && { importHint }) }
+    const newTestGap = session && stableCandidate && !host.child
+      ? await newTestGaps(session, receipt, revision, workspace, readable) : undefined
+    return { ...result, stableCandidate, ...(importHint && { importHint }), ...(newTestGap && { newTestGap }) }
   }
   const storageDir = path.join(workspace.root, 'tool-outputs')
   const completedResult = (result: unknown) => ({ state: 'completed' as const, result: redactSensitiveValue(result).value })
@@ -515,7 +518,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         workspace.candidatePath,
         ctx.signal,
       )
-      if (name !== 'run_test_plan' || !input.waitMs) return observedCommand(started)
+      if (name !== 'run_test_plan' || !input.waitMs) return observedCommand(started, undefined, ctx.session)
       // One launch, same public stream and byte offsets as read_command. Never
       // treat a pending process as a pass, or use an id chosen by the caller.
       const page = await host.commands.read(started.id, 0, 4096, {
@@ -524,7 +527,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
         publicLog: true,
       })
       return {
-        ...await observedCommand(page.receipt, page.output),
+        ...await observedCommand(page.receipt, page.output, ctx.session),
         ...(page.receipt.status === 'failed' && { output: page.output, nextOffset: page.nextOffset }),
       }
     }
@@ -532,7 +535,7 @@ export function createNativeCodingTools(host: { store: Pick<LocalStore, 'getNati
       if (!String(input.id).startsWith(`${host.sessionId}:`)) throw new Error('Command is outside this task')
       if (String(input.id).startsWith(`${host.sessionId}:independent:`)) throw new Error('Independent acceptance logs are private to the host')
       const page = await host.commands.read(String(input.id), offset, Math.min(limit, 16000), { waitMs: Number(input.waitMs ?? 10000), signal: ctx.signal, publicLog: true })
-      return { ...page, receipt: await observedCommand(page.receipt, page.output) }
+      return { ...page, receipt: await observedCommand(page.receipt, page.output, ctx.session) }
     }
     if (name === 'cancel_command') {
       if (!String(input.id).startsWith(`${host.sessionId}:`)) throw new Error('Command is outside this task')
