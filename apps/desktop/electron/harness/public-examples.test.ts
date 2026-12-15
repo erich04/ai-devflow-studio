@@ -1,0 +1,197 @@
+// @vitest-environment node
+import { it, expect } from 'vitest'
+import { codingDigest } from '../coding-candidate-workspace'
+import { baselineCallWarning } from './baseline-calls'
+
+const test = 'basket/coupon.test.mjs'
+const control = 'public/basket.test.mjs'
+const source = 'basket/cart.mjs'
+const original = {
+  [control]: `import {total as calculate} from '../basket/cart.mjs'
+ import check from 'node:assert/strict' // private note NEVER_SHARE
+ check.strictEqual(calculate({coupon:'SALE'}),2)`,
+  [source]: 'export function total(){ return 2 }',
+}
+const updated = {
+  [source]: 'export function total(){ return discount(2) }\nexport function discount(x){return x-1}',
+  [test]: "import {discount} from './cart.mjs';discount(2)",
+}
+
+async function hints(
+  base: Record<string, string>,
+  changed: Record<string, string>,
+  controls: string[],
+  deny: string[] = [],
+) {
+  const next = { ...base, ...changed }
+  const manifest = (data: Record<string, string>) =>
+    Object.entries(data).map(([path, body]) => ({
+      path,
+      mode: 0o644,
+      size: Buffer.byteLength(body),
+      hash: codingDigest(body),
+    }))
+  const before = manifest(base)
+  const reads: string[] = []
+  const warning = await baselineCallWarning(
+    {
+      files: before,
+      blob: async (hash) => {
+        const file = before.find((e) => e.hash === hash)!.path
+        reads.push(file)
+        return Buffer.from(base[file]!)
+      },
+    },
+    manifest(next),
+    async (file) => {
+      reads.push(file)
+      if (deny.includes(file) || !next[file]) throw Error('Unavailable')
+      return { hash: codingDigest(next[file]!), bytes: Buffer.from(next[file]!) }
+    },
+    (file) => {
+      if (deny.includes(file)) throw Error('Denied')
+    },
+    [test],
+    controls,
+  )
+  return { reads, warning }
+}
+
+it('links a newly introduced helper to a call in an unchanged saved test, without source text', async () => {
+  const { warning } = await hints(original, updated, [control])
+  expect(warning).toMatchObject({
+    symbols: ['discount'],
+    publicExamples: [{ helper: 'discount', test: control, line: 3, symbol: 'total' }],
+  })
+  expect(JSON.stringify(warning)).not.toMatch(/NEVER_SHARE|SALE|calculate/)
+})
+
+it('matches the imported facade even if an existing wrapper exposes the helper namespace', async () => {
+  const facade = 'basket/api.mjs',
+    impl = 'basket/private-cart.mjs'
+  const base = {
+    [control]:
+      "import * as a from 'node:assert';import {checkout} from '../basket/api.mjs';a.deepEqual(checkout(2),1)",
+    [facade]: "export const engine=await import('./private-cart.mjs');export const checkout=x=>engine.total(x)",
+    [impl]: original[source],
+  }
+  const edit = { [impl]: updated[source], [test]: "import {engine} from './api.mjs';engine.discount(2)" }
+  expect((await hints(base, edit, [control])).warning).toMatchObject({
+    symbols: ['discount'],
+    publicExamples: [{ helper: 'discount', test: control, line: 1, symbol: 'checkout' }],
+  })
+})
+
+it('does not use unrelated test suites, denied files or tests changed after the plan', async () => {
+  const none = await hints(original, updated, [])
+  const denied = await hints(original, updated, [control], [control])
+  const stale = await hints(original, { ...updated, [control]: original[control] + '\n//edited' }, [control])
+  for (const { reads, warning } of [none, denied, stale]) {
+    expect(warning?.symbols).toEqual(['discount'])
+    expect(warning).not.toHaveProperty('publicExamples')
+    expect(reads).not.toContain(control)
+  }
+})
+
+it.each([
+  "import {total} from '../other/cart.mjs';assert.equal(total(),2)",
+  "import {total} from '../basket/cart.mjs';total()",
+  "import {total} from '../basket/cart.mjs';assert.equal(2,total())",
+  "import {total} from '../basket/cart.mjs';function verify(assert){assert.equal(total(),2)}",
+  "import {total} from '../basket/cart.mjs';assert.equal(transform(total()),2)",
+  "import {total} from '../basket/cart.mjs';assert.rejects(total())",
+  "import {total} from '../basket/cart.mjs';fixture.deepEqual(total(),2)",
+  "import {total} from '../basket/cart.mjs';assert.equal?.(total(),2)",
+  "import {total} from '../basket/cart.mjs';assert.equal(total?.(),2)",
+  "import {total} from '../basket/cart.mjs';assert.strictEqual(total())",
+  "import {total} from '../basket/cart.mjs';void total",
+  "import type {total} from '../basket/cart.mjs';assert.equal(total(),2)",
+  "import {total as fn} from '../basket/cart.mjs';function helper(fn){assert.equal(fn(),2)}",
+  "import {total} from '../basket/cart.mjs';total?.()",
+  "import {unknown} from '../basket/cart.mjs';assert.equal(unknown(),2)",
+])('abstains on nonmatching, uncalled or ambiguous imports in public controls %#', async (body) => {
+  const { warning } = await hints(
+    {
+      ...original,
+      [control]: "import assert from 'node:assert/strict';" + body,
+      'other/cart.mjs': original[source],
+    },
+    updated,
+    [control],
+  )
+  expect(warning?.symbols).toEqual(['discount'])
+  expect(warning).not.toHaveProperty('publicExamples')
+})
+
+it('requires the same export to remain available in the current file', async () => {
+  const { warning } = await hints(
+    original,
+    { ...updated, [source]: 'export const total=1;export const discount=()=>0' },
+    [control],
+  )
+  expect(warning).not.toHaveProperty('publicExamples')
+})
+
+it('reads at most four explicit controls from the remaining byte allowance', async () => {
+  const first = Array.from({ length: 4 }, (_, i) => 'public/suite-' + i + '.test.mjs')
+  const base = { ...original, ...Object.fromEntries(first.map((path) => [path, '// empty'])) }
+  const capped = await hints(base, updated, [...first, control])
+  const oversized = await hints({ ...original, [control]: original[control] + ' '.repeat(768 * 1024) }, updated, [
+    control,
+  ])
+  for (const { reads, warning } of [capped, oversized]) {
+    expect(warning?.symbols).toEqual(['discount'])
+    expect(warning).not.toHaveProperty('publicExamples')
+    expect(reads).not.toContain(control)
+  }
+})
+
+it('does not read additional public file bodies when no new function has been called', async () => {
+  const { reads, warning } = await hints(
+    original,
+    { ...updated, [test]: "import {total} from './cart.mjs'; total()" },
+    [control],
+  )
+  expect(warning).toBeUndefined()
+  expect(reads).not.toContain(control)
+})
+
+it('offers at most two deduplicated entry points, never a fixture or the expected result', async () => {
+  const all = 'export const x=()=>2,y=()=>3,z=()=>4'
+  const base = {
+    [source]: all,
+    [control]: `import check from 'node:assert'
+import {x,y,z} from '../basket/cart.mjs'
+const fixture=z()
+check.equal(x(),2)
+check.equal(x(),z())
+check.strictEqual(y(),3)
+check.equal(z(),4)`,
+  }
+  const result = await hints(base, { [source]: all + ';export const discount=()=>3', [test]: updated[test] }, [
+    control,
+  ])
+  expect(result.warning?.publicExamples).toEqual([
+    { helper: 'discount', symbol: 'x', line: 4, test: control },
+    { helper: 'discount', symbol: 'y', line: 6, test: control },
+  ])
+})
+
+it('does not attribute ambiguous helpers to either of two caller modules', async () => {
+  const base = { ...original, 'basket/other.mjs': original[source] }
+  const edit = {
+    ...updated,
+    'basket/other.mjs': updated[source],
+    [test]: updated[test] + ";import {discount as next} from './other.mjs';next()",
+  }
+  const { warning } = await hints(base, edit, [control])
+  expect(warning?.symbols).toEqual(['discount'])
+  expect(warning).not.toHaveProperty('publicExamples')
+})
+
+it('ignores functions with only a default export', async () => {
+  const base = { ...original, [source]: 'export default function total(){return 0}' }
+  const { warning } = await hints(base, updated, [control])
+  expect(warning?.symbols).toEqual(['discount'])
+  expect(warning).not.toHaveProperty('publicExamples')
+})

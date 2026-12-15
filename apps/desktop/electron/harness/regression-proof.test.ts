@@ -242,11 +242,16 @@ it.runIf(process.platform === 'darwin')(
       expect(state.toolReceipts.find((r) => r.id === 'add')?.result).toMatchObject({
         baselineCalls: { symbols: ['newTotal'] },
       })
+      expect(state.toolReceipts.find((r) => r.id === 'add')?.result).not.toHaveProperty('baselineCalls.publicExamples')
       expect(state.toolReceipts.find((r) => r.id === 'pass')?.result).toMatchObject({
         status: 'passed',
-        baselineCalls: { symbols: ['newTotal'] },
+        baselineCalls: {
+          symbols: ['newTotal'],
+          publicExamples: [{ helper: 'newTotal', test: 'saved.test.mjs', line: 4, symbol: 'total' }],
+        },
       })
       expect(replies[4]).toContain('add_regression')
+      expect(replies[4]).toContain('publicExamples')
       const late = structuredClone(state)
       late.toolReceipts = late.toolReceipts.slice(0, late.toolReceipts.findIndex((item) => item.id === 'pass') + 1)
       const launch = late.toolReceipts.at(-1)!
