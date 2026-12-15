@@ -94,14 +94,15 @@ async function measure() {
             kept: kept.map((v) => v.documentId),
           }
         }
-        for (const mode of ['lexical', undefined] as const) {
+        const record = async (mode?: 'lexical') => {
           const before = await compare(previous, mode)
           const after = await compare(current, mode)
           assert.equal(before.tokenLimit, after.tokenLimit)
           if (!nested) assert.deepEqual(before, after)
-          const output = mode ? results : unranked
-          output.push({ topic, nested, target, context, before, after })
+          return { topic, nested, target, context, before, after }
         }
+        results.push(await record('lexical'))
+        unranked.push(await record())
       }
     }
     console.log(
