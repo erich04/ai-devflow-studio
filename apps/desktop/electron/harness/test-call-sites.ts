@@ -2,6 +2,7 @@
 // No module loading, path resolution or source reads happen here.
 import ts from 'typescript'
 import { redactSecrets } from '@ai-devflow/shared'
+import { conditionalTest, declaredName, vitestComparisons } from './test-assertions'
 
 export type ImportedUse = { localModule: string; symbol: string; forwardedExport?: string }
 
@@ -50,44 +51,33 @@ function assertionInput(call: ts.CallExpression, bindings: ReturnType<typeof ass
     owner = callee.expression.text
   else return
   const [actual, expected] = call.arguments
-  if (
-    !actual ||
-    !expected ||
-    ts.isSpreadElement(expected) ||
-    !ts.isCallExpression(actual) ||
-    actual.questionDotToken ||
-    !ts.isIdentifier(actual.expression)
-  )
-    return
-  return { owner, node: actual.expression }
+  if (!expected || ts.isSpreadElement(expected)) return
+  return comparedCall(actual, owner)
 }
 
-function declaredName(n: ts.Node) {
-  if (
-    (ts.isParameter(n) ||
-      ts.isBindingElement(n) ||
-      ts.isVariableDeclaration(n) ||
-      ts.isFunctionDeclaration(n) ||
-      ts.isFunctionExpression(n) ||
-      ts.isClassLike(n)) &&
-    n.name &&
-    ts.isIdentifier(n.name)
-  )
-    return n.name.text
+function comparedCall(actual: ts.Expression | undefined, owner: string) {
+  if (actual && ts.isCallExpression(actual) && !actual.questionDotToken && ts.isIdentifier(actual.expression))
+    return { owner, node: actual.expression }
 }
 
 // Match an actual call through an imported binding. A local with the same
 // name anywhere in this small file is enough to abstain from the hint.
-export function namedCalls(source: ts.SourceFile, mode: 'all' | 'compared' = 'all') {
-  const bindings = mode === 'compared' ? assertionBindings(source) : undefined
+export function namedCalls(source: ts.SourceFile, mode: 'all' | 'vitest-new' | 'node' | 'vitest' = 'all') {
+  const bindings = mode === 'node' ? assertionBindings(source) : undefined
+  const comparisons = mode === 'vitest' ? vitestComparisons(source) : undefined
   const called = new Map<string, { node: ts.Identifier; owner?: string }>(),
     shadowed = new Set<string>()
   const members = new Map<string, Set<string>>()
   function visit(n: ts.Node) {
+    if (mode === 'vitest-new' && ts.isCallExpression(n) && conditionalTest(n)) return
     if (ts.isCallExpression(n) && !n.questionDotToken) {
       const callee = n.expression
-      if (bindings) {
-        const input = assertionInput(n, bindings)
+      if (bindings || comparisons) {
+        const input = bindings
+          ? assertionInput(n, bindings)
+          : comparisons?.has(n) && ts.isIdentifier(callee)
+            ? comparedCall(n.arguments[0], callee.text)
+            : undefined
         if (input && !called.has(input.node.text)) called.set(input.node.text, input)
       } else if (ts.isIdentifier(callee)) called.set(callee.text, { node: callee })
       else if (
@@ -125,7 +115,8 @@ export function namedCalls(source: ts.SourceFile, mode: 'all' | 'compared' = 'al
         forwardedExport = (item.propertyName ?? item.name).text
         if (!forwardedExport) continue
         const call = called.get(local)
-        if (call && (!call.owner || !shadowed.has(call.owner)) && safe(forwardedExport)) {
+        // Vitest assertion owners have already been checked in their enclosing scope.
+        if (call && (comparisons || !call.owner || !shadowed.has(call.owner)) && safe(forwardedExport)) {
           const line = source.getLineAndCharacterOfPosition(call.node.getStart(source)).line + 1
           uses.push({ localModule, symbol: forwardedExport, line })
         }

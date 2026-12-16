@@ -5,7 +5,8 @@ import { reviewCodingChange } from '../coding-source-diagnostics'
 import type { NativeCodingSession } from '../native-coding-session'
 import {protectedDeliveryPath} from './deliverables'
 import { testDelivery,needsRegression,requiresImplementation } from './instructions'
-import { unverifiedNewTests, eligibleNewTest, checkNodeLiterals } from './extra-tests'
+import { unverifiedNewTests, eligibleNewTest, checkNodeLiterals, testSelection } from './extra-tests'
+import { conditionalTest, vitestComparisons } from './test-assertions'
 import { currentPublicCheck } from './public-checks'
 import { redactSensitiveText } from '@ai-devflow/shared'
 
@@ -30,25 +31,29 @@ const suiteNames = new Set(['it', 'test', 'describe', 'suite', 'specify'])
 
 /** Detect obvious non-tests and newly added tautologies. Unknown runners
  * can still use real assertions. This cannot establish behavioral coverage. */
-function testSignals(file: string, bytes: Buffer) {
+function testSignals(file: string, bytes: Buffer, compareVitest: boolean) {
   const source = ts.createSourceFile(file, bytes.toString('utf8'), ts.ScriptTarget.Latest, true)
+  const comparisons = compareVitest ? vitestComparisons(source) : undefined
   let weak = 0, assertions = 0
   const visit = (node: ts.Node) => {
     if (ts.isThrowStatement(node) && (ts.isIfStatement(node.parent) || (ts.isBlock(node.parent) && ts.isIfStatement(node.parent.parent)))) assertions++
     if (ts.isCallExpression(node)) {
+      if (compareVitest && conditionalTest(node)) return
       const target = node.expression
       if (ts.isPropertyAccessExpression(target) && ts.isIdentifier(target.expression) &&
           suiteNames.has(target.expression.text) && ['skip', 'todo'].includes(target.name.text)) return
       if (ts.isPropertyAccessExpression(target) && ts.isIdentifier(target.expression) &&
           target.expression.text === 't' && /^(?:equal|same|match|ok|is|throws|rejects)$/u.test(target.name.text)) assertions++
       if (ts.isIdentifier(target) && /^assert[A-Z]/u.test(target.text)) assertions++
-      if (ts.isIdentifier(target) && target.text === 'expect') {
+      if (ts.isIdentifier(target) && (target.text === 'expect' || comparisons?.has(node))) {
         const matcher = node.parent
         const call = ts.isPropertyAccessExpression(matcher) && ts.isCallExpression(matcher.parent) ? matcher.parent : undefined
         const actual = node.arguments[0]
         const pointlessLength = call && ts.isPropertyAccessExpression(matcher) && matcher.name.text === 'toBeGreaterThanOrEqual' &&
           actual && ts.isPropertyAccessExpression(actual) && actual.name.text === 'length' && call.arguments[0]?.getText(source) === '0'
-        if (pointlessLength || vacuous([...node.arguments, ...(call?.arguments ?? [])])) weak++
+        // Vitest's optional failure message is not an observed value.
+        const values = compareVitest ? node.arguments.slice(0, 1) : node.arguments
+        if (pointlessLength || vacuous([...values, ...(call?.arguments ?? [])])) weak++
         else if (ts.isPropertyAccessExpression(matcher)) assertions++
       }
       if ((ts.isIdentifier(target) && target.text === 'assert') || (ts.isPropertyAccessExpression(target) &&
@@ -83,6 +88,10 @@ export async function inspectProposal(workspace: CodingCandidateWorkspace, sessi
   const requestedPath = (file:string) => requireTest && (testPath.test(file) || regressionPaths.includes(file))
   const scoped = delivery.fresh && !session.parent && session.binding?.includeNewTests
   const isTest = (file: string) => requestedPath(file) && (!scoped || eligibleNewTest(session.binding!.context.project.testCommand,file))
+  // Only consider an alias when the authorized four-run Vitest comparison
+  // still has to establish the failure on the original and success on the fix.
+  const compareVitest = !session.parent && !!session.binding?.verifyRegression &&
+    testSelection(session.binding.context.project.testCommand)?.runner === 'vitest'
   const ordered = requireTest ? [...changes].sort((a, b) => Number(isTest(b.path)) - Number(isTest(a.path))) : changes
   let parsed = 0, testCount = 0, possibleTest = false, newTautology = false, unexaminedTest = false
   for (const { path, before, after } of ordered) {
@@ -120,8 +129,8 @@ export async function inspectProposal(workspace: CodingCandidateWorkspace, sessi
         '. Read the surrounding lines, repair the syntax and resubmit. No revision frozen.')
     }
     if (test) {
-      const next = testSignals(path, bytes)
-      const old = before && before.size <= 1024 * 1024 ? testSignals(path, await workspace.blob(before.hash)) : undefined
+      const next = testSignals(path, bytes, compareVitest)
+      const old = before && before.size <= 1024 * 1024 ? testSignals(path, await workspace.blob(before.hash), compareVitest) : undefined
       if (next.weak > (old?.weak ?? 0)) newTautology = true
       if (next.executable && next.text !== old?.text) possibleTest = true
     }
