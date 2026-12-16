@@ -10,7 +10,7 @@ import { developmentState } from './harness/development'
 import { currentCodingPlan } from './harness/plan'
 import { projectMemoryChecks } from './native-coding-memory-check'
 import { codingPolicy } from './harness/policy'
-import { redactSensitiveText, type CodingHarnessSnapshot, type CodingHarnessPage, type ModelCostRecord } from '@ai-devflow/shared'
+import { buildChangeSetDiffView, markNewRows, redactSensitiveText, type CodingHarnessSnapshot, type CodingHarnessPage, type ModelCostRecord } from '@ai-devflow/shared'
 import type { LocalStore } from './local-store'
 import type { NativeCodingSession } from './native-coding-session'
 import { CodingCandidateWorkspace, isBinaryContent, snapshotCodingTree } from './coding-candidate-workspace'
@@ -48,6 +48,29 @@ export function latestCodingRequest(session: NativeCodingSession): CodingHarness
     reportedTokens: reported !== undefined && Number.isSafeInteger(reported) && reported >= 0 ? reported : null,
     summaries: session.compactions.filter(c => !c.projection).length,
     projectedTools: session.compactions.reduce((n, c) => n + (c.projection?.receipt.compactedToolResults ?? 0), 0),
+  }
+}
+
+/** Keep previous source in the host. A missing or masked historical blob must not prevent
+ * inspection of the current revision or cause all additions to be presented as new.
+ */
+async function comparedLines(workspace: CodingCandidateWorkspace, path: string, before: string, after: string, priorHash?: string) {
+  if (before.split('\n').length + after.split('\n').length > 1498) return
+  let previous = ''
+  if (priorHash) {
+    const blob = await workspace.blob(priorHash).catch(() => undefined)
+    if (!blob || blob.length > 64000 || isBinaryContent(blob)) return
+    const source = reviewSource(path, blob.toString())
+    if (source.masked || source.regexLiterals || source.value.split('\n').length > 750) return
+    previous = source.value
+  }
+  const current = [{ path, before, after }]
+  const view = buildChangeSetDiffView(current)
+  if (view.additions + view.deletions > 500) return
+  const rows = markNewRows(view, { current, previous: [{ path, before, after: previous }] }).files[0]!.rows
+  return {
+    added: rows.flatMap(r => r.kind === 'add' && r.isNew ? [r.newLine] : []),
+    removed: rows.flatMap(r => r.kind === 'del' && r.isNew ? [r.oldLine] : []),
   }
 }
 
@@ -89,6 +112,7 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
     const plan = currentCodingPlan(session)
     const memoryChecks = projectMemoryChecks(session)
     const requestBudget = latestCodingRequest(session)
+    const permission = pendingCodingPermission(session)
     const advice = !session.parent && !session.privateAcceptanceFor && ['running', 'ready', 'waiting_input', 'paused'].includes(session.status)
       ? developmentState(session, session.limits.maxSteps - (session.rootStepAttempts?.length ?? session.steps),'desktop') : undefined
     const experience = advice ? advice.experience : experienceAdvice(session,'desktop')
@@ -124,8 +148,9 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
         ...(objectiveEvidence.at(-1)?.result?.independentVerification ? { lastResult: objectiveEvidence.at(-1)!.result!.independentVerification!.status } : {}),
       } } : {}),
       ...(session.question ? { question: { id: session.question.id, text: session.question.text, options: session.question.options } } : {}),
-      ...(pendingCodingPermission(session) ? { permission: { id: pendingCodingPermission(session)!.id, title: '需要额外执行授权', details: pendingCodingPermission(session)!.details } } : {}),
+      ...(permission ? { permission: { id: permission.id, kind: permission.kind, title: '需要额外执行授权', details: permission.details } } : {}),
       execution: { testCommand: binding.context.project.testCommand,
+        ...(binding.executionGranted && binding.authorizationExpiresAt ? { authorizationExpiresAt: binding.authorizationExpiresAt } : {}),
         ...(!session.parent && !session.privateAcceptanceFor && testSelection(binding.context.project.testCommand) ? { canIncludeNewTests:true } : {}),
         ...(!session.parent && !session.privateAcceptanceFor && comparisonRunner(binding.context.project.testCommand) ? { canVerifyRegression:true } : {}),
         ...(binding.verifyRegression ? {verifyRegression:true as const} : {}),
@@ -174,7 +199,10 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       }) }
     const setDetail = (text: string) => { const detail = page!.detail!; const offset = Math.min(detail.offset, text.length); result.detail = { ...detail, offset, text: text.slice(offset, offset + 16000), total: text.length, previous: offset > 0 ? Math.max(0, offset - 16000) : null, next: offset + 16000 < text.length ? offset + 16000 : null } }
     if (page?.detail?.kind === 'message') { const message = session.transcript[Number(page.detail.id.slice(8))]; if (!message) throw new Error('Message not found'); setDetail(messageText(message)) }
-    const revision = session.revisions.filter(revision => revision.objectiveVersion === session.objectiveVersion).at(-1)
+    const revisions = session.revisions.filter(revision => revision.objectiveVersion === session.objectiveVersion)
+    const revision = revisions.at(-1)
+    const previous = revisions.at(-2)
+    const previousTargets = new Map(previous?.target.files.map(file => [file.path, file]))
     if (revision) {
       const workspace = await CodingCandidateWorkspace.open(binding.workspaceRoot)
       const renames = revision.renames ?? [], operations = revision.operations.filter(operation => !renames.some(rename => rename.sourcePath === operation.path && operation.kind === 'delete'))
@@ -187,9 +215,20 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
         const left=binary?undefined:reviewSource(rename?.sourcePath??operation.path,before.toString())
         const right=binary?undefined:reviewSource(operation.path,after.toString())
         const notation=left?.regexLiterals||right?.regexLiterals?'正则表达式以 ⟦RegExp 模式 · flags=标志⟧ 显示，仅供审查。\n':''
-        const text = binary ? `二进制：${before.length} → ${after.length} 字节` : redactSensitiveText(`${notation}--- ${operation.path}\n${left!.value.split('\n').map(line => `-${line}`).join('\n')}\n+++ ${operation.path}\n${right!.value.split('\n').map(line => `+${line}`).join('\n')}`).value
+        const rawView = binary ? `二进制：${before.length} → ${after.length} 字节` : (`${notation}--- ${operation.path}\n${left!.value.split('\n').map(line => `-${line}`).join('\n')}\n+++ ${operation.path}\n${right!.value.split('\n').map(line => `+${line}`).join('\n')}`)
+        const text = binary ? rawView : redactSensitiveText(rawView).value
+        // A redaction can remove whole lines. Never point feedback at a guessed source address.
+        const numbered = left && right && !left.masked && !right.masked && !notation &&
+          rawView === text && text.length <= 64000 && !/[\r\n]/u.test(operation.path)
+        const oldTarget = previousTargets.get(operation.path)
+        const changed = oldTarget?.hash !== operation.after?.hash || oldTarget?.mode !== operation.after?.mode
+        const newLines = numbered && previous && changed && !rename && previous.base.digest === revision.base.digest
+          ? await comparedLines(workspace, operation.path, left!.value, right!.value, oldTarget?.hash) : undefined
         if (page?.detail?.kind === 'diff' && page.detail.id === operation.path) { if (page.detail.revisionDigest !== revision.digest) throw new Error('Revision changed'); setDetail(text) }
         return { path: operation.path, kind: rename ? 'rename' : operation.kind, ...(rename ? { sourcePath: rename.sourcePath } : {}), beforeHash: beforeHash ?? null, afterHash: operation.after?.hash ?? null, binary,
+          ...(numbered ? { numbered: true as const } : {}),
+          ...(previous ? { changedSinceLastReview: changed } : {}),
+          ...(newLines ? { newLines } : {}),
           diff: text.slice(0, 64000), truncated: text.length > 64000 }
       })) }
     }

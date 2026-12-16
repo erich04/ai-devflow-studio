@@ -630,6 +630,16 @@ try {
       await page.getByRole('checkbox', { name: '本任务没有适用的自动测试，事先选择人工验收' }).check()
       await page.getByRole('textbox', { name: '人工验收计划', exact: true }).fill('Inspect src/message.js in the frozen diff and confirm the export changed from old to new.')
     }
+    const capture = async name => {
+      if (liveRoot || !process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT) return
+      const output = path.resolve(process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT)
+      await mkdir(output, { recursive: true })
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await page.getByRole('region', { name: 'Native 编码任务', exact: true }).first().evaluate(element => element.scrollIntoView({ block: 'start' }))
+      await page.screenshot({ path: path.join(output, (manualAcceptance ? 'manual' : nativeMode) + '-' + name + '.png'), fullPage: true })
+    }
+    await page.getByRole('button', { name: '授权并开始', exact: true }).waitFor({ timeout: 15000 })
+    await capture('authorization')
     await page.getByRole('button', { name: '授权并开始', exact: true }).click({ timeout: 15000 })
     if (!fast) {
       await expect.poll(async () => (await get()).status, { timeout: liveRoot ? 180000 : 30000 }).toBe('waiting_input')
@@ -643,6 +653,7 @@ try {
         await page.reload()
         await expect.poll(() => page.getByRole('region', { name: '任务计划' }).innerText()).toContain('更新消息导出')
         expect((await get()).plan).toEqual(question.plan)
+        await capture('question')
         if (syntaxRepair) await syntaxRepair.inspect(page, await get(), process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT)
       }
       await page.getByRole('textbox', { name: '补充说明或回答', exact: true }).fill(liveRoot ? 'Yes. The target is new; preserve double quotes and the trailing newline. Continue with the saved tests.' : 'Yes')
@@ -667,12 +678,36 @@ try {
     if (syntaxRepair) await expect(panel.getByLabel('写入时的语法诊断')).toHaveCount(0)
     await expect(page.getByText('等待你审查改动', { exact: true })).toBeVisible()
     if (fast && !manualAcceptance) await expect(panel.getByText(/自动返修 0\/1 轮/)).toBeVisible()
-    if (!liveRoot && process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT) {
-      const output = path.resolve(process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT)
-      await mkdir(output, { recursive: true })
-      await page.setViewportSize({ width: 1440, height: 900 })
-      await reviewHeading.evaluate(element => element.scrollIntoView({ block: 'start' }))
-      await page.screenshot({ path: path.join(output, (manualAcceptance ? 'manual' : nativeMode) + '-review.png'), fullPage: true })
+    await expect(page.getByTestId('stage-item').filter({ hasText: '开发实现' })).toContainText('待审查')
+    await capture('review')
+    if (!liveRoot && !comparing && !syntaxRepair) {
+      await panel.getByRole('button', { name: '批注 src/message.js 新版第 1 行', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: /src\/message\.js · 新版第 1 行/ })
+      await dialog.getByLabel('修改意见').fill('请保留双引号和末尾换行。')
+      await dialog.getByRole('button', { name: '加入修订清单' }).click()
+      const notes = page.getByRole('region', { name: '当前修订意见' })
+      await expect(notes).toContainText('请保留双引号和末尾换行。')
+      await expect(page.locator('#workspace-revisions')).toContainText('src/message.js · 新版第 1 行')
+      const stages = page.getByTestId('stage-item')
+      await expect(stages).toHaveCount(6)
+      expect(await stages.evaluateAll(items => items.every((button, index) => {
+        const bounds = button.getBoundingClientRect()
+        const label = button.querySelector('small').getBoundingClientRect()
+        return label.right <= bounds.right + 1 && (!items[index + 1] || bounds.right <= items[index + 1].getBoundingClientRect().left)
+      }))).toBe(true)
+      await capture('opinion')
+      await notes.getByRole('button', { name: '前往核对与退回' }).click()
+      await expect(notes).toBeHidden()
+      await panel.getByRole('button', { name: '退回继续改进' }).click()
+      const preview = page.getByRole('dialog', { name: '确认返修内容' })
+      await expect(preview).toContainText('src/message.js · 新版第 1 行')
+      await expect(preview).toContainText(review.revision.digest.slice(0, 12))
+      await capture('confirmation')
+      await preview.getByRole('button', { name: '返回检查' }).click()
+      expect((await get()).version).toBe(review.version)
+      await panel.getByRole('button', { name: '修订清单 1', exact: true }).click()
+      await notes.getByRole('button', { name: '移出' }).click()
+      await panel.getByRole('button', { name: '修订清单 0', exact: true }).click()
     }
     if (auto && !liveRoot) {
       const ask = panel.getByRole('button', { name: '请求独立审查', exact: true })

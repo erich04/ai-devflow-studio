@@ -151,6 +151,29 @@ function review(codingRunId: string, objectiveVersion = 1): CodingHarnessSnapsho
     acceptance:[{id:'C',text:'Verify change ' + objectiveVersion,sourceRef:'gate',resolution:'unresolved'}]}
 }
 
+it('previews the typed note with the exact revision before a single rejection, keeping it on cancel', async () => {
+  const snapshot = review('first')
+  const api = vi.fn(async (_cmd: CodingHarnessCommand) => snapshot)
+  render(<NativeCodingHarnessPanel codingRunId="first" api={{ codingHarness: api }} />)
+  const reason = '补一条空列表的回归测试。'
+  const input = await screen.findByLabelText('补充返修说明（可选）')
+  fireEvent.change(input, { target: { value: reason } })
+  const back = screen.getByRole('button', { name: '退回继续改进' })
+  fireEvent.click(back)
+  const confirm = screen.getByRole('dialog', { name: '确认返修内容' })
+  expect(confirm).toHaveTextContent(reason)
+  expect(confirm).toHaveTextContent('bbbbbbbb')
+  expect(api.mock.calls.filter(([cmd]) => cmd.type !== 'get')).toHaveLength(0)
+  fireEvent.click(screen.getByRole('button', { name: '返回检查' }))
+  expect(input).toHaveValue(reason)
+  fireEvent.click(back)
+  fireEvent.click(screen.getByRole('button', { name: '确认退回' }))
+  await waitFor(() => expect(api).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'reject', codingRunId: 'first', revisionDigest: 'b'.repeat(64), objectiveVersion: 1, feedback: reason,
+  })))
+  expect(api.mock.calls.filter(([cmd]) => cmd.type !== 'get')).toHaveLength(1)
+})
+
 it('resets sign-off when an objective changes even if the file bytes and criterion IDs match', async () => {
   let changed!: (id:string) => void, current = review('first')
   const api = {codingHarness:async () => current, onCodingHarnessUpdated:(cb:(id:string)=>void) => {changed=cb;return ()=>{}}}
@@ -565,4 +588,72 @@ it.each([
     expect(diagnostic).toHaveTextContent(repeats > 1 ? '优先显示重复报错最多的文件' : '当前显示最近报错的文件')
   } else expect(diagnostic).not.toHaveTextContent(/还有 \d+ 个文件/u)
   expect(diagnostic.textContent).not.toContain('测试通过')
+})
+
+it('navigates files, quotes a changed line without sending and scopes its repair note to the current revision', async () => {
+  let current = review('first')
+  let reload!: (id: string) => void
+  const api = vi.fn(async (_command: CodingHarnessCommand) => current)
+  const onDiscuss = vi.fn()
+  const file = { kind: 'update', binary: false, beforeHash: 'a', afterHash: 'b', numbered: true as const }
+  current.revision!.files = [
+    { ...file, path: 'a.ts', diff: '--- a.ts\n-before\n+++ a.ts\n+after' },
+    { ...file, path: 'b.ts', diff: '--- b.ts\n-no change\n-before\n+++ b.ts\n+no change\n+after', changedSinceLastReview: true, newLines: { added: [2], removed: [] } },
+  ]
+  render(<NativeCodingHarnessPanel codingRunId="first" onDiscuss={onDiscuss} api={{
+    codingHarness: api, onCodingHarnessUpdated: callback => { reload = callback; return () => {} },
+  }} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'b.ts' }))
+  expect(screen.getByText('相对上一版有修改')).toBeVisible()
+  const line = screen.getByRole('button', { name: '批注 b.ts 新版第 2 行' })
+  expect(line).toHaveTextContent('新')
+  expect(screen.getByRole('button', { name: '批注 b.ts 旧版第 2 行' })).not.toHaveTextContent('新')
+  fireEvent.click(line)
+  fireEvent.click(screen.getByRole('button', { name: '带到答疑' }))
+  expect(onDiscuss).toHaveBeenCalledWith(expect.objectContaining({ excerpt: 'after', materialTitle: 'b.ts · 新版第 2 行' }))
+  fireEvent.click(line)
+  fireEvent.change(screen.getByLabelText('修改意见'), { target: { value: '保留原顺序。' } })
+  fireEvent.click(screen.getByRole('button', { name: '加入修订清单' }))
+  expect(screen.getByRole('region', { name: '当前修订意见' })).toHaveTextContent('保留原顺序。')
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+  fireEvent.change(screen.getByLabelText('修改意见'), { target: { value: '保留原顺序和空白。' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存意见' }))
+  fireEvent.click(screen.getByRole('checkbox'))
+  expect(screen.getByRole('button', { name: '批准最终改动' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: '退回继续改进' }))
+  expect(screen.getByRole('dialog', {name:'确认返修内容'})).toHaveTextContent('b.ts · 新版第 2 行 保留原顺序和空白。')
+  current = review('first', 2)
+  await act(async () => reload('first'))
+  expect(screen.queryByText(/保留原顺序/)).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(api.mock.calls.filter(([cmd]) => cmd.type !== 'get')).toHaveLength(0)
+})
+
+it('distinguishes the operation scope, risk and execution deadline without hiding exact command arguments', async () => {
+  const data = review('first')
+  data.status = 'waiting_permission'
+  delete data.revision
+  data.permission = { id: 'p1', kind: 'command', title: '需要额外执行授权', details: '命令：node\n参数：["--test","two words"]\n目录：本次私有候选目录' }
+  data.execution = { baseline: 'test', testCommand: 'test', profiles: [], authorizationExpiresAt: new Date(Date.now() + 220_000).toISOString() }
+  render(<NativeCodingHarnessPanel codingRunId="first" api={{ codingHarness: vi.fn(async () => data) }} />)
+  expect(await screen.findByText(/执行授权还剩/)).toBeVisible()
+  expect(screen.getByText(/参数：\["--test","two words"\]/)).toBeVisible()
+  expect(screen.getByText(/相同操作/)).toBeVisible()
+  expect(screen.getByText(/项目脚本/)).toBeVisible()
+})
+
+it('separates a change of objective from a review note and requires a deliberate confirmation', async () => {
+  const data = review('first')
+  const api = vi.fn(async (_command: CodingHarnessCommand) => data)
+  render(<NativeCodingHarnessPanel codingRunId="first" api={{ codingHarness: api }} />)
+  fireEvent.change(await screen.findByLabelText('补充返修说明（可选）'), { target: { value: '目标改为第三种行为。' } })
+  expect(screen.queryByRole('button', { name: '补充任务说明' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '修改任务目标' }))
+  const dialog = screen.getByRole('dialog', { name: '确认修改任务目标' })
+  expect(dialog).toHaveTextContent('目标改为第三种行为。')
+  expect(api.mock.calls.every(([cmd]) => cmd.type === 'get')).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '返回检查' }))
+  fireEvent.click(screen.getByRole('button', { name: '修改任务目标' }))
+  fireEvent.click(screen.getByRole('button', { name: '确认修改目标' }))
+  await waitFor(() => expect(api).toHaveBeenLastCalledWith(expect.objectContaining({type: 'steer', text: '目标改为第三种行为。'})))
 })

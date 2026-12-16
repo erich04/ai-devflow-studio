@@ -1079,7 +1079,15 @@ function createHarnessService(host: HarnessHost): Harness {
           settleReview(draft, review, 'reject')
           settleComparison(draft, 'reject')
           draft.commands.push({ id: command.commandId, digest: fingerprint, rejectedRevision: command.revisionDigest })
-          draft.status = 'ready'; draft.transcript.push({ role: 'user', content: '用户拒绝这份修订，请继续调查和改进；不能再次提交相同内容作为成功。' })
+          // Record feedback in the very same decision. A separate steer could race the
+          // next request, change the objective, or apply to different candidate bytes.
+          const feedback = command.feedback && redactSensitiveText(command.feedback.trim()).value
+          draft.status = 'ready'
+          draft.transcript.push({
+            role: 'user',
+            content: '用户拒绝这份修订，请继续调查和改进；不能再次提交相同内容作为成功。' +
+              (feedback ? `\n目标 v${command.objectiveVersion} · 修订 ${command.revisionDigest.slice(0, 12)} 的返修意见\n${feedback}` : ''),
+          })
         }); schedule(id, assertAuthority)
       } else if (command.type === 'approve') {
         if (session.parent) throw new Error('Child results must be explicitly merged into their parent candidate')

@@ -1647,6 +1647,7 @@ export function App() {
               <>
                 <WorkflowBoard
                   buildTestFacts={buildTest.facts}
+                  harnessPhase={codingActionProjection?.liveHarnessStatus}
                   view={boardView}
                   run={selectedRun}
                   artifacts={scopedArtifacts}
@@ -1815,7 +1816,7 @@ export function App() {
                       {...(codingActionProjection ? { codingActionProjection } : {})}
                     />
                   ) : undefined}
-                  codingHarness={showsCodingRecords && latestCodingRun?.harness && desktopApi?.codingHarness ? <NativeCodingHarnessPanel codingRunId={latestCodingRun.id} api={desktopApi} onStatus={setLiveHarness} /> : undefined}
+                  codingHarness={showsCodingRecords && latestCodingRun?.harness && desktopApi?.codingHarness ? <NativeCodingHarnessPanel codingRunId={latestCodingRun.id} api={desktopApi} onStatus={setLiveHarness} onDiscuss={material => discussMaterial(material)} /> : undefined}
                   executionEvidence={<>
                     <StageAgentFailureRecords traces={agentTraces} runId={selectedRun.id} {...(selectedNode ? { nodeId: selectedNode.id } : {})} onViewCosts={() => openSettingsFromTask('models')} />
                     <AgentEvidenceGroups groups={executionEvidenceGroups} />
