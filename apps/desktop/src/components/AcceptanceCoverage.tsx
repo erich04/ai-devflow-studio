@@ -6,10 +6,16 @@ import {
 import type { TestEvidenceFreshnessMap } from '../app/test-evidence-freshness'
 import { AcceptanceBriefEditor } from './AcceptanceBriefEditor'
 import type { DiscussionMaterial } from '../app/discussion-reference'
+import { useAcceptanceChecks } from './AcceptanceChecks'
+import type { LinkInput, ReviewDraft } from '../app/acceptance-links'
 import { useCaseDrafts } from './CaseDrafts'
 import './acceptance-coverage.css'
 
-type Props = {
+type ReviewProps = {
+  links?: LinkInput | undefined
+  onRepair?: ((draft: ReviewDraft) => void) | undefined
+}
+type Props = ReviewProps & {
   onDiscuss?: ((material: DiscussionMaterial) => void) | undefined
   run: WorkflowRun
   artifacts: readonly Artifact[]
@@ -21,7 +27,7 @@ type Props = {
   delivery: GitHubDeliveryIntent | undefined
 }
 
-export function AcceptanceCoverage({ run, artifacts, tests, freshness, delivery, build, refresh, onOpenEvidence, onDiscuss }: Props) {
+export function AcceptanceCoverage({ run, artifacts, tests, freshness, delivery, build, refresh, onOpenEvidence, onDiscuss, links, onRepair }: Props) {
   // Only the approved subject and the identities used to trace tests matter.
   // Background changes to progress text or an unlinked draft must not reset
   // the editor. A different or unverifiable Gate immediately hides the form.
@@ -58,6 +64,7 @@ export function AcceptanceCoverage({ run, artifacts, tests, freshness, delivery,
   if (!source || !checked?.approval) return <p tabIndex={-1} className="meta">没有可核对的已批准验收标准，请人工核对需求与用例。</p>
   const evidence = selectAcceptanceEvidence(run, tests, delivery, build)
   return <AcceptanceSummary onDiscuss={onDiscuss} refresh={refresh} onOpenEvidence={onOpenEvidence} approval={checked.approval} evidence={evidence} freshness={freshness}
+    links={links} onRepair={onRepair}
     published={!!run.pullRequestUrl || delivery?.status === 'completed'} />
 }
 
@@ -69,7 +76,7 @@ const labels = {
   independent: '独立检查通过', partial: '部分需人工核对',
 }
 
-type SummaryProps = {
+type SummaryProps = ReviewProps & {
   onDiscuss?: Props['onDiscuss']
   refresh?: (() => void) | undefined
   approval: ApprovedCriteria
@@ -84,16 +91,20 @@ export function AcceptanceSummary(props: SummaryProps) {
   return <SummaryBody key={JSON.stringify([approval.runId, approval.artifactId, approval.revisionDigest])} {...props} />
 }
 
-function SummaryBody({ approval, evidence, freshness, refresh, published = false, onOpenEvidence, onDiscuss }: SummaryProps) {
+function SummaryBody({ approval, evidence, freshness, refresh, published = false, onOpenEvidence, onDiscuss, links, onRepair }: SummaryProps) {
   const cases = useCaseDrafts(approval, onDiscuss)
   const rows = traceAcceptance(approval, evidence)
+  const personal = useAcceptanceChecks(published ? links : undefined, approval, evidence,
+    rows.map(row => ({ id: row.id, text: row.text, result: row.result === 'manual' ? '无对应用例' : labels[row.result] })), onRepair)
   const state = evidence && freshness[evidence.id]
   const applies = published ? !!evidence : state === 'current' && /^[0-9a-f]{64}$/u.test(evidence?.sourceTree?.digest ?? '')
   const [onlyGaps, setOnlyGaps] = useState(false)
   const gaps = rows.filter(row => !applies || (row.result !== 'passed' && row.result !== 'independent'))
   const passed = rows.length - gaps.length
   const failedRun = evidence && evidence.status !== 'passed'
-  const filtered = onlyGaps && gaps.length > 0 && passed > 0
+  const attention = rows.filter(row => gaps.includes(row) || personal?.needsRepair(row.id))
+  const canFilter = attention.length > 0 && attention.length < rows.length
+  const filtered = onlyGaps && canFilter
   const unknown = state === 'stale' ? '源码已变，需复测' : '适用性待核实'
   return <details open={published} className="acceptance-coverage" data-testid="acceptance-coverage" onToggle={event => {
     if (event.target === event.currentTarget && event.currentTarget.open && evidence && !published) refresh?.()
@@ -105,15 +116,19 @@ function SummaryBody({ approval, evidence, freshness, refresh, published = false
           : published ? ' · 无法核对交付测试' : ' · 暂无可关联的测试'}</p>
       {failedRun && <p className="meta">即使部分用例已通过，本轮结果还不能作为验收通过的依据。请检查失败项并重新测试。</p>}
       <div className="acceptance-controls acceptance-filter">
-        <strong>{gaps.length ? `还有 ${gaps.length} 条需人工核对` : '全部标准都有通过记录'}</strong>
-        {gaps.length > 0 && passed > 0 && <button type="button" className="text-button"
+        <strong>{!gaps.length ? '全部标准都有通过记录' : personal?.hasVerdicts
+          ? `自动验证仍有 ${gaps.length} 条未覆盖或未通过` : `还有 ${gaps.length} 条需人工核对`}</strong>
+        {canFilter && <button type="button" className="text-button"
           onClick={() => setOnlyGaps(!filtered)}>{filtered ? '显示全部标准' : '只看需核对项'}</button>}
         {evidence && onOpenEvidence && <button type="button" className="text-button"
           onClick={() => onOpenEvidence(evidence.nodeId)}>查看测试步骤</button>}
       </div>
+      {personal?.toolbar}
+      {personal?.editor}
       <ol>
-        {(filtered ? gaps : rows).map(row => {
+        {(filtered ? attention : rows).map(row => {
           const passedCheck = row.result === 'passed' || row.result === 'independent'
+          const result = personal && row.result === 'manual' ? '无对应用例' : labels[row.result]
           const good = passedCheck && applies
           const bad = row.result === 'failed' || row.result === 'baseline_mismatch'
           return <li key={row.id}>
@@ -121,9 +136,10 @@ function SummaryBody({ approval, evidence, freshness, refresh, published = false
               <code>{row.id}</code>
               <p>{row.text}</p>
               <span className={'pill ' + (good ? 'good' : bad ? 'bad' : row.result === 'manual' ? 'soft' : 'warn')}>
-                {passedCheck && !good ? unknown : labels[row.result]}
+                {passedCheck && !good ? unknown : result}
               </span>
             </div>
+            {personal?.row({ id: row.id, text: row.text, result })}
             <button type="button" className="text-button add-case" aria-label={'为 ' + row.id + ' 起草用例'}
               onClick={() => cases.start(row.id)}>起草用例</button>
             {row.result === 'manual' && <p className="meta">没有唯一对应的自动验证，请对照交付内容核对这一条。</p>}

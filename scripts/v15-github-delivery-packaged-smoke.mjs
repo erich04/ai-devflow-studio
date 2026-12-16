@@ -39,6 +39,9 @@ const sessionSecret = 'v15-packaged-smoke-session-secret-32-bytes-minimum'
 const ephemeralGitHubCredential =
   'ghs_v15_packaged_smoke_ephemeral_credential_1234567890'
 const maximumBufferedOutput = 256 * 1_024
+// The default release path always includes a redaction canary. A separate
+// offline pass can verify navigation into an exact, unaltered patch.
+const checkCleanDiff = process.argv.includes('--check-clean-diff')
 
 if (
   process.env['DEVFLOW_PACKAGED_SMOKE_NETWORK_MODE'] !== undefined &&
@@ -49,6 +52,44 @@ if (
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
+}
+
+async function probePersonalCheck(page, intent) {
+  const snapshot = await callDesktop(page, 'loadState')
+  const diff = snapshot.codingDiffArtifacts?.find(d => d.id === intent.diffArtifactId)
+  assert(diff && !diff.truncated && diff.sourceDigest === intent.diffSourceDigest &&
+    diff.redacted === !checkCleanDiff &&
+    (createHash('sha256').update(diff.patch).digest('hex') === intent.diffSourceDigest) === checkCleanDiff,
+    'Acceptance fixture lost its exact or redacted patch.')
+  await page.reload()
+  const coverage = page.getByTestId('acceptance-coverage')
+  const trigger = coverage.getByRole('button', { name: '核对 AC-1 的实现' })
+  await trigger.click()
+  const dialog = page.getByRole('dialog')
+  if (checkCleanDiff) {
+    await dialog.getByLabel('改动文件').waitFor({ state: 'visible' })
+    const line = dialog.locator('.check-lines button[data-side="new"]').first()
+    await line.click()
+    assert(await line.getAttribute('aria-pressed') === 'true', 'The real added line was not selected.')
+  } else {
+    await dialog.getByText(/没有可核对的完整改动/u).waitFor({ state: 'visible' })
+    assert(await dialog.locator('.check-lines button').count() === 0,
+      'Redacted source exposed unverified line numbers.')
+  }
+  await dialog.getByRole('radio', { name: '需返修' }).check()
+  await dialog.getByRole('button', { name: '保存核对' }).click()
+  await page.reload()
+  await coverage.getByRole('button', { name: '带 1 条问题去返修' }).click()
+  const reason = await dialog.getByLabel('返修原因').inputValue()
+  assert(reason.includes('AC-1') && reason.includes('新第 ') === checkCleanDiff &&
+    await dialog.getByRole('checkbox', { name: /AC-1/u }).isChecked(),
+    'The selected criterion did not survive a packaged restart of the renderer.')
+  await page.keyboard.press('Escape')
+  await trigger.click()
+  await dialog.getByRole('button', { name: '清除选择' }).click()
+  await dialog.getByRole('button', { name: '保存核对' }).click()
+  await coverage.getByText(/我的核对 · 0 条符合 · 0 条需返修/u).waitFor({ state: 'visible' })
+  return { recovered: true, repairPreview: true, patch: checkCleanDiff ? 'exact-line' : 'redacted-no-lines' }
 }
 
 function createPostgresClient(connectionString) {
@@ -869,8 +910,9 @@ async function advanceToPr(page, materialized, localProjectId, userId) {
     nodeId: node.id,
     projectId: localProjectId,
     requestedBy: userId,
-    userInstruction:
-      'Create the one reviewed packaged smoke marker with {"token":""} as an empty redaction canary.',
+    userInstruction: checkCleanDiff
+      ? 'Create the one reviewed packaged smoke marker for the acceptance line inspection.'
+      : 'Create the one reviewed packaged smoke marker with {"token":""} as an empty redaction canary.',
   })
   const pendingPermission = coding.state.codingPermissionRequests?.find(
     (candidate) =>
@@ -1963,6 +2005,9 @@ try {
   assert(preview.type === 'preview' && preview.plan.route === 'team' &&
     preview.plan.stage === 'accept' && preview.plan.projectId === pairing.credential.projectId &&
     preview.plan.commit === prepared.intent.expectedCommitSha, 'Repair preview did not bind the delivered commit.')
+  assert(preview.plan.approvalDigest && preview.plan.items.some(item => item.label === 'AC-1'),
+    'Packaged acceptance did not resolve the approved criteria.')
+  const personalCheck = await probePersonalCheck(secondLaunch.page, prepared.intent)
   const repairInput = { type: 'confirm', target: repairTarget, stamp: preview.stamp,
     selection: { reason: 'Check the accepted behavior with an empty list.', items: [] } }
   const handoff = await callDesktop(secondLaunch.page, 'workflowRepair', repairInput)
@@ -2205,6 +2250,7 @@ try {
     coordinationCancellation: 'passed',
     acceptance: 'completed',
     completedConversation,
+    personalCheck,
     bindingRevocation: 'passed',
     typedOutcomes: {
       preparation: prepared.status,

@@ -117,6 +117,7 @@ export async function prepareRepairPlan(target: RepairTarget, state: Source): Pr
   return {
     stamp,
     plan: { stage, route: pairing ? 'team' : 'local', projectId: pairing?.projectId ?? run.projectId, runId: run.id,
+      ...(approved ? { approvalDigest: approved.revisionDigest } : {}),
       version: run.version, title, revision: stamp.slice(0, 12), items, ...(reviewUnavailable ? { reviewUnavailable } : {}), ...(commit ? { commit } : {}), ...(omitted ? { omitted } : {}) },
   }
 }

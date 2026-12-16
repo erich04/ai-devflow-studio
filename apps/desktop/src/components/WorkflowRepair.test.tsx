@@ -85,3 +85,17 @@ it('links both directions inside one project and labels changed source versions'
   rerender(<RepairLinks {...props} run={original} teamId="other" />)
   expect(screen.queryByRole('button')).toBeNull()
 })
+
+it.each(['commit', 'approvalDigest', 'criterion'] as const)('rejects carried checks after a change to %s', async change => {
+  const draft = { commit: 'a'.repeat(40), revisionDigest: 'b'.repeat(64), reason,
+    items: [{ id: 'AC-1', text: '支持空列表', digest: 'd'.repeat(64) }] }
+  const call = vi.fn<WorkflowRepair>(async () => ({
+    ...preview, plan: { ...plan, commit: change === 'commit' ? 'c'.repeat(40) : draft.commit,
+      approvalDigest: change === 'approvalDigest' ? 'd'.repeat(64) : draft.revisionDigest,
+      items: change === 'criterion' ? [{ type: 'criterion', label: 'AC-1', text: '其他内容' }] : plan.items },
+  }))
+  render(<RepairDialog target={target} call={call} draft={draft} onCreated={vi.fn()} onCancel={vi.fn()} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent(/返回/)
+  expect(screen.queryByLabelText('返修原因')).toBeNull()
+  expect(call).toHaveBeenCalledTimes(1)
+})
