@@ -24,6 +24,10 @@ export function describeGateReviewScope(input: {
   artifacts: Artifact[]
   formatTime: (iso: string) => string
 }): GateReviewScope {
+  if (input.node.kind === 'acceptance' &&
+      (!input.review.contextManifest || input.review.contextManifest.coverage === 'incomplete')) {
+    return { appliesToCurrent: false, reviewedLabel: undefined }
+  }
   const appliesToCurrent = input.run
     ? agentReviewCoversCurrentSubjects({ review: input.review, run: input.run, node: input.node, artifacts: input.artifacts })
     : true

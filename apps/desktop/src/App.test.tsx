@@ -1743,6 +1743,7 @@ function BrowserDeliveryBoundaryHarness({
   )
 }
 
+const shownAcceptance = { runVersion: 7, artifactId: 'acceptance', reviewId: 'final-review', digest: 'd'.repeat(64) }
 function AcceptanceApprovalHarness({ api }: { api: DevFlowDesktopApi }) {
   const selectedRun = fixtureRunAtCurrentNode('n-accept')
   const selectedNode = selectedRun.nodes.find((node) => node.id === 'n-accept')!
@@ -1798,7 +1799,7 @@ function AcceptanceApprovalHarness({ api }: { api: DevFlowDesktopApi }) {
 
   return (
     <>
-      <button onClick={() => void actions.approveSelectedGate()}>Approve acceptance</button>
+      <button onClick={() => void actions.approveSelectedGate({ expectedAcceptance: shownAcceptance })}>Approve acceptance</button>
       <output data-testid="acceptance-toast">{toast}</output>
     </>
   )
@@ -2342,8 +2343,11 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: /Approve acceptance/ }))
 
     await waitFor(() =>
-      expect(screen.getByTestId('acceptance-toast')).toHaveTextContent('Run 已完成'),
+      expect(screen.getByTestId('acceptance-toast')).toHaveTextContent('业务验收 已通过，任务已完成'),
     )
+    expect(api.approveGate).toHaveBeenCalledWith({
+      runId: acceptanceRun.id, nodeId: 'n-accept', expectedAcceptance: shownAcceptance,
+    })
     expect(screen.getByTestId('acceptance-toast')).not.toHaveTextContent('进入本地实现阶段')
   })
 

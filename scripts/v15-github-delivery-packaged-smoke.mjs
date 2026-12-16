@@ -2035,9 +2035,29 @@ try {
   const submittedRepair = await submitRepair(repairKey)
   assert(submittedRepair.status === 201 && submittedRepair.body.workRequest.status === 'open',
     'Browser session could not create a repair request for the current projection.')
-  const accepted = await callDesktop(secondLaunch.page, 'approveGate', {
-    runId: restartedRun.id,
-    nodeId: acceptanceNode.id,
+  const attempted = { runId: restartedRun.id, nodeId: acceptanceNode.id }
+  for (const candidate of [attempted, { ...attempted, expectedAcceptance: {
+    runVersion: reviewed.version, artifactId: acceptanceNode.artifactIds[0],
+    reviewId: 'another-review', digest: '0'.repeat(64),
+  } }]) {
+    const rejected = await callDesktop(secondLaunch.page, 'approveGate', candidate)
+      .then(() => false, err => /acceptance evidence or review changed/u.test(String(err)))
+    assert(rejected, 'Desktop approved unknown or outdated acceptance material.')
+  }
+  const inspect = secondLaunch.page.getByRole('button', { name: '核对并验收' })
+  await inspect.click()
+  const signoff = secondLaunch.page.getByRole('dialog', { name: '确认业务验收' })
+  await signoff.getByText(/AI 已审查当前材料/u).waitFor({ state: 'visible', timeout: 10000 })
+  assert((await signoff.innerText()).includes(prepared.intent.expectedCommitSha.slice(0, 12)),
+    'Final confirmation did not identify the delivered commit.')
+  await signoff.getByRole('button', { name: '返回检查' }).click()
+  assert(findRun(await callDesktop(secondLaunch.page, 'loadState'), reviewed.id).version === reviewed.version,
+    'Cancelling a desktop confirmation advanced the run.')
+  await inspect.click()
+  await signoff.getByRole('button', { name: '确认验收', exact: true }).click()
+  const accepted = await waitFor('business acceptance from the packaged renderer', async () => {
+    const run = findRun(await callDesktop(secondLaunch.page, 'loadState'), reviewed.id)
+    return run.status === 'completed' ? { run } : null
   })
   assert(accepted.run.status === 'completed', 'Packaged Acceptance did not complete the Run.')
   const memoryTarget = { ...repairTarget, projectId: localProject.id, version: accepted.run.version }
@@ -2251,6 +2271,7 @@ try {
     acceptance: 'completed',
     completedConversation,
     personalCheck,
+    acceptanceConfirmation: { staleDenied: true, unsignedDenied: true, cancelled: true, completedFromRenderer: true },
     bindingRevocation: 'passed',
     typedOutcomes: {
       preparation: prepared.status,

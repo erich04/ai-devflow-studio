@@ -394,6 +394,7 @@ export type RunProjectTestsResult = {
 export type ApproveGateInput = {
   runId: string
   nodeId: string
+  expectedAcceptance?: import('@ai-devflow/shared').AcceptanceIdentity
   expectedClarificationRevision?: ClarificationRevisionIdentity
   /** Required on the design-review Gate: the design version the approver saw (plan S4, Z2). */
   expectedDesignRevision?: DesignRevisionIdentity
@@ -1860,8 +1861,24 @@ export function parseApproveGateInput(value: unknown): ApproveGateInput {
     throw new Error('Invalid approve gate payload')
   }
 
-  rejectUnexpectedFields(value, ['runId', 'nodeId', 'expectedClarificationRevision', 'expectedDesignRevision'], 'approve gate payload')
+  rejectUnexpectedFields(value, ['runId', 'nodeId', 'expectedClarificationRevision', 'expectedDesignRevision', 'expectedAcceptance'], 'approve gate payload')
 
+  const acceptance = value['expectedAcceptance']
+  if (acceptance !== undefined) {
+    if (!isRecord(acceptance) || value['expectedClarificationRevision'] !== undefined || value['expectedDesignRevision'] !== undefined)
+      throw new Error('Invalid expected acceptance')
+    rejectUnexpectedFields(acceptance, ['runVersion', 'artifactId', 'reviewId', 'digest'], 'expected acceptance')
+    return {
+      runId: readRequiredString(value, 'runId'),
+      nodeId: readRequiredString(value, 'nodeId'),
+      expectedAcceptance: {
+        runVersion: readExactPositiveVersion(acceptance, 'runVersion'),
+        artifactId: readExactRequiredIdentifier(acceptance, 'artifactId'),
+        reviewId: readExactRequiredIdentifier(acceptance, 'reviewId'),
+        digest: readExactRequiredDigest(acceptance, 'digest'),
+      },
+    }
+  }
   const expected = value['expectedClarificationRevision']
   if (expected !== undefined && !isRecord(expected)) {
     throw new Error('Invalid expected clarification revision')

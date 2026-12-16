@@ -59,6 +59,8 @@ import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   assessAgentReviewFreshness,
+  acceptanceSignoff,
+  matchesAcceptanceSignoff,
   buildKnowledgeGovernanceChecks,
   buildKnowledgeReferences,
   buildRemediationPlan,
@@ -4325,14 +4327,13 @@ function registerIpcHandlers() {
   ipcMain.handle(ipcChannels.approveGate, async (_, payload: unknown) => {
     const input = parseApproveGateInput(payload)
     const store = await getStore()
-    const { run, node, decision, gateOverrides } = await evaluateLocalGateEnforcement({
+    const evaluated = await evaluateLocalGateEnforcement({
       runId: input.runId,
       nodeId: input.nodeId,
     }, { refreshPolicy: true })
-    const actor = resolveTrustedWorkflowActor(
-      run,
-      await store.getDesktopPairingCredential(),
-    )
+    const { run, node, decision, gateOverrides } = evaluated
+    const pairing = await store.getDesktopPairingCredential()
+    const actor = resolveTrustedWorkflowActor(run, pairing)
     const acceptedOverride = gateOverrides.find(
       (override) =>
         override.runId === run.id &&
@@ -4359,6 +4360,14 @@ function registerIpcHandlers() {
       throw new Error(`Gate approval rejected: ${approval.reason}`)
     }
 
+    const signoff = node.kind === 'acceptance' ? await acceptanceSignoff({
+      run, node, actorId: actor.userId, artifacts: evaluated.artifacts, reviews: evaluated.agentReviews,
+    }) : undefined
+    if (node.kind === 'acceptance'
+      ? !signoff || !matchesAcceptanceSignoff(signoff.identity, input.expectedAcceptance)
+      : input.expectedAcceptance !== undefined) {
+      throw new Error('Gate approval rejected: acceptance evidence or review changed')
+    }
     // A design version only belongs to the design-review Gate (plan S4, Z2).
     if (input.expectedDesignRevision && !isDesignReviewGate(node)) {
       throw new Error(unexpectedDesignRevisionMessage)
@@ -4407,6 +4416,7 @@ function registerIpcHandlers() {
     const completed = await executeWorkflowCommandOrThrow(store, {
       runId: run.id,
       expectedRunUpdatedAt: run.updatedAt,
+      ...(signoff ? { expectedAcceptance: { review: signoff.review, packet: signoff.packet, pairing } } : {}),
       command: {
         type: node.kind === 'acceptance' ? 'approve_acceptance' : 'approve_gate',
         nodeId: node.id,

@@ -56,6 +56,7 @@ export type GateWriteResult = {
   at: string
 }
 export type ApproveGateOptions = {
+  expectedAcceptance?: import('@ai-devflow/shared').AcceptanceIdentity
   /** The requirement version the page showed. */
   expectedClarification?: { artifactId: string; revision: number; revisionDigest: string } | undefined
   /** The design identity the page showed. */
@@ -491,7 +492,12 @@ export function useDesktopActions(input: {
       return
     }
 
-    const pending = startPendingInspectorAction('approveGate', selectedRun, selectedNode, '正在通过 Gate...')
+    if (selectedNode.kind === 'acceptance' && !options.expectedAcceptance) {
+      setToast('请先核对本次验收材料和审查记录。')
+      return
+    }
+    const pending = startPendingInspectorAction('approveGate', selectedRun, selectedNode,
+      selectedNode.kind === 'acceptance' ? '正在提交业务验收…' : '正在提交审批…')
     const gateKind = selectedNode.stage === 'design' ? 'design' as const : 'requirement' as const
     const writeResult = (tone: GateWriteResult['tone'], text: string, technical?: string) =>
       setGateWriteResult({ runId: selectedRun.id, nodeId: selectedNode.id, tone, text, ...(technical ? { technical } : {}), at: new Date().toISOString() })
@@ -543,6 +549,7 @@ export function useDesktopActions(input: {
             }
           : {}),
         ...(expectedDesignRevision ? { expectedDesignRevision } : {}),
+        ...(options.expectedAcceptance ? { expectedAcceptance: options.expectedAcceptance } : {}),
       })
       applyLocalExecutionState(result.state)
       const unsubmitted = options.unsubmittedCount ?? 0
@@ -556,7 +563,7 @@ export function useDesktopActions(input: {
       const nextNode = result.run.nodes.find((node) => node.id === result.run.currentNodeId)
       setToast(
         result.run.status === 'completed'
-          ? `${displayNodeTitle(selectedNode)} 已通过，Run 已完成`
+          ? `${displayNodeTitle(selectedNode)} 已通过，任务已完成`
           : nextNode?.stage === 'build'
             ? `${displayNodeTitle(selectedNode)} 已通过，Run 进入本地实现阶段`
             : `${displayNodeTitle(selectedNode)} 已通过，流程已推进`,
@@ -586,6 +593,8 @@ export function useDesktopActions(input: {
       }
       if (/memory access out of bounds/iu.test(detail)) {
         setToast(`本地数据库运行异常；${stillPending ? '审批未完成，当前节点仍待审批' : '尚无法确认审批是否已保存'}。请完全退出并重新打开应用，先核对当前节点与审批记录，再决定是否重试。无需重新生成需求或重复运行审查。`)
+      } else if (selectedNode.kind === 'acceptance' && /acceptance evidence or review changed|stale_run/u.test(detail)) {
+        setToast('验收材料、审批身份或审查记录已变化。请重新核对当前任务，本次没有提交。')
       } else if (/clarification revision is missing, stale, or no longer current/u.test(detail)) {
         // The version on screen was no longer the one pending; nothing was written (plan §6.1, S4 Z3).
         setToast('需求版本已变化，本次确认没有提交。页面已刷新到最新状态，已填写的修订意见仍保留；请阅读当前待确认的版本后再确认。')

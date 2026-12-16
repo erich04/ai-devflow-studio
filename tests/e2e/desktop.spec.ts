@@ -16,7 +16,7 @@ const deliveredColorPatch = [
 
 async function installDesktopApi(
   page: import('@playwright/test').Page,
-  scenario: 'empty' | 'configured' | 'coding-permission' | 'coding-lifecycle' | 'clarification-revision' | 'agent-ux-unpaired' | 'agent-ux-paired' | 'acceptance-coverage' | 'acceptance-failure' | 'acceptance-approval' | 'acceptance-completed' | 'acceptance-handoff' = 'empty',
+  scenario: 'empty' | 'configured' | 'coding-permission' | 'coding-lifecycle' | 'clarification-revision' | 'agent-ux-unpaired' | 'agent-ux-paired' | 'acceptance-coverage' | 'acceptance-failure' | 'acceptance-approval' | 'acceptance-completed' | 'acceptance-handoff' | 'acceptance-ready' = 'empty',
 ) {
   const coverage = scenario.startsWith('acceptance-') ? await acceptanceTraceFixture() : null
   if (coverage) {
@@ -43,7 +43,7 @@ async function installDesktopApi(
   }
   const handoffs = []
   const diffs = []
-  if ((scenario === 'acceptance-handoff' || scenario === 'acceptance-completed' || scenario === 'acceptance-approval') && coverage) {
+  if ((scenario === 'acceptance-ready' || scenario === 'acceptance-handoff' || scenario === 'acceptance-completed' || scenario === 'acceptance-approval') && coverage) {
     const delivered = scenario !== 'acceptance-approval'
     const { run, evidence } = coverage
     const pr = run.nodes.find(node => node.stage === 'pr')!
@@ -56,6 +56,8 @@ async function installDesktopApi(
     if (scenario === 'acceptance-completed') {
       run.status = 'completed'
       accept.status = 'success'
+    }
+    if (scenario === 'acceptance-ready' || scenario === 'acceptance-completed') {
       accept.artifactIds = ['bundle']
       coverage.artifacts.push({ kind: 'acceptance', id: 'bundle', nodeId: accept.id, runId: run.id, title: '验收记录',
         summary: '已核对交付内容', content: '本次已完成验收。', updatedAt: run.updatedAt, redacted: true })
@@ -79,8 +81,8 @@ async function installDesktopApi(
       ...(delivered ? { completion: { draft: true, redacted: true, pullRequestUrl: run.pullRequestUrl, pullRequestNumber: 42 } } : {}),
     })
   }
-  if (coverage && (scenario === 'acceptance-failure' || scenario === 'acceptance-handoff')) {
-    const team = scenario === 'acceptance-handoff'
+  if (coverage && (scenario === 'acceptance-failure' || scenario === 'acceptance-handoff' || scenario === 'acceptance-ready')) {
+    const team = scenario !== 'acceptance-failure'
     const { run, evidence } = coverage
     const approved = (await resolveApprovedCriteria(run, coverage.artifacts))!
     const plan: RepairPlan = {
@@ -104,7 +106,7 @@ async function installDesktopApi(
       }).run }
     })
   }
-  const acceptedReview = coverage && scenario === 'acceptance-completed' ? await (async () => {
+  const acceptedReview = coverage && (scenario === 'acceptance-completed' || scenario === 'acceptance-ready') ? await (async () => {
     const { run, artifacts, evidence } = coverage
     const node = run.nodes.find(n => n.id === run.currentNodeId)!
     const context = await buildAgentReviewContext({ run, node, artifacts, testEvidence: [evidence],
@@ -264,7 +266,7 @@ async function installDesktopApi(
     let linked: NonNullable<typeof coverage>['run'] | undefined
     ;(window as unknown as { aiDevFlowDesktop: unknown }).aiDevFlowDesktop = {
       platform: 'e2e',
-      ...(initialScenario === 'acceptance-failure' || initialScenario === 'acceptance-handoff' ? {
+      ...(initialScenario === 'acceptance-failure' || initialScenario === 'acceptance-handoff' || initialScenario === 'acceptance-ready' ? {
         workflowRepair: async (input: RepairInput) => {
           const result = await (window as unknown as { fixtureRepair(input: RepairInput): Promise<RepairResult> }).fixtureRepair(input)
           if (result.type === 'created') linked = result.run
@@ -282,7 +284,7 @@ async function installDesktopApi(
           return { state: 'available', stamp: 'a'.repeat(64), bundle: 'retained', lesson: lessonSaved ? 'retained' : 'missing' }
         },
       } : {}),
-      ...(initialScenario === 'acceptance-approval' || initialScenario === 'acceptance-handoff' || initialScenario === 'acceptance-completed' ? {
+      ...(initialScenario === 'acceptance-approval' || initialScenario === 'acceptance-handoff' || initialScenario === 'acceptance-completed' || initialScenario === 'acceptance-ready' ? {
         readDeliveryReceipt: async (input: { intentId: string; runId: string }) => {
           if (input.intentId !== 'delivery' || input.runId !== coverage?.run.id) return { state: 'unavailable' }
           const done = initialScenario !== 'acceptance-approval'
@@ -299,8 +301,8 @@ async function installDesktopApi(
       loadState: async () => coverage ? {
         ...agentUxState(initialScenario !== 'acceptance-failure'), runs: linked ? [linked, coverage.run] : [coverage.run], artifacts: coverage.artifacts, testEvidence: [coverage.evidence],
         githubDeliveryIntents: handoffs, codingDiffArtifacts: diffs,
+        agentReviews: acceptedReview ? [acceptedReview] : [],
         ...(initialScenario === 'acceptance-completed' ? {
-          agentReviews: acceptedReview ? [acceptedReview] : [],
           agentTokenUsage: coverage.run.nodes.slice(0, 6).map((n, index) => ({
             id: 'usage-' + index, runId: coverage.run.id, projectId: coverage.run.projectId, nodeId: n.id,
             userId: 'u-ling', model: 'fixture', provider: 'local', source: 'provider_reported',
@@ -777,6 +779,7 @@ async function installDesktopApi(
       }) => {
         const { runId, nodeId } = approvalInput
         clarificationApprovals.push(approvalInput)
+        if (initialScenario === 'acceptance-ready') throw new Error('Gate approval rejected: acceptance evidence or review changed')
         if (nodeId.endsWith('-clarify-gate') && approvalInput.expectedClarificationRevision?.revision !== 2) {
           throw new Error('Only current clarification revision v2 can be approved')
         }
@@ -2539,6 +2542,42 @@ test.describe('AI DevFlow desktop workbench', () => {
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
     await expect(page.getByTestId('github-delivery-panel').getByText('ae3b52ac', { exact: true })).toBeVisible()
+  })
+
+  test('requires an explicit acceptance verdict and never signs a new review on a stale click', async ({ page }, testInfo) => {
+    await installDesktopApi(page, 'acceptance-ready')
+    await page.setViewportSize({ width: 1120, height: 800 })
+    await page.goto('/')
+    const coverage = page.getByTestId('acceptance-coverage')
+    const dialog = page.getByRole('dialog')
+    const inspect = page.getByRole('button', { name: '核对并验收' })
+    await expect(inspect).toBeEnabled()
+    await coverage.getByRole('button', { name: '核对 AC-3 的实现' }).click()
+    await dialog.getByRole('radio', { name: '需返修' }).check()
+    await dialog.getByRole('button', { name: '保存核对' }).click()
+    await inspect.click()
+    await expect(dialog).toContainText('AC-3')
+    await expect(dialog).toContainText('不会合并')
+    await expect(dialog).toContainText('ae3b52ac')
+    const attempted = () => page.evaluate(() => (window as unknown as { __clarificationApprovals: unknown[] }).__clarificationApprovals)
+    expect(await attempted()).toHaveLength(0)
+    await page.screenshot({ path: testInfo.outputPath('signoff-issues.png') })
+    await dialog.getByRole('button', { name: '先去返修' }).click()
+    await expect(dialog.getByRole('checkbox', { name: /AC-3/ })).toBeChecked()
+    await page.keyboard.press('Escape')
+    await inspect.click()
+    await expect(dialog.getByRole('button', { name: '仍确认验收' })).toBeEnabled()
+    await page.keyboard.press('Escape')
+    expect(await attempted()).toHaveLength(0)
+    await inspect.click()
+    await dialog.getByRole('button', { name: '仍确认验收' }).click()
+    await expect(page.getByTestId('toast')).toContainText('请重新核对')
+    expect(await attempted()).toEqual([expect.objectContaining({ expectedAcceptance: expect.objectContaining({
+      artifactId: 'bundle', reviewId: expect.any(String), digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+    }) })])
+    await expect(inspect).toBeEnabled()
+    await expect(coverage.getByText('我的判断 · 需返修')).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('signoff-change.png') })
   })
 
   test('ties a manual gap to a delivered line and reopens only that issue for repair', async ({ page }, testInfo) => {

@@ -133,6 +133,16 @@ describe('IPC contract parsers', () => {
       }),
     ).toEqual({ projectId: 'project-1', runId: 'run-1', nodeId: 'node-test' })
   })
+  it('parses a desktop acceptance decision only with one exact, bounded identity', () => {
+    const expectedAcceptance = { runVersion: 7, artifactId: 'bundle', reviewId: 'review', digest: 'd'.repeat(64) }
+    const input = { runId: 'run', nodeId: 'accept', expectedAcceptance }
+    expect(parseApproveGateInput(input)).toEqual(input)
+    for (const patch of [{ runVersion: 0 }, { artifactId: '  ' }, { reviewId: null },
+      { digest: 'd'.repeat(63) }, { approve: true }]) {
+      expect(() => parseApproveGateInput({ ...input, expectedAcceptance: { ...expectedAcceptance, ...patch } })).toThrow()
+    }
+  })
+
 
   it('accepts an exact design revision and rejects malformed ones (plan S4, Z2)', () => {
     const expectedDesignRevision = { artifactId: 'artifact-run-1-design', updatedAt: '2026-09-28T10:00:00.000Z', contentDigest: 'b'.repeat(64) }

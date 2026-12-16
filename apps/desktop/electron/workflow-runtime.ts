@@ -1,6 +1,7 @@
 import {
   applyWorkflowCommand,
   type AgentEvent,
+  type AgentReviewResult,
   type AgentTrace,
   type AgentTokenUsage,
   type Artifact,
@@ -31,6 +32,7 @@ export type ExecuteWorkflowCommandInput = {
   command: WorkflowCommand
   now: string
   expectedRunUpdatedAt?: string
+  expectedAcceptance?: { packet: Artifact; review: AgentReviewResult; pairing: DesktopPairingCredential | null }
   candidates?: WorkflowRuntimeCandidates
   approval?: WorkflowApprovalEvidence
   budgetDecision?: BudgetGuardDecision
@@ -198,6 +200,10 @@ export function createWorkflowRuntime(store: WorkflowRuntimeStore): WorkflowRunt
       const committed = await store.commitWorkflowMutation({
         expectedRun: run,
         run: result.run,
+        ...(input.expectedAcceptance ? {
+          expectedArtifacts: [input.expectedAcceptance.packet],
+          expectedSignoff: { review: input.expectedAcceptance.review, pairing: input.expectedAcceptance.pairing },
+        } : {}),
         ...(candidates.artifacts
           ? { artifacts: candidates.artifacts }
           : {}),
