@@ -26,7 +26,7 @@ function relayDescription(marker:string) {
   const [,reason,id]=marker.slice(1,-1).split(':')
   return (RELAY_LABEL.get(reason??'')??'中继异常')+' · 关联号 model-call-'+id
 }
-const SOURCE_LABEL: Record<ProjectMemorySourceKind, string> = { conversation: '讨论', coding_run: '编码记录', artifact: '流程文档', legacy: '旧版记忆', commit: '提交记录' }
+const SOURCE_LABEL: Record<ProjectMemorySourceKind, string> = { conversation: '讨论', coding_run: '编码记录', artifact: '流程文档', legacy: '旧版记忆', commit: '提交记录', retrospective: '验收复盘' }
 const STATUS_LABEL: Record<ProjectMemoryDocumentStatus, string> = {
   queued: '等待写入', submitted: '写入中', retained: '已写入', excluded: '仅本地保留', failed: '写入失败', delete_pending: '正在忘记', deleted: '已忘记',
 }

@@ -76,6 +76,27 @@ it('configures the bank once and sends the document with its source metadata, th
     min_refresh_interval_seconds: 21_600, exclude_mental_models: true, budget: 'low' })
 })
 
+it('sends an authored retrospective as a separate source and waits for remote acknowledgement', async () => {
+  const { store, config, client, service, setOperation, advance } = await fixture()
+  const note = 'When changing a default color, check contrast in both themes.'
+  const saved = await store.recordProjectMemoryDocument(config, {
+    documentId: 'retrospective:colors', sourceKind: 'retrospective', sourceId: 'colors',
+    title: 'Colors', payload: note, context: 'Personal retrospective.', tags: ['source:retrospective'], occurredAt: now,
+  })
+  expect(saved?.status).toBe('queued')
+  advance(1000)
+  await service.process()
+  expect(client.retainDocument).toHaveBeenCalledWith(config.bankId, expect.objectContaining({
+    documentId: saved?.documentId, content: note, metadata: expect.objectContaining({ df_source_kind: 'retrospective' }),
+  }))
+  const status = async () => (await store.listProjectMemoryDocuments()).find(doc => doc.id === saved?.id)?.status
+  expect(await status()).toBe('submitted')
+  setOperation('completed')
+  advance(6000)
+  await service.process()
+  expect(await status()).toBe('retained')
+})
+
 it('counts a rejected send, polls an uncertain one, and resends what Hindsight never received', async () => {
   const { store, client, service, setOperation, advance } = await fixture()
   client.retainDocument.mockRejectedValueOnce(new HindsightError('http', 422))

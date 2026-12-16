@@ -40,6 +40,20 @@ export function listProjectMemoryDocuments(db: Database, projectId?: string): Pr
     ? rows(db, 'select json from project_memory_documents where project_id = ? order by rowid', [projectId])
     : rows(db, 'select json from project_memory_documents order by rowid')
 }
+/** Exact lookup for receipts. Keep payloads in the host, including when a
+ * source is outside the recent list or was deliberately forgotten. */
+export function memoryReceiptSource(db: Database, config: ProjectMemoryConfiguration, id: string) {
+  const row = rows<ProjectMemoryDocument>(db,
+    'select json from project_memory_documents where project_id = ? and bank_id = ? and document_id = ? limit 1',
+    [config.projectId, config.bankId, id])[0]
+  if (!row) return undefined
+  if (row.projectId !== config.projectId || row.ownerUserId !== config.ownerUserId || row.bankId !== config.bankId ||
+      row.documentId !== id || (!forgotten(row) && row.contentDigest !== contentDigest(row))) {
+    throw Error('项目记忆来源已变化，请重新核对。')
+  }
+  return row
+}
+
 /** Bound both SQL result size and JSON decoding. Never return the original payload.
  * Only retained, unchanged segments can anchor a discussion search result. */
 export function discussionSearchSources(db: Database, projectId: string, bankId: string, needle: string) {

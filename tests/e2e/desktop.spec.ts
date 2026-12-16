@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { buildAgentReviewContext, createFakeAgentProvider, runKnowledgeReviewAgent } from '../../packages/shared/src/agent-review'
 import { composeRepairRequest, readTeamRepair, type RepairPlan } from '../../packages/shared/src/repair-request'
 import { createWorkflowRunFromRequest } from '../../packages/shared/src/workflow'
 import type { RepairInput, RepairResult } from '../../apps/desktop/electron/workflow-repair'
@@ -7,7 +8,7 @@ import { acceptanceTraceFixture } from '../../packages/shared/src/acceptance-tra
 
 async function installDesktopApi(
   page: import('@playwright/test').Page,
-  scenario: 'empty' | 'configured' | 'coding-permission' | 'coding-lifecycle' | 'clarification-revision' | 'agent-ux-unpaired' | 'agent-ux-paired' | 'acceptance-coverage' | 'acceptance-failure' | 'acceptance-approval' | 'acceptance-handoff' = 'empty',
+  scenario: 'empty' | 'configured' | 'coding-permission' | 'coding-lifecycle' | 'clarification-revision' | 'agent-ux-unpaired' | 'agent-ux-paired' | 'acceptance-coverage' | 'acceptance-failure' | 'acceptance-approval' | 'acceptance-completed' | 'acceptance-handoff' = 'empty',
 ) {
   const coverage = scenario.startsWith('acceptance-') ? await acceptanceTraceFixture() : null
   if (coverage) {
@@ -33,8 +34,8 @@ async function installDesktopApi(
     evidence.execution!.acceptance!.cases[0]!.candidate = 'failed'
   }
   const handoffs = []
-  if ((scenario === 'acceptance-handoff' || scenario === 'acceptance-approval') && coverage) {
-    const delivered = scenario === 'acceptance-handoff'
+  if ((scenario === 'acceptance-handoff' || scenario === 'acceptance-completed' || scenario === 'acceptance-approval') && coverage) {
+    const delivered = scenario !== 'acceptance-approval'
     const { run, evidence } = coverage
     const pr = run.nodes.find(node => node.stage === 'pr')!
     const accept = run.nodes.find(node => node.stage === 'accept')!
@@ -43,6 +44,13 @@ async function installDesktopApi(
     for (const node of run.nodes) node.status = node.id === run.currentNodeId ? 'running'
       : !delivered && node === accept ? 'pending' : 'success'
     if (delivered) run.pullRequestUrl = 'https://github.com/example/colors/pull/42'
+    if (scenario === 'acceptance-completed') {
+      run.status = 'completed'
+      accept.status = 'success'
+      accept.artifactIds = ['bundle']
+      coverage.artifacts.push({ kind: 'acceptance', id: 'bundle', nodeId: accept.id, runId: run.id, title: '验收记录',
+        summary: '已核对交付内容', content: '本次已完成验收。', updatedAt: run.updatedAt, redacted: true })
+    }
     pr.artifactIds = ['package']
     evidence.sourceCommitSha = 'ae3b52ac'.repeat(5)
     handoffs.push({
@@ -78,7 +86,19 @@ async function installDesktopApi(
       }).run }
     })
   }
-  await page.addInitScript(({ initialScenario, coverage, handoffs }) => {
+  const acceptedReview = coverage && scenario === 'acceptance-completed' ? await (async () => {
+    const { run, artifacts, evidence } = coverage
+    const node = run.nodes.find(n => n.id === run.currentNodeId)!
+    const context = await buildAgentReviewContext({ run, node, artifacts, testEvidence: [evidence],
+      knowledgeDocuments: [], knowledgeChunks: [] })
+    const result = await runKnowledgeReviewAgent({
+      request: { id: 'accept-review', runId: run.id, nodeId: node.id, projectId: run.projectId,
+        requestedBy: run.creatorId, runtime: 'electron' },
+      context, provider: createFakeAgentProvider(), now: () => '2026-11-10T09:36:00.000Z',
+    })
+    return result.review
+  })() : null
+  await page.addInitScript(({ initialScenario, coverage, handoffs, acceptedReview }) => {
     let approvedOnWeb = false
     window.addEventListener('fixture-owner-approval', () => { approvedOnWeb = true })
     let clarificationFeedbackRequested = initialScenario === 'clarification-revision'
@@ -222,6 +242,7 @@ async function installDesktopApi(
       }
     }
 
+    let lessonSaved = false
     let linked: NonNullable<typeof coverage>['run'] | undefined
     ;(window as unknown as { aiDevFlowDesktop: unknown }).aiDevFlowDesktop = {
       platform: 'e2e',
@@ -232,10 +253,21 @@ async function installDesktopApi(
           return result
         },
       } : {}),
-      ...(initialScenario === 'acceptance-approval' || initialScenario === 'acceptance-handoff' ? {
+      ...(initialScenario === 'acceptance-completed' ? {
+        acceptanceMemory: async (input: { type: string; text?: string; stamp?: string; target: { runId: string } }) => {
+          if (input.target.runId !== coverage?.run.id) throw Error('Wrong task')
+          if (input.type === 'save') {
+            if (!input.text?.includes('可读性') || input.stamp !== 'a'.repeat(64)) throw Error('Wrong note')
+            lessonSaved = true
+            return { state: 'available', stamp: 'a'.repeat(64), bundle: 'retained', lesson: 'queued' }
+          }
+          return { state: 'available', stamp: 'a'.repeat(64), bundle: 'retained', lesson: lessonSaved ? 'retained' : 'missing' }
+        },
+      } : {}),
+      ...(initialScenario === 'acceptance-approval' || initialScenario === 'acceptance-handoff' || initialScenario === 'acceptance-completed' ? {
         readDeliveryReceipt: async (input: { intentId: string; runId: string }) => {
           if (input.intentId !== 'delivery' || input.runId !== coverage?.run.id) return { state: 'unavailable' }
-          const done = initialScenario === 'acceptance-handoff'
+          const done = initialScenario !== 'acceptance-approval'
           const recorded = done || approvedOnWeb
           return {
             state: 'matched', revision: 2, status: done ? 'completed' : recorded ? 'approved' : 'approval_required',
@@ -249,6 +281,15 @@ async function installDesktopApi(
       loadState: async () => coverage ? {
         ...agentUxState(initialScenario !== 'acceptance-failure'), runs: linked ? [linked, coverage.run] : [coverage.run], artifacts: coverage.artifacts, testEvidence: [coverage.evidence],
         githubDeliveryIntents: handoffs,
+        ...(initialScenario === 'acceptance-completed' ? {
+          agentReviews: acceptedReview ? [acceptedReview] : [],
+          agentTokenUsage: coverage.run.nodes.slice(0, 6).map((n, index) => ({
+            id: 'usage-' + index, runId: coverage.run.id, projectId: coverage.run.projectId, nodeId: n.id,
+            userId: 'u-ling', model: 'fixture', provider: 'local', source: 'provider_reported',
+            inputTokens: 1230, outputTokens: 270, cacheReadTokens: 0, timestamp: coverage.run.updatedAt,
+            costUsd: index === 5 ? null : (index + 1) / 100,
+          })),
+        } : {}),
       } : initialScenario === 'agent-ux-unpaired' || initialScenario === 'agent-ux-paired'
         ? agentUxState(initialScenario === 'agent-ux-paired')
         : initialScenario === 'coding-permission' || initialScenario === 'coding-lifecycle'
@@ -1302,7 +1343,7 @@ async function installDesktopApi(
       onAgentRuntimeUpdated: () => () => undefined,
       onLocalStateUpdated: () => () => undefined,
     }
-  }, { initialScenario: scenario, coverage, handoffs })
+  }, { initialScenario: scenario, coverage, handoffs, acceptedReview })
 }
 
 type Page = import('@playwright/test').Page
@@ -2480,6 +2521,38 @@ test.describe('AI DevFlow desktop workbench', () => {
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
     await expect(page.getByTestId('github-delivery-panel').getByText('ae3b52ac', { exact: true })).toBeVisible()
+  })
+
+  test('distinguishes business acceptance from merge, shows costs and submits only a user-written lesson', async ({ page }, testInfo) => {
+    await installDesktopApi(page, 'acceptance-completed')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    const handoff = page.getByTestId('delivery-handoff')
+    await expect(handoff.getByText(/合并状态以 GitHub 为准/)).toBeVisible({ timeout: 6500 })
+    await expect(handoff.getByRole('link', { name: /前往 GitHub 查看 PR/ })).toHaveAttribute('href', 'https://github.com/example/colors/pull/42')
+    await expect(handoff.getByRole('button', { name: '发起返修' })).toHaveCount(0)
+    await expect(handoff.getByText('已审查', { exact: true })).toBeVisible()
+    await handoff.getByText('分阶段费用').click()
+    await expect(handoff.locator('.stage-usage')).toContainText('项金额待确认')
+    const memory = handoff.getByRole('region', { name: '本次验收的项目记忆' })
+    await expect(memory.getByText('已写入')).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('finish-cost.png') })
+    await memory.getByRole('button', { name: '写下复盘' }).click()
+    const dialog = page.getByRole('dialog', { name: '留下本次经验' })
+    await dialog.getByRole('textbox').fill('默认色改变时，先测试文字可读性，然后再对照两种主题。')
+    await page.screenshot({ path: testInfo.outputPath('finish-lesson.png') })
+    await dialog.getByRole('button', { name: '确认保存经验' }).click()
+    await expect(memory.getByText('等待写入')).toBeVisible()
+    await memory.getByRole('button', { name: '刷新记忆状态' }).click()
+    await expect(memory.getByText('已写入')).toHaveCount(2)
+    await page.setViewportSize({ width: 1120, height: 760 })
+    await expect(memory.getByRole('button', { name: '写下复盘' })).toHaveCount(0)
+    expect(await handoff.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await handoff.getByText('分阶段费用').click()
+    await memory.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: testInfo.outputPath('finish-saved.png') })
+    await memory.getByRole('button', { name: '查看项目记忆' }).click()
+    await expect(handoff).toHaveCount(0)
   })
 
   test('traces a delivered CLI through handoff and uncovered requirements without a preview', async ({ page }, testInfo) => {

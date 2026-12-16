@@ -3504,6 +3504,13 @@ function registerIpcHandlers() {
     return reconcilePendingGateOverrides(store, input.runId)
   })
 
+  ipcMain.handle(ipcChannels.acceptanceMemory, async (event, payload: unknown) => {
+    assertContextEngineeringSender(event)
+    const receipt = await (await getStore()).acceptanceMemory(payload)
+    if (receipt.state === 'available' && receipt.lesson === 'queued' &&
+      (payload as { type?: unknown })?.type === 'save') wakeHindsight()
+    return receipt
+  })
   ipcMain.handle(ipcChannels.workflowRepair, async (event, payload: unknown) => {
     assertContextEngineeringSender(event)
     const result = await (await getStore()).workflowRepair(payload)

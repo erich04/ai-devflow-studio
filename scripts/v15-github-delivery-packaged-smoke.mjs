@@ -1995,6 +1995,13 @@ try {
     nodeId: acceptanceNode.id,
   })
   assert(accepted.run.status === 'completed', 'Packaged Acceptance did not complete the Run.')
+  const memoryTarget = { ...repairTarget, projectId: localProject.id, version: accepted.run.version }
+  const memoryReceipt = await callDesktop(secondLaunch.page, 'acceptanceMemory', { type: 'read', target: memoryTarget })
+  assert(memoryReceipt.state === 'disabled', 'An unconfigured packaged project reported active memory after approval.')
+  const mismatched = await callDesktop(secondLaunch.page, 'acceptanceMemory', {
+    type: 'read', target: { ...memoryTarget, version: reviewed.version },
+  })
+  assert(mismatched.state === 'unverified', 'The memory receipt accepted an outdated task version.')
   const staleRepairRejected = await callDesktop(secondLaunch.page, 'workflowRepair', repairInput)
     .then(() => false, error => String(error).includes('来源任务'))
   assert(staleRepairRejected, 'Acceptance did not invalidate the old repair sheet.')
