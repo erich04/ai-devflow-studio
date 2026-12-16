@@ -1,11 +1,13 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { StrictMode } from 'react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type {
   GitHubDeliveryIntent,
   GitHubDeliveryOperatorOutcome,
   GitHubDeliveryRevocationCheck,
 } from '@ai-devflow/shared'
 import { GitHubDeliveryPanel } from './GitHubDeliveryPanel'
+import { useDeliveryReview, type DeliveryTeam } from './DeliveryReceipt'
 
 function intent(
   status: GitHubDeliveryIntent['status'],
@@ -249,5 +251,70 @@ describe('GitHubDeliveryPanel', () => {
     expect(screen.getByTestId('github-delivery-panel')).not.toHaveTextContent(
       'Credential revocation proof',
     )
+  })
+})
+
+function TeamPanel({ intent, team }: {
+  intent: GitHubDeliveryIntent | undefined; team: DeliveryTeam; hasExactPrPackage: true
+}) {
+  return <GitHubDeliveryPanel intent={intent} hasExactPrPackage web={useDeliveryReview(team, intent)} />
+}
+
+describe('Web approval information on the matching desktop delivery', () => {
+  const url = 'https://team.example.org/?projectId=team-project-1&runId=run-1#delivery-id'
+  const deadline = '2026-12-17T15:00:00.000Z'
+  const pending = { state: 'matched', expiresAt: deadline, revision: 3, status: 'approval_required', url } as const
+  const scope = { authorityKey: 'actor', localProjectId: 'local-project-1', binding: 'active' as const }
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+
+  it('uses the server expiry and only highlights the last five minutes, with no local approval action', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse(deadline) - 300_100)
+    const read = vi.fn(async () => pending)
+    vi.stubGlobal('aiDevFlowDesktop', { readDeliveryReceipt: read })
+    await act(async () => {
+      render(<StrictMode><TeamPanel intent={intent('approval_required')} hasExactPrPackage team={scope} /></StrictMode>)
+    })
+    expect(screen.getByRole('link', { name: '打开 Web 审批' })).toHaveAttribute('href', url)
+    expect(screen.getByText(/审批截止/).querySelector('time')).toHaveAttribute('dateTime', deadline)
+    expect(screen.queryByText(/即将到期/)).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(101))
+    expect(screen.getByText(/即将到期/)).toBeVisible()
+    await act(() => vi.advanceTimersByTimeAsync(300_000))
+    expect(screen.getByText(/已超过审批截止时间/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /批准|发布/ })).toBeNull()
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides stale responses, distinguishes a remote approval from local state and refreshes on demand', async () => {
+    let finish!: (value: typeof pending) => void
+    const slow = new Promise<typeof pending>(done => { finish = done })
+    const read = vi.fn().mockReturnValueOnce(slow).mockResolvedValueOnce({
+      ...pending, status: 'approved', approval: { userId: 'lead-a', role: 'lead', at: deadline },
+    }).mockRejectedValueOnce(Error('private API details'))
+    vi.stubGlobal('aiDevFlowDesktop', { readDeliveryReceipt: read })
+    const team = { ...scope, members: [{ id: 'lead-a', role: 'lead' as const, name: '小李', avatarInitials: '李', focus: '' }] }
+    const { rerender } = render(<TeamPanel intent={intent('approval_required')} hasExactPrPackage team={team} />)
+    rerender(<TeamPanel intent={intent('approval_required', { intentDigest: 'changed' })} hasExactPrPackage team={team} />)
+    expect(await screen.findByText(/小李.*Lead/)).toBeVisible()
+    await act(async () => { finish(pending) })
+    expect(screen.queryByText(/审批截止/)).toBeNull()
+    expect(screen.getByText(/Web 已批准/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '刷新审批记录' }))
+    expect(screen.queryByText(/小李/)).toBeNull()
+    expect(await screen.findByText(/暂时无法核实这次申请/)).toBeVisible()
+    expect(screen.queryByText(/private API details/)).toBeNull()
+    rerender(<GitHubDeliveryPanel intent={intent('approval_required')} hasExactPrPackage />)
+    expect(screen.queryByRole('button', { name: '刷新审批记录' })).toBeNull()
+  })
+
+  it('links an unbound project to Web settings without rendering a fake approval', async () => {
+    const settings = 'https://team.example.org/?projectId=team-project-1&view=settings&section=github#github-repository'
+    const read = vi.fn().mockResolvedValue({ state: 'settings', url: settings })
+    vi.stubGlobal('aiDevFlowDesktop', { readDeliveryReceipt: read })
+    render(<TeamPanel intent={undefined} hasExactPrPackage team={{ ...scope, binding: 'inactive' }} />)
+    expect(await screen.findByRole('link', { name: '打开 Web 仓库设置' })).toHaveAttribute('href', settings)
+    expect(read).toHaveBeenCalledWith({ localProjectId: scope.localProjectId })
+    expect(screen.queryByText(/审批截止/)).toBeNull()
   })
 })

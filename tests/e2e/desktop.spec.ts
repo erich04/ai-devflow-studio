@@ -3,7 +3,7 @@ import { acceptanceTraceFixture } from '../../packages/shared/src/acceptance-tra
 
 async function installDesktopApi(
   page: import('@playwright/test').Page,
-  scenario: 'empty' | 'configured' | 'coding-permission' | 'coding-lifecycle' | 'clarification-revision' | 'agent-ux-unpaired' | 'agent-ux-paired' | 'acceptance-coverage' | 'acceptance-failure' | 'acceptance-handoff' = 'empty',
+  scenario: 'empty' | 'configured' | 'coding-permission' | 'coding-lifecycle' | 'clarification-revision' | 'agent-ux-unpaired' | 'agent-ux-paired' | 'acceptance-coverage' | 'acceptance-failure' | 'acceptance-approval' | 'acceptance-handoff' = 'empty',
 ) {
   const coverage = scenario.startsWith('acceptance-') ? await acceptanceTraceFixture() : null
   if (coverage) {
@@ -27,26 +27,31 @@ async function installDesktopApi(
     evidence.execution!.acceptance!.cases[0]!.candidate = 'failed'
   }
   const handoffs = []
-  if (scenario === 'acceptance-handoff' && coverage) {
+  if ((scenario === 'acceptance-handoff' || scenario === 'acceptance-approval') && coverage) {
+    const delivered = scenario === 'acceptance-handoff'
     const { run, evidence } = coverage
     const pr = run.nodes.find(node => node.stage === 'pr')!
     const accept = run.nodes.find(node => node.stage === 'accept')!
     run.status = 'paused_at_gate'
-    run.currentNodeId = accept.id
-    for (const node of run.nodes) node.status = node === accept ? 'running' : 'success'
-    run.pullRequestUrl = 'https://github.com/example/colors/pull/42'
+    run.currentNodeId = delivered ? accept.id : pr.id
+    for (const node of run.nodes) node.status = node.id === run.currentNodeId ? 'running'
+      : !delivered && node === accept ? 'pending' : 'success'
+    if (delivered) run.pullRequestUrl = 'https://github.com/example/colors/pull/42'
     pr.artifactIds = ['package']
     evidence.sourceCommitSha = 'ae3b52ac'.repeat(5)
     handoffs.push({
-      id: 'delivery', status: 'completed', localProjectId: run.projectId, runId: run.id, runVersion: 7,
+      id: 'delivery', intentDigest: 'd'.repeat(64), status: delivered ? 'completed' : 'approval_required',
+      localProjectId: run.projectId, runId: run.id, runVersion: 7,
       nodeId: pr.id, deliveryAttempt: 1, repository: 'example/colors', headBranch: 'devflow/colors', baseBranch: 'main',
       changedPaths: ['color.cjs'], diffSourceDigest: 'e'.repeat(64), expectedCommitSha: evidence.sourceCommitSha,
       testEvidenceId: evidence.id, testEvidenceCreatedAt: evidence.createdAt, baseCommitSha: '0'.repeat(40),
       prPackageArtifactId: 'package', updatedAt: evidence.createdAt, redacted: true,
-      completion: { draft: true, redacted: true, pullRequestUrl: run.pullRequestUrl, pullRequestNumber: 42 },
+      ...(delivered ? { completion: { draft: true, redacted: true, pullRequestUrl: run.pullRequestUrl, pullRequestNumber: 42 } } : {}),
     })
   }
   await page.addInitScript(({ initialScenario, coverage, handoffs }) => {
+    let approvedOnWeb = false
+    window.addEventListener('fixture-owner-approval', () => { approvedOnWeb = true })
     let clarificationFeedbackRequested = initialScenario === 'clarification-revision'
     const clarificationRequests: unknown[] = []
     const clarificationApprovals: unknown[] = []
@@ -190,6 +195,19 @@ async function installDesktopApi(
 
     ;(window as unknown as { aiDevFlowDesktop: unknown }).aiDevFlowDesktop = {
       platform: 'e2e',
+      ...(initialScenario === 'acceptance-approval' || initialScenario === 'acceptance-handoff' ? {
+        readDeliveryReceipt: async (input: { intentId: string; runId: string }) => {
+          if (input.intentId !== 'delivery' || input.runId !== coverage?.run.id) return { state: 'unavailable' }
+          const done = initialScenario === 'acceptance-handoff'
+          const recorded = done || approvedOnWeb
+          return {
+            state: 'matched', revision: 2, status: done ? 'completed' : recorded ? 'approved' : 'approval_required',
+            expiresAt: new Date(Date.now() + 240_000).toISOString(),
+            url: 'https://team.example.org/?projectId=team-agent-ux&runId=' + encodeURIComponent(input.runId) + '#delivery-2',
+            ...(recorded ? { approval: { userId: 'u-ling', role: 'lead', at: '2026-11-10T09:34:00.000Z' } } : {}),
+          }
+        },
+      } : {}),
       ...(coverage ? { getTestEvidenceFreshness: async () => [{ evidenceId: coverage.evidence.id, state: 'current' }] } : {}),
       loadState: async () => coverage ? {
         ...agentUxState(true), runs: [coverage.run], artifacts: coverage.artifacts, testEvidence: [coverage.evidence],
@@ -2347,6 +2365,37 @@ test.describe('AI DevFlow desktop workbench', () => {
     await dialog.getByRole('button', { name: '回看开发记录' }).click()
     await expect(dialog).toHaveCount(0)
     await expect(open).toHaveCount(0)
+  })
+
+  test('shows a time-bound Web request and keeps its approval separate from local publication', async ({ page }, testInfo) => {
+    await installDesktopApi(page, 'acceptance-approval')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    const panel = page.getByTestId('github-delivery-panel')
+    await expect(panel.getByText(/即将到期/)).toBeVisible()
+    const status = page.getByTestId('task-status-row')
+    await expect(status.getByRole('link', { name: '打开 Web 审批' })).toHaveAttribute('href', /projectId=team-agent-ux&runId=.+#delivery-2$/)
+    await expect(panel.getByRole('button', { name: /批准|发布/ })).toHaveCount(0)
+    await page.screenshot({ path: testInfo.outputPath('web-expiry.png') })
+    await status.getByRole('button', { name: '更新交付申请' }).click()
+    await expect(page.getByRole('dialog')).toContainText('旧审批失效')
+    await page.screenshot({ path: testInfo.outputPath('web-revision.png') })
+    await page.keyboard.press('Escape')
+    await status.getByRole('button', { name: '停止本机交付' }).click()
+    await expect(page.getByRole('dialog')).toContainText('不会撤回')
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => window.dispatchEvent(new Event('fixture-owner-approval')))
+    await panel.getByRole('button', { name: '刷新审批记录' }).click()
+    await expect(panel.getByText('Web 已批准')).toBeVisible()
+    await expect(status.getByText('Web 已批准')).toBeVisible()
+    await expect(status.getByText('等待 Web 审批')).toHaveCount(0)
+    await expect(panel.getByText(/审批人.*Lead/)).toBeVisible()
+    await expect(panel.getByText(/审批截止/)).toHaveCount(0)
+    await expect(panel.getByText(/等待本机同步/)).toBeVisible()
+    await page.setViewportSize({ width: 1120, height: 800 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await page.screenshot({ path: testInfo.outputPath('web-approved.png') })
   })
 
   test('traces a delivered CLI through handoff and uncovered requirements without a preview', async ({ page }, testInfo) => {

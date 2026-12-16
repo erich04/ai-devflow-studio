@@ -71,3 +71,27 @@
 @container handoff (min-width: 670px) {
   .handoff-overview { grid-template-columns: minmax(0, .95fr) minmax(0, 1.2fr); }
 }
+
+.delivery-authority {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: .91rem;
+  line-height: 1.5;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+.delivery-authority strong { color: var(--danger); }
+.delivery-authority a { color: var(--accent); text-underline-offset: 3px; }
+.delivery-authority time { font-variant-numeric: tabular-nums; }
+
+.task-status-actions .delivery-web-link {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 32px;
+  padding-inline: 10px;
+  font-size: var(--font-size-xs);
+  text-decoration: none;
+}

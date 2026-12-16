@@ -1,3 +1,4 @@
+import { deliveryConsoleLinks, readDesktopDeliveryReceipt } from './delivery-receipt.js'
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import type {
@@ -445,6 +446,100 @@ function harness(
     current: () => current,
   }
 }
+
+
+
+describe('Read-only Web approval receipt', () => {
+  const source = intent()
+  function reader() {
+    const { remote } = harness(source)
+    const current = request(source)
+    remote.listInbox.mockResolvedValue([current])
+    remote.getRecoverySnapshot.mockResolvedValue(snapshot(current))
+    const key = { localProjectId: source.localProjectId, runId: source.runId, intentId: source.id,
+      updatedAt: source.updatedAt, intentDigest: source.intentDigest }
+    const session = { organizationId: source.organizationId, projectId: source.teamProjectId,
+      userId: current.requestedByUserId, localProjectId: source.localProjectId, tokenId: 'paired-device',
+      projectMemberships: [{ projectId: source.teamProjectId, userId: current.requestedByUserId }] }
+    const scope = {
+      credential: session as import('@ai-devflow/shared').DesktopPairingCredential,
+      apiBaseUrl: 'https://team.example.org:4310',
+      consoleUrl: 'https://team.example.org:4311/',
+      store: {
+        listGitHubDeliveryIntents: vi.fn(async () => [source]),
+        getDesktopPairingCredential: vi.fn(async () => session as import('@ai-devflow/shared').DesktopPairingCredential),
+      },
+      remote,
+    }
+    return { remote, current, key, scope }
+  }
+
+  it('reads exactly the current revision and its server deadline without publishing or returning source material', async () => {
+    const { remote, current, key, scope } = reader()
+    const result = await readDesktopDeliveryReceipt(key, scope)
+    expect(result).toEqual({
+      state: 'matched', expiresAt: current.expiresAt, status: 'approval_required', revision: current.intentRevision,
+      url: 'https://team.example.org:4311/?projectId=' + source.teamProjectId + '&runId=' + source.runId + '#delivery-' + current.id,
+    })
+    expect(remote.getRecoverySnapshot).toHaveBeenCalledWith({ projectId: source.teamProjectId, requestId: current.id })
+    expect(remote.submit).not.toHaveBeenCalled()
+    expect(remote.withCredentialGrant).not.toHaveBeenCalled()
+    expect(remote.reportBranchPublication).not.toHaveBeenCalled()
+    expect(remote.createDraftPullRequest).not.toHaveBeenCalled()
+  })
+
+  it('includes the recorded reviewer only if the request and approval are the same immutable subject', async () => {
+    const { remote, current, key, scope } = reader()
+    const approved = { ...current, stateVersion: 2, status: 'approved' as const }
+    const decision = approval(source, approved)
+    remote.getRecoverySnapshot.mockResolvedValue(snapshot(approved, { approval: decision }))
+    expect(await readDesktopDeliveryReceipt(key, scope)).toMatchObject({
+      state: 'matched', status: 'approved', approval: { userId: decision.approvedByUserId, role: 'lead', at: initialTime },
+    })
+    for (const value of [{ ...decision, intentRevision: 2 }, { ...decision, expectedCommitSha: baseSha }, null]) {
+      remote.getRecoverySnapshot.mockResolvedValue(snapshot(approved, { approval: value }))
+      expect(await readDesktopDeliveryReceipt(key, scope)).toEqual({ state: 'unavailable' })
+    }
+    remote.getRecoverySnapshot.mockResolvedValue(snapshot(current, { approval: decision }))
+    expect(await readDesktopDeliveryReceipt(key, scope)).toEqual({ state: 'unavailable' })
+  })
+
+  it('does not guess the Web origin, use renderer URLs or expose credentials on error', async () => {
+    const { remote, key, scope } = reader()
+    const api = scope.apiBaseUrl
+    for (const origin of ['http://team.example.org', 'https://alt.example.org', 'https://a:b@team.example.org',
+      'https://team.example.org/a', 'https://team.example.org/?token=sensitive', 'file:///private/path', undefined]) {
+      expect(deliveryConsoleLinks(api, origin, source.teamProjectId)).toBeUndefined()
+    }
+    expect(deliveryConsoleLinks('http://127.0.0.1:4310', 'http://127.0.0.1:4311/', 'team-a')?.settings)
+      .toBe('http://127.0.0.1:4311/?projectId=team-a&view=settings&section=github#github-repository')
+    expect(await readDesktopDeliveryReceipt({ ...key, url: 'https://bad.invalid' }, scope)).toEqual({ state: 'unavailable' })
+    expect(remote.listInbox).not.toHaveBeenCalled()
+    remote.listInbox.mockRejectedValue(Error('private error'))
+    expect(await readDesktopDeliveryReceipt(key, scope)).toEqual({ state: 'unavailable' })
+  })
+
+  it('rejects ambiguous, stale, switched or missing authorities and can link binding settings without reading requests', async () => {
+    const { remote, current, key, scope } = reader()
+    expect(await readDesktopDeliveryReceipt({ localProjectId: key.localProjectId }, scope)).toEqual({
+      state: 'settings', url: 'https://team.example.org:4311/?projectId=' + source.teamProjectId + '&view=settings&section=github#github-repository',
+    })
+    expect(await readDesktopDeliveryReceipt({ ...key, localProjectId: 'another' }, scope)).toEqual({ state: 'unavailable' })
+    expect(await readDesktopDeliveryReceipt({ ...key, updatedAt: 'different' }, scope)).toEqual({ state: 'unavailable' })
+    expect(remote.listInbox).not.toHaveBeenCalled()
+    for (const list of [[], [current, current], [{ ...current, expectedCommitSha: baseSha }]]) {
+      remote.listInbox.mockResolvedValue(list)
+      expect(await readDesktopDeliveryReceipt(key, scope)).toEqual({ state: 'unavailable' })
+    }
+    expect(remote.getRecoverySnapshot).not.toHaveBeenCalled()
+    remote.listInbox.mockResolvedValue([current])
+    scope.store.getDesktopPairingCredential.mockResolvedValue({ ...scope.credential, tokenId: 'new' })
+    expect(await readDesktopDeliveryReceipt(key, scope)).toEqual({ state: 'unavailable' })
+    scope.store.getDesktopPairingCredential.mockResolvedValue(scope.credential)
+    scope.store.listGitHubDeliveryIntents.mockResolvedValueOnce([source]).mockResolvedValue([])
+    expect(await readDesktopDeliveryReceipt(key, scope)).toEqual({ state: 'unavailable' })
+  })
+})
 
 describe('GitHub Delivery processor', () => {
   it('durably blocks hostile outbound content before requesting any GitHub credential', async () => {

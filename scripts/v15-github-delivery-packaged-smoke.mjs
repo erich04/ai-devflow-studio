@@ -1280,6 +1280,7 @@ try {
     DEVFLOW_USER_DATA_DIR: userDataDirectory,
     DEVFLOW_DATA_PROFILE_REGISTRY_PATH: path.join(userDataDirectory, 'data-profiles.json'),
     DEVFLOW_API_BASE_URL: apiProxy.url,
+    DEVFLOW_WEB_APP_URL: new URL(apiProxy.url).origin,
     DEVFLOW_CODING_ENGINE: 'fake',
     DEVFLOW_ENABLE_FAKE_RUNTIME: 'true',
     DEVFLOW_ENABLE_DEMO_DATA: 'false',
@@ -1736,6 +1737,15 @@ try {
         candidate.status === 'approval_required',
     )
   })
+  const readReceipt = (page, intent) => callDesktop(page, 'readDeliveryReceipt', {
+    localProjectId: localProject.id, runId: intent.runId, intentId: intent.id,
+    updatedAt: intent.updatedAt, intentDigest: intent.intentDigest,
+  })
+  const pendingReceipt = await readReceipt(firstLaunch.page, prepared.intent)
+  assert(pendingReceipt.state === 'matched' && pendingReceipt.status === 'approval_required' &&
+    pendingReceipt.expiresAt === remoteRequest.expiresAt && !pendingReceipt.approval &&
+    new URL(pendingReceipt.url).hash === '#delivery-' + remoteRequest.id,
+    'Desktop did not read the exact Web approval deadline and anchor.')
   const approval = await requestJson(
     internalApiUrl,
     `/api/team/projects/p-payments/github-deliveries/${remoteRequest.id}/approve`,
@@ -1923,6 +1933,13 @@ try {
     'Packaged restart duplicated durable GitHub Delivery effects.',
   )
 
+  const deliveredReceipt = await readReceipt(secondLaunch.page,
+    restartSnapshot.githubDeliveryIntents.find(intent => intent.id === prepared.intent.id))
+  assert(deliveredReceipt.state === 'matched' && deliveredReceipt.status === 'completed' &&
+    deliveredReceipt.approval?.userId === approval.body.approval.approvedByUserId &&
+    deliveredReceipt.approval?.at === approval.body.approval.approvedAt &&
+    deliveredReceipt.approval?.role === approval.body.approval.approvedRole,
+    'Desktop did not recover the recorded Web reviewer after restart.')
   let restartedRun = findRun(restartSnapshot, workflow.runId)
   let acceptanceNode = currentNode(restartedRun)
   assert(acceptanceNode.kind === 'acceptance', 'Completed Draft PR did not reach Acceptance.')
@@ -2003,7 +2020,7 @@ try {
   await waitFor('packaged Desktop revocation success message', async () => {
     const copy = await secondLaunch.page.getByTestId('toast').textContent()
     return copy?.includes(
-      'Credential revocation 已验证：binding_inactive',
+      '已确认仓库绑定失效，本机无法再申请发布凭据',
     )
   })
   const revocationProbe = {

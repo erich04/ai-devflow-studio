@@ -1117,7 +1117,7 @@ function buildActionCatalog(
     },
     stopGitHubDelivery: {
       id: 'stopGitHubDelivery',
-      label: '停止交付',
+      label: '停止本机交付',
       variant: 'ghost',
       disabledReasons: [],
     },

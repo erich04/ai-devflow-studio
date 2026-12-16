@@ -4,6 +4,7 @@ import type {
   GitHubDeliveryRevocationCheck,
 } from '@ai-devflow/shared'
 import { Check, CirclePause, FileDiff, GitPullRequestDraft, ShieldCheck } from 'lucide-react'
+import type { useDeliveryReview } from './DeliveryReceipt'
 import './delivery-workspace.css'
 
 const progress = [
@@ -75,12 +76,14 @@ export function GitHubDeliveryPanel({
   operatorOutcome,
   revocationCheck,
   hasExactPrPackage,
+  web = {},
   surface = 'pr',
 }: {
   intent: GitHubDeliveryIntent | undefined
   operatorOutcome?: GitHubDeliveryOperatorOutcome
   revocationCheck?: GitHubDeliveryRevocationCheck
   hasExactPrPackage: boolean
+  web?: ReturnType<typeof useDeliveryReview>
   surface?: 'pr' | 'acceptance'
 }) {
   const isAcceptanceEvidenceMissing = surface === 'acceptance' && !intent
@@ -115,8 +118,8 @@ export function GitHubDeliveryPanel({
     <section className="github-delivery-panel" data-testid="github-delivery-panel" aria-label="GitHub 交付">
       <div className="compact-row">
         <strong>{intent ? intent.repository : 'GitHub 交付'}</strong>
-        <span className={`pill ${intent ? statusTone[intent.status] : isAcceptanceEvidenceMissing ? 'bad' : 'soft'}`}>
-          {blocked ? '内容检查未通过' : title}
+        <span className={`pill ${web.expired ? 'bad' : intent ? statusTone[intent.status] : isAcceptanceEvidenceMissing ? 'bad' : 'soft'}`}>
+          {blocked ? '内容检查未通过' : web.title ?? title}
         </span>
       </div>
       {!isAcceptanceEvidenceMissing && <DeliveryProgress step={step} />}
@@ -127,8 +130,9 @@ export function GitHubDeliveryPanel({
       </div>}
       <p className="delivery-guidance">
         {step === null && <CirclePause size={15} aria-hidden />}
-        {blocked ? '发现疑似凭据，不能恢复发布。请从干净的代码重新发起任务并验证。' : detail}
+        {blocked ? '发现疑似凭据，不能恢复发布。请从干净的代码重新发起任务并验证。' : web.notice ?? detail}
       </p>
+      {web.panel}
       {intent ? (
         <>
           {intent.changedPaths.length > 0 && <details className="delivery-disclosure">

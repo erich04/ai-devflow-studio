@@ -289,6 +289,7 @@ export const ipcChannels = {
   cancelWorkflowAgentNode: 'devflow:workflow-agent-node:cancel',
   requestClarificationChanges: 'devflow:clarification:changes:request',
   createPrDraft: 'devflow:pr-draft:create',
+  readDeliveryReceipt: 'devflow:github-delivery:receipt',
   prepareGitHubDelivery: 'devflow:github-delivery:prepare',
   reviseGitHubDelivery: 'devflow:github-delivery:revise',
   retryGitHubDelivery: 'devflow:github-delivery:retry',
@@ -834,6 +835,7 @@ export type DevFlowDesktopApi = BuildTestDesktopApi & ContextEngineeringApi & {
   completeWorkflowAgentNode: (input: CompleteWorkflowAgentNodeInput) => Promise<CompleteWorkflowAgentNodeResult>
   requestClarificationChanges?: (input: RequestClarificationChangesInput) => Promise<RequestClarificationChangesResult>
   createPrDraft: (input: CreatePrDraftInput) => Promise<CreatePrDraftResult>
+  readDeliveryReceipt: import('./delivery-receipt').ReadDeliveryReceipt
   prepareGitHubDelivery: (
     input: PrepareGitHubDeliveryInput,
   ) => Promise<PrepareGitHubDeliveryResult>

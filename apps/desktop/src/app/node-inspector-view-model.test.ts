@@ -663,7 +663,7 @@ describe('node inspector view model', () => {
     })
     expect(viewModel.nextAction.copy).toContain('旧审批失效')
     expect(viewModel.actionCatalog.reviseGitHubDelivery.disabledReasons).toEqual([])
-    expect(viewModel.actionCatalog.stopGitHubDelivery.label).toBe('停止交付')
+    expect(viewModel.actionCatalog.stopGitHubDelivery.label).toBe('停止本机交付')
   })
 
   it('describes failed delivery without inferring whether authorization was consumed', () => {

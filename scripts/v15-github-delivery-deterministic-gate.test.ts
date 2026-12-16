@@ -36,6 +36,7 @@ import {
   reconcileCompletedGitHubDeliveryIntents,
   reconcileRemoteCompletedGitHubDeliveryIntents,
 } from '../apps/desktop/electron/github-delivery-processor'
+import { readDesktopDeliveryReceipt } from '../apps/desktop/electron/delivery-receipt'
 import { createGitHubDeliveryRemoteClient } from '../apps/desktop/electron/github-delivery-remote-client'
 import { createGitHubDeliveryRuntime } from '../apps/desktop/electron/github-delivery-runtime'
 import { createGitHubOutboundContentScanner } from '../apps/desktop/electron/github-outbound-content-scan'
@@ -1176,6 +1177,52 @@ describe('V1.5 deterministic GitHub Delivery gate', () => {
     }
     restartedStore.close()
     expect(await readFile(harness.dbPath)).toBeInstanceOf(Buffer)
+  }, FULL_DELIVERY_GATE_TIMEOUT_MS)
+
+  it('reads the exact Web receipt through the desktop inbox before and after owner approval without publishing', async () => {
+    const harness = await createGateHarness()
+    const binding = await configureRepository(harness)
+    const store = await createLocalStore({ dbPath: harness.dbPath })
+    await persistDeliverySource(store, harness.fixture, binding)
+    const runtime = createProcessor(harness, store)
+    const prepared = await runtime.preparationRuntime.prepare({ runId, nodeId: prNodeId })
+    if (prepared.status !== 'prepared') throw Error('Expected a prepared handoff')
+    const { intent } = prepared
+    harness.setCanonicalAuthority(intent)
+    const { request } = await harness.remote.submit({
+      projectId: teamProjectId, intent, prTitle: 'Approval readback', prBody: 'Isolated fixture only.',
+      expectedStateVersion: 0,
+    })
+    const credential = {
+      ...desktopPrincipal.session, tokenId: desktopPrincipal.authentication.tokenRecordId,
+      projectId: teamProjectId, localProjectId, createdAt: fixedNow,
+    }
+    const read = () => readDesktopDeliveryReceipt({
+      localProjectId, runId, intentId: intent.id, updatedAt: intent.updatedAt, intentDigest: intent.intentDigest,
+    }, {
+      credential, store: {
+        listGitHubDeliveryIntents: id => store.listGitHubDeliveryIntents(id),
+        getDesktopPairingCredential: async () => credential,
+      },
+      apiBaseUrl: 'https://api.devflow.test', consoleUrl: 'https://api.devflow.test:4311',
+      remote: harness.remote,
+    })
+    const state = await store.listGitHubDeliveryIntents(runId)
+    const before = await read()
+    expect(before).toEqual({
+      state: 'matched', status: 'approval_required', revision: request.intentRevision, expiresAt: request.expiresAt,
+      url: 'https://api.devflow.test:4311/?projectId=' + teamProjectId + '&runId=' + runId + '#delivery-' + request.id,
+    })
+    const approval = await approveRequest(harness, request)
+    expect(await read()).toMatchObject({
+      state: 'matched', status: 'approved', expiresAt: request.expiresAt,
+      approval: { role: 'owner', userId: ownerPrincipal.session.userId, at: approval.approvedAt },
+    })
+    expect(harness.counts()).toEqual({
+      pullRequestProviderCalls: 0, credentialProviderCalls: 0, publisherPushCalls: 0,
+    })
+    expect(await store.listGitHubDeliveryIntents(runId)).toEqual(state)
+    store.close()
   }, FULL_DELIVERY_GATE_TIMEOUT_MS)
 
   it('blocks a new credential grant after owner revocation without invoking the token or publisher boundary', async () => {
