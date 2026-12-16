@@ -62,6 +62,24 @@ it('counts only applicable examples and separates the published commit from the 
   expect(panel.textContent).toContain('交付提交 111111111111')
 })
 
+it('opens the delivered checklist, distinguishes uncovered criteria and links to the recorded test', () => {
+  const visits: string[] = []
+  const props = { approval, evidence: tested, freshness: {}, published: true, onOpenEvidence: (nodeId: string) => visits.push(nodeId) }
+  const { rerender } = render(<AcceptanceSummary {...props} />)
+  const panel = screen.getByTestId('acceptance-coverage')
+  expect(panel).toHaveAttribute('open')
+  expect(within(panel).getByText('还有 1 条需人工核对')).toBeVisible()
+  fireEvent.click(within(panel).getByRole('button', { name: '只看需核对项' }))
+  expect(within(panel).getByText('Check legibility.')).toBeVisible()
+  expect(within(panel).queryByText('Return Green on desktop.')).toBeNull()
+  expect(within(panel).getByText(/没有唯一对应的自动验证/)).toBeVisible()
+  fireEvent.click(within(panel).getByRole('button', { name: '查看测试步骤' }))
+  expect(visits).toEqual(['test'])
+  rerender(<AcceptanceSummary {...props} evidence={undefined} />)
+  expect(within(panel).getByText('还有 3 条需人工核对')).toBeVisible()
+  expect(within(panel).queryByRole('button', { name: '查看测试步骤' })).toBeNull()
+})
+
 it('exports a validated local brief with explicit line endings, exact approved text and no unrelated criteria', async () => {
   startDraft()
   change('其他源文件', 'lib/palette.js')

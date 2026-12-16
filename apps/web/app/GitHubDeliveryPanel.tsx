@@ -75,6 +75,36 @@ const decisionFailureCopy: Record<FailureKind, string> = {
 
 const VISIBLE_CHANGED_PATHS = 8
 
+// The service owns the deadline. Never extend it from a local update or a new revision.
+const warningWindow = 5 * 60_000
+function useApprovalDeadline(request: GitHubDeliveryRequestView) {
+  const expires = request.status === 'approval_required' ? Date.parse(request.expiresAt) : null
+  const [now, setNow] = useState<number | null>(null)
+  useEffect(() => {
+    if (expires === null) return
+    let timer: ReturnType<typeof setTimeout>
+    const refresh = () => {
+      clearTimeout(timer)
+      const at = Date.now()
+      setNow(at)
+      const remaining = expires - at
+      if (remaining > 0) {
+        const next = remaining > warningWindow ? remaining - warningWindow : remaining
+        timer = setTimeout(refresh, Math.min(next, 2_147_483_647))
+      }
+    }
+    refresh()
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [expires])
+  if (expires === null || now === null) return 'normal'
+  if (!Number.isFinite(expires) || now >= expires) return 'expired'
+  return expires - now <= warningWindow ? 'soon' : 'normal'
+}
+
 function DeliveryCard({
   delivery,
   binding,
@@ -92,7 +122,9 @@ function DeliveryCard({
   onConfirm: (value: boolean) => void
   onDecide: (action: 'approve' | 'reject') => void
 }) {
+  const deadline = useApprovalDeadline(delivery)
   const exactBinding = hasExactActiveBinding(binding, delivery)
+  const locked = pending || !exactBinding || deadline === 'expired'
   const visiblePaths = delivery.changedPaths.slice(0, VISIBLE_CHANGED_PATHS)
   const hiddenPaths = delivery.changedPaths.slice(VISIBLE_CHANGED_PATHS)
   return (
@@ -174,6 +206,8 @@ function DeliveryCard({
           ))}
         </dl>
       </details>
+      {deadline === 'soon' && <p className="github-delivery-authority-note" role="status">审批即将到期，剩余时间不超过 5 分钟。修订不会延长有效期。</p>}
+      {deadline === 'expired' && <p className="github-delivery-authority-note" role="alert">已超过审批截止时间。请刷新核对服务端状态，在桌面端处理过期申请。</p>}
       {delivery.status === 'approval_required' ? (
         canDecide ? (
           <div className="github-delivery-decision">
@@ -182,16 +216,16 @@ function DeliveryCard({
                 type="checkbox"
                 aria-label={`确认已核对交付 ${delivery.prTitle}`}
                 checked={confirmed}
-                disabled={pending || !exactBinding}
+                disabled={locked}
                 onChange={(event) => onConfirm(event.target.checked)}
               />
               <span>我已核对上面的提交、改动文件、验证范围和请求版本。</span>
             </label>
             <div>
-              <button type="button" disabled={!confirmed || pending || !exactBinding} onClick={() => onDecide('approve')}>
+              <button type="button" disabled={!confirmed || locked} onClick={() => onDecide('approve')}>
                 批准交付
               </button>
-              <button type="button" disabled={!confirmed || pending || !exactBinding} onClick={() => onDecide('reject')}>
+              <button type="button" disabled={!confirmed || locked} onClick={() => onDecide('reject')}>
                 驳回交付
               </button>
             </div>
@@ -214,6 +248,11 @@ function DeliveryCard({
   )
 }
 
+function confirmationKey(request: GitHubDeliveryRequestView) {
+  return JSON.stringify([request.projectId, request.runId, request.id, request.stateVersion, request.intentRevision,
+    request.intentDigest, request.expectedCommitSha, request.repositoryBindingId, request.repositoryBindingVersion, request.expiresAt])
+}
+
 export function GitHubDeliveryApprovals({
   projectId,
   runId,
@@ -228,9 +267,11 @@ export function GitHubDeliveryApprovals({
   initialDeliveries: GitHubDeliveryRequestView[]
   canDecide: boolean
 }) {
-  const [deliveries, setDeliveries] = useState(() =>
-    initialDeliveries.filter((item) => item.projectId === projectId && (!runId || item.runId === runId)),
-  )
+  // Keep a successful local response only while the server is still showing its exact predecessor.
+  const [responses, setResponses] = useState<Record<string, GitHubDeliveryRequestView>>({})
+  const deliveries = initialDeliveries
+    .filter(item => item.projectId === projectId && (!runId || item.runId === runId))
+    .map(item => responses[confirmationKey(item)] ?? item)
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({})
   const [pendingRequestId, setPendingRequestId] = useState<string | null>(null)
   const [message, setMessage] = useState('')
@@ -238,10 +279,14 @@ export function GitHubDeliveryApprovals({
   // A confirmation belongs to the binding it was given under; a changed binding needs a new one.
   useEffect(() => {
     setConfirmed({})
-  }, [binding?.id, binding?.version, binding?.status])
+  }, [binding?.id, binding?.version, binding?.status, canDecide])
 
   async function decide(delivery: GitHubDeliveryRequestView, action: 'approve' | 'reject') {
-    if (!canDecide || !confirmed[delivery.id] || pendingRequestId || !hasExactActiveBinding(binding, delivery)) return
+    if (!canDecide || !confirmed[confirmationKey(delivery)] || pendingRequestId || !hasExactActiveBinding(binding, delivery)) return
+    if (!(Date.parse(delivery.expiresAt) > Date.now())) {
+      setMessage('已超过审批截止时间，请刷新后核对申请。')
+      return
+    }
     setPendingRequestId(delivery.id)
     setMessage('')
     try {
@@ -278,8 +323,8 @@ export function GitHubDeliveryApprovals({
       ) {
         throw new Error('unavailable')
       }
-      setDeliveries((current) => current.map((item) => item.id === delivery.id ? nextRequest : item))
-      setConfirmed((current) => ({ ...current, [delivery.id]: false }))
+      setResponses(current => ({ ...current, [confirmationKey(delivery)]: nextRequest }))
+      setConfirmed((current) => ({ ...current, [confirmationKey(delivery)]: false }))
       setMessage(
         action === 'approve'
           ? '已批准交付。桌面端现在可以发布这个精确版本的分支。'
@@ -309,9 +354,9 @@ export function GitHubDeliveryApprovals({
             delivery={delivery}
             binding={binding}
             canDecide={canDecide}
-            confirmed={confirmed[delivery.id] ?? false}
+            confirmed={confirmed[confirmationKey(delivery)] ?? false}
             pending={pendingRequestId !== null}
-            onConfirm={(value) => setConfirmed((current) => ({ ...current, [delivery.id]: value }))}
+            onConfirm={(value) => setConfirmed((current) => ({ ...current, [confirmationKey(delivery)]: value }))}
             onDecide={(action) => void decide(delivery, action)}
           />
         )) : (

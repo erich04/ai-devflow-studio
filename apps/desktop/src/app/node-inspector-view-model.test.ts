@@ -492,7 +492,7 @@ describe('node inspector view model', () => {
     expect(viewModelFor(testNode).nextAction.primaryActionId).toBe('runTests')
     expect(viewModelFor(prNode).nextAction.primaryActionId).toBe('createPrDraft')
     expect(viewModelFor(acceptanceNode, { artifacts: [] }).nextAction.primaryActionId).toBe('createAcceptanceBundle')
-    expect(viewModelFor(acceptanceNode).nextAction.primaryActionId).toBe('approveGate')
+    expect(viewModelFor(acceptanceNode).nextAction.primaryActionId).toBe('runKnowledgeReview')
     expect(viewModelFor(buildNode).statusDescriptors.map((descriptor) => descriptor.id)).toEqual([
       'node-status',
       'coding-diff',
@@ -578,11 +578,11 @@ describe('node inspector view model', () => {
       secondaryActionIds: [],
       persistentActionIds: ['stopGitHubDelivery'],
     })
-    expect(viewModel.nextAction.copy).toContain('lead/owner')
-    expect(viewModel.nextAction.copy).toContain('新 intent revision')
+    expect(viewModel.nextAction.copy).toContain('团队负责人在 Web')
+    expect(viewModel.nextAction.copy).toContain('新版本，旧审批失效')
     expect(viewModel.actionCatalog).toHaveProperty(
       'reviseGitHubDelivery.label',
-      'Revise GitHub Delivery',
+      '更新交付申请',
     )
     expect(viewModel.actionCatalog.reviseGitHubDelivery.disabledReasons).toEqual([])
   })
@@ -599,7 +599,7 @@ describe('node inspector view model', () => {
       primaryActionId: 'resumeGitHubDelivery',
       secondaryActionIds: [],
     })
-    expect(viewModel.nextAction.copy).toContain('显式 Resume')
+    expect(viewModel.nextAction.copy).toContain('再选择恢复交付')
     expect(viewModel.actions.map((action) => action.id)).not.toContain('prepareGitHubDelivery')
   })
 
@@ -625,9 +625,9 @@ describe('node inspector view model', () => {
       secondaryActionIds: [],
     })
     expect(viewModel.nextAction.primaryActionId).toBeUndefined()
-    expect(viewModel.nextAction.copy).toContain('不能 Resume')
-    expect(viewModel.nextAction.copy).toContain('新的 Work Request/Run')
-    expect(viewModel.nextAction.copy).toContain('Coding Agent')
+    expect(viewModel.nextAction.copy).toContain('不能恢复发布')
+    expect(viewModel.nextAction.copy).toContain('新任务')
+    expect(viewModel.nextAction.copy).toContain('开发助手')
     expect(viewModel.actions.map((action) => action.id)).not.toContain('resumeGitHubDelivery')
   })
 
@@ -663,7 +663,7 @@ describe('node inspector view model', () => {
     })
     expect(viewModel.nextAction.copy).toContain('旧审批失效')
     expect(viewModel.actionCatalog.reviseGitHubDelivery.disabledReasons).toEqual([])
-    expect(viewModel.actionCatalog.stopGitHubDelivery.label).toBe('Stop GitHub Delivery')
+    expect(viewModel.actionCatalog.stopGitHubDelivery.label).toBe('停止交付')
   })
 
   it('describes failed delivery without inferring whether authorization was consumed', () => {
@@ -676,12 +676,12 @@ describe('node inspector view model', () => {
     expect(viewModel.nextAction.copy).toContain('安全停止')
     expect(viewModel.nextAction.copy).toContain('不会自动重试')
     expect(viewModel.nextAction.copy).toContain('核对远端记录')
-    expect(viewModel.nextAction.copy).toContain('新的 Work Request/Run')
+    expect(viewModel.nextAction.copy).toContain('新任务')
     expect(viewModel.nextAction.copy).not.toMatch(/授权.*消耗/)
     expect(viewModel.nextAction.primaryActionId).toBe('retryGitHubDelivery')
     expect(viewModel.actionCatalog).toHaveProperty(
       'retryGitHubDelivery.label',
-      'Retry GitHub Delivery',
+      '重新发起交付',
     )
     expect(viewModel.actionCatalog.retryGitHubDelivery.disabledReasons).toEqual([])
   })
@@ -699,8 +699,8 @@ describe('node inspector view model', () => {
       primaryActionId: 'retryGitHubDelivery',
       secondaryActionIds: [],
     })
-    expect(viewModel.nextAction.copy).toContain('精确远端终态')
-    expect(viewModel.nextAction.copy).toContain('新的 Work Request/Run')
+    expect(viewModel.nextAction.copy).toContain('确认远端已终止')
+    expect(viewModel.nextAction.copy).toContain('新任务')
   })
 
   it('treats a completed Draft PR as delivery evidence while workflow advancement catches up', () => {
@@ -729,7 +729,7 @@ describe('node inspector view model', () => {
       title: 'Draft PR 已创建',
       secondaryActionIds: ['verifyGitHubDeliveryRevocation'],
     })
-    expect(viewModel.nextAction.copy).toContain('Workflow')
+    expect(viewModel.nextAction.copy).toContain('接下来由负责人验收')
     expect(viewModel.nextAction.primaryActionId).toBeUndefined()
     expect(viewModel.actionCatalog.verifyGitHubDeliveryRevocation).toMatchObject({
       label: 'Verify credential revocation',
@@ -1010,6 +1010,31 @@ describe('task status row projection (S1, plan §6.1)', () => {
     knowledgeReferences: [],
     gateAdvisory: { level: counts.risks ? 'warn' : 'info', blocksApproval: false, summary: 'review', missingEvidence: [], riskCount: counts.risks },
   }) as unknown as NonNullable<Parameters<typeof buildNodeInspectorViewModel>[0]['latestAgentReview']>
+
+  it('keeps the final human decision behind a matching review even when policy is permissive', () => {
+    const node = findNode(n => n.kind === 'acceptance')
+    const ready = { canApprove: true, gateEnforcementDecision: decision({ status: 'pass' }) }
+    const missing = viewModelFor(node, ready)
+    expect(missing.nextAction.primaryActionId).toBe('runKnowledgeReview')
+    expect(missing.actions.map(a => a.id)).not.toContain('approveGate')
+    const current = review({ risks: 0, tests: 0 })
+    const reviewed = { ...ready, latestAgentReview: current }
+    expect(viewModelFor(node, reviewed).nextAction.primaryActionId).toBe('approveGate')
+    const denied = viewModelFor(node, { ...reviewed, canApprove: false })
+    expect(denied.nextAction.kind).toBe('awaiting_role')
+    expect(denied.nextAction.copy).toContain('Lead')
+    const blocked = viewModelFor(node, {
+      ...reviewed, latestAgentReview: { ...current, gateAdvisory: { ...current.gateAdvisory, blocksApproval: true } },
+    })
+    expect(blocked.nextAction.kind).toBe('blocked')
+    expect(blocked.nextAction.primaryActionId).not.toBe('approveGate')
+    expect(blocked.actions.map(a => a.id)).not.toContain('approveGate')
+    const policy = viewModelFor(node, {
+      ...reviewed, canApprove: false, gateEnforcementDecision: decision({ status: 'blocked', blocksApproval: true }),
+    })
+    expect(policy.nextAction.title).toContain('策略')
+    expect(policy.actions.map(a => a.id)).not.toContain('approveGate')
+  })
 
   it.each(['warn', 'block'] as const)('collects acceptance evidence before a missing-review %s action', (action) => {
     const node = { ...findNode((candidate) => candidate.kind === 'acceptance'), status: 'running' as const }

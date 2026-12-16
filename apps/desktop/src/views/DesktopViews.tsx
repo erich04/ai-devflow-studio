@@ -1,6 +1,7 @@
 import { TestExecutionDetails } from '../components/TestExecutionDetails'
 import { buildMaterial } from '../app/build-test/material'
 import type { BuildTestChatPage } from '../app/build-test/chat'
+import { HandoffSummary } from '../components/HandoffSummary'
 import { AcceptanceCoverage } from '../components/AcceptanceCoverage'
 import { BuildTestDecisionScope } from '../components/build-test/BuildTestDecisionScope'
 import { BuildTestWorkspace } from '../components/build-test/BuildTestWorkspace'
@@ -413,6 +414,9 @@ export function Inspector({
   onStartRemediationRetry,
   pairingState,
   hasDeliveryProjectBinding,
+  repositoryBindingState = 'unknown',
+  runCostLabel,
+  onOpenProjectMemory,
   onSyncTeam,
   onRunKnowledgeReview,
   onCancelKnowledgeReview,
@@ -544,6 +548,9 @@ export function Inspector({
   onStartRemediationRetry: (candidateId: string) => void
   pairingState: 'unpaired' | 'paired' | 'sync_failed'
   hasDeliveryProjectBinding: boolean
+  repositoryBindingState?: 'active' | 'inactive' | 'unknown'
+  runCostLabel?: string
+  onOpenProjectMemory?: (() => void) | undefined
   onSyncTeam: () => void
   /** Runs the existing Gate Review in place; a re-run passes the previous review (plan W2). */
   onRunKnowledgeReview: (previousReviewId?: string) => void
@@ -766,6 +773,7 @@ export function Inspector({
     canApprove,
     upstreamCodingDiffReady: upstreamCodingDiffReady ?? false,
     hasTeamProjectBinding: hasDeliveryProjectBinding,
+    missingRecordedDelivery: Boolean(selectedRun?.pullRequestUrl && !selectedGitHubDeliveryIntent),
     canVerifyGitHubDeliveryRevocation,
     ...(codingActionProjection ? { codingActionProjection } : {}),
     ...(selectedGitHubDeliveryIntent
@@ -1350,6 +1358,7 @@ export function Inspector({
   const acceptanceCoverage = selectedRun && selectedRun.nodes.some(n =>
     n.stage === 'clarify' && n.kind === 'gate' && n.status === 'success') ? (
       <AcceptanceCoverage run={selectedRun} artifacts={workflowArtifacts} tests={testEvidence}
+        onOpenEvidence={onSelectWorkflowNode}
         freshness={testEvidenceFreshness} refresh={refreshTestEvidence} delivery={selectedGitHubDeliveryIntent} build={latestCodingRun} />
     ) : null
   const renderTestEvidence = () => {
@@ -1479,33 +1488,33 @@ export function Inspector({
   })
   const renderDeliveryHandoff = () => (
     <div className="handoff-bundle" data-testid="delivery-handoff">
-      <span className="panel-label">交付交接</span>
+      <div className="handoff-overview">
+        <HandoffSummary
+          isAcceptance={selectedNode.kind === 'acceptance'}
+          finished={selectedNode.status === 'success'}
+          role={currentUserRole}
+          paired={hasDeliveryProjectBinding}
+          binding={repositoryBindingState}
+          cost={runCostLabel}
+          review={latestReviewScope?.appliesToCurrent === false ? undefined : latestAgentReview}
+          hasBundle={artifacts.some(artifact => artifact.kind === 'acceptance')}
+          prPackage={handoffPrPackage}
+          onConnect={() => onOpenSettings('team', readingPosition())}
+          onMemory={onOpenProjectMemory}
+        />
+        <GitHubDeliveryPanel
+          intent={selectedGitHubDeliveryIntent}
+          {...(selectedGitHubDeliveryOperatorOutcome
+            ? { operatorOutcome: selectedGitHubDeliveryOperatorOutcome }
+            : {})}
+          {...(selectedGitHubDeliveryRevocationCheck
+            ? { revocationCheck: selectedGitHubDeliveryRevocationCheck }
+            : {})}
+          surface={selectedNode.kind === 'acceptance' ? 'acceptance' : 'pr'}
+          hasExactPrPackage={handoffPrPackage?.redacted === true && handoffPrPackage.githubDeliverySource?.stateVersion === 1}
+        />
+      </div>
       {acceptanceCoverage}
-      <GitHubDeliveryPanel
-        intent={selectedGitHubDeliveryIntent}
-        {...(selectedGitHubDeliveryOperatorOutcome
-          ? { operatorOutcome: selectedGitHubDeliveryOperatorOutcome }
-          : {})}
-        {...(selectedGitHubDeliveryRevocationCheck
-          ? { revocationCheck: selectedGitHubDeliveryRevocationCheck }
-          : {})}
-        surface={selectedNode.kind === 'acceptance' ? 'acceptance' : 'pr'}
-        hasExactPrPackage={handoffPrPackage?.redacted === true && handoffPrPackage.githubDeliverySource?.stateVersion === 1}
-      />
-      <article className="mini-card">
-        <div className="compact-row">
-          <strong>PR 交付包</strong>
-          <span className="pill soft">{handoffPrPackage ? '已生成' : '尚未生成'}</span>
-        </div>
-        <p className="meta">汇总差异、测试、策略、预算与审查，作为 PR 交付 Gate 的交付摘要。</p>
-      </article>
-      <article className="mini-card">
-        <div className="compact-row">
-          <strong>验收材料包</strong>
-          <span className="pill soft">{artifacts.some((artifact) => artifact.kind === 'acceptance') ? '已生成' : '尚未生成'}</span>
-        </div>
-        <p className="meta">汇总需求、PR、策略、预算、审查、证据链与执行记录，供业务验收。</p>
-      </article>
       <div className="handoff-counts">
         <span><strong>{artifacts.length}</strong> 份材料</span>
         <span><strong>{events.length}</strong> 条执行记录</span>
@@ -1696,6 +1705,7 @@ export function Inspector({
 
   // The requirement stage reads versions; other steps list materials with one set of labels (plan S4, Z4–Z5).
   const renderWorkspaceContent = () => <div className="workspace-document">
+    {['pr', 'accept'].includes(selectedNode.stage) && renderDeliveryHandoff()}
     {contentEntries.length > 1 && <label>选择材料<select aria-label="选择材料" value={selectedDocument?.id ?? ''} onChange={(event) => setDocumentId(event.target.value)}>
       {groupMaterials(contentEntries).map((section) => <optgroup key={section.group} label={section.label}>
         {section.entries.map((entry) => <option key={entry.artifact.id} value={entry.artifact.id}>{entry.label}</option>)}
@@ -1716,7 +1726,7 @@ export function Inspector({
           onSelectWorkflowNode(selectedDocument.nodeId)
         }}>查看历史方案与提案</button>
       </p>}
-    </article> : <p>当前步骤尚无可阅读的正文；请按状态行的操作继续。</p>}
+    </article> : !['pr', 'accept'].includes(selectedNode.stage) && <p>当前步骤尚无可阅读的正文；请按状态行的操作继续。</p>}
     {!selectedDocument && latestAgentReview && renderReviewEvidence()}
     {codingActionProjection?.terminal && <section aria-label="开发变更与检查"><h3>开发变更与检查</h3>
             {codingActionProjection.terminal.changedPaths.length > 0 ? (
@@ -1732,8 +1742,7 @@ export function Inspector({
               </details>
             ) : null}
 </section>}
-    {/* The stage value is `accept`, not `acceptance`; the handoff shows once on both steps (plan W1). */}
-    {['pr', 'accept'].includes(selectedNode.stage) && renderDeliveryHandoff()}
+
 
   </div>
   const renderArtifactRecords = () => <div>{contentArtifacts.filter((artifact) => partitionArtifact(artifact.content).some((section) => section.group === 'records' && hasSectionContent(section))).map((artifact) => <article key={artifact.id}><h3>{artifact.title} · 生成详情</h3><p className="meta">{artifact.updatedAt}</p><ArtifactBody content={artifact.content} kind={artifact.kind} section="records" /></article>)}</div>

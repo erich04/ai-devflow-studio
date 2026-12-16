@@ -14,10 +14,11 @@ type Props = {
   freshness: TestEvidenceFreshnessMap
   refresh?: (() => void) | undefined
   build: AcceptanceBuild | undefined
+  onOpenEvidence?: ((nodeId: string) => void) | undefined
   delivery: GitHubDeliveryIntent | undefined
 }
 
-export function AcceptanceCoverage({ run, artifacts, tests, freshness, delivery, build, refresh }: Props) {
+export function AcceptanceCoverage({ run, artifacts, tests, freshness, delivery, build, refresh, onOpenEvidence }: Props) {
   // Only the approved subject and the identities used to trace tests matter.
   // Background changes to progress text or an unlinked draft must not reset
   // the editor. A different or unverifiable Gate immediately hides the form.
@@ -53,7 +54,7 @@ export function AcceptanceCoverage({ run, artifacts, tests, freshness, delivery,
   if (source === undefined || (source !== null && checked?.source !== source)) return null
   if (!source || !checked?.approval) return <p className="meta">没有可核对的已批准验收标准，请人工核对需求与用例。</p>
   const evidence = selectAcceptanceEvidence(run, tests, delivery, build)
-  return <AcceptanceSummary refresh={refresh} approval={checked.approval} evidence={evidence} freshness={freshness}
+  return <AcceptanceSummary refresh={refresh} onOpenEvidence={onOpenEvidence} approval={checked.approval} evidence={evidence} freshness={freshness}
     published={!!run.pullRequestUrl || delivery?.status === 'completed'} />
 }
 
@@ -65,19 +66,23 @@ const labels = {
   independent: '独立检查通过', partial: '部分需人工核对',
 }
 
-export function AcceptanceSummary({ approval, evidence, freshness, refresh, published = false }: {
+export function AcceptanceSummary({ approval, evidence, freshness, refresh, published = false, onOpenEvidence }: {
   refresh?: (() => void) | undefined
   approval: ApprovedCriteria
   evidence?: TestEvidence | undefined
   freshness: TestEvidenceFreshnessMap
   published?: boolean
+  onOpenEvidence?: Props['onOpenEvidence']
 }) {
   const rows = traceAcceptance(approval, evidence)
   const state = evidence && freshness[evidence.id]
   const applies = published ? !!evidence : state === 'current' && /^[0-9a-f]{64}$/u.test(evidence?.sourceTree?.digest ?? '')
-  const passed = applies ? rows.filter(row => row.result === 'passed' || row.result === 'independent').length : 0
+  const [onlyGaps, setOnlyGaps] = useState(false)
+  const gaps = rows.filter(row => !applies || (row.result !== 'passed' && row.result !== 'independent'))
+  const passed = rows.length - gaps.length
+  const filtered = onlyGaps && gaps.length > 0 && passed > 0
   const unknown = state === 'stale' ? '源码已变，需复测' : '适用性待核实'
-  return <details className="acceptance-coverage" data-testid="acceptance-coverage" onToggle={event => {
+  return <details open={published} className="acceptance-coverage" data-testid="acceptance-coverage" onToggle={event => {
     if (event.target === event.currentTarget && event.currentTarget.open && evidence && !published) refresh?.()
   }}>
     <summary>验收标准与用例 <span className="pill soft">{passed}/{rows.length} 条有用例通过</span></summary>
@@ -85,8 +90,15 @@ export function AcceptanceSummary({ approval, evidence, freshness, refresh, publ
       <p className="meta">已批准需求 v{approval.revision} · <code title={approval.revisionDigest}>{approval.revisionDigest.slice(0, 12)}</code>
         {evidence ? <> · {published ? '交付提交 ' + evidence.sourceCommitSha?.slice(0, 12) : '最近一次测试'} · <code>{evidence.id}</code></>
           : published ? ' · 无法核对交付测试' : ' · 暂无可关联的测试'}</p>
+      <div className="acceptance-controls acceptance-filter">
+        <strong>{gaps.length ? `还有 ${gaps.length} 条需人工核对` : '全部标准都有通过记录'}</strong>
+        {gaps.length > 0 && passed > 0 && <button type="button" className="text-button"
+          onClick={() => setOnlyGaps(!filtered)}>{filtered ? '显示全部标准' : '只看需核对项'}</button>}
+        {evidence && onOpenEvidence && <button type="button" className="text-button"
+          onClick={() => onOpenEvidence(evidence.nodeId)}>查看测试步骤</button>}
+      </div>
       <ol>
-        {rows.map(row => {
+        {(filtered ? gaps : rows).map(row => {
           const passedCheck = row.result === 'passed' || row.result === 'independent'
           const good = passedCheck && applies
           const bad = row.result === 'failed' || row.result === 'baseline_mismatch'
@@ -98,6 +110,9 @@ export function AcceptanceSummary({ approval, evidence, freshness, refresh, publ
                 {passedCheck && !good ? unknown : labels[row.result]}
               </span>
             </div>
+            {row.result === 'manual' && <p className="meta">没有唯一对应的自动验证，请对照交付内容核对这一条。</p>}
+            {row.result === 'ambiguous' && <p className="meta">有多条标准的文字相同，无法确定用例归属。</p>}
+            {row.result === 'partial' && <p className="meta">独立检查只覆盖部分要求，请核对仅作背景的内容。</p>}
             {row.cases.map(test => <p key={test.id} className="meta">
               <code>{test.id}</code> · {test.kind === 'change' ? '变更' : '回归'} · 基线{before[test.baseline]} · 新版本{after[test.candidate]}
             </p>)}

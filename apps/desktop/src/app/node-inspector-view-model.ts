@@ -1099,25 +1099,25 @@ function buildActionCatalog(
     },
     reviseGitHubDelivery: {
       id: 'reviseGitHubDelivery',
-      label: 'Revise GitHub Delivery',
+      label: '更新交付申请',
       variant: 'primary',
       disabledReasons: hasTeamProjectBinding ? [] : ['team_project_binding_missing'],
     },
     retryGitHubDelivery: {
       id: 'retryGitHubDelivery',
-      label: 'Retry GitHub Delivery',
+      label: '重新发起交付',
       variant: 'primary',
       disabledReasons: hasTeamProjectBinding ? [] : ['team_project_binding_missing'],
     },
     resumeGitHubDelivery: {
       id: 'resumeGitHubDelivery',
-      label: 'Resume GitHub Delivery',
+      label: '恢复交付',
       variant: 'primary',
       disabledReasons: hasTeamProjectBinding ? [] : ['team_project_binding_missing'],
     },
     stopGitHubDelivery: {
       id: 'stopGitHubDelivery',
-      label: 'Stop GitHub Delivery',
+      label: '停止交付',
       variant: 'ghost',
       disabledReasons: [],
     },
@@ -1333,6 +1333,7 @@ function buildNextAction(input: {
   artifacts: Artifact[]
   githubDeliveryIntent?: GitHubDeliveryIntent
   githubDeliveryOperatorOutcome?: GitHubDeliveryOperatorOutcome
+  missingRecordedDelivery?: boolean
   latestAgentReview: AgentReviewResult | undefined
   outdatedReviewLabel?: string | undefined
   gateEnforcementDecision: GateEnforcementDecision | null
@@ -1493,31 +1494,31 @@ function buildNextAction(input: {
     if (input.isRunningKnowledgeReview) return reviewRunning()
     const intent = input.githubDeliveryIntent
     if (intent?.status === 'failed') {
-      return statusOf('failed', 'blocked', '交付已安全停止', '交付已安全停止且不会自动重试。请核对远端记录；只有当前 pairing claimant 能证明精确远端终态时，显式 Retry 才会创建新 attempt，否则请重新认领新的 Work Request/Run。', {
+      return statusOf('failed', 'blocked', '交付已安全停止', '已安全停止，不会自动重试。请核对远端记录。仅当前认领者能在确认远端已终止后重试，否则请认领新任务。', {
         primaryActionId: 'retryGitHubDelivery',
       })
     }
     if (intent?.status === 'revoked') {
       if (input.hasTeamProjectBinding) {
-        return statusOf('failed', 'warning', '交付授权已撤销', '显式 Retry 只会在当前 pairing claimant 证明精确远端终态后，由 Desktop main 创建新 attempt 或 binding series；否则请重新认领新的 Work Request/Run。', {
+        return statusOf('failed', 'warning', '交付授权已撤销', '仅当前认领者能在确认远端已终止后重新申请，否则请认领新任务。', {
           primaryActionId: 'retryGitHubDelivery',
         })
       }
       return statusOf('blocked', 'warning', 'GitHub 授权已撤销', 'Desktop 不会继续远端写入。由 owner 在 Web 重新绑定 GitHub App 后，再开始新的受控交付。')
     }
     if (intent?.status === 'completed') {
-      return statusOf('idle', 'done', 'Draft PR 已创建', '精确 commit 的 Draft PR 已记录为交付证据；后台处理器会确保 Workflow 推进到 Acceptance。', {
+      return statusOf('idle', 'done', 'Draft PR 已创建', '已记录提交和草稿链接，接下来由负责人验收。', {
         secondaryActionIds: input.canVerifyGitHubDeliveryRevocation ? ['verifyGitHubDeliveryRevocation'] : [],
       })
     }
     if (intent?.status === 'approved') {
-      return statusOf('awaiting_role', 'neutral', '交付已获批准，等待发布', '发布尚未开始；如材料改变，显式 Revise 会重新提交并复验不可变 revision，使旧审批失效。否则后台处理器会继续推进。', {
+      return statusOf('awaiting_role', 'neutral', '交付已获批准，等待发布', '后台会继续发布。此时更新申请会使旧审批失效。', {
         primaryActionId: 'reviseGitHubDelivery',
         persistentActionIds: ['stopGitHubDelivery'],
       })
     }
     if (intent && automaticallyAdvancingDeliveryStatuses.has(intent.status)) {
-      return statusOf('running', 'progress', '正在发布交付', '审批已经生效，受限后台处理器会继续发布精确 commit 并创建 Draft PR；无需再次点击。', {
+      return statusOf('running', 'progress', '正在发布交付', '后台将发布已批准的提交并创建草稿 PR，无需再次点击。', {
         persistentActionIds: ['stopGitHubDelivery'],
       })
     }
@@ -1527,14 +1528,14 @@ function buildNextAction(input: {
         input.githubDeliveryOperatorOutcome.intentUpdatedAt === intent.updatedAt &&
         input.githubDeliveryOperatorOutcome.outcomeCode === 'content_scan_blocked'
       ) {
-        return statusOf('blocked', 'blocked', '发布内容已安全阻断', '这个交付意图的 Git 内容或 PR 文本含有凭据材料，不能 Resume 或绕过扫描。请在 Web 创建新的 Work Request/Run，并由 Coding Agent 从干净来源重建实现、重新测试和准备交付；旧意图不会继续执行远端写入。')
+        return statusOf('blocked', 'blocked', '发布内容已安全阻断', '发现疑似凭据，不能恢复发布。请在 Web 发起新任务，让开发助手从干净的代码重新开发、测试和交付。')
       }
-      return statusOf('failed', 'warning', '交付需要恢复', '自动恢复已安全停止；只有显式 Resume 才会按当前 intent 版本继续，并且不会隐式批准。', {
+      return statusOf('failed', 'warning', '交付需要恢复', '请先核对当前版本，再选择恢复交付。恢复操作不会批准申请。', {
         primaryActionId: 'resumeGitHubDelivery',
       })
     }
     if (intent?.status === 'approval_required') {
-      return statusOf('awaiting_role', 'neutral', '等待 Web 审批', 'GitHub Delivery 已准备完成，正在等待 Web Team Console 的 lead/owner 显式批准；如材料改变，显式 Revise 会创建新 intent revision 并使旧审批失效。', {
+      return statusOf('awaiting_role', 'neutral', '等待 Web 审批', '由团队负责人在 Web 批准。更新申请会生成新版本，旧审批失效。', {
         primaryActionId: 'reviseGitHubDelivery',
         persistentActionIds: ['stopGitHubDelivery'],
       })
@@ -1554,20 +1555,37 @@ function buildNextAction(input: {
 
   if (node.kind === 'acceptance') {
     if (input.isRunningKnowledgeReview) return reviewRunning()
+    if (input.missingRecordedDelivery) {
+      return statusOf('blocked', 'blocked', '需核对交付记录', '无法唯一匹配已记录的草稿 PR。请回到 PR 交付，核对仓库、提交和草稿链接。')
+    }
     // The review needs a linked subject before missing-review policy can be remedied.
     if (!hasAcceptanceArtifact(input.artifacts)) {
       return statusOf('ready', 'neutral', '可以整理验收材料', '先汇总最终交付证据，再进入业务验收审批。', {
         primaryActionId: 'createAcceptanceBundle',
       })
     }
-    if (hasMissingReviewReason(input.gateEnforcementDecision)) {
-      return statusOf('blocked', 'warning', '验收缺少 AI 审查', `${reviewCost}最终验收缺少基于知识的门禁审查；完成后会重新评估验收 Gate。`, {
+    const decision = input.gateEnforcementDecision
+    if (input.isLoadingGateEnforcement) return statusOf('loading', 'neutral', '正在核对验收条件', '正在检查团队策略与当前版本的审查结果。')
+    if (decision?.status === 'blocked_policy_unavailable') {
+      return statusOf('unverified', 'warning', '验收策略待核实', '请先同步团队策略，再核对验收条件。',
+        input.hasTeamProjectBinding ? { primaryActionId: 'syncTeam' } : {})
+    }
+    // Final review is required by approve_acceptance even if a team's policy only warns.
+    if (!input.latestAgentReview || hasMissingReviewReason(decision)) {
+      return statusOf('blocked', 'warning', '验收缺少 AI 审查', `${reviewCost}请先审查当前验收材料，再由负责人确认。`, {
         primaryActionId: 'runKnowledgeReview',
       })
     }
-    return statusOf(input.canApprove ? 'approvable' : 'awaiting_role', 'neutral', input.canApprove ? '等待你确认验收' : '等待有权限的成员确认验收', input.canApprove
-      ? '验收证据包已经生成，确认后通过业务验收 Gate。'
-      : '验收证据包已经生成，但当前用户还没有通过业务验收 Gate 的权限。', {
+    if (input.latestAgentReview.gateAdvisory.blocksApproval) {
+      return statusOf('blocked', 'blocked', '审查发现阻断问题', `请先处理审查意见，再重新审查。${reviewCost}`, {
+        primaryActionId: 'runKnowledgeReview',
+      })
+    }
+    if (decision?.blocksApproval) {
+      return statusOf('blocked', 'blocked', '团队策略阻止验收', decision.blockingReasons[0]?.summary || '请在审批条件中核对阻断原因，处理后重新评估。')
+    }
+    if (!input.canApprove) return statusOf('awaiting_role', 'neutral', '等待负责人验收', '请有该项目权限的 Lead 或 Owner 核对验收标准与交付证据。')
+    return statusOf('approvable', 'neutral', '等待你确认验收', '核对自动验证未覆盖的部分。提交时会重新检查策略与预算。', {
       primaryActionId: 'approveGate',
     })
   }
@@ -1582,6 +1600,7 @@ export function buildNodeInspectorViewModel(input: {
   artifacts: Artifact[]
   githubDeliveryIntent?: GitHubDeliveryIntent
   githubDeliveryOperatorOutcome?: GitHubDeliveryOperatorOutcome
+  missingRecordedDelivery?: boolean
   events: AgentEvent[]
   latestAgentReview: AgentReviewResult | undefined
   policySnapshot: PolicySnapshot | null
@@ -1667,12 +1686,8 @@ export function buildNodeInspectorViewModel(input: {
     }
   }
   if (input.node.kind === 'acceptance') {
-    if (input.node.status !== 'success') {
-      addAction('createAcceptanceBundle')
-      if (hasAcceptanceArtifact(input.artifacts)) {
-        addAction('approveGate')
-      }
-    }
+    if (input.node.status !== 'success' && !input.missingRecordedDelivery) addAction('createAcceptanceBundle')
+    // Only the current, reviewed subject may offer approval, as the primary action.
     if (
       input.githubDeliveryIntent?.status === 'completed' &&
       input.canVerifyGitHubDeliveryRevocation

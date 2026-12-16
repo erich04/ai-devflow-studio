@@ -25,6 +25,13 @@
 .acceptance-coverage .criterion-heading p { flex: 1 1 180px; }
 .acceptance-coverage .criterion-heading .pill { margin-left: auto; }
 .acceptance-controls { justify-content: space-between; }
+.acceptance-filter {
+  margin-top: 10px; padding: 8px 10px; border-radius: 8px;
+  background: var(--surface-2); font-size: var(--font-size-xs);
+}
+.acceptance-filter strong { margin-inline-end: auto; }
+.acceptance-filter button { font-size: inherit; }
+.acceptance-coverage .criterion-heading code { overflow-wrap: anywhere; }
 .acceptance-brief { margin-top: 12px; border-top: 1px solid var(--border); }
 .acceptance-brief summary { padding: 12px 0 0; }
 .acceptance-brief[open] summary { margin-bottom: 12px; }

@@ -1,0 +1,73 @@
+.github-delivery-panel {
+  container: delivery / inline-size;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.delivery-progress {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0;
+  margin: 2px 0;
+  gap: 8px;
+  list-style: none;
+  font-size: var(--font-size-xs);
+}
+.delivery-progress li {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 6px;
+  color: var(--text-muted);
+  padding-block: 6px;
+  border-bottom: 2px solid var(--border);
+}
+.delivery-progress li[data-done="true"] { color: var(--green); border-color: currentColor; }
+.delivery-progress li[aria-current] { color: var(--accent); border-color: currentColor; font-weight: 650; }
+.delivery-subject {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: var(--font-size-xs);
+  gap: 6px 10px;
+  color: var(--text-muted);
+}
+.delivery-subject > code {
+  color: var(--text);
+  background: var(--surface-2);
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+.github-delivery-panel .delivery-guidance { color: var(--text); line-height: 1.65; margin: 0; }
+.delivery-guidance svg { vertical-align: middle; margin-inline-end: 6px; color: var(--danger); }
+.delivery-disclosure { border-top: 1px solid var(--border); font-size: var(--font-size-xs); }
+.delivery-disclosure summary { color: var(--text-muted); cursor: pointer; padding-top: 9px; }
+.delivery-disclosure summary:hover { color: var(--accent); }
+.delivery-disclosure ul { max-height: 14rem; overflow: auto; padding-left: 18px; }
+@container delivery (min-width: 540px) {
+  .github-delivery-evidence { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container delivery (max-width: 310px) {
+  .delivery-progress { display: grid; gap: 2px; }
+  .delivery-progress li { border-bottom: none; border-left: 2px solid var(--border); padding: 4px 8px; }
+}
+
+.handoff-bundle { container: handoff / inline-size; min-width: 0; }
+.handoff-overview { display: grid; min-width: 0; gap: 10px; align-items: start; grid-template-columns: minmax(0, 1fr); }
+.handoff-summary {
+  display: grid; gap: 10px; min-width: 0;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+  padding: 14px; overflow-wrap: anywhere;
+}
+.handoff-summary dl { display: grid; margin: 0; gap: 8px; }
+.handoff-summary dl > div, .handoff-usage {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+  font-size: var(--font-size-xs); gap: 4px 8px;
+}
+.handoff-summary dd { margin: 0; }
+.handoff-summary dt, .handoff-usage { color: var(--text-muted); }
+.handoff-usage { border-top: 1px solid var(--border); padding-top: 10px; }
+.handoff-summary > button { justify-self: start; }
+@container handoff (min-width: 670px) {
+  .handoff-overview { grid-template-columns: minmax(0, .95fr) minmax(0, 1.2fr); }
+}

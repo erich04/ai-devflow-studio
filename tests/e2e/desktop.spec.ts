@@ -3,9 +3,9 @@ import { acceptanceTraceFixture } from '../../packages/shared/src/acceptance-tra
 
 async function installDesktopApi(
   page: import('@playwright/test').Page,
-  scenario: 'empty' | 'configured' | 'coding-permission' | 'coding-lifecycle' | 'clarification-revision' | 'agent-ux-unpaired' | 'agent-ux-paired' | 'acceptance-coverage' = 'empty',
+  scenario: 'empty' | 'configured' | 'coding-permission' | 'coding-lifecycle' | 'clarification-revision' | 'agent-ux-unpaired' | 'agent-ux-paired' | 'acceptance-coverage' | 'acceptance-handoff' = 'empty',
 ) {
-  const coverage = scenario === 'acceptance-coverage' ? await acceptanceTraceFixture() : null
+  const coverage = scenario === 'acceptance-coverage' || scenario === 'acceptance-handoff' ? await acceptanceTraceFixture() : null
   if (coverage) {
     const { run, evidence } = coverage
     run.projectId = evidence.projectId = 'local-project-1'
@@ -17,7 +17,27 @@ async function installDesktopApi(
       if (node.id === evidence.nodeId) node.status = 'running'
     }
   }
-  await page.addInitScript(({ initialScenario, coverage }) => {
+  const handoffs = []
+  if (scenario === 'acceptance-handoff' && coverage) {
+    const { run, evidence } = coverage
+    const pr = run.nodes.find(node => node.stage === 'pr')!
+    const accept = run.nodes.find(node => node.stage === 'accept')!
+    run.status = 'paused_at_gate'
+    run.currentNodeId = accept.id
+    for (const node of run.nodes) node.status = node === accept ? 'running' : 'success'
+    run.pullRequestUrl = 'https://github.com/example/colors/pull/42'
+    pr.artifactIds = ['package']
+    evidence.sourceCommitSha = 'ae3b52ac'.repeat(5)
+    handoffs.push({
+      id: 'delivery', status: 'completed', localProjectId: run.projectId, runId: run.id, runVersion: 7,
+      nodeId: pr.id, deliveryAttempt: 1, repository: 'example/colors', headBranch: 'devflow/colors', baseBranch: 'main',
+      changedPaths: ['color.cjs'], diffSourceDigest: 'e'.repeat(64), expectedCommitSha: evidence.sourceCommitSha,
+      testEvidenceId: evidence.id, testEvidenceCreatedAt: evidence.createdAt, baseCommitSha: '0'.repeat(40),
+      prPackageArtifactId: 'package', updatedAt: evidence.createdAt, redacted: true,
+      completion: { draft: true, redacted: true, pullRequestUrl: run.pullRequestUrl, pullRequestNumber: 42 },
+    })
+  }
+  await page.addInitScript(({ initialScenario, coverage, handoffs }) => {
     let clarificationFeedbackRequested = initialScenario === 'clarification-revision'
     const clarificationRequests: unknown[] = []
     const clarificationApprovals: unknown[] = []
@@ -164,6 +184,7 @@ async function installDesktopApi(
       ...(coverage ? { getTestEvidenceFreshness: async () => [{ evidenceId: coverage.evidence.id, state: 'current' }] } : {}),
       loadState: async () => coverage ? {
         ...agentUxState(true), runs: [coverage.run], artifacts: coverage.artifacts, testEvidence: [coverage.evidence],
+        githubDeliveryIntents: handoffs,
       } : initialScenario === 'agent-ux-unpaired' || initialScenario === 'agent-ux-paired'
         ? agentUxState(initialScenario === 'agent-ux-paired')
         : initialScenario === 'coding-permission' || initialScenario === 'coding-lifecycle'
@@ -1217,7 +1238,7 @@ async function installDesktopApi(
       onAgentRuntimeUpdated: () => () => undefined,
       onLocalStateUpdated: () => () => undefined,
     }
-  }, { initialScenario: scenario, coverage })
+  }, { initialScenario: scenario, coverage, handoffs })
 }
 
 type Page = import('@playwright/test').Page
@@ -2266,6 +2287,29 @@ test.describe('AI DevFlow desktop workbench', () => {
       binaryPath: '/opt/devflow/bin/opencode',
       detectedVersion: '1.2.3',
     })
+  })
+
+  test('traces a delivered CLI through handoff and uncovered requirements without a preview', async ({ page }, testInfo) => {
+    await installDesktopApi(page, 'acceptance-handoff')
+    await page.goto('/')
+    const handoff = page.getByTestId('delivery-handoff')
+    const panel = handoff.getByTestId('github-delivery-panel')
+    await expect(panel.getByText('ae3b52ac', { exact: true })).toBeVisible()
+    await expect(panel.getByText('e'.repeat(64))).not.toBeVisible()
+    const checklist = handoff.getByTestId('acceptance-coverage')
+    await expect(checklist.getByText('还有 1 条需人工核对')).toBeVisible()
+    for (const width of [1440, 1120]) {
+      await page.setViewportSize({ width, height: 900 })
+      await expect.poll(() => handoff.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+      await page.screenshot({ path: testInfo.outputPath('handoff-' + width + '.png') })
+    }
+    await panel.getByText('技术详情与原始记录').click()
+    await expect(panel.getByText('e'.repeat(64))).toBeVisible()
+    await checklist.getByRole('button', { name: '只看需核对项' }).click()
+    await expect(checklist.getByText('Check legibility.')).toBeVisible()
+    await expect(checklist.getByText('AC-2.1')).toHaveCount(0)
+    await checklist.getByRole('button', { name: '查看测试步骤' }).click()
+    await expect(handoff).toHaveCount(0)
   })
 
   test('connects the approved revision to applicable checks and exports exact examples in the desktop', async ({ page }, testInfo) => {

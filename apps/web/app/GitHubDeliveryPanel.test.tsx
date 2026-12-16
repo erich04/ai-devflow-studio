@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GitHubRepositoryBinding } from '@ai-devflow/shared'
 import type { GitHubDeliveryRequestView } from './lib/devflow-api'
 import {
@@ -226,6 +226,29 @@ function expectDeliveryUnchanged() {
 }
 
 describe('GitHubDeliveryApprovals', () => {
+  beforeEach(() => { vi.setSystemTime(new Date('2026-08-11T14:00:01.000Z')) })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('warns only in the last five minutes and prevents a stale confirmation from sending a decision', () => {
+    vi.useRealTimers()
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse(delivery.expiresAt) - 301_000)
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    renderApprovals()
+    expect(screen.queryByText(/即将到期/)).toBeNull()
+    fireEvent.click(screen.getByRole('checkbox', { name: deliveryConfirmationName }))
+    act(() => vi.advanceTimersByTime(1000))
+    expect(screen.getByText(/即将到期/)).toBeVisible()
+    expect(screen.getByRole('button', { name: '批准交付' })).toBeEnabled()
+    act(() => vi.advanceTimersByTime(300_000))
+    expect(screen.getByText(/已超过审批截止时间/)).toBeVisible()
+    expect(screen.getByRole('button', { name: '批准交付' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '驳回交付' })).toBeDisabled()
+    decide('approve')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('shows the exact approval object on the first screen and every full identifier in 技术详情', () => {
     renderApprovals({
       initialDeliveries: [
@@ -427,6 +450,18 @@ describe('GitHubDeliveryApprovals', () => {
     expect(screen.getByRole('checkbox', { name: deliveryConfirmationName })).not.toBeChecked()
     expect(screen.getByRole('button', { name: '批准交付' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '驳回交付' })).toBeDisabled()
+    decide('approve')
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('drops the confirmation when the Web view receives a revision of the same request', () => {
+    const fetcher = stubFetch(approvedResponse, 200)
+    const { rerender } = renderApprovals()
+    fireEvent.click(screen.getByRole('checkbox', { name: deliveryConfirmationName }))
+    rerender(approvals({ initialDeliveries: [{ ...delivery, intentRevision: 2, stateVersion: 3,
+      expectedCommitSha: 'd'.repeat(40), intentDigest: 'f'.repeat(64) }] }))
+    expect(firstScreenFact(deliveryCard(), '请求修订')).toHaveTextContent('第 2 版')
+    expect(screen.getByRole('checkbox', { name: deliveryConfirmationName })).not.toBeChecked()
     decide('approve')
     expect(fetcher).not.toHaveBeenCalled()
   })

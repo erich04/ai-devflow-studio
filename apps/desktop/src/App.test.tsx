@@ -3586,7 +3586,7 @@ describe('App', () => {
     await waitForLocalStateLoaded(loadState, 1)
     const button = within(screen.getByTestId('node-inspector')).getByRole(
       'button',
-      { name: 'Revise GitHub Delivery' },
+      { name: '更新交付申请' },
     )
     expect(button).not.toBeDisabled()
     fireEvent.click(button)
@@ -3625,7 +3625,7 @@ describe('App', () => {
     await waitForLocalStateLoaded(loadState, 1)
     const button = within(screen.getByTestId('node-inspector')).getByRole(
       'button',
-      { name: 'Revise GitHub Delivery' },
+      { name: '更新交付申请' },
     )
     expect(button).not.toBeDisabled()
     fireEvent.click(button)
@@ -3666,7 +3666,7 @@ describe('App', () => {
     await waitForLocalStateLoaded(loadState, 1)
     const button = within(screen.getByTestId('node-inspector')).getByRole(
       'button',
-      { name: 'Retry GitHub Delivery' },
+      { name: '重新发起交付' },
     )
     expect(button).not.toBeDisabled()
     fireEvent.click(button)
@@ -3704,7 +3704,7 @@ describe('App', () => {
 
     await waitForLocalStateLoaded(loadState, 1)
     const inspector = screen.getByTestId('node-inspector')
-    const resumeButton = within(inspector).getByRole('button', { name: 'Resume GitHub Delivery' })
+    const resumeButton = within(inspector).getByRole('button', { name: '恢复交付' })
     expect(inspector).toHaveTextContent('recovery_required')
 
     fireEvent.click(resumeButton)
@@ -3744,7 +3744,7 @@ describe('App', () => {
     await waitForLocalStateLoaded(loadState, 1)
     const stopButton = within(screen.getByTestId('node-inspector')).getByRole(
       'button',
-      { name: 'Stop GitHub Delivery' },
+      { name: '停止交付' },
     )
 
     fireEvent.click(stopButton)
@@ -3794,7 +3794,7 @@ describe('App', () => {
     render(<App />)
 
     await waitForLocalStateLoaded(loadState, 1)
-    fireEvent.click(await screen.findByRole('button', { name: 'Stop GitHub Delivery' }))
+    fireEvent.click(await screen.findByRole('button', { name: '停止交付' }))
 
     await waitFor(() => expect(stopGitHubDelivery).toHaveBeenCalledTimes(1))
     const toast = screen.getByTestId('toast')
@@ -3817,7 +3817,7 @@ describe('App', () => {
     render(<App />)
 
     await waitForLocalStateLoaded(loadState, 1)
-    fireEvent.click(await screen.findByRole('button', { name: 'Resume GitHub Delivery' }))
+    fireEvent.click(await screen.findByRole('button', { name: '恢复交付' }))
 
     await waitFor(() => expect(resumeGitHubDelivery).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(loadState).toHaveBeenCalledTimes(2))
@@ -3846,13 +3846,13 @@ describe('App', () => {
     render(<App />)
 
     await waitFor(() => expect(loadState).toHaveBeenCalledTimes(1))
-    expect(screen.queryByRole('button', { name: 'Resume GitHub Delivery' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '恢复交付' })).not.toBeInTheDocument()
     expect(openRuntimeSourceBadge()).toHaveTextContent('正在读取本地数据')
     clickPrimaryNav('任务')
     await act(async () => { finishInitialLoad(loadedState) })
     await waitForLocalStateLoaded(loadState, 1)
     clickPrimaryNav('任务')
-    fireEvent.click(await screen.findByRole('button', { name: 'Resume GitHub Delivery' }))
+    fireEvent.click(await screen.findByRole('button', { name: '恢复交付' }))
 
     await waitFor(() => expect(resumeGitHubDelivery).toHaveBeenCalledTimes(1))
     const toast = screen.getByTestId('toast')
@@ -3875,7 +3875,7 @@ describe('App', () => {
     render(<App />)
 
     await waitForLocalStateLoaded(loadState, 1)
-    fireEvent.click(await screen.findByRole('button', { name: 'Resume GitHub Delivery' }))
+    fireEvent.click(await screen.findByRole('button', { name: '恢复交付' }))
 
     await waitFor(() => expect(resumeGitHubDelivery).toHaveBeenCalledTimes(1))
     const toast = screen.getByTestId('toast')
@@ -3895,7 +3895,7 @@ describe('App', () => {
     render(<App />)
 
     await waitForLocalStateLoaded(loadState, 1)
-    fireEvent.click(await screen.findByRole('button', { name: 'Resume GitHub Delivery' }))
+    fireEvent.click(await screen.findByRole('button', { name: '恢复交付' }))
 
     await waitFor(() => expect(resumeGitHubDelivery).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(loadState).toHaveBeenCalledTimes(2))
@@ -3929,12 +3929,12 @@ describe('App', () => {
     await waitForLocalStateLoaded(api.loadState)
     const inspector = screen.getByTestId('node-inspector')
     expect(inspector).toHaveTextContent('Draft PR 已创建')
-    expect(within(inspector).getByRole('link', { name: 'Open Draft PR #17' })).toHaveAttribute(
+    expect(within(inspector).getByRole('link', { name: '打开草稿 PR #17' })).toHaveAttribute(
       'href',
       completedIntent.completion?.pullRequestUrl,
     )
     expect(within(inspector).queryByRole('button', { name: '准备 GitHub 交付' })).not.toBeInTheDocument()
-    expect(within(inspector).queryByRole('button', { name: 'Resume GitHub Delivery' })).not.toBeInTheDocument()
+    expect(within(inspector).queryByRole('button', { name: '恢复交付' })).not.toBeInTheDocument()
   })
 
   it('verifies completed delivery revocation once with exact local CAS and reloads persisted proof', async () => {
@@ -4317,7 +4317,13 @@ describe('App', () => {
     expect(panel).toHaveTextContent('completed')
     expect(panel).toHaveTextContent(completedIntent.expectedCommitSha)
     expect(panel).not.toHaveTextContent('package_required')
-    expect(within(panel).getByRole('link', { name: 'Open Draft PR #17' })).toHaveAttribute(
+    const readiness = within(inspector).getByRole('region', { name: '验收前核对' })
+    expect(readiness).toHaveTextContent('验收材料')
+    expect(readiness).toHaveTextContent('AI 审查')
+    expect(readiness).toHaveTextContent('Lead 或 Owner')
+    expect(readiness).toHaveTextContent('任务费用')
+    expect(readiness).toHaveTextContent('答疑')
+    expect(within(panel).getByRole('link', { name: '打开草稿 PR #17' })).toHaveAttribute(
       'href',
       completedIntent.completion?.pullRequestUrl,
     )
@@ -4383,12 +4389,14 @@ describe('App', () => {
     expect(panel).not.toHaveTextContent('package_required')
     expect(panel).not.toHaveTextContent(canonicalIntent.expectedCommitSha)
     expect(panel).not.toHaveTextContent(conflictingIntent.expectedCommitSha)
+    expect(screen.getByTestId('task-status-row')).toHaveTextContent('需核对交付记录')
+    expect(screen.queryByRole('button', { name: '生成验收证据包' })).not.toBeInTheDocument()
     expect(within(panel).queryByRole('link')).not.toBeInTheDocument()
     expect(within(screen.getByTestId('node-inspector')).queryByRole('button', {
       name: '准备 GitHub 交付',
     })).not.toBeInTheDocument()
     expect(within(screen.getByTestId('node-inspector')).queryByRole('button', {
-      name: 'Resume GitHub Delivery',
+      name: '恢复交付',
     })).not.toBeInTheDocument()
   })
 
