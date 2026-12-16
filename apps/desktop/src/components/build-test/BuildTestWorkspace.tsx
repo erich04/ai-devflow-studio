@@ -86,7 +86,7 @@ const BuildTestMaterial = memo(function BuildTestMaterial({ material, markers }:
       {report.reusedNote ? <p className="meta">{report.reusedNote}</p> : null}
       <strong>{report.keyLinesLabel}</strong>
       <div className="test-key-lines">{report.keyLines.map(line => <div {...attributes(line.key)} key={line.key}><code data-raw-material>{line.text}</code>{mark(line.key)}</div>)}</div>
-      <details className="test-full-log"><summary>{report.fullLogLabel}与执行命令</summary>
+      <details className="test-full-log"><summary>{report.fullLogLabel} · 执行命令</summary>
         {report.facts.filter(fact => fact.raw).map((fact, index) => <p key={index}>执行命令 <code data-raw-material>{fact.text}</code></p>)}
         <pre data-raw-material>{report.fullLog}</pre>
       </details>
