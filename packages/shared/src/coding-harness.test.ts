@@ -35,3 +35,16 @@ it('requires an explicit sandbox network choice and rejects network flags on oth
   expect(() => parseCodingHarnessCommand({ ...command, network: 'anything' })).toThrow()
   expect(() => parseCodingHarnessCommand({ ...command, profile: 'trusted_local' })).toThrow()
 })
+
+it('accepts optional bounded review feedback only as part of rejecting a specific revision', () => {
+  const reject = { protocolVersion: 2, codingRunId: 'run', commandId: 'reject-1', expectedVersion: 6, type: 'reject', objectiveVersion: 3, revisionDigest: 'a'.repeat(64) }
+  expect(parseCodingHarnessCommand(reject)).toEqual(reject)
+  const withComment = { ...reject, feedback: 'src/list.ts 新版第 24 行，保留筛选。' }
+  expect(parseCodingHarnessCommand(withComment)).toEqual(withComment)
+  for (const feedback of [42, null, {}, ['hello'], '', '  ', 'x'.repeat(8001)]) {
+    expect(() => parseCodingHarnessCommand({ ...reject, feedback })).toThrow()
+  }
+  for (const type of ['approve', 'compare_tests', 'request_review']) {
+    expect(() => parseCodingHarnessCommand({ ...withComment, type })).toThrow()
+  }
+})

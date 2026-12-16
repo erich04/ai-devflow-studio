@@ -156,8 +156,14 @@ export function AppNode({ data, selected }: NodeProps<Node<{ workflowNode: Workf
 
 export type WorkflowBoardView = 'compact' | 'flow' | 'list'
 
+const nativeStageStatus: Partial<Record<NonNullable<CodingRuntimeActionProjection['liveHarnessStatus']>, string>> = {
+  review: '待审查', waiting_permission: '待授权', waiting_input: '待回答', waiting_task: '等待子任务',
+  paused: '已暂停', reconciling: '待核对', applying: '应用中', verifying: '验证中', delivery_conflict: '交付冲突',
+}
+
 export function WorkflowBoard({
   buildTestFacts,
+  harnessPhase,
   view: boardView = 'compact',
   run,
   artifacts,
@@ -170,6 +176,7 @@ export function WorkflowBoard({
 }: {
   /** Chosen in the task menu (plan Y6); the stage row keeps only the six stage items. */
   buildTestFacts?: BuildTestFacts | undefined
+  harnessPhase?: CodingRuntimeActionProjection['liveHarnessStatus']
   view?: WorkflowBoardView
   run: WorkflowRun
   artifacts: Artifact[]
@@ -187,7 +194,11 @@ export function WorkflowBoard({
   )
   const semanticLabels = buildTestFacts ? buildTestStageLabels(buildTestFacts) : undefined
   const semanticStage = buildTestFacts ? displayCurrentStage(buildTestFacts) : undefined
-  const labelFor = (stage: string) => stage === 'build' || stage === 'test' ? semanticLabels?.[stage] : undefined
+  const labelFor = (stage: string) => {
+    if (stage === 'build' && semanticStage === 'build' && harnessPhase && nativeStageStatus[harnessPhase])
+      return nativeStageStatus[harnessPhase]
+    return stage === 'build' || stage === 'test' ? semanticLabels?.[stage] : undefined
+  }
   const currentNode = run.nodes.find((node) => node.id === run.currentNodeId)
   const browsingStage = run.nodes.find((node) => node.id === selectedNodeId)?.stage ?? currentNode?.stage
   const viewedStage = board.find((stage) => stage.stage === browsingStage)

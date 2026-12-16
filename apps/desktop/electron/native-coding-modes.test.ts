@@ -533,6 +533,31 @@ async function fastReviewFixture(command?: string) {
   return { f, first, fixed, requests, expire, digest: view.revision!.digest }
 }
 
+it('delivers a human revision note in the very next Fast request and never replays it on a new revision', async () => {
+  const { f, requests, digest } = await fastReviewFixture()
+  const { snapshot: before } = await f.get()
+  const feedback = 'value.ts · 新版第 1 行，请把输出调整为 3。'
+  const reject = {
+    protocolVersion: 2 as const, type: 'reject' as const, codingRunId: 'coding', commandId: 'reject-with-opinion',
+    expectedVersion: before.version, objectiveVersion: before.objectiveVersion, revisionDigest: digest, feedback,
+  }
+  await expect(f.executor.harness!.command({ ...reject, revisionDigest: 'd'.repeat(64) }, async () => {})).rejects.toThrow()
+  expect(requests).toHaveLength(2)
+  await f.executor.harness!.command(reject, async () => {})
+  await f.executor.settled('coding')
+  const { snapshot: after } = await f.get()
+  expect(after.status).toBe('review')
+  expect(after.revision?.digest).not.toBe(digest)
+  expect(after.execution?.authorizationExpiresAt).toMatch(/^\d{4}-/u)
+  expect(after.revision?.files[0]).toMatchObject({ path: 'value.ts', numbered: true, changedSinceLastReview: true, newLines: { added: [1], removed: [] } })
+  expect(requests).toHaveLength(3)
+  expect(requests[2]!.messages.filter(m => m.role === 'user' && m.content?.includes(feedback))).toHaveLength(1)
+  await f.executor.harness!.command(reject, async () => {})
+  await f.executor.settled('coding')
+  expect(requests).toHaveLength(3)
+  expect(await readFile(path.join(f.delivery, 'value.ts'), 'utf8')).toBe(original)
+}, 30000)
+
 async function waitForVerification(f: Fixture) {
   await expect.poll(async () => {
     const session = await f.store.getNativeCodingSession('native-coding')

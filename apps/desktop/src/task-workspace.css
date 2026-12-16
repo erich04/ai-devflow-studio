@@ -90,20 +90,26 @@ main :is(button, input, select, textarea) { font-size: inherit; }
 .discussion-attention { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--status-warning); }
 
 .review-workbench .node-reader > .workflow-panel { flex: none; }
-.workflow-stage-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.workflow-stage-bar { container: stage-bar / inline-size; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .workflow-stage-bar > .workflow-navigation-scroll { flex: 1 1 auto; min-width: 0; max-height: none; }
 .review-workbench .workflow-view-switch { position: static; padding: 2px; }
 .review-workbench .workflow-view-switch button { padding: 4px 8px; font-size: var(--font-size-xs); }
 .review-workbench .workflow-stage-navigation { display: flex; align-items: center; gap: 0; padding: 4px 0; overflow: visible; }
-.review-workbench .workflow-stage-step { flex: 1 1 0; min-width: 0; }
+.review-workbench .workflow-stage-step { flex: 1 1 0; min-width: max-content; }
 .review-workbench .workflow-stage-navigation button {
   display: grid; grid-template-columns: 22px auto; grid-template-rows: auto auto; align-items: center; justify-items: start;
-  column-gap: 6px; row-gap: 0; flex: 0 1 auto; min-width: 0; padding: 4px 6px; text-align: left;
+  column-gap: 6px; row-gap: 0; flex: none; min-width: 0; padding: 4px 6px; text-align: left;
 }
 .review-workbench .workflow-stage-navigation .stage-nav-index { grid-row: 1 / 3; width: 22px; height: 22px; font-size: var(--font-size-xs); }
 .review-workbench .workflow-stage-navigation strong { font-size: var(--font-size-xs); white-space: nowrap; }
 .review-workbench .workflow-stage-navigation small { grid-column: 2; font-size: var(--font-size-xs); white-space: nowrap; color: var(--text-muted); }
 .review-workbench .stage-progress-link { flex: 1 1 8px; min-width: 6px; margin-inline: 2px; }
+/* The discussion pane can leave less room than a narrow window even on a wide screen. */
+@container stage-bar (max-width: 710px) {
+  .review-workbench .workflow-stage-navigation button { padding-inline: 2px; column-gap: 4px; }
+  .review-workbench .stage-progress-link { min-width: 4px; margin-inline: 1px; }
+  .review-workbench .workflow-stage-navigation small { max-width: 7.5em; white-space: normal; overflow-wrap: anywhere; }
+}
 .workflow-node-navigation[hidden] { display: none; }
 .review-workbench .workflow-node-navigation { margin-top: 4px; padding: 6px 10px; }
 

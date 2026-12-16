@@ -15,16 +15,21 @@ export const RevisionDockContext = createContext<{
 } | null>(null)
 
 /** The current gate still owns the list, drafts and validation, including in the side pane. */
-export function RevisionDock() {
-  const { listExpanded, setListExpanded, view } = useDecisionPage()
+export function useRevisionDock(toggleEnabled: boolean, { count, expanded, setExpanded }: RevisionDockState) {
   const dock = useContext(RevisionDockContext)
   const register = dock?.register
-  const { toggleEnabled, count = 0 } = view.bar.list
   useLayoutEffect(() => {
     if (!register || !toggleEnabled) return
-    register({ expanded: listExpanded, setExpanded: setListExpanded, count })
+    register({ expanded, setExpanded, count })
     return () => register(undefined)
-  }, [register, toggleEnabled, count, listExpanded, setListExpanded])
+  }, [register, toggleEnabled, count, expanded, setExpanded])
+  return dock
+}
+
+export function RevisionDock() {
+  const { listExpanded, setListExpanded, view } = useDecisionPage()
+  const { toggleEnabled, count = 0 } = view.bar.list
+  const dock = useRevisionDock(toggleEnabled, { count, expanded: listExpanded, setExpanded: setListExpanded })
   if (!listExpanded || !toggleEnabled) return null
   if (!dock) return <RevisionListPanel />
   return dock.target && createPortal(<RevisionListPanel />, dock.target)
