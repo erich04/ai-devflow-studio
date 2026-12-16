@@ -3,7 +3,7 @@
 /* Own tones (3.27): the light skin sets --blue and --accent to the brand red. Tones colour rules,
    borders, tints, bars and outlines only; text stays --text or --text-muted. Narrow-layout marker
    popovers are portaled to document.body, outside the aside, so they declare the same tokens. */
-.detail-popover, .inspector--gate-page, #workspace-revisions, .workflow-confirm {
+.detail-popover, .inspector--gate-page {
   --gate-question: #2563eb;
   --gate-important: var(--amber);
   --gate-new: var(--green);
@@ -11,6 +11,16 @@
   --gate-warn: var(--status-warning);
 }
 :root[data-theme='dark'] .detail-popover, :root[data-theme='dark'] .inspector--gate-page { --gate-question: #7fb5ff; }
+
+/* These portals can live outside .inspector--gate-page. Use the same semantic palette. */
+#workspace-revisions, .workspace-mode, .workflow-confirm {
+  --gate-question: #2563eb;
+  --gate-important: var(--amber);
+  --gate-new: var(--green);
+  --gate-block: var(--status-blocked);
+  --gate-warn: var(--status-warning);
+}
+:root[data-theme='dark'] :is(#workspace-revisions, .workspace-mode, .workflow-confirm) { --gate-question: #7fb5ff; }
 
 /* Gutters (3.13): the aside never scrolls, so it drops its gutter; the scroll container keeps a
    stable one, so a scrollbar that appears never changes the measured width. */
@@ -43,7 +53,7 @@
 .gate-bar-meta > span:first-child { font-weight: 600; color: var(--text); }
 .gate-technical[open] { flex-basis: 100%; }
 .gate-technical summary { cursor: pointer; }
-.gate-bar-list .gate-list-toggle { padding: 3px 6px; background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.gate-bar-list .gate-list-toggle { padding: 3px 6px; background: color-mix(in srgb, var(--gate-question) 6%, transparent); }
 .gate-bar-actions > .gate-bar-costs { flex-basis: 100%; }
 .gate-bar-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .gate-bar-costs { display: grid; gap: 2px; min-width: 0; }
@@ -152,7 +162,7 @@
 #workspace-revisions textarea { color: var(--text); background: var(--surface); border: 1px solid var(--border); padding: 10px; border-radius: 6px; }
 .workspace-mode { flex: none; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--border); }
 .workspace-mode > button[aria-pressed] { padding: 11px 2px 9px; background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--text-muted); font: inherit; cursor: pointer; }
-.workspace-mode > button[aria-pressed=true] { border-color: var(--accent); color: var(--text); font-weight: 600; }
+.workspace-mode > button[aria-pressed=true] { border-color: var(--gate-question); color: var(--text); font-weight: 600; }
 .workspace-mode .workspace-icon { margin-left: auto; }
 .workspace-mode span { display: inline-block; padding: 0 5px; color: var(--text-muted); border-radius: 6px; border: 1px solid var(--border); font-size: var(--font-size-xs); }
 .workflow-confirm[open] { display: grid; padding: 20px; gap: 16px; width: min(560px, calc(100vw - 40px)); max-height: 85vh; grid-template-rows: auto minmax(0, 1fr) auto; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-size: var(--font-size-body); }
@@ -163,13 +173,13 @@
 
 .change-file-nav { display: flex; gap: 6px; position: sticky; top: 0; z-index: 2; background: var(--surface); padding: 6px 0; overflow-x: auto; }
 .change-file-nav .ghost-button { font-size: var(--font-size-xs); flex: none; min-height: 28px; padding: 4px 10px; max-width: 80%; }
-.change-file-nav .ghost-button[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 7%, var(--surface)); border-color: var(--accent); }
+.change-file-nav .ghost-button[aria-pressed=true] { background: color-mix(in srgb, var(--gate-question) 7%, var(--surface)); border-color: var(--gate-question); }
 .change-material button.change-line-number { scroll-margin-top: 52px; }
 .change-file-nav code { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .change-material .change-file { margin-block-start: 4px; scroll-margin-top: 46px; }
-.change-material .change-file:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.change-material .change-file:focus-visible { outline: 2px solid var(--gate-question); outline-offset: 1px; }
 .change-material button.change-line-number { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; color: var(--text-muted); }
 .change-material .change-row > code { cursor: pointer; }
-.change-material .change-row:hover button, .change-material button.change-line-number:focus-visible { color: var(--accent); text-decoration: underline; }
+.change-material .change-row:hover button, .change-material button.change-line-number:focus-visible { color: var(--text); text-decoration: underline; }
 .change-line-new { color: var(--text); font-size: var(--font-size-xs); background: color-mix(in srgb, var(--gate-new) 20%, var(--surface)); padding-inline: 3px; border-radius: 3px; }
 .workflow-confirm-body textarea { display: block; width: 100%; min-height: 90px; margin-top: 6px; padding: 8px; font: inherit; border-radius: 6px; border: 1px solid var(--border); color: var(--text); background: var(--surface); }
