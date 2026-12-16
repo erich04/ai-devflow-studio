@@ -156,7 +156,7 @@ export function projectBuildTestDecision(input: { facts: BuildTestFacts; stage: 
     if (rejected) bar.notes.push(decision?.comment ? { ...note(`你的理由：${decision.comment}`), raw: [decision.comment] } : note('你没有写理由。'))
     if (expired) bar.notes.push(note('过期等于拒绝，这次开发已结束。'))
     if (run?.status === 'cancelled') bar.notes.push(note(current?.repair ? `${label} 没有批准，不会应用。` : failed ? '没有生成修复。' : '你停止了这次开发。'))
-    if (f.run.currentNodeId === f.testNode.id) { add('rerunTests', '重新运行测试', true, '在受管工作区运行，不调用模型'); bar.notes.push(note('要改代码需要回到开发步骤，产品还没有从这里退回的操作。')) }
+    if (f.run.currentNodeId === f.testNode.id) { add('rerunTests', '重新运行测试', true, '在受管工作区运行，不调用模型'); bar.notes.push(note('先核对失败原因。重新运行测试不会修改代码。')) }
     else startButton(failed ? 'refix' : 'redevelop', rejected && decision?.comment ? '按理由重新修复' : failed ? '交给 AI 重新修复' : '重新开发')
   } else if (!latest) { bar.row = 'T11'; bar.title = '还没有测试报告'; add('runTests', '运行测试', true, '运行保存的测试命令，不调用模型') }
   else {

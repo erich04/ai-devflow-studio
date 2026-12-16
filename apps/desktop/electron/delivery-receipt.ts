@@ -44,6 +44,7 @@ export function deliveryConsoleLinks(api: string, configured: string | undefined
       url.username || url.password || url.href !== url.origin + '/') return
   const project = { projectId: teamProjectId }
   return {
+    tasks: url.href + '?' + new URLSearchParams({ ...project, view: 'tasks' }) + '#work-request',
     settings: url.href + '?' + new URLSearchParams({ ...project, view: 'settings', section: 'github' }) + '#github-repository',
     request: (runId: string, id: string) =>
       url.href + '?' + new URLSearchParams({ ...project, runId }) + '#delivery-' + encodeURIComponent(id),

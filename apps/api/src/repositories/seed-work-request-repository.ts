@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { isCurrentTeamRepair, readRepairReference, type RepairSourceState } from '@ai-devflow/shared'
 import type {
   ClaimWorkRequestInput,
   CreateWorkRequestInput,
@@ -32,6 +33,7 @@ export type SeedWorkRequestRepositoryOptions = {
     organizationId: string,
     projectId: string,
   ): MaybePromise<boolean>
+  repairSource?(runId: string, organizationId: string, projectId: string): MaybePromise<RepairSourceState | undefined>
   now?: () => Date | string
   id?: () => string
 }
@@ -484,6 +486,13 @@ export function createSeedWorkRequestRepository(
     )
     if (prior) return prior
 
+    const ref = readRepairReference(input.request)
+    if (ref) {
+      const source = await options.repairSource?.(ref.runId, principal.session.organizationId, input.projectId)
+      if (!isCurrentTeamRepair(ref, input.projectId, source)) {
+        return finish(principal, input.projectId, operation, input, check, rejection('stale_version'), null)
+      }
+    }
     const at = timestamp()
     if (input.expiresAt !== null && Date.parse(input.expiresAt) <= Date.parse(at)) {
       return finish(

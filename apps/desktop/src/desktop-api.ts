@@ -327,6 +327,7 @@ export type DevFlowDesktopApi = Partial<ContextEngineeringApi> & Partial<BuildTe
   runProjectTests: (input: RunProjectTestsInput) => Promise<RunProjectTestsResult>
   loadEnforcementPolicy: (input: LoadEnforcementPolicyInput) => Promise<PolicySnapshot>
   evaluateGateEnforcement: (input: EvaluateGateEnforcementInput) => Promise<GateEnforcementDecision>
+  workflowRepair?: import('../electron/workflow-repair').WorkflowRepair
   createRun: (input: CreateRunInput) => Promise<WorkflowRun>
   deleteRun: (input: DeleteRunInput) => Promise<DeleteRunResult>
   startAgentRuntime: (input: StartAgentRuntimeInput) => Promise<AgentRuntimeSnapshot>

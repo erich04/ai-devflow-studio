@@ -6,10 +6,11 @@ import './test-failure-triage.css'
 
 /** Only point to existing decisions. A diagnosis must never start a run,
  * change a test, or authorize an edit, even when a repair is pending. */
-export function TestFailureTriage({ report, hasCases, onBuild }: {
+export function TestFailureTriage({ report, hasCases, onBuild, onRepair }: {
   report: TestReportView
   hasCases: boolean
   onBuild(): void
+  onRepair?: ((evidenceId: string) => void) | undefined
 }) {
   const scope = useDecisionPage()
   const { bar } = scope.view
@@ -18,6 +19,7 @@ export function TestFailureTriage({ report, hasCases, onBuild }: {
   const repair = bar.row === 'T5'
   if (report.report.evidence.status === 'passed' || (!repair && bar.row !== 'T7')) return null
   const retry = bar.buttons.find(button => button.id === 'refix')
+  const independent = !repair && !retry && ['failed', 'timed_out'].includes(report.report.evidence.status) && onRepair
   const excerpt = report.keyLines.slice(0, 6).map(line => line.text).join('\n').slice(0, 850)
   const inspect = (selector: string) => {
     const root = trigger.current?.closest('.inspector--gate-page')
@@ -35,6 +37,8 @@ export function TestFailureTriage({ report, hasCases, onBuild }: {
   return <div className="failure-triage">
     <span>{report.report.label} · {report.result}</span>
     <button ref={trigger} type="button" className="ghost-button" onClick={() => setOpen(true)}>分析这次失败</button>
+    {independent && <button type="button" className="ghost-button"
+      onClick={() => independent(report.report.evidence.id)}>发起返修</button>}
     {open && <ReviewDialog title="分析这次失败" onCancel={() => setOpen(false)} onConfirm={() => setOpen(false)}>
       <strong>{report.title}</strong>
       {excerpt && <pre className="workflow-confirm-text" data-raw-material>{excerpt}</pre>}
@@ -43,7 +47,7 @@ export function TestFailureTriage({ report, hasCases, onBuild }: {
         <div>
           <section><strong>代码行为和预期不符</strong>
             <p>{repair ? '已有修复待检查。可以逐行批注，再决定是否批准。'
-              : retry ? '核对重新修复的费用和范围，再决定是否开始。' : '先对照开发记录，核实改动是否覆盖这个场景。'}</p>
+              : retry ? '核对重新修复的费用和范围，再决定是否开始。' : independent ? '对照开发记录。确定需要改代码时，可返回报告发起独立返修。' : '先对照开发记录，核实改动是否覆盖这个场景。'}</p>
             {retry?.disabledReason && <p>{retry.disabledReason}</p>}
           </section>
           {repair ? <button type="button" className="ghost-button" onClick={() => inspect('.change-file')}>查看修复改动</button>

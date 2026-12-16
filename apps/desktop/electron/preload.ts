@@ -64,6 +64,7 @@ const desktopApi: DevFlowDesktopApi = {
   loadEnforcementPolicy: (input) => ipcRenderer.invoke(ipcChannels.loadEnforcementPolicy, input),
   evaluateGateEnforcement: (input) =>
     ipcRenderer.invoke(ipcChannels.evaluateGateEnforcement, input),
+  workflowRepair: input => ipcRenderer.invoke(ipcChannels.workflowRepair, input),
   createRun: (run) => ipcRenderer.invoke(ipcChannels.createRun, run),
   deleteRun: (input) => ipcRenderer.invoke(ipcChannels.deleteRun, input),
   startAgentRuntime: (input) => ipcRenderer.invoke(ipcChannels.startAgentRuntime, input),

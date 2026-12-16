@@ -1,3 +1,7 @@
+import { readFile } from 'node:fs/promises'
+import { composeRepairRequest, readTeamRepair, type RepairPlan } from '../../packages/shared/src/repair-request'
+import { createWorkflowRunFromRequest } from '../../packages/shared/src/workflow'
+import type { RepairInput, RepairResult } from '../../apps/desktop/electron/workflow-repair'
 import { expect, test } from '@playwright/test'
 import { acceptanceTraceFixture } from '../../packages/shared/src/acceptance-trace.fixture'
 
@@ -18,7 +22,9 @@ async function installDesktopApi(
     }
   }
   if (coverage && scenario === 'acceptance-failure') {
-    const { evidence } = coverage
+    const { run, evidence } = coverage
+    run.status = 'failed'
+    run.nodes.find(node => node.id === evidence.nodeId)!.status = 'failed'
     evidence.status = 'failed'
     evidence.exitCode = 1
     evidence.summary = 'One failed'
@@ -47,6 +53,29 @@ async function installDesktopApi(
       testEvidenceId: evidence.id, testEvidenceCreatedAt: evidence.createdAt, baseCommitSha: '0'.repeat(40),
       prPackageArtifactId: 'package', updatedAt: evidence.createdAt, redacted: true,
       ...(delivered ? { completion: { draft: true, redacted: true, pullRequestUrl: run.pullRequestUrl, pullRequestNumber: 42 } } : {}),
+    })
+  }
+  if (coverage && (scenario === 'acceptance-failure' || scenario === 'acceptance-handoff')) {
+    const team = scenario === 'acceptance-handoff'
+    const { run, evidence } = coverage
+    const plan: RepairPlan = {
+      runId: run.id, version: run.version, title: run.title, stage: team ? 'accept' : 'test',
+      projectId: team ? 'team-agent-ux' : run.projectId, route: team ? 'team' : 'local', revision: 'a'.repeat(12),
+      items: [{ type: 'criterion', label: 'AC-2', text: 'Return Green on desktop.' },
+        { type: 'issue', label: team ? '审查意见 1' : '上轮测试', text: team ? '检查浅色模式下的对比度。' : '测试失败，退出码 1。' }],
+      ...(team ? { commit: evidence.sourceCommitSha! } : {}),
+    }
+    await page.exposeFunction('fixtureRepair', async (input: RepairInput): Promise<RepairResult> => {
+      expect(input.target).toEqual({ runId: run.id, nodeId: run.currentNodeId, version: run.version,
+        ...(!team ? { evidenceId: evidence.id } : {}) })
+      if (input.type === 'preview') return { type: 'preview', plan, stamp: 'a'.repeat(64) }
+      const brief = composeRepairRequest(plan, input.selection)
+      if (team) return { type: 'handoff', brief, projectId: plan.projectId,
+        url: 'https://team.example.org/?projectId=team-agent-ux&view=tasks#work-request' }
+      return { type: 'created', run: createWorkflowRunFromRequest({
+        runId: 'linked', projectId: run.projectId, creatorId: run.creatorId, branchName: 'test/repair',
+        title: brief.title, request: brief.request, now: '2026-11-10T10:00:00.000Z',
+      }).run }
     })
   }
   await page.addInitScript(({ initialScenario, coverage, handoffs }) => {
@@ -193,8 +222,16 @@ async function installDesktopApi(
       }
     }
 
+    let linked: NonNullable<typeof coverage>['run'] | undefined
     ;(window as unknown as { aiDevFlowDesktop: unknown }).aiDevFlowDesktop = {
       platform: 'e2e',
+      ...(initialScenario === 'acceptance-failure' || initialScenario === 'acceptance-handoff' ? {
+        workflowRepair: async (input: RepairInput) => {
+          const result = await (window as unknown as { fixtureRepair(input: RepairInput): Promise<RepairResult> }).fixtureRepair(input)
+          if (result.type === 'created') linked = result.run
+          return result
+        },
+      } : {}),
       ...(initialScenario === 'acceptance-approval' || initialScenario === 'acceptance-handoff' ? {
         readDeliveryReceipt: async (input: { intentId: string; runId: string }) => {
           if (input.intentId !== 'delivery' || input.runId !== coverage?.run.id) return { state: 'unavailable' }
@@ -210,7 +247,7 @@ async function installDesktopApi(
       } : {}),
       ...(coverage ? { getTestEvidenceFreshness: async () => [{ evidenceId: coverage.evidence.id, state: 'current' }] } : {}),
       loadState: async () => coverage ? {
-        ...agentUxState(true), runs: [coverage.run], artifacts: coverage.artifacts, testEvidence: [coverage.evidence],
+        ...agentUxState(initialScenario !== 'acceptance-failure'), runs: linked ? [linked, coverage.run] : [coverage.run], artifacts: coverage.artifacts, testEvidence: [coverage.evidence],
         githubDeliveryIntents: handoffs,
       } : initialScenario === 'agent-ux-unpaired' || initialScenario === 'agent-ux-paired'
         ? agentUxState(initialScenario === 'agent-ux-paired')
@@ -2396,6 +2433,53 @@ test.describe('AI DevFlow desktop workbench', () => {
     await page.emulateMedia({ colorScheme: 'dark' })
     await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     await page.screenshot({ path: testInfo.outputPath('web-approved.png') })
+  })
+
+  test('opens a linked local repair after checking an independent failure and preserves the previous report', async ({ page }, testInfo) => {
+    await installDesktopApi(page, 'acceptance-failure')
+    await page.setViewportSize({ width: 1120, height: 760 })
+    await page.goto('/')
+    await page.getByRole('button', { name: '发起返修' }).click({ timeout: 6500 })
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('返修原因').fill('桌面端返回了 Blue，应当返回 Green。请补充回归。')
+    await dialog.getByRole('checkbox', { name: /AC-2/ }).check()
+    await dialog.getByRole('button', { name: '核对返修单' }).click()
+    await expect(dialog).toContainText('上轮测试')
+    await expect(dialog).not.toContainText('AssertionError')
+    await page.screenshot({ path: testInfo.outputPath('repair-local.png') })
+    await dialog.getByRole('button', { name: '创建本地返修任务' }).click()
+    const links = page.getByRole('navigation', { name: '返修关联' })
+    await links.getByText('对照返修要求').click({ timeout: 6500 })
+    await expect(links).toContainText('桌面端返回了 Blue')
+    await links.getByRole('button', { name: /返修自/ }).click()
+    await expect(page.getByRole('button', { name: '分析这次失败' })).toBeVisible()
+    await links.getByRole('button', { name: /关联返修/ }).click()
+    await expect(links.getByRole('button', { name: /返修自/ })).toBeVisible()
+  })
+
+  test('previews the team repair, then exports only selected text and a safe console URL', async ({ page }, testInfo) => {
+    await installDesktopApi(page, 'acceptance-handoff')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await page.getByRole('button', { name: '发起返修' }).click({ timeout: 6500 })
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('返修原因').fill('浅色模式下文字不清楚。')
+    await page.screenshot({ path: testInfo.outputPath('repair-select.png') })
+    await dialog.getByRole('button', { name: '核对返修单' }).click()
+    await expect(dialog).not.toContainText('Return Green on desktop.')
+    await dialog.getByRole('button', { name: '生成团队返修单' }).click()
+    await expect(dialog.getByText('打开 Web 团队请求')).toHaveAttribute('href', 'https://team.example.org/?projectId=team-agent-ux&view=tasks#work-request')
+    const download = page.waitForEvent('download')
+    await dialog.getByRole('link', { name: '下载返修单' }).click()
+    const file = await download
+    expect(file.suggestedFilename()).toBe('devflow-repair.txt')
+    const data = readTeamRepair(await readFile(await file.path(), 'utf8'), 'team-agent-ux')
+    expect(data.request).toContain('浅色模式下文字不清楚。')
+    expect(data.request).toContain('ae3b52ac'.repeat(5))
+    await page.screenshot({ path: testInfo.outputPath('repair-team.png') })
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByTestId('github-delivery-panel').getByText('ae3b52ac', { exact: true })).toBeVisible()
   })
 
   test('traces a delivered CLI through handoff and uncovered requirements without a preview', async ({ page }, testInfo) => {

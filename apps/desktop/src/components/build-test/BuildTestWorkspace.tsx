@@ -11,7 +11,8 @@ import { MarginColumn } from '../gate-page/MarginColumn'
 import { MarginHeader } from '../gate-page/MarginHeader'
 import { MaterialFrame } from '../gate-page/MaterialFrame'
 import { useDecisionWorkspace } from '../gate-page/useDecisionWorkspace'
-export function BuildTestWorkspace({ material, reading, openVersion, showCurrent, onBuild, hasCases }: {
+export function BuildTestWorkspace({ material, reading, openVersion, showCurrent, onBuild, onRepair, hasCases }: {
+  onRepair?: ((evidenceId: string) => void) | undefined
   onBuild?: (() => void) | undefined; hasCases?: boolean
   material: BuildTestMaterialView; reading?: string | undefined; openVersion(id: string): void; showCurrent(): void }) {
   const layout = useDecisionWorkspace(material.signature, Boolean(reading))
@@ -21,7 +22,7 @@ export function BuildTestWorkspace({ material, reading, openVersion, showCurrent
       {material.banner ? <div className="gate-history-banner"><p>{material.banner} <button type="button" className="text-button" onClick={showCurrent}>返回当前材料</button></p></div> : null}
       <div className="gate-material-header"><strong>{material.header}</strong>{material.recordedAt ? <span className="meta">{material.recordedAt}</span> : null}</div>
       {material.subline ? <p className="meta"><BuildTestText text={material.subline} /></p> : null}
-      {!reading && onBuild && material.reports[0] && <TestFailureTriage key={material.signature} report={material.reports[0]} hasCases={!!hasCases} onBuild={onBuild} />}
+      {!reading && onBuild && material.reports[0] && <TestFailureTriage key={material.signature} report={material.reports[0]} hasCases={!!hasCases} onBuild={onBuild} onRepair={onRepair} />}
       {material.list.length > 1 ? <details className="artifact-reading-tools"><summary>阅读工具</summary><label>阅读版本<select aria-label="阅读改动或测试报告" value={reading ?? ''} onChange={e => e.target.value ? openVersion(e.target.value) : showCurrent()}><option value="">当前材料</option>{material.list.map(item => <option key={item.id} value={item.id}>{item.text}</option>)}</select></label></details> : null}
     </div>
     <MaterialFrame materialRef={layout.materialRef} testId="build-test-material" mode={layout.mode} boxes={layout.layout.boxes} newBlocks={material.newBlocks} bars={material.bars} onBlockLink={layout.onBlockLink} onCardLink={layout.onCardLink} onBarActivate={layout.onBarActivate}>

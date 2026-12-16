@@ -21,6 +21,7 @@ import * as projectMemory from './project-memory-store'
 import { activeProjectMemoryConfiguration, projectMemoryPairingMatches, captureApprovalProjectMemory, captureCodingRunProjectMemory, captureConversationProjectMemory, captureReviewResultProjectMemory } from './project-memory-capture'
 import * as automaticMemory from './automatic-memory-store'
 import type { HindsightConfiguration, HindsightConfigurationInput, HindsightProjection, HindsightSourceInput, HindsightClaim, HindsightSettlement } from './hindsight-store'
+import { parseRepairInput, workflowRepairAction, type RepairResult } from './workflow-repair.js'
 import { assertOpenCodeAttemptReservation } from '@ai-devflow/shared'
 import { parseProviderThinking, resolveProviderThinking, type UpdateProviderThinkingInput } from '@ai-devflow/shared'
 import { inspectStoredProviderRemoval } from './provider-credential-store'
@@ -1025,6 +1026,7 @@ export type LocalStore = {
   ): Promise<DeleteLocalMcpInstallationResult>
   getLocalMcpInstallation(installationId: string): Promise<LocalMcpInstallation | null>
   listLocalMcpInstallations(): Promise<LocalMcpInstallation[]>
+  workflowRepair(input: unknown): Promise<RepairResult>
   createWorkflow(
     creation: WorkflowCreation,
   ): Promise<WorkflowCreationResult>
@@ -10396,6 +10398,18 @@ class SqlJsLocalStore implements LocalStore {
     return recoveredCount
   }
 
+  async workflowRepair(payload: unknown): Promise<RepairResult> {
+    const input = parseRepairInput(payload)
+    const run = await this.getRun(input.target.runId)
+    if (!run) throw Error('找不到原任务，请刷新后重试。')
+    return workflowRepairAction(input, {
+      run, ...readPersistedGateEvidence(this.db, run.id),
+      events: await this.listEvents(run.id),
+      pairing: await this.getDesktopPairingCredential(),
+      materialized: selectWorkRequestMaterialization(this.db, 'run_id', run.id),
+    }, this)
+  }
+
   async createWorkflow(
     creation: WorkflowCreation,
   ): Promise<WorkflowCreationResult> {
@@ -14602,6 +14616,7 @@ const LOCAL_STORE_METHOD_EXECUTION = {
   deleteLocalMcpInstallation: 'durable',
   getLocalMcpInstallation: 'direct',
   listLocalMcpInstallations: 'direct',
+  workflowRepair: 'durable',
   createWorkflow: 'durable',
   materializeClaimedWorkRequest: 'durable',
   markWorkRequestMaterializationAcknowledged: 'durable',

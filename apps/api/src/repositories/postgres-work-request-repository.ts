@@ -1,5 +1,6 @@
 import { tenantDatabase, withTenantTransaction } from '../db/tenant-context'
 import { randomUUID } from 'node:crypto'
+import { isCurrentTeamRepair, readRepairReference, type RepairSourceState } from '@ai-devflow/shared'
 import type {
   ClaimWorkRequestInput,
   CreateWorkRequestInput,
@@ -790,6 +791,26 @@ export function createPostgresWorkRequestRepository(
       }
 
       const workRequestId = createId('work_request')
+      const ref = readRepairReference(input.request)
+      if (ref) {
+        const [source] = await tx.query<RepairSourceState>(
+          `
+            /* work_request:repair_source */
+            SELECT r.run_version AS version, r.status, n.stage
+            FROM workflow_runs r
+            JOIN workflow_nodes n ON n.run_id = r.id AND n.id = r.current_node_id
+            WHERE r.organization_id = $1 AND r.project_id = $2 AND r.id = $3
+            FOR SHARE OF r
+          `,
+          [identity.organizationId, identity.projectId, ref.runId],
+        )
+        if (!isCurrentTeamRepair(ref, identity.projectId, source)) {
+          return finalize(tx, {
+            identity, recordId: workRequestId, operation, operationInput: input,
+            expectedVersion: null, observedVersion: null, result: rejection('stale_version'),
+          })
+        }
+      }
       const timestamp = now().toISOString()
       if (
         input.expiresAt !== null &&

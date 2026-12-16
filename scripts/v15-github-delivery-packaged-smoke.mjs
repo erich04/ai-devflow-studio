@@ -1957,11 +1957,61 @@ try {
     runtime: 'electron',
     providerId: 'fake-knowledge-review',
   })
+  const reviewed = findRun(await callDesktop(secondLaunch.page, 'loadState'), restartedRun.id)
+  const repairTarget = { runId: reviewed.id, nodeId: reviewed.currentNodeId, version: reviewed.version }
+  const preview = await callDesktop(secondLaunch.page, 'workflowRepair', { type: 'preview', target: repairTarget })
+  assert(preview.type === 'preview' && preview.plan.route === 'team' &&
+    preview.plan.stage === 'accept' && preview.plan.projectId === pairing.credential.projectId &&
+    preview.plan.commit === prepared.intent.expectedCommitSha, 'Repair preview did not bind the delivered commit.')
+  const repairInput = { type: 'confirm', target: repairTarget, stamp: preview.stamp,
+    selection: { reason: 'Check the accepted behavior with an empty list.', items: [] } }
+  const handoff = await callDesktop(secondLaunch.page, 'workflowRepair', repairInput)
+  assert(handoff.type === 'handoff' && handoff.brief.text.includes(prepared.intent.expectedCommitSha) &&
+    handoff.brief.request.includes('返修来源 · 团队 ' + pairing.credential.projectId) &&
+    handoff.brief.request.includes('任务 ' + reviewed.id), 'Team repair sheet did not preserve the original handoff.')
+  const unchanged = findRun(await callDesktop(secondLaunch.page, 'loadState'), reviewed.id)
+  assert(unchanged.version === reviewed.version && unchanged.pullRequestUrl === reviewed.pullRequestUrl &&
+    unchanged.status === 'paused_at_gate', 'Exporting a repair sheet changed the original task or gate.')
+  async function waitForTeamProjection(localRun) {
+    return waitFor('team projection for repair source', async () => {
+      const overview = await requestJson(internalApiUrl, '/api/team/overview', { headers: browserHeaders })
+      return overview.body.runs?.some(run => run.id === localRun.id && run.status === localRun.status &&
+        run.version === localRun.version)
+    })
+  }
+  await waitForTeamProjection(reviewed)
+  const repairKey = 'packaged-repair-' + randomBytes(12).toString('hex')
+  const submitRepair = key => requestJson(internalApiUrl, '/api/team/projects/p-payments/work-requests', {
+    method: 'POST', headers: browserHeaders, allowError: true, body: {
+      projectId: handoff.projectId, title: handoff.brief.title, request: handoff.brief.request,
+      idempotencyKey: key, expiresAt: null,
+    },
+  })
+  const submittedRepair = await submitRepair(repairKey)
+  assert(submittedRepair.status === 201 && submittedRepair.body.workRequest.status === 'open',
+    'Browser session could not create a repair request for the current projection.')
   const accepted = await callDesktop(secondLaunch.page, 'approveGate', {
     runId: restartedRun.id,
     nodeId: acceptanceNode.id,
   })
   assert(accepted.run.status === 'completed', 'Packaged Acceptance did not complete the Run.')
+  const staleRepairRejected = await callDesktop(secondLaunch.page, 'workflowRepair', repairInput)
+    .then(() => false, error => String(error).includes('来源任务'))
+  assert(staleRepairRejected, 'Acceptance did not invalidate the old repair sheet.')
+  await waitForTeamProjection(accepted.run)
+  const replayedRepair = await submitRepair(repairKey)
+  assert(replayedRepair.body.replayed && replayedRepair.body.workRequest.id === submittedRepair.body.workRequest.id,
+    'A retry did not recover the previous repair request after the source advanced.')
+  const staleSubmission = await submitRepair(repairKey + '-new')
+  assert(staleSubmission.status === 409 && staleSubmission.body.outcomeCode === 'stale_version',
+    'A new repair request used an outdated team projection.')
+  const child = await callDesktop(secondLaunch.page, 'materializeWorkRequest', {
+    localProjectId: localProject.id, workRequestId: submittedRepair.body.workRequest.id,
+    expectedVersion: submittedRepair.body.workRequest.version,
+  })
+  assert(child.run.status === 'clarifying' && child.run.id !== reviewed.id &&
+    child.run.request === handoff.brief.request && !child.run.pullRequestUrl,
+    'Claiming the linked request did not preserve its content and start a fresh workflow.')
   const completedConversation = await probeCompletedWorkflow({ page: secondLaunch.page, run: accepted.run, projectId: localProject.id })
 
   const revocation = await requestJson(
