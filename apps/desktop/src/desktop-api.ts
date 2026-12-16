@@ -384,6 +384,7 @@ export type DevFlowDesktopApi = Partial<ContextEngineeringApi> & Partial<BuildTe
   completeWorkflowAgentNode: (input: CompleteWorkflowAgentNodeInput) => Promise<CompleteWorkflowAgentNodeResult>
   requestClarificationChanges?: (input: RequestClarificationChangesInput) => Promise<RequestClarificationChangesResult>
   createPrDraft: (input: CreatePrDraftInput) => Promise<CreatePrDraftResult>
+  readDeliveryReceipt?: import('../electron/delivery-receipt').ReadDeliveryReceipt
   prepareGitHubDelivery: (
     input: PrepareGitHubDeliveryInput,
   ) => Promise<PrepareGitHubDeliveryResult>

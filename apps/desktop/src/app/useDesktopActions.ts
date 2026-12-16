@@ -87,50 +87,45 @@ function gateVersionLabelOf(run: WorkflowRun, node: WorkflowNode, artifacts: rea
 }
 
 const prDraftBindingFailureMessage =
-  '当前 Local Project 与 Team Project 的绑定已失效，请重新绑定后再生成 PR 交付包'
+  '本地项目与团队项目的配对已失效，请重新配对后再生成交付包'
 const prDraftMissingBindingMessage =
-  '请先将当前 Local Project 绑定到 Team Project，再生成 PR 交付包'
+  '请先将本地项目与团队项目配对，再生成交付包'
 const browserPreviewWorkflowWriteMessage =
   '浏览器预览不执行工作流推进，请在 Electron 应用中继续'
 
 const safePublisherOutcomeCopy = {
-  content_scan_blocked: 'outbound content contains blocked credential material',
-  content_scan_incomplete: 'outbound content scan did not complete safely',
-  invalid_delivery_source: 'approved delivery source is invalid',
-  operation_cancelled: 'publication was cancelled safely',
-  publisher_cleanup_failed: 'credential cleanup failed safely',
-  remote_branch_diverged: 'remote delivery branch points to another commit',
-  remote_unavailable: 'remote GitHub branch is unavailable',
-  service_unavailable: '交付服务暂不可用，请在服务恢复后重新 Resume',
-  repository_mismatch: 'local Git remote does not match the approved repository',
-  push_result_unknown: 'exact push result requires reconciliation',
-  workspace_dirty: 'managed workspace changed after approval',
-  workspace_mismatch: 'managed workspace HEAD does not match the approved commit',
-} as const
-
-function formatSafePublisherOutcome(value: string | null): string {
-  if (
-    value &&
-    Object.prototype.hasOwnProperty.call(safePublisherOutcomeCopy, value)
-  ) {
-    const code = value as keyof typeof safePublisherOutcomeCopy
-    return `${code}: ${safePublisherOutcomeCopy[code]}`
-  }
-  return 'publisher_outcome_unavailable'
+  content_scan_blocked: '交付内容疑似含有凭据，请清理后重新验证。',
+  content_scan_incomplete: '内容检查未完成，请先核对交付包。',
+  invalid_delivery_source: '已批准的交付依据无法核实，请重新确认版本。',
+  operation_cancelled: '发布已取消，请先核对远端状态。',
+  publisher_cleanup_failed: '发布凭据清理未完成，请先核对授权状态。',
+  remote_branch_diverged: '远端分支已指向其他提交，请先对比改动。',
+  remote_unavailable: '暂时无法读取远端分支，请稍后重试。',
+  service_unavailable: '交付服务暂不可用，请在服务恢复后重试。',
+  repository_mismatch: '本地项目的远端仓库与已批准的仓库不同。',
+  push_result_unknown: '无法确认是否已推送，请先核对远端提交。',
+  workspace_dirty: '受管工作区已变更，请重新核对代码和测试。',
+  workspace_mismatch: '受管工作区当前提交与已批准的版本不同。',
 }
 
-const safeStopOutcomes = new Set([
-  'intent_not_found',
-  'intent_terminal',
-  'operation_cancelled',
-  'stale_intent',
-  'stop_unavailable',
-])
+const safeStopOutcomes = {
+  intent_not_found: '找不到这次交付申请',
+  intent_terminal: '申请已结束',
+  operation_cancelled: '本机已停止交付',
+  stale_intent: '申请已更新，停止操作未生效',
+  stop_unavailable: '暂时无法停止交付',
+}
+
+function formatSafePublisherOutcome(value: string | null): string {
+  return value && Object.hasOwn(safePublisherOutcomeCopy, value)
+    ? safePublisherOutcomeCopy[value as keyof typeof safePublisherOutcomeCopy]
+    : '暂时无法核实发布结果，请先确认远端记录。'
+}
 
 function formatSafeStopOutcome(value: unknown): string {
-  return typeof value === 'string' && safeStopOutcomes.has(value)
-    ? value
-    : 'stop_outcome_unavailable'
+  return typeof value === 'string' && Object.hasOwn(safeStopOutcomes, value)
+    ? safeStopOutcomes[value as keyof typeof safeStopOutcomes]
+    : '暂时无法确认是否已停止'
 }
 
 function prDraftFailureMessage(error: unknown): string {
@@ -1436,7 +1431,7 @@ export function useDesktopActions(input: {
     }
     const node = selectedRun.nodes.find((candidate) => candidate.id === selectedRun.currentNodeId)
     if (!node || node.kind !== 'pr' || node.stage !== 'pr' || node.status !== 'running') {
-      setToast('只能为当前运行中的 PR 节点准备 GitHub Delivery')
+      setToast('请先回到当前任务的 PR 交付步骤')
       return
     }
     const exactPackage = artifacts.find((artifact) => (
@@ -1456,7 +1451,7 @@ export function useDesktopActions(input: {
       return
     }
     if (activeDesktopPairing?.localProjectId !== selectedRun.projectId) {
-      setToast('请先将当前 Local Project 绑定到 Team Project，再准备 GitHub Delivery')
+      setToast('请先将本地项目与团队项目配对，再准备交付')
       return
     }
     if (blockIfInspectorWriteInFlight()) {
@@ -1467,7 +1462,7 @@ export function useDesktopActions(input: {
       'prepareGitHubDelivery',
       selectedRun,
       node,
-      '正在准备精确 GitHub Delivery...',
+      '正在核对提交与测试记录…',
     )
     let prepared = false
     try {
@@ -1477,20 +1472,20 @@ export function useDesktopActions(input: {
       })
       prepared = true
       if (result.status === 'tests_failed') {
-        setToast('GitHub Delivery 准备测试未通过；未开始远端交付')
+        setToast('准备交付时测试未通过，尚未提交到远端')
       } else if (result.replayed) {
-        setToast('已复核现有 GitHub Delivery Intent；不会重复创建远端请求')
+        setToast('已核对现有申请，无需重复提交')
       } else {
-        setToast('GitHub Delivery 已准备，等待 Web lead/owner 显式审批')
+        setToast('交付已准备好，等待 Lead 或 Owner 在 Web 审批')
       }
     } catch {
-      setToast('GitHub Delivery 准备失败；未开始新的远端交付，请检查绑定、交付包与测试证据')
+      setToast('准备交付失败。请核对仓库绑定、交付包和测试证据，再重新提交')
     } finally {
       try {
         applyLocalExecutionState(await desktopApi.loadState())
       } catch {
         if (prepared) {
-          setToast('GitHub Delivery 命令已返回，但本地状态刷新失败；请等待状态推送或重新打开当前 Run')
+          setToast('本地状态刷新失败。请等待同步或重新打开任务，再核对交付结果')
         }
       }
       clearPendingInspectorAction(pending)
@@ -1517,8 +1512,8 @@ export function useDesktopActions(input: {
       !eligible
     ) {
       setToast(kind === 'revise'
-        ? '只有当前 approval_required/approved GitHub Delivery 才能显式 Revise'
-        : '只有当前 failed/revoked GitHub Delivery 才能显式 Retry')
+        ? '只有等待审批或已获批准、尚未发布的申请可以更新'
+        : '仅交付失败或授权已撤销的申请可以重试')
       return
     }
     if (!desktopApi) {
@@ -1526,7 +1521,7 @@ export function useDesktopActions(input: {
       return
     }
     if (activeDesktopPairing?.localProjectId !== selectedRun.projectId) {
-      setToast('当前 Local Project 与 Team Project 未绑定，不能修改 GitHub Delivery')
+      setToast('请先重新配对团队项目，再修改交付申请')
       return
     }
     if (blockIfInspectorWriteInFlight()) {
@@ -1541,8 +1536,8 @@ export function useDesktopActions(input: {
       selectedRun,
       node,
       kind === 'revise'
-        ? '正在重新提交、复验并创建不可变 GitHub Delivery revision...'
-        : '正在重新提交、复验并创建新的 GitHub Delivery attempt...',
+        ? '正在重新验证并更新申请…'
+        : '正在重新验证并创建新申请…',
     )
     let replaced = false
     try {
@@ -1554,23 +1549,23 @@ export function useDesktopActions(input: {
         ? await desktopApi.reviseGitHubDelivery(input)
         : await desktopApi.retryGitHubDelivery(input)
       if (result.status === 'tests_failed') {
-        setToast('GitHub Delivery 复验失败；旧 intent 状态保持不变，不会提交新审批')
+        setToast('复验失败，原申请保持不变，未提交新审批')
       } else {
         replaced = true
         setToast(kind === 'revise'
-          ? 'GitHub Delivery revision 已创建；旧审批不可复用，请在 Web 重新审批'
-          : '新的 GitHub Delivery attempt 已创建；不会复用旧审批')
+          ? '申请已更新，请在 Web 重新审批'
+          : '已创建新申请，需要重新审批')
       }
     } catch {
       setToast(kind === 'revise'
-        ? 'GitHub Delivery Revise 未完成；不会自动重试，请以刷新后的状态为准'
-        : 'GitHub Delivery Retry 未完成；若当前 pairing 无法证明旧终态，请重新认领新的 Work Request/Run')
+        ? '更新申请未完成，不会自动重试。请刷新后核对状态'
+        : '交付重试未完成。如果配对后仍无法核实原申请是否已结束，请重新认领任务')
     } finally {
       try {
         applyLocalExecutionState(await desktopApi.loadState())
       } catch {
         if (replaced) {
-          setToast('GitHub Delivery 操作已返回，但本地状态刷新失败；请等待状态推送后再操作')
+          setToast('本地状态刷新失败，请等待交付记录同步后再操作')
         }
       }
       clearPendingInspectorAction(pending)
@@ -1599,7 +1594,7 @@ export function useDesktopActions(input: {
       selectedGitHubDeliveryIntent.nodeId !== node.id ||
       selectedGitHubDeliveryIntent.status !== 'recovery_required'
     ) {
-      setToast('只有当前 recovery_required GitHub Delivery 才能显式 Resume')
+      setToast('只有已暂停且需要核对的交付才能恢复')
       return
     }
     if (!desktopApi) {
@@ -1607,7 +1602,7 @@ export function useDesktopActions(input: {
       return
     }
     if (activeDesktopPairing?.localProjectId !== selectedRun.projectId) {
-      setToast('当前 Local Project 与 Team Project 未绑定，不能恢复 GitHub Delivery')
+      setToast('请先重新配对团队项目，再恢复交付')
       return
     }
     if (blockIfInspectorWriteInFlight()) {
@@ -1618,7 +1613,7 @@ export function useDesktopActions(input: {
       'resumeGitHubDelivery',
       selectedRun,
       node,
-      '正在按精确 intent 版本恢复 GitHub Delivery...',
+      '正在按当前申请恢复交付…',
     )
     let resumed = false
     try {
@@ -1629,23 +1624,23 @@ export function useDesktopActions(input: {
       resumed = true
       if (result.disposition === 'recovery_required') {
         setToast(
-          `GitHub Delivery 仍需恢复；自动处理保持停止（${formatSafePublisherOutcome(result.outcomeCode)}）`,
+          `交付仍处于暂停状态。${formatSafePublisherOutcome(result.outcomeCode)}`,
         )
       } else if (result.disposition === 'local_conflict') {
-        setToast('GitHub Delivery 本地状态已变化（stale/local conflict）；Resume 未被接受，请以刷新后的状态为准')
+        setToast('本地状态已变化，恢复请求未被接受。请刷新后核对状态')
       } else if (result.disposition === 'failed' || result.disposition === 'revoked') {
-        setToast('GitHub Delivery 已安全停止，不会自动重试')
+        setToast('交付已停止，不会自动重试')
       } else {
-        setToast('GitHub Delivery Resume 已接受，后续状态将由本地处理器刷新')
+        setToast('恢复请求已接受，等待本机同步最新进度')
       }
     } catch {
-      setToast('GitHub Delivery Resume 响应未完成；不会自动重试，请以刷新后的本地持久化状态为准')
+      setToast('暂时未收到恢复结果，不会自动重试。请刷新后核对进度')
     } finally {
       try {
         applyLocalExecutionState(await desktopApi.loadState())
       } catch {
         if (resumed) {
-          setToast('GitHub Delivery Resume 已返回，但本地状态刷新失败；请等待状态推送后再操作')
+          setToast('恢复交付后刷新失败，请等待本机同步再操作')
         }
       }
       clearPendingInspectorAction(pending)
@@ -1673,7 +1668,7 @@ export function useDesktopActions(input: {
       selectedGitHubDeliveryIntent.nodeId !== node.id ||
       !stoppableStatuses.has(selectedGitHubDeliveryIntent.status)
     ) {
-      setToast('只有当前活动 GitHub Delivery 才能显式 Stop')
+      setToast('只能停止当前任务正在处理的交付')
       return
     }
     if (!desktopApi) {
@@ -1688,7 +1683,7 @@ export function useDesktopActions(input: {
       'stopGitHubDelivery',
       selectedRun,
       node,
-      '正在按精确 intent 版本停止 GitHub Delivery...',
+      '正在停止本机交付…',
     )
     let stopped = false
     try {
@@ -1698,22 +1693,22 @@ export function useDesktopActions(input: {
       })
       stopped = result.disposition === 'stopped'
       if (result.disposition === 'stopped') {
-        setToast('GitHub Delivery 已安全停止（operation_cancelled）；scheduler 不会自动续跑')
+        setToast('本机已停止处理，需要手动恢复。请到 Web 核对远端状态')
       } else if (result.disposition === 'already_terminal') {
-        setToast('GitHub Delivery 已是终态（intent_terminal）；Stop 未改变状态')
+        setToast('交付已经结束，停止操作未改变结果')
       } else {
         setToast(
-          `GitHub Delivery Stop 未被接受（${formatSafeStopOutcome(result.outcomeCode)}）；请以刷新后的状态为准`,
+          `${formatSafeStopOutcome(result.outcomeCode)}。请刷新后核对进度`,
         )
       }
     } catch {
-      setToast('GitHub Delivery Stop 响应未完成；请以刷新后的本地持久化状态为准')
+      setToast('暂时未收到停止结果，请刷新后核对进度')
     } finally {
       try {
         applyLocalExecutionState(await desktopApi.loadState())
       } catch {
         if (stopped) {
-          setToast('GitHub Delivery Stop 已返回，但本地状态刷新失败；请等待状态推送后再操作')
+          setToast('停止交付后刷新失败，请等待本机同步再操作')
         }
       }
       clearPendingInspectorAction(pending)
@@ -1740,7 +1735,7 @@ export function useDesktopActions(input: {
       !isExactDeliverySurface ||
       !canVerifyGitHubDeliveryRevocation
     ) {
-      setToast('Credential revocation 未验证；授权阻断证明不可用')
+      setToast('尚未确认是否已撤销访问权限，请在 Web 核对仓库绑定')
       return
     }
     if (!desktopApi) {
@@ -1755,7 +1750,7 @@ export function useDesktopActions(input: {
       'verifyGitHubDeliveryRevocation',
       selectedRun,
       selectedNode,
-      '正在验证 credential revocation...',
+      '正在核对授权撤销情况…',
     )
     try {
       const result = await desktopApi.verifyGitHubDeliveryRevocation({
@@ -1766,13 +1761,13 @@ export function useDesktopActions(input: {
         result.intentId === selectedGitHubDeliveryIntent.id &&
         result.disposition === 'blocked' &&
         result.outcomeCode === 'binding_inactive'
-          ? 'Credential revocation 已验证：binding_inactive'
+          ? '已确认仓库绑定失效，本机无法再申请发布凭据'
           : result.outcomeCode === 'credential_revocation_pending'
-            ? 'Credential revocation 仍在安全隔离，请稍后重试'
-          : 'Credential revocation 未验证；授权阻断证明不可用',
+            ? '访问权限仍在撤销中，请稍后重试'
+          : '尚未确认是否已撤销访问权限，请在 Web 核对仓库绑定',
       )
     } catch {
-      setToast('Credential revocation 未验证；授权阻断证明不可用')
+      setToast('尚未确认是否已撤销访问权限，请在 Web 核对仓库绑定')
     } finally {
       try {
         applyLocalExecutionState(await desktopApi.loadState())

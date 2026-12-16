@@ -1712,6 +1712,8 @@ function matchesAuthority(
   )
 }
 
+export { matchesAuthority as matchesDeliveryRequest, matchesSnapshotAuthority as matchesDeliverySnapshot }
+
 function safeResult(
   intentId: string,
   remoteRequestId: string | null,

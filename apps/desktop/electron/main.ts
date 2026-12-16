@@ -6,6 +6,7 @@ import { codingHarnessSnapshot } from './native-coding-projection.js'
 import { cleanupNativeCodingSession } from './native-coding-retention.js'
 import { inspectTestEnvironment } from './test-environment.js'
 import { loadNativeCodingProfile } from './native-coding-profile.js'
+import { readDesktopDeliveryReceipt } from './delivery-receipt.js'
 import { createAcceptanceDraftService } from './acceptance-draft-service.js'
 import { parseCodingHarnessCommand } from '@ai-devflow/shared'
 import { parseSingleId, parseReviseCodingChangeSet, parseChangeReviewStart, parseChangeReviewCancel, parseConfirmTestEvidence } from './build-test-contract.js'
@@ -4139,6 +4140,17 @@ function registerIpcHandlers() {
       event,
       state: await store.loadState(),
     }
+  })
+
+  ipcMain.handle(ipcChannels.readDeliveryReceipt, async (event, payload: unknown) => {
+    assertContextEngineeringSender(event)
+    try {
+      const context = await createCurrentGitHubDeliveryContext(AbortSignal.timeout(15_000))
+      if (!context) return { state: 'unavailable' }
+      return await readDesktopDeliveryReceipt(payload, {
+        ...context, apiBaseUrl: resolveRemoteApiBaseUrl(), consoleUrl: process.env.DEVFLOW_WEB_APP_URL,
+      })
+    } catch { return { state: 'unavailable' } }
   })
 
   ipcMain.handle(ipcChannels.prepareGitHubDelivery, async (_, payload: unknown) => {

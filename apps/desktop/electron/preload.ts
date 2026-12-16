@@ -112,6 +112,7 @@ const desktopApi: DevFlowDesktopApi = {
   requestClarificationChanges: (input) =>
     ipcRenderer.invoke(ipcChannels.requestClarificationChanges, input),
   createPrDraft: (input) => ipcRenderer.invoke(ipcChannels.createPrDraft, input),
+  readDeliveryReceipt: input => ipcRenderer.invoke(ipcChannels.readDeliveryReceipt, input),
   prepareGitHubDelivery: (input) =>
     ipcRenderer.invoke(ipcChannels.prepareGitHubDelivery, input),
   reviseGitHubDelivery: (input) =>

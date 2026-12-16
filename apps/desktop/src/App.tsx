@@ -1739,6 +1739,7 @@ export function App() {
                   onSaveGateOverride={gateEnforcement.saveOverride}
                   onStartRemediationRetry={startRemediationRetry}
                   pairingState={hasDeliveryProjectBinding ? 'paired' : 'unpaired'}
+                  deliveryAuthorityKey={taskAuthorityKey}
                   hasDeliveryProjectBinding={hasDeliveryProjectBinding}
                   repositoryBindingState={repositoryBindingState}
                   runCostLabel={runUsage.costLabel}

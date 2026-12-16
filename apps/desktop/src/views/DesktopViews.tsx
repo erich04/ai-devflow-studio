@@ -60,6 +60,8 @@ import {
   type TeamMember,
 } from '@ai-devflow/shared'
 import { GateEnforcementPanel, GateRemediationPanel } from '../GateEnforcementPanel'
+import { useDeliveryReview } from '../DeliveryReceipt'
+import { DeliveryDecisionDialog, type DeliveryDecision } from '../components/DeliveryDecision'
 import { GitHubDeliveryPanel } from '../GitHubDeliveryPanel'
 import { buildCodingReadinessDisplay } from '../app/coding-runtime-readiness-view-model'
 import { knowledgeReferenceRelationLabel } from '../app/knowledge-reference-groups'
@@ -425,6 +427,7 @@ export function Inspector({
   onStartRemediationRetry,
   pairingState,
   hasDeliveryProjectBinding,
+  deliveryAuthorityKey,
   repositoryBindingState = 'unknown',
   runCostLabel,
   onOpenProjectMemory,
@@ -559,6 +562,7 @@ export function Inspector({
   onStartRemediationRetry: (candidateId: string) => void
   pairingState: 'unpaired' | 'paired' | 'sync_failed'
   hasDeliveryProjectBinding: boolean
+  deliveryAuthorityKey?: string
   repositoryBindingState?: 'active' | 'inactive' | 'unknown'
   runCostLabel?: string
   onOpenProjectMemory?: (() => void) | undefined
@@ -618,6 +622,20 @@ export function Inspector({
   const pendingNodeTab = useRef<{ nodeId: string; tab: string } | null>(null)
   // Action armed by a first click that needs a reminder before submitting (plan §6.1).
   const [armedActionKey, setArmedActionKey] = useState('')
+  const [deliveryDecision, setDeliveryDecision] = useState<DeliveryDecision>()
+  const pendingWeb = selectedNode?.kind === 'pr' && isSelectedCurrentNode &&
+    selectedGitHubDeliveryIntent?.status === 'approval_required'
+  const deliveryTeam = hasDeliveryProjectBinding && selectedRun && deliveryAuthorityKey &&
+    (selectedNode?.kind === 'pr' || selectedNode?.kind === 'acceptance') ? {
+      localProjectId: selectedRun.projectId, authorityKey: deliveryAuthorityKey,
+      binding: repositoryBindingState, members: teamMembers,
+    } : undefined
+  const webReview = useDeliveryReview(deliveryTeam, selectedGitHubDeliveryIntent, pendingWeb)
+  const deliveryDecisionKey = JSON.stringify([
+    deliveryTeam?.authorityKey, selectedRun?.id, selectedRun?.version, selectedNode?.id,
+    selectedGitHubDeliveryIntent?.id, selectedGitHubDeliveryIntent?.intentDigest,
+    selectedGitHubDeliveryIntent?.updatedAt, selectedGitHubDeliveryIntent?.status, webReview.receiptKey,
+  ])
   // Confirmation of another paid Gate Review, bound to what was shown when it opened (#251).
   const [reviewConfirmation, setReviewConfirmation] = useState<{ nodeId: string; key: string } | null>(null)
   // Reset the node workspace before paint so a newly visible tab cannot lose its first click.
@@ -626,6 +644,7 @@ export function Inspector({
     setRequestedTab(target && target.nodeId === selectedNode?.id ? target.tab : CURRENT_WORK_TAB)
     pendingNodeTab.current = null
     setDocumentId(''); setArmedActionKey(''); setRetryDialog(null); setReviewConfirmation(null)
+    setDeliveryDecision(undefined)
   }, [selectedNode?.id])
 
   useEffect(() => {
@@ -1048,6 +1067,11 @@ export function Inspector({
       title={actionTitle(action)}
       data-confirm-armed={armedActionKey === `${selectedNode.id}:${action.id}` ? 'true' : undefined}
       onClick={() => {
+        if (selectedGitHubDeliveryIntent && (action.id === 'reviseGitHubDelivery' ||
+            (action.id === 'stopGitHubDelivery' && ['approval_required', 'approved'].includes(selectedGitHubDeliveryIntent.status)))) {
+          setDeliveryDecision({ action: action.id, key: deliveryDecisionKey, intent: selectedGitHubDeliveryIntent })
+          return
+        }
         const confirmation = viewModel.nextAction.confirmBefore
         const key = `${selectedNode.id}:${action.id}`
         if (confirmation?.actionId === action.id && armedActionKey !== key) {
@@ -1515,6 +1539,7 @@ export function Inspector({
         />
         <GitHubDeliveryPanel
           intent={selectedGitHubDeliveryIntent}
+          web={webReview}
           {...(selectedGitHubDeliveryOperatorOutcome
             ? { operatorOutcome: selectedGitHubDeliveryOperatorOutcome }
             : {})}
@@ -1960,17 +1985,18 @@ export function Inspector({
       >
         <div className="task-status-text">
           <p className="task-status-headline" role="status" aria-live="polite">
-            <strong>{viewModel.nextAction.title}</strong>
+            <strong>{pendingWeb && webReview.title ? webReview.title : viewModel.nextAction.title}</strong>
             {viewModel.nextAction.qualifier ? <span className="task-status-qualifier"> · {viewModel.nextAction.qualifier}</span> : null}
           </p>
-          <p className="task-status-detail" title={[viewModel.header.title, statusTarget, viewModel.nextAction.copy].filter(Boolean).join(' · ')}>
+          <p className="task-status-detail" title={[viewModel.header.title, statusTarget, pendingWeb && webReview.notice || viewModel.nextAction.copy].filter(Boolean).join(' · ')}>
             <span className="task-status-step">{viewModel.header.title}</span>
             {statusTarget ? <span className="task-status-target">{statusTarget}</span> : null}
-            <span>{viewModel.nextAction.copy}</span>
+            <span>{pendingWeb && webReview.notice || viewModel.nextAction.copy}</span>
           </p>
         </div>
         <div className="task-status-actions">
-          {primaryNextAction ? renderActionButton(primaryNextAction, 'primary') : null}
+          {webReview.headerLink}
+          {primaryNextAction ? renderActionButton(primaryNextAction, pendingWeb ? 'ghost' : 'primary') : null}
           {visibleSecondaryActions.map((action) => renderActionButton(action, 'ghost'))}
           {persistentNextActions.map((action) => (
             <span className="task-status-persistent" key={action.id}>{renderActionButton(action, 'ghost')}</span>
@@ -2006,6 +2032,14 @@ export function Inspector({
       {viewModel.activeTab.sections.map((sectionId) => <Fragment key={sectionId}>{sectionRenderers[sectionId]()}</Fragment>)}
       </div>
       {reviewDialog}
+      {deliveryDecision && <DeliveryDecisionDialog pending={deliveryDecision}
+        stale={deliveryDecision.key !== deliveryDecisionKey || !isSelectedCurrentNode ||
+          isActionDisabled(viewModel.actionCatalog[deliveryDecision.action])}
+        cancel={() => setDeliveryDecision(undefined)}
+        confirm={() => {
+          setDeliveryDecision(undefined)
+          actionHandlers[deliveryDecision.action]()
+        }} />}
       {retryDialog && codingActionProjection?.action.id === 'retry' ? (
         <CodingRetryDialog
           additionalAttemptAfterCount={retryDialog.additionalAttemptAfterCount}

@@ -3450,7 +3450,7 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: /生成 PR 交付包/ }))
 
     const toast = await screen.findByTestId('toast')
-    expect(toast).toHaveTextContent('当前 Local Project 与 Team Project 的绑定已失效，请重新绑定后再生成 PR 交付包')
+    expect(toast).toHaveTextContent('本地项目与团队项目的配对已失效，请重新配对后再生成交付包')
     expect(toast).not.toHaveTextContent('Error invoking remote method')
   })
 
@@ -3462,7 +3462,7 @@ describe('App', () => {
 
     expect(api.createPrDraft).not.toHaveBeenCalled()
     expect(screen.getByTestId('pr-draft-action-toast')).toHaveTextContent(
-      '请先将当前 Local Project 绑定到 Team Project，再生成 PR 交付包',
+      '请先将本地项目与团队项目配对，再生成交付包',
     )
   })
 
@@ -3592,7 +3592,13 @@ describe('App', () => {
     )
     expect(button).not.toBeDisabled()
     fireEvent.click(button)
-    fireEvent.click(button)
+    const confirmation = screen.getByRole('dialog', { name: '核对交付修订' })
+    expect(confirmation).toHaveTextContent('旧审批失效')
+    expect(confirmation).toHaveTextContent(original.expectedCommitSha.slice(0, 8))
+    expect(reviseGitHubDelivery).not.toHaveBeenCalled()
+    const submit = within(confirmation).getByRole('button', { name: '确认更新申请' })
+    fireEvent.click(submit)
+    fireEvent.click(submit)
 
     await waitFor(() => expect(reviseGitHubDelivery).toHaveBeenCalledTimes(1))
     expect(reviseGitHubDelivery).toHaveBeenCalledWith({
@@ -3631,7 +3637,13 @@ describe('App', () => {
     )
     expect(button).not.toBeDisabled()
     fireEvent.click(button)
-    fireEvent.click(button)
+    const confirmation = screen.getByRole('dialog', { name: '核对交付修订' })
+    expect(confirmation).toHaveTextContent('旧审批失效')
+    expect(confirmation).toHaveTextContent(original.expectedCommitSha.slice(0, 8))
+    expect(reviseGitHubDelivery).not.toHaveBeenCalled()
+    const submit = within(confirmation).getByRole('button', { name: '确认更新申请' })
+    fireEvent.click(submit)
+    fireEvent.click(submit)
 
     await waitFor(() => expect(reviseGitHubDelivery).toHaveBeenCalledTimes(1))
     expect(reviseGitHubDelivery).toHaveBeenCalledWith({
@@ -3746,11 +3758,18 @@ describe('App', () => {
     await waitForLocalStateLoaded(loadState, 1)
     const stopButton = within(screen.getByTestId('node-inspector')).getByRole(
       'button',
-      { name: '停止交付' },
+      { name: '停止本机交付' },
     )
 
     fireEvent.click(stopButton)
+    const confirmation = screen.getByRole('dialog', { name: '停止本机交付' })
+    expect(confirmation).toHaveTextContent('不会撤回')
+    fireEvent.click(within(confirmation).getByRole('button', { name: '返回检查' }))
+    expect(stopGitHubDelivery).not.toHaveBeenCalled()
     fireEvent.click(stopButton)
+    const confirm = screen.getByRole('button', { name: '确认停止本机交付' })
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
 
     await waitFor(() => expect(stopGitHubDelivery).toHaveBeenCalledTimes(1))
     expect(stopGitHubDelivery).toHaveBeenCalledWith({
@@ -3796,11 +3815,12 @@ describe('App', () => {
     render(<App />)
 
     await waitForLocalStateLoaded(loadState, 1)
-    fireEvent.click(await screen.findByRole('button', { name: '停止交付' }))
+    fireEvent.click(await screen.findByRole('button', { name: '停止本机交付' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认停止本机交付' }))
 
     await waitFor(() => expect(stopGitHubDelivery).toHaveBeenCalledTimes(1))
     const toast = screen.getByTestId('toast')
-    expect(toast).toHaveTextContent('stop_outcome_unavailable')
+    expect(toast).toHaveTextContent('暂时无法确认是否已停止')
     expect(toast).not.toHaveTextContent('/Users/')
     expect(toast).not.toHaveTextContent('API_TOKEN')
     expect(toast).not.toHaveTextContent('private')
@@ -3825,12 +3845,12 @@ describe('App', () => {
     await waitFor(() => expect(loadState).toHaveBeenCalledTimes(2))
     const toast = screen.getByTestId('toast')
     expect(toast).toHaveTextContent('本地状态已变化')
-    expect(toast).toHaveTextContent('Resume 未被接受')
-    expect(toast).not.toHaveTextContent('Resume 已接受')
+    expect(toast).toHaveTextContent('恢复请求未被接受')
+    expect(toast).not.toHaveTextContent('恢复请求已接受')
   })
 
   it.each([
-    { code: 'workspace_dirty', message: 'managed workspace' },
+    { code: 'workspace_dirty', message: '受管工作区已变更' },
     { code: 'service_unavailable', message: '交付服务暂不可用' },
   ])('shows safe recovery guidance for $code', async ({ code, message }) => {
     const recoveryIntent = githubDeliveryIntentFixture('recovery_required')
@@ -3858,8 +3878,8 @@ describe('App', () => {
 
     await waitFor(() => expect(resumeGitHubDelivery).toHaveBeenCalledTimes(1))
     const toast = screen.getByTestId('toast')
-    await waitFor(() => expect(toast).toHaveTextContent(code))
-    expect(toast).toHaveTextContent(message)
+    await waitFor(() => expect(toast).toHaveTextContent(message))
+    expect(toast).not.toHaveTextContent(code)
     expect(toast).not.toHaveTextContent('/Users/')
     expect(toast).not.toHaveTextContent('API_TOKEN')
   })
@@ -3881,7 +3901,7 @@ describe('App', () => {
 
     await waitFor(() => expect(resumeGitHubDelivery).toHaveBeenCalledTimes(1))
     const toast = screen.getByTestId('toast')
-    expect(toast).toHaveTextContent('publisher_outcome_unavailable')
+    expect(toast).toHaveTextContent('暂时无法核实发布结果')
     expect(toast).not.toHaveTextContent('/Users/')
     expect(toast).not.toHaveTextContent('API_TOKEN')
     expect(toast).not.toHaveTextContent('private')
@@ -3996,7 +4016,7 @@ describe('App', () => {
     })
     await waitFor(() => expect(loadState).toHaveBeenCalledTimes(2))
     expect(screen.getByTestId('toast')).toHaveTextContent(
-      'Credential revocation 已验证：binding_inactive',
+      '已确认仓库绑定失效，本机无法再申请发布凭据',
     )
     const panel = screen.getByTestId('github-delivery-panel')
     expect(panel).toHaveTextContent('Credential revocation proof')
@@ -4056,7 +4076,7 @@ describe('App', () => {
 
     await waitFor(() => expect(verifyGitHubDeliveryRevocation).toHaveBeenCalledTimes(1))
     expect(screen.getByTestId('toast')).toHaveTextContent(
-      'Credential revocation 仍在安全隔离，请稍后重试',
+      '访问权限仍在撤销中，请稍后重试',
     )
   })
 
@@ -4227,7 +4247,7 @@ describe('App', () => {
       await waitFor(() => expect(loadState).toHaveBeenCalledTimes(2))
       const toast = screen.getByTestId('toast')
       expect(toast).toHaveTextContent(
-        'Credential revocation 未验证；授权阻断证明不可用',
+        '尚未确认是否已撤销访问权限，请在 Web 核对仓库绑定',
       )
       expect(toast).not.toHaveTextContent('stale_intent')
       expect(toast).not.toHaveTextContent('API_TOKEN')
@@ -4263,7 +4283,7 @@ describe('App', () => {
     await waitFor(() => expect(loadState).toHaveBeenCalledTimes(2))
     const toast = screen.getByTestId('toast')
     expect(toast).toHaveTextContent(
-      'Credential revocation 未验证；授权阻断证明不可用',
+      '尚未确认是否已撤销访问权限，请在 Web 核对仓库绑定',
     )
     expect(toast).not.toHaveTextContent('ghs_secret_token')
     expect(toast).not.toHaveTextContent('/Users/')
