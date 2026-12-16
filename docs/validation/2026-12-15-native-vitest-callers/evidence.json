@@ -1,0 +1,504 @@
+{
+  "environment": {
+    "platform": "macOS arm64",
+    "node": "24.18.0",
+    "pnpm": "9.15.0",
+    "vitest": "3.2.6",
+    "paidCalls": 0
+  },
+  "staticProbe": {
+    "path": "scripts/repository-evaluation/vitest-controls.cjs",
+    "sha256": "a05a4f985f3f732a6d0885cc2679990eb081c706efc0a1b258d69fb57f4f3b9b",
+    "historicalCommit": "678580203cabcf7cafc90fe80de80ded165914a6",
+    "selectionSha256": "c4438d7086b99488d231ca44091aba6ecac346776359e357e3a0f07ae1b59faf",
+    "testFiles": 633,
+    "vitestImports": 620,
+    "savedTestsWithMatches": 197,
+    "calls": 1073,
+    "savedCases": 183,
+    "syntheticEdit": true,
+    "syntheticPublicReceipt": true,
+    "comparisons": [
+      {
+        "implementation": "ba057dfbd9ebc910c5941544d14889eff28705bc",
+        "tree": "cf6a3a63da020252502a488db41e20fcf563383b",
+        "rows": [
+          {
+            "mode": "alias",
+            "none": 183,
+            "warning": 0,
+            "located": 0,
+            "mismatch": 0
+          },
+          {
+            "mode": "other",
+            "none": 183,
+            "warning": 0,
+            "located": 0,
+            "mismatch": 0
+          },
+          {
+            "mode": "denied",
+            "none": 183,
+            "warning": 0,
+            "located": 0,
+            "mismatch": 0
+          }
+        ]
+      },
+      {
+        "implementation": "dbcca412b70809f277746b7943ac171767f81c86",
+        "tree": "a5e9da27daf49ba20991a575126c80280acd11f6",
+        "rows": [
+          {
+            "mode": "alias",
+            "none": 2,
+            "warning": 9,
+            "located": 172,
+            "mismatch": 0
+          },
+          {
+            "mode": "other",
+            "none": 2,
+            "warning": 181,
+            "located": 0,
+            "mismatch": 0
+          },
+          {
+            "mode": "denied",
+            "none": 2,
+            "warning": 181,
+            "located": 0,
+            "mismatch": 0
+          }
+        ]
+      }
+    ]
+  },
+  "fourRun": {
+    "testRevision": "b420845da638df92a14a397b35db6bed738543a0",
+    "testFile": "apps/desktop/electron/harness/vitest-callers.test.ts",
+    "testFileSha256": "c11ef72007dfcc66d1035a282f6d6454b47b41768cade94399dfc0e8d9569a6b",
+    "controlFile": "apps/desktop/electron/harness/public-examples.test.ts",
+    "target": "b420845da638df92a14a397b35db6bed738543a0",
+    "order": [
+      "original",
+      "candidate",
+      "candidate",
+      "original"
+    ],
+    "proof": [
+      {
+        "baseline": "ba057dfbd9ebc910c5941544d14889eff28705bc",
+        "originalFailureOrdinals1Based": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          40,
+          41,
+          43,
+          44,
+          45,
+          47,
+          50
+        ],
+        "observations": [
+          {
+            "exitCode": 1,
+            "complete": true,
+            "pass": 79,
+            "assertion": 45,
+            "invalid": 0
+          },
+          {
+            "exitCode": 0,
+            "complete": true,
+            "pass": 124,
+            "assertion": 0,
+            "invalid": 0
+          },
+          {
+            "exitCode": 0,
+            "complete": true,
+            "pass": 124,
+            "assertion": 0,
+            "invalid": 0
+          },
+          {
+            "exitCode": 1,
+            "complete": true,
+            "pass": 79,
+            "assertion": 45,
+            "invalid": 0
+          }
+        ],
+        "comparison": {
+          "controls": 67,
+          "newTests": 57,
+          "caseDigest": "152c58092078b167b47b391269386bdcdb81b9263113dd6581f9eafd70641a70",
+          "failedBefore": 45,
+          "failuresDigest": "c34ad3f9a0def1619d213ce3a9f56649eb3c8b4342ce60da23de3d1d1da551f1"
+        }
+      },
+      {
+        "baseline": "42e7de8e220e398aa8a0b6f1dab04e5abffd0a7c",
+        "originalFailureOrdinals1Based": [
+          26,
+          27,
+          28,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          43,
+          44,
+          45,
+          46,
+          50
+        ],
+        "observations": [
+          {
+            "exitCode": 1,
+            "complete": true,
+            "pass": 106,
+            "assertion": 18,
+            "invalid": 0
+          },
+          {
+            "exitCode": 0,
+            "complete": true,
+            "pass": 124,
+            "assertion": 0,
+            "invalid": 0
+          },
+          {
+            "exitCode": 0,
+            "complete": true,
+            "pass": 124,
+            "assertion": 0,
+            "invalid": 0
+          },
+          {
+            "exitCode": 1,
+            "complete": true,
+            "pass": 106,
+            "assertion": 18,
+            "invalid": 0
+          }
+        ],
+        "comparison": {
+          "controls": 67,
+          "newTests": 57,
+          "caseDigest": "152c58092078b167b47b391269386bdcdb81b9263113dd6581f9eafd70641a70",
+          "failedBefore": 18,
+          "failuresDigest": "e54d29d5fe5142619c2060cbac888c54197e364d22772867dbb225e7aefeea62"
+        }
+      },
+      {
+        "baseline": "a291fbcac19bafb932f62a62be1e2746fa4a327e",
+        "originalFailureOrdinals1Based": [
+          26,
+          27,
+          28,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39
+        ],
+        "observations": [
+          {
+            "exitCode": 1,
+            "complete": true,
+            "pass": 111,
+            "assertion": 13,
+            "invalid": 0
+          },
+          {
+            "exitCode": 0,
+            "complete": true,
+            "pass": 124,
+            "assertion": 0,
+            "invalid": 0
+          },
+          {
+            "exitCode": 0,
+            "complete": true,
+            "pass": 124,
+            "assertion": 0,
+            "invalid": 0
+          },
+          {
+            "exitCode": 1,
+            "complete": true,
+            "pass": 111,
+            "assertion": 13,
+            "invalid": 0
+          }
+        ],
+        "comparison": {
+          "controls": 67,
+          "newTests": 57,
+          "caseDigest": "152c58092078b167b47b391269386bdcdb81b9263113dd6581f9eafd70641a70",
+          "failedBefore": 13,
+          "failuresDigest": "55b679c502efbd4b6b4b801d5077714fa744f03172a4c5b5a75702726252ebe7"
+        }
+      }
+    ]
+  },
+  "vitestExercise": {
+    "project": "quota",
+    "testCommand": "corepack pnpm exec vitest run quota.test.ts",
+    "fixtureLockSha256": "5cc1161d322ddbb1c7f0cf0dc00e81702705bb6c16fd320667537afc4016e8a1",
+    "modelReplies": "scripted",
+    "executionProfile": "os_sandbox",
+    "network": "none",
+    "trials": [
+      {
+        "implementation": "ba057dfbd9ebc910c5941544d14889eff28705bc",
+        "assertion": "plain",
+        "delayedRead": false,
+        "elapsedSeconds": 25.61,
+        "stablePublicPasses": 2,
+        "firstLocations": [],
+        "visibleInNextRequest": false,
+        "adviseRegression": false,
+        "prematureAttempt": "rejected_on_original_missing_function",
+        "scriptedRepair": true,
+        "finalLocations": [],
+        "finalStatus": "review",
+        "revisions": 1,
+        "regression": {
+          "runner": "vitest",
+          "runs": 4,
+          "controls": 1,
+          "newTests": 1,
+          "failedBefore": 1
+        }
+      },
+      {
+        "implementation": "ba057dfbd9ebc910c5941544d14889eff28705bc",
+        "assertion": "alias",
+        "delayedRead": false,
+        "elapsedSeconds": 8.72,
+        "stablePublicPasses": 2,
+        "firstLocations": [],
+        "visibleInNextRequest": false,
+        "adviseRegression": false,
+        "prematureAttempt": "rejected_by_static_check",
+        "scriptedRepair": true,
+        "finalLocations": [],
+        "finalStatus": "paused",
+        "revisions": 0,
+        "regression": null
+      },
+      {
+        "implementation": "42e7de8e220e398aa8a0b6f1dab04e5abffd0a7c",
+        "assertion": "alias",
+        "delayedRead": false,
+        "elapsedSeconds": 30.3,
+        "stablePublicPasses": 2,
+        "firstLocations": [
+          {
+            "helper": "floorAtZero",
+            "test": "quota.test.ts",
+            "line": 4,
+            "symbol": "remaining"
+          }
+        ],
+        "visibleInNextRequest": true,
+        "adviseRegression": true,
+        "prematureAttempt": "rejected_on_original_missing_function",
+        "scriptedRepair": true,
+        "finalLocations": [],
+        "finalStatus": "review",
+        "revisions": 1,
+        "regression": {
+          "runner": "vitest",
+          "runs": 4,
+          "controls": 1,
+          "newTests": 1,
+          "failedBefore": 1
+        }
+      },
+      {
+        "implementation": "42e7de8e220e398aa8a0b6f1dab04e5abffd0a7c",
+        "assertion": "message",
+        "delayedRead": false,
+        "elapsedSeconds": 10.52,
+        "stablePublicPasses": 2,
+        "firstLocations": [],
+        "visibleInNextRequest": false,
+        "adviseRegression": true,
+        "prematureAttempt": "rejected_by_static_check",
+        "scriptedRepair": true,
+        "finalLocations": [],
+        "finalStatus": "paused",
+        "revisions": 0,
+        "regression": null
+      },
+      {
+        "implementation": "dbcca412b70809f277746b7943ac171767f81c86",
+        "assertion": "plain",
+        "delayedRead": false,
+        "elapsedSeconds": 25.73,
+        "stablePublicPasses": 2,
+        "firstLocations": [
+          {
+            "helper": "floorAtZero",
+            "test": "quota.test.ts",
+            "line": 4,
+            "symbol": "remaining"
+          }
+        ],
+        "visibleInNextRequest": true,
+        "adviseRegression": true,
+        "prematureAttempt": "rejected_on_original_missing_function",
+        "scriptedRepair": true,
+        "finalLocations": [],
+        "finalStatus": "review",
+        "revisions": 1,
+        "regression": {
+          "runner": "vitest",
+          "runs": 4,
+          "controls": 1,
+          "newTests": 1,
+          "failedBefore": 1
+        }
+      },
+      {
+        "implementation": "dbcca412b70809f277746b7943ac171767f81c86",
+        "assertion": "alias",
+        "delayedRead": false,
+        "elapsedSeconds": 25.5,
+        "stablePublicPasses": 2,
+        "firstLocations": [
+          {
+            "helper": "floorAtZero",
+            "test": "quota.test.ts",
+            "line": 4,
+            "symbol": "remaining"
+          }
+        ],
+        "visibleInNextRequest": true,
+        "adviseRegression": true,
+        "prematureAttempt": "rejected_on_original_missing_function",
+        "scriptedRepair": true,
+        "finalLocations": [],
+        "finalStatus": "review",
+        "revisions": 1,
+        "regression": {
+          "runner": "vitest",
+          "runs": 4,
+          "controls": 1,
+          "newTests": 1,
+          "failedBefore": 1
+        }
+      },
+      {
+        "implementation": "dbcca412b70809f277746b7943ac171767f81c86",
+        "assertion": "message",
+        "delayedRead": false,
+        "elapsedSeconds": 32.03,
+        "stablePublicPasses": 2,
+        "firstLocations": [
+          {
+            "helper": "floorAtZero",
+            "test": "quota.test.ts",
+            "line": 4,
+            "symbol": "remaining"
+          }
+        ],
+        "visibleInNextRequest": true,
+        "adviseRegression": true,
+        "prematureAttempt": "rejected_on_original_missing_function",
+        "scriptedRepair": true,
+        "finalLocations": [],
+        "finalStatus": "review",
+        "revisions": 1,
+        "regression": {
+          "runner": "vitest",
+          "runs": 4,
+          "controls": 1,
+          "newTests": 1,
+          "failedBefore": 1
+        }
+      },
+      {
+        "implementation": "dbcca412b70809f277746b7943ac171767f81c86",
+        "assertion": "message",
+        "delayedRead": true,
+        "elapsedSeconds": 25.43,
+        "stablePublicPasses": 2,
+        "firstLocations": [
+          {
+            "helper": "floorAtZero",
+            "test": "quota.test.ts",
+            "line": 4,
+            "symbol": "remaining"
+          }
+        ],
+        "visibleInNextRequest": true,
+        "adviseRegression": true,
+        "prematureAttempt": "rejected_on_original_missing_function",
+        "scriptedRepair": true,
+        "finalLocations": [],
+        "finalStatus": "review",
+        "revisions": 1,
+        "regression": {
+          "runner": "vitest",
+          "runs": 4,
+          "controls": 1,
+          "newTests": 1,
+          "failedBefore": 1
+        }
+      }
+    ]
+  }
+}
