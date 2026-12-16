@@ -202,7 +202,9 @@ it.each(['it.skipIf(true)', 'it.runIf(false)', 'it.skip.each([1])', 'it.each([1]
   'recognizes the disabled suite chain %s in examples and proposals',
   async (method) => {
     const control = saved.replace('it(', method + '(')
-    expect((await setup({ control }).review())?.baselineCalls).not.toHaveProperty('publicExamples')
+    const hint = (await setup({ control }).review())?.baselineCalls
+    expect(hint?.symbols).toEqual(['positive'])
+    expect(hint?.publicExamples).toBeUndefined()
     await expect(setup({ candidate: regression.replace('it(', method + '(') }).inspect()).rejects.toThrow(
       /ineffective_regression/,
     )
