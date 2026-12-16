@@ -196,6 +196,15 @@ describe('LocalProjectSettings empty states and run preconditions (plan D4, X6, 
 })
 
 describe('saved test environment', () => {
+  it('points to the in-app case editor without a shell command when the repository has no plan', async () => {
+    const inspect = vi.fn().mockResolvedValue({ execution: { mode: 'trusted_local' }, plan: { status: 'absent' } })
+    render(<LocalProjectSettings {...defaultProps} inspectTestEnvironment={inspect} />)
+    const note = await screen.findByText(/当前提交未配置验收计划/)
+    expect(note).toHaveTextContent('材料与版本')
+    expect(note).toHaveTextContent('验收标准与用例')
+    expect(note).not.toHaveTextContent(/pnpm|delivery:tests|\.devflow\//)
+  })
+
   it('explains how to activate the committed plan without treating the preview as test evidence', async () => {
     const inspect = vi.fn().mockResolvedValue({
       execution: { mode:'trusted_local' },
@@ -204,6 +213,9 @@ describe('saved test environment', () => {
     render(<LocalProjectSettings {...defaultProps} inspectTestEnvironment={inspect} />)
     expect(await screen.findByText(/2 条变更 · 1 条回归/)).toBeVisible()
     expect(screen.getByText(/独立验收需要离线容器/)).toBeVisible()
+    expect(screen.getByText(/testExecution/)).not.toBeVisible()
+    fireEvent.click(screen.getByText('查看容器配置要求'))
+    expect(screen.getByText(/testExecution/)).toBeVisible()
     expect(inspect).toHaveBeenCalledWith({ projectId: project.id })
     inspect.mockResolvedValue({ execution: { mode:'container', imageDigest:'d'.repeat(64), available: false }, plan:{ status:'changed' } })
     fireEvent.click(screen.getByRole('button', { name:'刷新测试环境' }))

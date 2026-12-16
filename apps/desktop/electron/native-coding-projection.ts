@@ -79,6 +79,8 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
   costRecords?(projectId: string): Promise<ModelCostRecord[]>
 }, page?: CodingHarnessPage): Promise<CodingHarnessSnapshot> {
     const binding = session.binding!
+    const displayModel = /^[\w][\w./:-]{0,119}$/u.test(session.model) && !/^(?:sk-|gh[opsu]_)/iu.test(session.model) &&
+      !session.model.includes('://') && !redactSensitiveText(session.model).redacted
     const nodeChecks = nodePreflightOffer(binding.independentVerificationVersion, binding.context.project.testCommand)
     const independentPlan = currentIndependentChecks(session)
     const approved = currentApprovedVerification(session)
@@ -150,6 +152,9 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
       ...(session.question ? { question: { id: session.question.id, text: session.question.text, options: session.question.options } } : {}),
       ...(permission ? { permission: { id: permission.id, kind: permission.kind, title: '需要额外执行授权', details: permission.details } } : {}),
       execution: { testCommand: binding.context.project.testCommand,
+        ...(displayModel ? { model: session.model } : {}),
+        ...(binding.input?.hasBaseAcceptance ? { requiredChecks: 'offline_container' as const } :
+          binding.approvedVerification ? { requiredChecks: 'approved_tests' as const } : {}),
         ...(binding.executionGranted && binding.authorizationExpiresAt ? { authorizationExpiresAt: binding.authorizationExpiresAt } : {}),
         ...(!session.parent && !session.privateAcceptanceFor && testSelection(binding.context.project.testCommand) ? { canIncludeNewTests:true } : {}),
         ...(!session.parent && !session.privateAcceptanceFor && comparisonRunner(binding.context.project.testCommand) ? { canVerifyRegression:true } : {}),
@@ -157,7 +162,7 @@ export async function codingHarnessSnapshot(session: NativeCodingSession, host: 
         ...(binding.includeNewTests ? {includeNewTests:true as const} : {}), dependencyCommand: binding.dependencyPlan?.command ?? '', baseline: binding.context.workspace.baseCommitSha ?? 'unknown', ...(binding.input ? { inputDigest: binding.input.digest, dirtyPaths: binding.input.dirtyPaths } : {}), ...(session.taskBudget ? { maxTokens: session.taskBudget.maxTokens, maxCostUsd: session.taskBudget.maxCostUsd } : {}), profiles: [
         { kind: 'os_sandbox', ...await codingSandboxAvailability() },
         { kind: 'trusted_local', available: true, reason: '在独立候选/验证目录中以当前用户权限执行，非操作系统沙箱。' },
-        { kind: 'container', available: Boolean(host.containerProfile), reason: host.containerProfile ? '使用已配置且固定镜像摘要的容器，启动前检查镜像。' : '尚未配置受管容器镜像。' },
+        { kind: 'container', ...(host.containerProfile && { network: host.containerProfile.network }), available: Boolean(host.containerProfile), reason: host.containerProfile ? '使用已配置且固定镜像摘要的容器，启动前检查镜像。' : '尚未配置受管容器镜像。' },
       ] },
       evidence: session.deliveryEvidence.map(item => ({ id: item.id, status: item.status, summary: item.error ?? item.status })),
       cost: { inputTokens: sum('inputTokens'), outputTokens: sum('outputTokens'), costUsd: costs.every(cost => cost !== null) ? costs.reduce<number>((sum, cost) => sum + cost!, 0) : null,

@@ -27,14 +27,73 @@ it('binds restricted package access to one run and never silently grants the nex
   const command = vi.fn(async (input: CodingHarnessCommand) => ({ ...snapshot, codingRunId: input.codingRunId }))
   const api = { codingHarness: command }
   const page = render(<NativeCodingHarnessPanel codingRunId="first" api={api} />)
-  const registry = await screen.findByRole('checkbox', { name: /仅允许查询和下载公共 npm 包/ })
+  const registry = await screen.findByRole('radio', { name: '仅访问 npm' })
+  expect(screen.getByRole('radio', { name: '断网' })).toBeChecked()
   fireEvent.click(registry)
+  expect(screen.getByText(/包名会发送到 registry.npmjs.org/)).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: '授权并开始' }))
   await waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({ type: 'authorize', network: 'npm_registry' })))
-  fireEvent.click(screen.getByRole('checkbox', { name: /允许本任务沙箱命令联网/ }))
+  fireEvent.click(screen.getByRole('radio', { name: '完整网络' }))
   expect(registry).not.toBeChecked()
   page.rerender(<NativeCodingHarnessPanel codingRunId="second" api={api} />)
-  expect(await screen.findByRole('checkbox', { name: /允许本任务沙箱命令联网/ })).not.toBeChecked()
+  expect(await screen.findByRole('radio', { name: '完整网络' })).not.toBeChecked()
+})
+
+it.each([
+  [{ mode: 'fast', strategy: 'fast' }, null],
+  [{ mode: 'agent', strategy: 'agent' }, '最多并行委派 3 个子任务'],
+  [{ mode: 'auto', strategy: 'fast' }, '升级到 Agent 后可并行委派最多 3 个子任务'],
+] as const)('shows the delegation scope for the selected Native policy %j', async (policy, notice) => {
+  const snapshot: CodingHarnessSnapshot = {
+    protocolVersion: 2, codingRunId: 'coding', sessionId: 'session', status: 'waiting_permission', version: 1, objectiveVersion: 1,
+    steps: 0, activeMilliseconds: 0, messages: [], evidence: [], children: [], policy,
+    cost: { inputTokens: 0, outputTokens: 0, costUsd: 0, unknownAttempts: 0, pendingSettlements: 0 },
+    execution: { testCommand: 'node --test', baseline: 'base', profiles: [
+      { kind: 'os_sandbox', available: true, reason: '默认断网' },
+    ] },
+  }
+  render(<NativeCodingHarnessPanel codingRunId="coding" api={{ codingHarness: async () => snapshot }} />)
+  const grant = await screen.findByRole('region', { name: '开工授权' })
+  if (notice) expect(grant).toHaveTextContent(notice)
+  else expect(grant).not.toHaveTextContent('委派')
+})
+
+it('requires a new network choice after switching isolation and after the authorization target changes', async () => {
+  const snapshot: CodingHarnessSnapshot = {
+    protocolVersion: 2, codingRunId: 'coding', sessionId: 'session', status: 'waiting_permission', version: 1, objectiveVersion: 1,
+    steps: 0, activeMilliseconds: 0, messages: [], evidence: [], children: [],
+    cost: { inputTokens: 0, outputTokens: 0, costUsd: 0, unknownAttempts: 0, pendingSettlements: 0 },
+    execution: { testCommand: 'node --test', baseline: 'base', profiles: [
+      { kind: 'os_sandbox', available: true, reason: '默认断网', npmRegistry: true },
+      { kind: 'container', available: true, reason: '断网容器' },
+    ] },
+  }
+  let next = snapshot
+  let refresh!: (id: string) => void
+  const command = vi.fn(async (_input: CodingHarnessCommand) => next)
+  const api = { codingHarness: command, onCodingHarnessUpdated: (cb: (id: string) => void) => {
+    refresh = cb
+    return () => {}
+  } }
+  render(<NativeCodingHarnessPanel codingRunId="coding" api={api} />)
+  const select = await screen.findByLabelText('命令执行方式')
+  const network = () => screen.getByRole('radio', { name: '完整网络' })
+  fireEvent.click(network())
+  fireEvent.change(select, { target: { value: 'container' } })
+  fireEvent.change(select, { target: { value: 'os_sandbox' } })
+  expect(network()).not.toBeChecked()
+  fireEvent.click(network())
+  fireEvent.change(screen.getByLabelText('额外操作权限'), { target: { value: 'unattended' } })
+  next = { ...snapshot, version: 2, objectiveVersion: 2,
+    execution: { ...snapshot.execution!, testCommand: 'node other.mjs' } }
+  await act(async () => { refresh('coding') })
+  expect(await screen.findByText('node other.mjs')).toBeVisible()
+  expect(network()).not.toBeChecked()
+  expect(screen.getByLabelText('额外操作权限')).toHaveValue('ask')
+  fireEvent.click(screen.getByRole('button', { name: '授权并开始' }))
+  await waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'authorize', network: 'none', permissionMode: 'ask', expectedVersion: 2,
+  })))
 })
 
 it('selects the system sandbox by default without implicitly enabling networking', async () => {
@@ -45,7 +104,7 @@ it('selects the system sandbox by default without implicitly enabling networking
   const command = vi.fn(async () => snapshot)
   render(<NativeCodingHarnessPanel codingRunId="coding" api={{ codingHarness: command }} />)
   expect(await screen.findByLabelText('命令执行方式')).toHaveValue('os_sandbox')
-  expect(screen.getByRole('checkbox', { name: /允许本任务沙箱命令联网/ })).not.toBeChecked()
+  expect(screen.getByRole('radio', { name: '完整网络' })).not.toBeChecked()
   expect(screen.getByLabelText('额外操作权限')).toHaveValue('ask')
   expect(screen.queryByText(/在断网容器内预检/)).toBeNull()
   fireEvent.change(screen.getByLabelText('命令执行方式'), {target:{value:'container'}})
@@ -54,6 +113,32 @@ it('selects the system sandbox by default without implicitly enabling networking
   fireEvent.change(screen.getByLabelText('额外操作权限'), { target: { value: 'unattended' } })
   fireEvent.click(screen.getByRole('button', { name: '授权并开始' }))
   await waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({ type: 'authorize', profile: 'os_sandbox', network: 'none', permissionMode: 'unattended' })))
+})
+
+it.each(['none', 'bridge'] as const)('explains the base acceptance contract and never falls back from an offline container (%s)', async network => {
+  const snapshot: CodingHarnessSnapshot = {
+    protocolVersion: 2, codingRunId: 'coding', sessionId: 'session', status: 'waiting_permission', version: 1, objectiveVersion: 1,
+    steps: 0, activeMilliseconds: 0, messages: [], evidence: [], children: [],
+    cost: { inputTokens: 0, outputTokens: 0, costUsd: 0, unknownAttempts: 0, pendingSettlements: 0 },
+    execution: { model: 'fixture-model', testCommand: 'npm test', baseline: 'base', requiredChecks: 'offline_container',
+      profiles: [{kind:'container', available:true, reason:'固定镜像', network},
+        {kind:'os_sandbox', available:true, reason:'断网'}, {kind:'trusted_local', available:true, reason:'本机'}] },
+  }
+  const command = vi.fn(async () => snapshot)
+  render(<NativeCodingHarnessPanel codingRunId="coding" api={{codingHarness:command}} />)
+  const button = await screen.findByRole('button', { name:'授权并开始' })
+  expect(screen.getByText(/模型 · fixture-model/)).toBeVisible()
+  expect(screen.getByText(/基线要求在断网容器/)).toBeVisible()
+  expect(screen.getByLabelText('命令执行方式')).toHaveValue('container')
+  expect(screen.queryByLabelText(/事先选择人工验收/)).toBeNull()
+  if (network === 'bridge') {
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(command).toHaveBeenCalledTimes(1)
+  } else {
+    fireEvent.click(button)
+    await waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({ type:'authorize', profile:'container' })))
+  }
 })
 
 it('shows an unavailable executor reason with readable history and no actionable approval controls', async () => {
@@ -150,6 +235,42 @@ function review(codingRunId: string, objectiveVersion = 1): CodingHarnessSnapsho
     revision:{id:'r',digest:'b'.repeat(64),summary:'target ' + codingRunId,files:[]},
     acceptance:[{id:'C',text:'Verify change ' + objectiveVersion,sourceRef:'gate',resolution:'unresolved'}]}
 }
+
+it('does not promise sandbox allow rules when running without isolation', async () => {
+  const data: CodingHarnessSnapshot = { ...review('first'), status: 'waiting_permission', revision: undefined,
+    execution: { testCommand: 'node test.js', baseline: 'base', profiles: [
+      { kind: 'os_sandbox', available: true, reason: '离线' }, { kind: 'trusted_local', available: true, reason: '使用本机权限' },
+    ] } }
+  render(<NativeCodingHarnessPanel codingRunId="first" api={{ codingHarness: async () => data }} />)
+  const mode = await screen.findByLabelText('额外操作权限')
+  fireEvent.change(mode, { target: { value: 'sandbox_rules' } })
+  expect(mode).toHaveValue('sandbox_rules')
+  fireEvent.change(screen.getByLabelText('命令执行方式'), { target: { value: 'trusted_local' } })
+  expect(mode).toHaveValue('ask')
+  expect(screen.queryByRole('option', { name: '沙箱内按规则放行' })).toBeNull()
+  expect(screen.getByText(/本机可信执行不会按沙箱规则自动放行/)).toBeVisible()
+})
+
+it.each(['plan', 'evidence'])('preserves an overlong manual %s and explains the host limit before submission', async kind => {
+  const plan = kind === 'plan'
+  const data: CodingHarnessSnapshot = plan ? { ...review('first'), status: 'waiting_permission', revision: undefined,
+    execution: { testCommand: '', baseline: 'base', profiles: [{ kind: 'os_sandbox', available: true, reason: '离线' }] } }
+    : { ...review('first'), manualValidationPlan: '检查输出', acceptance: [] }
+  const api = vi.fn(async (_cmd: CodingHarnessCommand) => data)
+  render(<NativeCodingHarnessPanel codingRunId="first" api={{ codingHarness: api }} />)
+  if (plan) fireEvent.click(await screen.findByRole('checkbox', { name: /事先选择人工验收/ }))
+  const field = await screen.findByLabelText(plan ? '人工验收计划' : '实际人工检查依据')
+  const submit = screen.getByRole('button', { name: plan ? '授权并开始' : '确认人工验收并批准' })
+  const input = '字'.repeat(8001)
+  fireEvent.change(field, { target: { value: input } })
+  expect(field).toHaveValue(input)
+  expect(submit).toBeDisabled()
+  expect(screen.getByRole('alert')).toHaveTextContent('8,000')
+  fireEvent.change(field, { target: { value: input.slice(1) } })
+  expect(submit).toBeEnabled()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(api.mock.calls.every(([cmd]) => cmd.type === 'get')).toBe(true)
+})
 
 it('previews the typed note with the exact revision before a single rejection, keeping it on cancel', async () => {
   const snapshot = review('first')
@@ -486,11 +607,11 @@ it.each([true,false])('authorizes new test discovery with optional offline repla
   fireEvent.click(get()!)
   expect(proof()).not.toBeChecked()
   fireEvent.click(proof()!)
-  fireEvent.click(screen.getByRole('checkbox', {name:/允许本任务沙箱命令联网/}))
+  fireEvent.click(screen.getByRole('radio', {name:'完整网络'}))
   expect(get()).toBeNull()
   expect(proof()).toBeNull()
   expect(sandboxInfo()).toBeNull()
-  fireEvent.click(screen.getByRole('checkbox', {name:/允许本任务沙箱命令联网/}))
+  fireEvent.click(screen.getByRole('radio', {name:'断网'}))
   expect(get()).not.toBeChecked()
   fireEvent.click(get()!)
   expect(proof()).not.toBeChecked()

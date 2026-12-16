@@ -1,12 +1,13 @@
 import type { DiscussionMaterial } from '../app/discussion-reference'
 import { NativeExecutionFacts, NativeOperation } from './NativeExecutionFacts'
+import { NativePreflight } from './NativePreflight'
 import { NativeReviewDesk } from './NativeReviewDesk'
 import { ReviewDialog } from '../components/ReviewDialog'
 import { RegressionOffer, RegressionResult, RegressionProof } from './NativeCodingRegression'
 import { DelegateSummary, DelegateDetails, IndependentReview } from './NativeCodingCollaboration'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { nativePolicyLabel } from '@ai-devflow/shared'
-import type { CodingSandboxNetwork, NativeCodingEscalation, CodingHarnessCommand, CodingHarnessSnapshot, CodingHarnessStatus, CodingHarnessDetail, CodingModelRetryReason, CodingPermissionMode } from '@ai-devflow/shared'
+import { MAX_MANUAL_VALIDATION_LENGTH, nativePolicyLabel } from '@ai-devflow/shared'
+import type { NativeCodingEscalation, CodingHarnessCommand, CodingHarnessSnapshot, CodingHarnessStatus, CodingHarnessDetail, CodingModelRetryReason } from '@ai-devflow/shared'
 import { ipcErrorMessage } from '../app/ipc-error'
 import type { DevFlowDesktopApi } from '../desktop-api'
 import { CodingExperience } from './CodingExperience'
@@ -106,25 +107,12 @@ function TaskPanel({ codingRunId, api, onStatus, onDiscuss }: PanelProps) {
   const draftKey = JSON.stringify([snapshot?.sessionId, snapshot?.objectiveVersion, snapshot?.question?.id, snapshot?.status === 'review' ? snapshot.revision?.digest : undefined])
   const text = draft.key === draftKey ? draft.text : ''
   const setText = (value: string) => setDraft({ key: draftKey, text: value })
-  const [manualMode, setManualMode] = useState(false), [manualPlan, setManualPlan] = useState('')
-  const [includeNewTests, setIncludeNewTests] = useState(false)
-  const [verifyRegression, setVerifyRegression] = useState(false)
   const busy = pending > 0
   // Send only the visible root task's phase. Child panels have no callback.
   const status = snapshot?.status
   useEffect(() => {
     if (status) onStatus?.({ codingRunId, status })
   }, [codingRunId, status, onStatus])
-  const [permissionMode, setPermissionMode] = useState<CodingPermissionMode>('ask')
-  const [profile, setProfile] = useState<'os_sandbox' | 'trusted_local' | 'container'>('os_sandbox'), [network, setNetwork] = useState<CodingSandboxNetwork>('none')
-  const canIncludeNew = !manualMode && profile === 'os_sandbox' && network !== 'enabled' && snapshot?.execution?.canIncludeNewTests
-  useEffect(() => {
-    setIncludeNewTests(false)
-  }, [codingRunId, snapshot?.objectiveVersion, snapshot?.execution?.testCommand, canIncludeNew])
-  const canCompare = canIncludeNew && includeNewTests && network === 'none' && snapshot?.execution?.canVerifyRegression
-  useEffect(() => {
-    setVerifyRegression(false)
-  }, [codingRunId, snapshot?.objectiveVersion, snapshot?.execution?.testCommand, canCompare])
   const accept = useCallback((next: CodingHarnessSnapshot) => setSnapshot(previous => previous?.codingRunId === next.codingRunId && previous.version > next.version ? previous : next), [])
   const refresh = useCallback(async () => {
     if (!api.codingHarness) return
@@ -178,7 +166,7 @@ function TaskPanel({ codingRunId, api, onStatus, onDiscuss }: PanelProps) {
     {snapshot.pauseReason ? <p>{pauseReasons[snapshot.pauseReason] ?? snapshot.pauseReason}</p> : null}
     {pendingRetry ? <p>{retryReasons[pendingRetry.reason]}。约 {Math.ceil(pendingRetry.delayMs / 1000)} 秒后自动重新发送（第 {pendingRetry.number}/{pendingRetry.limit} 次{pendingRetry.retryAfterMs !== undefined ? '，等待时间由模型服务指定' : ''}；重试不计入步数）。</p> : null}
     {snapshot.controlUnavailableReason ? <p role="status">{snapshot.controlUnavailableReason}</p> : null}
-    {snapshot.independentVerification ? <p>{snapshot.independentVerification.status === 'preparing' ? '编码前将先生成并冻结独立验收检查。' : `已冻结 ${snapshot.independentVerification.criteriaCount} 条独立验收检查。自动返修 ${snapshot.independentVerification.repairRounds}/${snapshot.independentVerification.repairLimit ?? 2} 轮。`}{snapshot.independentVerification.lastResult === 'passed' ? '独立验收已通过。' : snapshot.independentVerification.lastResult === 'failed' ? '独立验收未通过。' : snapshot.independentVerification.lastResult === 'invalid' ? '验收检查自身出错，尚不能判断实现是否正确。' : ''}</p> : null}
+    {snapshot.independentVerification && (snapshot.status !== 'waiting_permission' || !!snapshot.permission) ? <p>{snapshot.independentVerification.status === 'preparing' ? '编码前将先生成并冻结独立验收检查。' : `已冻结 ${snapshot.independentVerification.criteriaCount} 条独立验收检查。自动返修 ${snapshot.independentVerification.repairRounds}/${snapshot.independentVerification.repairLimit ?? 2} 轮。`}{snapshot.independentVerification.lastResult === 'passed' ? '独立验收已通过。' : snapshot.independentVerification.lastResult === 'failed' ? '独立验收未通过。' : snapshot.independentVerification.lastResult === 'invalid' ? '验收检查自身出错，尚不能判断实现是否正确。' : ''}</p> : null}
     {snapshot.independentVerification?.baseline && <p>
       {snapshot.independentVerification.baseline.failed
         ? `原始代码预检有 ${snapshot.independentVerification.baseline.failed} 项未通过，另有 ${snapshot.independentVerification.baseline.passed} 项通过。已核对每项的预期结果，仍需验证最终修订。`
@@ -196,51 +184,8 @@ function TaskPanel({ codingRunId, api, onStatus, onDiscuss }: PanelProps) {
       </p>}
       {syntax.repeats > 1 && <p>该文件连续 {syntax.repeats} 次写入都在附近报错，请检查这一行和前后的代码。</p>}
     </div>}
-    {!snapshot.controlUnavailableReason && snapshot.status === 'waiting_permission' && !snapshot.permission ? <div className="coding-permission-card native-preflight">
-      <h4>允许这次任务在候选目录中工作</h4>
-      <p>允许搜索、读取和修改候选文件，运行以下测试和安装计划。最多并行委派 3 个子任务，编码子任务各用独立目录。最终改动另行批准。</p>
-      <p>总上限 {snapshot.execution?.maxTokens ?? '未知'} tokens / ${snapshot.execution?.maxCostUsd ?? '未知'}，包含子任务和上下文压缩。缓存命中的输入不计入 token 上限。</p>
-      {snapshot.independentVerification && !manualMode && <p>
-        自动验收会根据任务生成独立检查，费用计入总额度。批准修订后会执行最终验证。
-        {profile === 'container' && snapshot.independentVerification.offlineNodeChecks
-          ? '本次授权包括先用原始代码的独立副本，在断网容器内预检生成的 Node 检查。'
-          : null}
-        {profile === 'os_sandbox' && network === 'none' && snapshot.independentVerification.sandboxNodeChecks
-          ? '本次授权包括先用原始代码的独立副本，在断网系统沙箱中预检生成的 Node 检查。'
-          : null}
-      </p>}
-      <p>源文件与新增文件将纳入快照。新任务排除 .env、.env.*、.aws、.ssh、credentials、依赖和缓存目录，其他文件仍可能含有敏感信息。</p>
-      <details className="native-id"><summary>基线与输入快照 · {snapshot.execution?.baseline?.slice(0, 12)}</summary>
-        <p>基线 <code>{snapshot.execution?.baseline}</code></p>
-        <p>输入摘要 <code>{snapshot.execution?.inputDigest}</code></p>
-      </details>
-      {snapshot.execution?.dirtyPaths?.length ? <details open><summary>这次一并纳入的现有改动（授权即确认此输入）</summary><pre>{snapshot.execution.dirtyPaths.join('\n')}</pre></details> : null}
-      <label><input type="checkbox" checked={manualMode} onChange={event => setManualMode(event.target.checked)} />本任务没有适用的自动测试，事先选择人工验收</label>
-      {manualMode ? <label>人工验收计划<textarea aria-label="人工验收计划" value={manualPlan} onChange={event => setManualPlan(event.target.value)} /><small>写明检查步骤与预期结果。最终需填写实际检查依据；不会产生自动测试通过记录，工作流的测试门禁仍保留。</small></label> : <pre>{snapshot.execution?.testCommand || '尚无自动测试命令；请选择明确的人工验收计划。'}</pre>}
-      {snapshot.execution?.dependencyCommand ? <p>依赖准备（可能联网并运行安装脚本）：<code>{snapshot.execution.dependencyCommand}</code>。候选和最终验证各自安装。</p> : null}
-      <div className="native-settings"><div><label>命令执行方式 <select value={profile} onChange={event => setProfile(event.target.value as typeof profile)}>
-        {snapshot.execution?.profiles.map(item => <option key={item.kind} value={item.kind} disabled={!item.available}>{item.kind === 'os_sandbox' ? '系统沙箱（默认）' : item.kind === 'trusted_local' ? '本机可信执行' : '受管容器'}</option>)}
-      </select></label>
-      <p>{snapshot.execution?.profiles.find(item => item.kind === profile)?.reason}</p></div>
-      <div><label>额外操作权限 <select value={permissionMode} onChange={event => setPermissionMode(event.target.value as CodingPermissionMode)}><option value="ask">逐条确认</option><option value="sandbox_rules">沙箱内按规则放行</option><option value="unattended">无人值守（需要确认时拒绝）</option></select></label>
-      <p>规则按命令和参数逐项匹配，复合命令需确认。</p></div></div>
-      {profile === 'os_sandbox' && snapshot.execution?.profiles.some(item => item.kind === profile && item.npmRegistry) && <label>
-        <input type="checkbox" checked={network === 'npm_registry'} onChange={event => setNetwork(event.target.checked ? 'npm_registry' : 'none')} />
-        仅允许查询和下载公共 npm 包（包名会发送到 registry.npmjs.org，其他地址仍断网）
-      </label>}
-      {profile === 'os_sandbox' ? <label><input type="checkbox" checked={network === 'enabled'} onChange={event => setNetwork(event.target.checked ? 'enabled' : 'none')} />允许本任务沙箱命令联网（完整网络，默认关闭，含安装脚本和子任务）</label> : null}
-      {canIncludeNew && <label>
-        <input type="checkbox" checked={includeNewTests} onChange={event => setIncludeNewTests(event.target.checked)} />
-        在候选验证中追加本次新建的测试文件（最多 8 个）
-        <small>提交前使用保存的命令运行新测试代码，并要求候选命令通过。最终验收仍会单独运行原测试。</small>
-      </label>}
-      {canCompare && <label>
-        <input type="checkbox" checked={verifyRegression} onChange={event => setVerifyRegression(event.target.checked)} />
-        提交前复现原问题（适用于修复缺陷）
-        <small>每次提交时会额外准备四个断网副本，用报告器核对原有测试和新增测试。需保留原有测试与依赖，至少一项新增断言在原版稳定失败、在候选版通过。会增加执行时间。</small>
-      </label>}
-      <button className="confirm-revision" disabled={busy || !snapshot.execution?.profiles.find(item => item.kind === profile)?.available || (manualMode ? !manualPlan.trim() : !snapshot.execution?.testCommand.trim())} onClick={() => void command({ type: 'authorize', profile, permissionMode, ...(profile === 'os_sandbox' ? { network } : {}), ...(canIncludeNew && includeNewTests ? {includeNewTests: true as const} : {}), ...(canCompare && verifyRegression ? {verifyRegression:true as const} : {}), ...(manualMode ? { manualValidationPlan: manualPlan } : {}) })}>授权并开始</button>
-    </div> : null}
+    {!snapshot.controlUnavailableReason && snapshot.status === 'waiting_permission' && !snapshot.permission &&
+      <NativePreflight snapshot={snapshot} busy={busy} authorize={command} />}
     {!snapshot.controlUnavailableReason && snapshot.permission ? <div className="coding-permission-card native-operation"><NativeOperation permission={snapshot.permission} child={Boolean(snapshot.parent)} />
       <button disabled={busy} onClick={() => void command({ type: 'permission', permissionId: snapshot.permission!.id, decision: 'approved' })}>允许这次操作</button>
       <button disabled={busy} onClick={() => void command({ type: 'permission', permissionId: snapshot.permission!.id, decision: 'approved', scope: 'task' })}>{snapshot.parent ? '本子任务内允许' : '本任务内允许'}</button>
@@ -346,6 +291,7 @@ function RevisionApproval({ snapshot, digest, feedback, busy, command, editor, n
   const complete = snapshot.acceptance?.every(c => confirmedCriteria.includes(c.id)) ?? true
   const identity = { revisionDigest:digest, objectiveVersion:snapshot.objectiveVersion }
   const proof = manualEvidence.trim()
+  const proofTooLong = proof.length > MAX_MANUAL_VALIDATION_LENGTH
   const [override, setOverride] = useState('')
   const offer = snapshot.reviewOffer
   const review = snapshot.peerReview
@@ -382,15 +328,16 @@ function RevisionApproval({ snapshot, digest, feedback, busy, command, editor, n
     </fieldset> : <p>没有结构化验收条目。自动测试以外的业务要求仍需人工验收。</p>}
     {snapshot.manualValidationPlan ? <div>
       <p>事先选定的人工验收计划为 {snapshot.manualValidationPlan}</p>
-      <label>实际人工检查依据<textarea aria-label="实际人工检查依据" value={manualEvidence}
+      <label>实际人工检查依据<textarea aria-label="实际人工检查依据" aria-invalid={proofTooLong} value={manualEvidence}
         onChange={event => setManualEvidence(event.target.value)}/></label>
+      {proofTooLong && <p role="alert">检查依据最多 {MAX_MANUAL_VALIDATION_LENGTH.toLocaleString('en-US')} 字，请精简后批准。</p>}
       <p>请确认已检查这份冻结修订。宿主会核对交付字节，不运行自动测试。</p>
     </div> : null}
     {editor}
     {feedback.length > 8000 && <p role="alert">返修意见最多 8,000 字，请精简。</p>}
     {feedback && <p className="meta">还有待处理的意见。确认退回会把清单和补充说明一起交给 Agent。若想批准，请先移出意见并清空补充说明。</p>}
     <div className="revision-actions">
-      <button className="confirm-revision" disabled={busy || waiting || Boolean(feedback) || (needsReason&&!override.trim()) || !complete || Boolean(snapshot.manualValidationPlan && !proof)}
+      <button className="confirm-revision" disabled={busy || waiting || Boolean(feedback) || (needsReason&&!override.trim()) || !complete || Boolean(snapshot.manualValidationPlan && (!proof || proofTooLong))}
         onClick={() => void command({ type:'approve', ...identity, confirmedCriteria,...(reviewConcern && { reviewOverride: override.trim() }),
           ...(comparisonConcern && { comparisonOverride: override.trim() }),
           ...(snapshot.manualValidationPlan ? { manualValidationEvidence: proof } : {}) })}>
