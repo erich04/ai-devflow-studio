@@ -127,8 +127,32 @@ describe('GateDecisionBar', () => {
     const spies = gateActionSpies()
     render(<GateHarness fixture={fixture} spies={spies} facts={gateFacts()} />)
     fireEvent.click(await waitFor(() => barButton('提交修订，生成 v2（1 项）')))
+    expect(spies.onSubmit).not.toHaveBeenCalled()
+    const review = screen.getByRole('dialog', { name: '确认修订内容' })
+    expect(review).toHaveTextContent('补一条失败提示。')
+    expect(review).toHaveTextContent('需求 v1')
+    fireEvent.click(within(review).getByRole('button', { name: '返回检查' }))
+    expect(spies.onSubmit).not.toHaveBeenCalled()
+    fireEvent.click(barButton('提交修订，生成 v2（1 项）'))
+    fireEvent.click(within(screen.getByRole('dialog', { name: '确认修订内容' })).getByRole('button', { name: '确认提交修订' }))
+    expect(spies.onSubmit).toHaveBeenCalledTimes(1)
     expect(spies.onSubmit).toHaveBeenCalledWith(expect.objectContaining({ itemCount: 1, proposals: [],
       text: '修订清单（共 1 项，针对需求 v1）：\n1. 我添加的：补一条失败提示。', target: expect.objectContaining({ kind: 'requirement', artifactId: fixture.current.id }) }))
+  })
+  it('invalidates an open submission if the selected model changes', async () => {
+    const fixture = await buildF1()
+    storeRevisionLists([await listFor(fixture.current, [{ type: 'addOwn', text: '核对错误状态。' }])])
+    const spies = gateActionSpies()
+    const { rerender } = render(<GateHarness fixture={fixture} spies={spies} facts={gateFacts()} />)
+    fireEvent.click(await waitFor(() => barButton('提交修订，生成 v2（1 项）')))
+    const review = screen.getByRole('dialog', { name: '确认修订内容' })
+    expect(within(review).getByRole('button', { name: '确认提交修订' })).toBeEnabled()
+    rerender(<GateHarness fixture={fixture} spies={spies} facts={gateFacts({
+      generation: { executorLabel: 'Direct Provider', modelLabel: 'other-model', modelSelected: true },
+    })} />)
+    expect(within(review).getByRole('alert')).toHaveTextContent('请返回重新核对')
+    expect(within(review).getByRole('button', { name: '确认提交修订' })).toBeDisabled()
+    expect(spies.onSubmit).not.toHaveBeenCalled()
   })
   it('shows the old-list notice with a link that opens the older version', async () => {
     const f3 = await buildF3()

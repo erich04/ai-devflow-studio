@@ -11,6 +11,7 @@ import { ProposalBody } from './components/ProposalBody'
 import { NewConversationDialog } from './ConversationDialogs'
 import { PendingComposer, ReferenceChips, type PendingDraft } from './PendingComposer'
 import { ConversationDetailsDialog, ConversationTabMenu, type ConversationMenuTarget, type ConversationTabTarget } from './ConversationDetails'
+import { RevisionDockContext, type RevisionDockState } from './components/gate-page/RevisionDock'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, Brain, ChevronDown, History, MessageCircle, MoreHorizontal, PanelRightClose, Pin, Plus, RotateCcw, Square, X } from 'lucide-react'
 import { estimateConversationQuestionCost, type WorkflowRun } from '@ai-devflow/shared'
@@ -35,7 +36,7 @@ export type RevisionLinkFor = (message: ConversationMessage) => RevisionLink
 export type AddedRevisionLink = Extract<RevisionLink, { state: 'added' }>
 export type ReAddRevisionLink = Extract<RevisionLink, { state: 'readd' }>
 
-type DiscussionPaneState = { open: boolean; toggle: () => void; attention: boolean }
+type DiscussionPaneState = { open: boolean; revisions: boolean; toggle: () => void; attention: boolean }
 /** Lets the task title row toggle the project discussion without owning its state (plan §5.4). */
 const DiscussionPaneContext = createContext<DiscussionPaneState | null>(null)
 
@@ -43,7 +44,7 @@ export function DiscussionToggle() {
   const pane = useContext(DiscussionPaneContext)
   if (!pane) return null
   return <button type="button" className="ghost-button discussion-toggle" aria-expanded={pane.open} aria-controls="workbench-discussion" onClick={pane.toggle}>
-    <MessageCircle size={16} aria-hidden="true" />{pane.open ? '收起答疑' : '答疑'}{pane.attention && !pane.open ? <i className="discussion-attention" aria-label="有待回答的讨论" /> : null}
+    <MessageCircle size={16} aria-hidden="true" />{pane.revisions ? '收起修订清单' : pane.open ? '收起答疑' : '答疑'}{pane.attention && !pane.open ? <i className="discussion-attention" aria-label="有待回答的讨论" /> : null}
   </button>
 }
 
@@ -109,6 +110,9 @@ export function WorkbenchWorkspace({ codingSessionId, providerModel = '', buildT
   const tabbar = useRef<HTMLDivElement>(null)
   const lastRequest = useRef(request.serial)
   // Only a validated UI preference is stored, scoped to the project (plan §3).
+  const [revisionDock, setRevisionDock] = useState<RevisionDockState>()
+  const [revisionPanel, setRevisionPanel] = useState<HTMLDivElement | null>(null)
+  const setRevisionExpanded = revisionDock?.setExpanded
   const [discussionPreference, setDiscussionPreference] = useState<'open' | 'closed' | null>(null)
   const [autoOpened, setAutoOpened] = useState(false)
   useEffect(() => {
@@ -118,9 +122,10 @@ export function WorkbenchWorkspace({ codingSessionId, providerModel = '', buildT
     setDiscussionPreference(stored === 'open' || stored === 'closed' ? stored : null)
   }, [projectId])
   const rememberDiscussion = useCallback((next: 'open' | 'closed') => {
+    setRevisionExpanded?.(false)
     setDiscussionPreference(next)
     if (projectId) { try { localStorage.setItem(discussionPreferenceKey(projectId), next) } catch { /* optional UI preference */ } }
-  }, [projectId])
+  }, [projectId, setRevisionExpanded])
   const activate = useCallback((id: string) => {
     setActive(id)
     if (projectId) { try { localStorage.setItem(`devflow-workbench-tab:${projectId}`, id) } catch { /* storage unavailable; durable conversation records are unaffected */ } }
@@ -332,10 +337,19 @@ export function WorkbenchWorkspace({ codingSessionId, providerModel = '', buildT
   // user collapses it, so the column does not vanish under the pointer.
   const hasOpenSessions = visible.length > 0
   useEffect(() => { if (hasOpenSessions) setAutoOpened(true) }, [hasOpenSessions])
-  const discussionOpen = !splitDetails || (discussionPreference ? discussionPreference === 'open' : autoOpened || hasOpenSessions)
+  const revisionsOpen = revisionDock?.expanded ?? false
+  const discussionOpen = !splitDetails || revisionsOpen || (discussionPreference ? discussionPreference === 'open' : autoOpened || hasOpenSessions)
   const discussionAttention = visible.some((item) => item.status === 'awaiting_answer')
-  const conversationPane = <aside id="workbench-discussion" className="workbench-workspace" data-testid="workbench-workspace" aria-label={splitDetails ? '答疑' : '节点详情与对话'} hidden={!discussionOpen}>
-    {splitDetails && <h2 className="workspace-pane-heading">答疑</h2>}
+  const conversationPane = <aside id="workbench-discussion" className="workbench-workspace" data-testid="workbench-workspace" aria-label={revisionsOpen ? '修订清单' : splitDetails ? '答疑' : '节点详情与对话'} hidden={!discussionOpen}>
+    {splitDetails && (revisionDock
+      ? <div className="workspace-mode" role="group" aria-label="侧栏内容">
+        <button type="button" aria-pressed={!revisionsOpen} aria-controls="workspace-chat" onClick={() => rememberDiscussion('open')}>答疑</button>
+        <button type="button" aria-pressed={revisionsOpen} aria-controls="workspace-revisions" onClick={() => revisionDock.setExpanded(true)}>修订清单 <span>{revisionDock.count}</span></button>
+        <button type="button" className="workspace-icon" aria-label={revisionsOpen ? '收起修订清单' : '收起答疑'} onClick={() => rememberDiscussion('closed')}><PanelRightClose size={18} /></button>
+      </div>
+      : <h2 className="workspace-pane-heading">答疑</h2>)}
+    {splitDetails && <div ref={setRevisionPanel} id="workspace-revisions" hidden={!revisionsOpen} />}
+    <div id="workspace-chat" hidden={revisionsOpen}>
     <div className="workspace-tab-strip">
       <div ref={tabbar} className="workspace-tabs" role="tablist" aria-label={splitDetails ? '独立会话' : '节点详情与独立会话'} onKeyDown={(event) => {
         if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return
@@ -369,7 +383,7 @@ export function WorkbenchWorkspace({ codingSessionId, providerModel = '', buildT
       {session && <ConversationUsage key={session.id} session={session} load={api?.workbenchConversation} />}
       <button className="workspace-icon" aria-label="新建对话" title="新建独立对话，可以询问整个项目" disabled={!projectId || !api?.workbenchConversation || creating || Boolean(pendingDraft)} onClick={() => beginCreate()}><Plus size={19} /></button>
       <button className="workspace-icon" aria-label="会话历史" title="会话历史" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}><History size={18} /></button>
-      {splitDetails && <button className="workspace-icon" aria-label="收起答疑" title="收起答疑；会话、草稿与阅读位置都会保留" onClick={() => rememberDiscussion('closed')}><PanelRightClose size={18} /></button>}
+      {splitDetails && !revisionDock && <button className="workspace-icon" aria-label="收起答疑" title="收起答疑；会话、草稿与阅读位置都会保留" onClick={() => rememberDiscussion('closed')}><PanelRightClose size={18} /></button>}
     </div>
     {contextApi?.getContextEngineeringTelemetry && <details className="context-disclosure" onToggle={event => setShowContext(event.currentTarget.open)}>
       <summary>上下文诊断</summary>
@@ -412,10 +426,13 @@ export function WorkbenchWorkspace({ codingSessionId, providerModel = '', buildT
         revisionLinkFor={revisionLinkFor} onOpenRevisionItem={onOpenRevisionItem} onReAddChatItem={onReAddChatItem}
         flashMessageId={flashMessageId?.id} flashSerial={flashMessageId?.serial} />
     </div>}
+    </div>
   </aside>
-  return splitDetails ? <DiscussionPaneContext.Provider value={{ open: discussionOpen, attention: discussionAttention, toggle: () => rememberDiscussion(discussionOpen ? 'closed' : 'open') }}>
+  return splitDetails ? <DiscussionPaneContext.Provider value={{ open: discussionOpen, revisions: revisionsOpen, attention: discussionAttention, toggle: () => rememberDiscussion(discussionOpen ? 'closed' : 'open') }}>
     <div className={`workspace-split ${discussionOpen ? 'is-discussion-open' : 'is-discussion-collapsed'}`}>
-      <section ref={reader} id="workbench-node-reader" className="node-reader" tabIndex={-1} aria-label="当前查看的节点详情">{children}</section>
+      <section ref={reader} id="workbench-node-reader" className="node-reader" tabIndex={-1} aria-label="当前查看的节点详情">
+        <RevisionDockContext.Provider value={{ target: revisionPanel, register: setRevisionDock }}>{children}</RevisionDockContext.Provider>
+      </section>
       {discussionOpen && <WorkbenchSplitter initialWidth={480} />}
       {conversationPane}
     </div>
