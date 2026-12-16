@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest'
+import { acceptanceTraceFixture } from '@ai-devflow/shared/fixtures'
 import { sha256Text } from '@ai-devflow/shared'
-import { acceptanceLinkFixture as fixture } from './acceptance-links.fixture'
+import { acceptanceLinkFixture } from './acceptance-links.fixture'
 import { resolveLinkSource, readChecks, serializeChecks, reviewDraft } from './acceptance-links'
 
 it('only anchors the exact archived patch, separating removed lines from added lines', async () => {
-  const { source, input, diff } = await fixture()
+  const { source, input, diff } = await acceptanceLinkFixture(await acceptanceTraceFixture())
   expect(source.files[0]).toMatchObject({ path: 'colors.js', lines: [
     { side: 'old', line: 7, text: 'set("blue")' }, { side: 'new', line: 7, text: 'set("green")' },
   ] })
@@ -25,7 +26,7 @@ it('only anchors the exact archived patch, separating removed lines from added l
 })
 
 it('isolates personal checks by author, approved version and commit and stores no patch, paths or identity', async () => {
-  const { input, source } = await fixture()
+  const { input, source } = await acceptanceLinkFixture(await acceptanceTraceFixture())
   const data = { 'AC-1': { verdict: 'issue' as const, anchors: [{ file: 0, side: 'new' as const, line: 7 }] } }
   const raw = serializeChecks(source, input.approval, data)
   expect(raw).not.toMatch(/set\(|colors\.js|Green|user-a|https:/u)
@@ -48,7 +49,7 @@ it('isolates personal checks by author, approved version and commit and stores n
 })
 
 it('never offers positions for a binary, incomplete, unbounded or ambiguous hunk', async () => {
-  const { input, diff } = await fixture()
+  const { input, diff } = await acceptanceLinkFixture(await acceptanceTraceFixture())
   for (const contents of [
     'Binary files a/colors.js and b/colors.js differ',
     '@@ -1,2 +1,2 @@\n-old\n+new',

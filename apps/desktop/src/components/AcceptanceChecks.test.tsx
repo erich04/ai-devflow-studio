@@ -1,3 +1,4 @@
+import { acceptanceTraceFixture } from '@ai-devflow/shared/fixtures'
 import { sha256Text } from '@ai-devflow/shared'
 import { render, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -10,7 +11,7 @@ afterEach(() => {
 })
 
 it('links selected changes to a criterion, recovers the personal check, and carries confirmed issues to a new draft only', async () => {
-  const { input, source } = await acceptanceLinkFixture()
+  const { input, source } = await acceptanceLinkFixture(await acceptanceTraceFixture())
   const onRepair = vi.fn()
   const props = { approval: input.approval, published: true, evidence: input.evidence, freshness: {}, links: input, onRepair }
   const { unmount } = render(<AcceptanceSummary {...props} />)
@@ -44,7 +45,7 @@ it('links selected changes to a criterion, recovers the personal check, and carr
 })
 
 it('does not invent line links or automated passes when the exact code is unavailable', async () => {
-  const { input } = await acceptanceLinkFixture()
+  const { input } = await acceptanceLinkFixture(await acceptanceTraceFixture())
   const onRepair = vi.fn()
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw Error('Unavailable') })
   render(<AcceptanceSummary approval={input.approval} published evidence={input.evidence}
@@ -65,7 +66,7 @@ it('does not invent line links or automated passes when the exact code is unavai
 })
 
 it('keeps another window’s verdict if the same criterion changed while open', async () => {
-  const { input, source } = await acceptanceLinkFixture()
+  const { input, source } = await acceptanceLinkFixture(await acceptanceTraceFixture())
   render(<AcceptanceSummary approval={input.approval} published evidence={input.evidence}
     freshness={{}} links={input} />)
   fireEvent.click(await screen.findByRole('button', { name: '核对 AC-1 的实现' }))
@@ -82,7 +83,7 @@ it('keeps another window’s verdict if the same criterion changed while open', 
 })
 
 it('finds a line across pages, reopens it and removes the last stored personal mark', async () => {
-  const { input, diff } = await acceptanceLinkFixture()
+  const { input, diff } = await acceptanceLinkFixture(await acceptanceTraceFixture())
   const patch = 'diff --git a/colors.js b/colors.js\n@@ -0,0 +1,93 @@\n' +
     Array.from({ length: 93 }, (_, n) => '+added_' + (n + 1)).join('\n') + '\n'
   const sourceDigest = await sha256Text(patch)

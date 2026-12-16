@@ -1,11 +1,11 @@
-import { acceptanceTraceFixture } from '@ai-devflow/shared/fixtures'
 import {
-  resolveApprovedCriteria, sanitizeCodingDiffArtifact, sha256Text, type GitHubDeliveryIntent,
+  resolveApprovedCriteria, sanitizeCodingDiffArtifact, sha256Text, type Artifact, type GitHubDeliveryIntent, type TestEvidence, type WorkflowRun,
 } from '@ai-devflow/shared'
 import { resolveLinkSource } from './acceptance-links'
 
-export async function acceptanceLinkFixture() {
-  const { run, artifacts, evidence } = await acceptanceTraceFixture()
+export async function acceptanceLinkFixture({ run, artifacts, evidence }: {
+  run: WorkflowRun; artifacts: Artifact[]; evidence: TestEvidence
+}) {
   const approval = (await resolveApprovedCriteria(run, artifacts))!
   const sha = 'a'.repeat(40)
   run.pullRequestUrl = 'https://github.com/demo/colors/pull/42'
