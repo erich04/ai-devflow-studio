@@ -85,6 +85,7 @@ export async function baselineCallWarning(
   readable: (file: string) => void,
   changed: string[],
   savedControls: readonly string[] = [],
+  runner: 'node' | 'vitest' = 'node',
 ) {
   const tests = changed.filter((p) => isCodingTestInput(p) && /\.[cm]?[jt]sx?$/u.test(p))
   if (!tests.length) return
@@ -154,7 +155,7 @@ export async function baselineCallWarning(
       if (!localPath(specifier)) origins.set(symbol, undefined)
     }
   }
-  // The saved Node plan selects at most eight new files. Give existing
+  // The saved plan selects at most eight new files. Give existing
   // direct-import warnings first use of the shared file and byte limits.
   const pending: { file: string; use: ImportedUse }[] = []
   const additions = tests.filter((p) => !before.has(p))
@@ -188,7 +189,7 @@ export async function baselineCallWarning(
     if (added(test) || !before.has(test)) continue
     const source = await parse(test).catch(() => undefined)
     if (!source) continue
-    for (const { localModule, symbol, line } of namedCalls(source, 'compared').direct) {
+    for (const { localModule, symbol, line } of namedCalls(source, runner).direct) {
       if (!localPath(localModule)) continue
       const path = resolveFile(after, test, localModule, 'unique')
       if (!path || resolveFile(before, test, localModule, 'unique') !== path) continue

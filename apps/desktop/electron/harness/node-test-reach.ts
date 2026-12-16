@@ -10,10 +10,15 @@ import { literalNodeImports } from './node-evidence'
 import { checks, completed, row } from './public-checks'
 
 export function safeNodeModule(path: string) {
+  return safeReviewModule(path, 'node')
+}
+
+function safeReviewModule(path: string, runner: 'node' | 'vitest') {
   return (
     path.length <= 220 &&
-    /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.[cm]?[jt]s$/u.test(path) &&
-    !/\.d\.[cm]?ts$/iu.test(path) &&
+    /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:[cm]?[jt]s|[jt]sx)$/u.test(path) &&
+    (runner === 'vitest' || !path.endsWith('x')) &&
+    !/\.d\.[cm]?tsx?$/iu.test(path) &&
     !privateCodingPath.test(path) &&
     !redactSensitiveText(path).redacted
   )
@@ -65,7 +70,19 @@ export async function reviewNodeTests(
     return
   const saved = session.binding.testPlan
   const selection = testSelection(saved.args[1] ?? '')
-  if (selection?.runner !== 'node') return
+  if (!selection) return
+  const { runner } = selection
+  if (runner !== 'node' && runner !== 'vitest') return
+  if (
+    runner === 'vitest' &&
+    (!session.binding.verifyRegression ||
+      saved.profile.kind !== 'os_sandbox' ||
+      saved.profile.network !== 'none' ||
+      plan.profile.kind !== 'os_sandbox' ||
+      plan.profile.network !== 'none')
+  )
+    return
+  const safe = (path: string) => safeReviewModule(path, runner)
   const edited = new Set<string>()
   for (const edit of completed(session)) {
     const result = row(edit.result)
@@ -79,10 +96,10 @@ export async function reviewNodeTests(
       !Array.isArray(result?.changedPaths)
     )
       continue
-    for (const path of result.changedPaths) if (typeof path === 'string' && safeNodeModule(path)) edited.add(path)
+    for (const path of result.changedPaths) if (typeof path === 'string' && safe(path)) edited.add(path)
   }
   const selected = session.binding.verifyRegression ? plan.candidateTests.filter((path) => edited.has(path)) : []
-  if (!edited.size) return
+  if (!edited.size || (runner === 'vitest' && !selected.length)) return
   try {
     const expected = extendedTestPlan(saved, workspace.identity.base.files, tree.files)
     if (
@@ -103,7 +120,12 @@ export async function reviewNodeTests(
       readable(file.path)
       return workspace.readManifestEntry(file)
     }
-    const graph = changed.length > 1 ? await literalNodeImports(plan.candidateTests, visible, read) : undefined
+    // Vitest can redirect imports through Vite plugins. Do not infer
+    // untouched callers from its literal imports.
+    const graph =
+      runner === 'node' && changed.length > 1
+        ? await literalNodeImports(plan.candidateTests, visible, read)
+        : undefined
     const gaps = graph ? changed.filter((name) => !graph.has(name)).slice(0, 4) : []
     // Tests may have been written before the helper. Recheck the selected
     // files against this revision, including when graph traversal abstains.
@@ -117,11 +139,12 @@ export async function reviewNodeTests(
           },
           (path) => {
             readable(path)
-            if (!safeNodeModule(path) || (base.get(path) !== visible.get(path)?.hash && !edited.has(path)))
+            if (!safe(path) || (base.get(path) !== visible.get(path)?.hash && !edited.has(path)))
               throw Error('Unobserved change')
           },
           selected,
-          selection.files.filter(safeNodeModule),
+          selection.files.filter(safe),
+          runner,
         ).catch(() => undefined)
       : undefined
     if (!gaps.length && !baselineCalls) return

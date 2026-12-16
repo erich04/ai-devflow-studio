@@ -50,16 +50,13 @@ function assertionInput(call: ts.CallExpression, bindings: ReturnType<typeof ass
     owner = callee.expression.text
   else return
   const [actual, expected] = call.arguments
-  if (
-    !actual ||
-    !expected ||
-    ts.isSpreadElement(expected) ||
-    !ts.isCallExpression(actual) ||
-    actual.questionDotToken ||
-    !ts.isIdentifier(actual.expression)
-  )
-    return
-  return { owner, node: actual.expression }
+  if (!expected || ts.isSpreadElement(expected)) return
+  return comparedCall(actual, owner)
+}
+
+function comparedCall(actual: ts.Expression | undefined, owner: string) {
+  if (actual && ts.isCallExpression(actual) && !actual.questionDotToken && ts.isIdentifier(actual.expression))
+    return { owner, node: actual.expression }
 }
 
 function declaredName(n: ts.Node) {
@@ -76,18 +73,79 @@ function declaredName(n: ts.Node) {
     return n.name.text
 }
 
+// Identify only the inner calls of explicit Vitest equality chains. Both the
+// proposal heuristic and the public hint use these exact syntax nodes. No
+// global matcher, local replacement or optional call provides this signal.
+export function vitestComparisons(source: ts.SourceFile, publicExamples = false) {
+  const bindings = new Set<string>()
+  for (const statement of source.statements) {
+    if (
+      !ts.isImportDeclaration(statement) ||
+      !ts.isStringLiteral(statement.moduleSpecifier) ||
+      statement.moduleSpecifier.text !== 'vitest' ||
+      statement.importClause?.isTypeOnly
+    )
+      continue
+    const names = statement.importClause?.namedBindings
+    if (!names || !ts.isNamedImports(names)) continue
+    for (const item of names.elements) {
+      if (!item.isTypeOnly && (item.propertyName ?? item.name).text === 'expect') bindings.add(item.name.text)
+    }
+  }
+  const comparisons = new Set<ts.CallExpression>()
+  if (!bindings.size) return comparisons
+  const candidates = new Map<ts.CallExpression, string>()
+  const pending: ts.Node[] = [source]
+  while (pending.length) {
+    const node = pending.pop()!
+    const name = declaredName(node)
+    if (name) bindings.delete(name)
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression
+      // A mocked module can exercise an unrelated replacement. Keep the
+      // warning alone when the saved test includes an explicit mock.
+      if (publicExamples && /^(?:mock|doMock|spyOn)$/u.test(method.name.text)) return comparisons
+      if (/^(?:skip|todo|fails)$/u.test(method.name.text)) continue
+      const call = method.expression
+      if (
+        !node.questionDotToken &&
+        !method.questionDotToken &&
+        /^(?:toBe|toEqual|toStrictEqual)$/u.test(method.name.text) &&
+        node.arguments.length === 1 &&
+        !ts.isSpreadElement(node.arguments[0]!) &&
+        ts.isCallExpression(call) &&
+        !call.questionDotToken &&
+        ts.isIdentifier(call.expression) &&
+        call.arguments.length === 1 &&
+        !ts.isSpreadElement(call.arguments[0]!)
+      )
+        candidates.set(call, call.expression.text)
+    }
+    ts.forEachChild(node, (child) => {
+      pending.push(child)
+    })
+  }
+  for (const [call, owner] of candidates) if (bindings.has(owner)) comparisons.add(call)
+  return comparisons
+}
+
 // Match an actual call through an imported binding. A local with the same
 // name anywhere in this small file is enough to abstain from the hint.
-export function namedCalls(source: ts.SourceFile, mode: 'all' | 'compared' = 'all') {
-  const bindings = mode === 'compared' ? assertionBindings(source) : undefined
+export function namedCalls(source: ts.SourceFile, mode: 'all' | 'node' | 'vitest' = 'all') {
+  const bindings = mode === 'node' ? assertionBindings(source) : undefined
+  const comparisons = mode === 'vitest' ? vitestComparisons(source, true) : undefined
   const called = new Map<string, { node: ts.Identifier; owner?: string }>(),
     shadowed = new Set<string>()
   const members = new Map<string, Set<string>>()
   function visit(n: ts.Node) {
     if (ts.isCallExpression(n) && !n.questionDotToken) {
       const callee = n.expression
-      if (bindings) {
-        const input = assertionInput(n, bindings)
+      if (bindings || comparisons) {
+        const input = bindings
+          ? assertionInput(n, bindings)
+          : comparisons?.has(n) && ts.isIdentifier(callee)
+            ? comparedCall(n.arguments[0], callee.text)
+            : undefined
         if (input && !called.has(input.node.text)) called.set(input.node.text, input)
       } else if (ts.isIdentifier(callee)) called.set(callee.text, { node: callee })
       else if (
