@@ -248,6 +248,7 @@ export const ipcChannels = {
   saveProjectTestCommand: 'devflow:local-project:save-test-command',
   inspectTestEnvironment: 'devflow:local-project:test-environment:get',
   validateTestCommand: 'devflow:local-project:validate-test-command',
+  draftAcceptanceCases: 'devflow:local-tests:draft-acceptance',
   getTestEvidenceFreshness: 'devflow:test-evidence:freshness:get',
   runProjectTests: 'devflow:local-tests:run',
   loadEnforcementPolicy: 'devflow:enforcement:policy:load',
@@ -771,6 +772,7 @@ export type DevFlowDesktopApi = BuildTestDesktopApi & ContextEngineeringApi & {
   saveProjectTestCommand: (input: SaveProjectTestCommandInput) => Promise<LocalProject>
   inspectTestEnvironment: (input: ProjectGitStatusInput) => Promise<TestEnvironmentPreview>
   validateTestCommand: (input: ValidateTestCommandInput) => Promise<CommandSafetyResult>
+  draftAcceptanceCases: import('./acceptance-draft-service').DraftAcceptanceCases
   getTestEvidenceFreshness: (input: TestEvidenceFreshnessInput) => Promise<import('@ai-devflow/shared').TestEvidenceFreshness[]>
   runProjectTests: (input: RunProjectTestsInput) => Promise<RunProjectTestsResult>
   loadEnforcementPolicy: (input: LoadEnforcementPolicyInput) => Promise<PolicySnapshot>

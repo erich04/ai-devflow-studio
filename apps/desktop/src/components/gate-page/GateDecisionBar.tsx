@@ -72,7 +72,7 @@ export function GateDecisionBar() {
         </div> : null}
       </div>
       {bar.buttons.length || bar.stop ? <div className="gate-bar-buttons">
-        {bar.buttons.map((item) => <button key={item.id} type="button" className={`${item.primary ? 'primary-button' : 'ghost-button'}${item.danger ? ' danger-button' : ''}`} disabled={!item.enabled}
+        {bar.buttons.map((item) => <button key={item.id} type="button" data-decision-action={item.id} className={`${item.primary ? 'primary-button' : 'ghost-button'}${item.danger ? ' danger-button' : ''}`} disabled={!item.enabled}
           {...(item.disabledReason ? { title: item.disabledReason, 'aria-description': item.disabledReason } : {})}
           {...(item.confirmBefore && scope.armed === item.id ? { 'aria-pressed': true } : {})}
           onClick={() => click(item)}>{item.label}</button>)}

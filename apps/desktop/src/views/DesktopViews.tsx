@@ -1369,7 +1369,7 @@ export function Inspector({
   const acceptanceCoverage = selectedRun && selectedRun.nodes.some(n =>
     n.stage === 'clarify' && n.kind === 'gate' && n.status === 'success') ? (
       <AcceptanceCoverage run={selectedRun} artifacts={workflowArtifacts} tests={testEvidence}
-        onOpenEvidence={onSelectWorkflowNode}
+        onDiscuss={onDiscussMaterial} onOpenEvidence={onSelectWorkflowNode}
         freshness={testEvidenceFreshness} refresh={refreshTestEvidence} delivery={selectedGitHubDeliveryIntent} build={latestCodingRun} />
     ) : null
   const renderTestEvidence = () => {
@@ -1829,8 +1829,11 @@ export function Inspector({
           <GateDecisionBar />
           {tabBar}
           <div className="inspector-document-scroll" id="workspace-content" data-testid="workspace-tabpanel" role="tabpanel" ref={tabPanelRef} aria-labelledby={`workspace-tab-${viewModel.tabs.indexOf(viewModel.activeTab)}`}>
-            {currentWork ? <BuildTestWorkspace material={view.material} reading={documentId || undefined} openVersion={openVersion} showCurrent={showCurrent} /> : viewModel.activeTab.tabId === MATERIALS_TAB ? <>
+            {acceptanceCoverage && <div data-criteria-panel hidden={viewModel.activeTab.tabId !== MATERIALS_TAB && !(currentWork && selectedNode.stage === 'test' && !documentId)}>
               {acceptanceCoverage}
+            </div>}
+            {currentWork ? <BuildTestWorkspace material={view.material} reading={documentId || undefined} openVersion={openVersion} showCurrent={showCurrent}
+              hasCases={!!acceptanceCoverage} onBuild={selectedNode.stage === 'test' ? () => onSelectWorkflowNode(buildTest.facts!.buildNode.id) : undefined} /> : viewModel.activeTab.tabId === MATERIALS_TAB ? <>
               <section><h3>改动与测试报告</h3><ul>{view.material.list.map(item => <li key={item.id}><button type="button" className="text-button" onClick={() => openVersion(item.id)}>{item.text}</button></li>)}</ul></section>
               {renderArtifacts()}
             </> : <>{renderTrace()}{latestCodingRun ? <CodingSessionPermissions codingRunId={latestCodingRun.id} status={latestCodingRun.status} /> : null}{renderCodingWorkspace()}</>}

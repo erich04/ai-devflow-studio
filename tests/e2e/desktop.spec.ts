@@ -3,9 +3,9 @@ import { acceptanceTraceFixture } from '../../packages/shared/src/acceptance-tra
 
 async function installDesktopApi(
   page: import('@playwright/test').Page,
-  scenario: 'empty' | 'configured' | 'coding-permission' | 'coding-lifecycle' | 'clarification-revision' | 'agent-ux-unpaired' | 'agent-ux-paired' | 'acceptance-coverage' | 'acceptance-handoff' = 'empty',
+  scenario: 'empty' | 'configured' | 'coding-permission' | 'coding-lifecycle' | 'clarification-revision' | 'agent-ux-unpaired' | 'agent-ux-paired' | 'acceptance-coverage' | 'acceptance-failure' | 'acceptance-handoff' = 'empty',
 ) {
-  const coverage = scenario === 'acceptance-coverage' || scenario === 'acceptance-handoff' ? await acceptanceTraceFixture() : null
+  const coverage = scenario.startsWith('acceptance-') ? await acceptanceTraceFixture() : null
   if (coverage) {
     const { run, evidence } = coverage
     run.projectId = evidence.projectId = 'local-project-1'
@@ -16,6 +16,15 @@ async function installDesktopApi(
       if (['clarify', 'design', 'build'].includes(node.stage)) node.status = 'success'
       if (node.id === evidence.nodeId) node.status = 'running'
     }
+  }
+  if (coverage && scenario === 'acceptance-failure') {
+    const { evidence } = coverage
+    evidence.status = 'failed'
+    evidence.exitCode = 1
+    evidence.summary = 'One failed'
+    evidence.stderr = 'AssertionError: unexpected label\n+ actual - expected\n+ Blue\n- Green\n'
+    evidence.execution!.acceptance!.status = 'failed'
+    evidence.execution!.acceptance!.cases[0]!.candidate = 'failed'
   }
   const handoffs = []
   if (scenario === 'acceptance-handoff' && coverage) {
@@ -2305,6 +2314,41 @@ test.describe('AI DevFlow desktop workbench', () => {
     })
   })
 
+  test('routes an independent test failure without starting a repair or silently changing evidence', async ({ page }, testInfo) => {
+    await installDesktopApi(page, 'acceptance-failure')
+    await page.setViewportSize({ width: 1120, height: 760 })
+    await page.goto('/')
+    const open = page.getByRole('button', { name: '分析这次失败' })
+    await open.click({ timeout: 5500 })
+    const dialog = page.getByRole('dialog', { name: '分析这次失败' })
+    await expect(dialog).toContainText('+ Blue')
+    await expect(dialog).toContainText('- Green')
+    await expect(dialog.getByText('查看修复改动')).toHaveCount(0)
+    await dialog.getByRole('button', { name: '对照标准与用例' }).click()
+    const checklist = page.getByTestId('acceptance-coverage')
+    await expect(checklist.getByText('用例未通过')).toBeVisible()
+    await expect(checklist.getByText('整轮未通过')).toBeVisible()
+    await expect(checklist.getByText('未完整通过')).toBeVisible()
+    await expect(checklist.getByText(/即使部分用例已通过/)).toBeVisible()
+    await checklist.getByRole('button', { name: '为 AC-1 起草用例' }).click()
+    await page.getByLabel('操作步骤或输入').fill('colors --desktop')
+    await page.getByRole('button', { name: '加入用例草稿' }).click()
+    await inspectorTab(page, '材料与版本').click()
+    await expect(checklist.getByText(/colors --desktop/)).toBeVisible()
+    await inspectorTab(page, '当前工作').click()
+    await expect(checklist.getByText('用例未通过')).toBeVisible()
+    await checklist.locator('summary').first().click()
+    await open.click()
+    await page.screenshot({ path: testInfo.outputPath('case-independent.png') })
+    await dialog.getByRole('button', { name: '查看完整日志' }).click()
+    await expect(page.locator('.test-full-log summary').first()).toBeFocused()
+    await expect(page.locator('.test-full-log code').first()).toHaveText('npm test')
+    await open.click()
+    await dialog.getByRole('button', { name: '回看开发记录' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(open).toHaveCount(0)
+  })
+
   test('traces a delivered CLI through handoff and uncovered requirements without a preview', async ({ page }, testInfo) => {
     await installDesktopApi(page, 'acceptance-handoff')
     await page.goto('/')
@@ -2343,6 +2387,19 @@ test.describe('AI DevFlow desktop workbench', () => {
     await page.mouse.move(0, 0)
     await page.setViewportSize({ width: 1360, height: 1050 })
     await panel.screenshot({ path: testInfo.outputPath('acceptance-coverage.png') })
+    await panel.getByRole('button', { name: '为 AC-3 起草用例' }).click()
+    const form = page.getByRole('dialog', { name: /AC-3.*用例草稿/ })
+    await form.getByLabel('操作步骤或输入').fill('在深色背景上打开项目并检查标题。')
+    await form.getByLabel('预期结果').fill('标题可读，颜色不依赖鼠标悬浮状态。')
+    await form.getByLabel('未覆盖的情况').fill('不含高对比度主题。')
+    await page.screenshot({ path: testInfo.outputPath('case-form.png') })
+    await form.getByRole('button', { name: '加入用例草稿' }).click()
+    const cases = panel.getByRole('region', { name: '本页用例草稿' })
+    await expect(cases).toContainText('不含高对比度主题。')
+    await expect(panel).toContainText('2/3 条有用例通过')
+    const file = page.waitForEvent('download')
+    await cases.getByRole('link', { name: '下载用例清单' }).click()
+    expect((await file).suggestedFilename()).toBe('test-cases-v2.md')
     await panel.getByText('起草 Node 命令行用例').click()
     await panel.getByLabel('入口文件').fill('color.cjs')
     await panel.getByLabel('输入输出约定').fill('Report one color per line.')
@@ -2353,6 +2410,9 @@ test.describe('AI DevFlow desktop workbench', () => {
     await panel.getByLabel('AC-1.2 参数').fill('["mac"]')
     await panel.getByLabel('AC-1.2 预期输出').fill('Green')
     await panel.getByRole('button', { name: '生成测试简报' }).click()
+    await expect(panel.getByLabel('brief.json')).toBeHidden()
+    await expect(panel.getByText(/corepack pnpm delivery:tests/)).toBeHidden()
+    await panel.getByText('导出格式与命令行用法').click()
     expect(JSON.parse(await panel.getByLabel('brief.json').inputValue()).criteria).toEqual([{
       id: 'AC-1', requirement: 'Return Green on desktop.', kind: 'change',
       examples: [{ argv: ['desktop'], after: 'Green\n' }, { argv: ['mac'], after: 'Green\n' }],
@@ -2386,6 +2446,8 @@ test.describe('AI DevFlow desktop workbench', () => {
     expect(JSON.parse(await panel.getByLabel('brief.json').inputValue()).criteria).toEqual([{
       id:'AC-1', requirement:'Return Green on desktop.', kind:'change', requiredArgv:[['desktop'], ['mac']],
     }])
+    await expect(panel.getByText(/--deepseek/)).toBeHidden()
+    await panel.getByText('导出格式与命令行用法').click()
     await expect(panel.getByText(/--deepseek/)).toBeVisible()
     await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     await panel.locator('fieldset').first().screenshot({ path:testInfo.outputPath('acceptance-suggest.png') })

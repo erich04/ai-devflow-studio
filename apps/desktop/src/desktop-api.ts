@@ -317,6 +317,7 @@ export type DevFlowDesktopApi = Partial<ContextEngineeringApi> & Partial<BuildTe
   selectLocalProject: () => Promise<LocalProject | null>
   getProjectGitStatus: (input: ProjectGitStatusInput) => Promise<ProjectGitStatus>
   /** Whether each passed test result of the run still applies to the current code (hardening H3). */
+  draftAcceptanceCases?: import('../electron/acceptance-draft-service').DraftAcceptanceCases
   getTestEvidenceFreshness?: (input: { runId: string }) => Promise<import('@ai-devflow/shared').TestEvidenceFreshness[]>
   watchProjectGitStatus: (input: ProjectGitStatusInput) => Promise<ProjectGitStatus>
   unwatchProjectGitStatus: (input: ProjectGitStatusInput) => Promise<void>

@@ -75,3 +75,13 @@
   .acceptance-brief fieldset { grid-template-columns: minmax(0, 1fr) auto; }
   .acceptance-brief fieldset > :is(p, .acceptance-example, .text-button) { grid-column: 1 / -1; }
 }
+
+.acceptance-coverage .add-case { padding: 4px 0; font-size: var(--font-size-xs); }
+.acceptance-coverage .case-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.acceptance-coverage .case-drafts { padding: 12px; border-radius: 8px; background: var(--surface-2); }
+.acceptance-coverage .case-drafts .ghost-button { text-decoration: none; }
+.acceptance-coverage .case-drafts ol { margin-bottom: 0; }
+.acceptance-coverage .case-drafts li p { margin-block: 5px; }
+.acceptance-coverage .draft-output { padding: 12px; border: 1px solid var(--border); background: var(--surface); border-radius: 6px; }
+.acceptance-coverage .draft-output code, .acceptance-coverage .case-drafts code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workflow-confirm-body select { font: inherit; color: var(--text); background: var(--surface); padding: 5px 8px; margin-left: 8px; border: 1px solid var(--border); border-radius: 6px; }
