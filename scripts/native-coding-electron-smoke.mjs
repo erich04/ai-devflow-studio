@@ -644,6 +644,10 @@ try {
       await mkdir(output, { recursive: true })
       await page.setViewportSize({ width, height })
       await page.getByRole('region', { name: 'Native 编码任务', exact: true }).first().evaluate(element => element.scrollIntoView({ block: 'start' }))
+      if (name === 'authorization-compact' && process.platform === 'darwin' && nativeMode === 'agent' && !manualAcceptance && !syntaxRepair) {
+        // A click would scroll the nested inspector and mask a hidden first action.
+        await expect(page.getByRole('button', { name: '授权并开始', exact: true })).toBeInViewport({ ratio: 0.99 })
+      }
       await page.screenshot({ path: path.join(output, (manualAcceptance ? 'manual' : nativeMode) + '-' + name + '.png'), fullPage: true })
     }
     await page.getByRole('button', { name: '授权并开始', exact: true }).waitFor({ timeout: 15000 })

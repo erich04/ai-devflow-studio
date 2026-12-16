@@ -236,8 +236,14 @@ function review(codingRunId: string, objectiveVersion = 1): CodingHarnessSnapsho
     acceptance:[{id:'C',text:'Verify change ' + objectiveVersion,sourceRef:'gate',resolution:'unresolved'}]}
 }
 
+function beforeExecution(): CodingHarnessSnapshot {
+  const data = review('first')
+  delete data.revision
+  return { ...data, status: 'waiting_permission' }
+}
+
 it('does not promise sandbox allow rules when running without isolation', async () => {
-  const data: CodingHarnessSnapshot = { ...review('first'), status: 'waiting_permission', revision: undefined,
+  const data: CodingHarnessSnapshot = { ...beforeExecution(),
     execution: { testCommand: 'node test.js', baseline: 'base', profiles: [
       { kind: 'os_sandbox', available: true, reason: '离线' }, { kind: 'trusted_local', available: true, reason: '使用本机权限' },
     ] } }
@@ -253,7 +259,7 @@ it('does not promise sandbox allow rules when running without isolation', async 
 
 it.each(['plan', 'evidence'])('preserves an overlong manual %s and explains the host limit before submission', async kind => {
   const plan = kind === 'plan'
-  const data: CodingHarnessSnapshot = plan ? { ...review('first'), status: 'waiting_permission', revision: undefined,
+  const data: CodingHarnessSnapshot = plan ? { ...beforeExecution(),
     execution: { testCommand: '', baseline: 'base', profiles: [{ kind: 'os_sandbox', available: true, reason: '离线' }] } }
     : { ...review('first'), manualValidationPlan: '检查输出', acceptance: [] }
   const api = vi.fn(async (_cmd: CodingHarnessCommand) => data)
