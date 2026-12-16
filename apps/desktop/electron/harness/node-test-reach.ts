@@ -64,7 +64,8 @@ export async function reviewNodeTests(
   )
     return
   const saved = session.binding.testPlan
-  if (testSelection(saved.args[1] ?? '')?.runner !== 'node') return
+  const selection = testSelection(saved.args[1] ?? '')
+  if (selection?.runner !== 'node') return
   const edited = new Set<string>()
   for (const edit of completed(session)) {
     const result = row(edit.result)
@@ -120,6 +121,7 @@ export async function reviewNodeTests(
               throw Error('Unobserved change')
           },
           selected,
+          selection.files.filter(safeNodeModule),
         ).catch(() => undefined)
       : undefined
     if (!gaps.length && !baselineCalls) return

@@ -1,0 +1,162 @@
+{
+  "date": "2026-12-15",
+  "scope": "Offline. No new model requests or delivery claims.",
+  "previous": "da4e7b8c9077f0d2ed41d84ece93a469bc3dad1a",
+  "current": "c43ce712f08dab2cf8c1acbc0636a9a59e3c7136",
+  "paidCalls": 0,
+  "publicTestSha256": "cf3259cb7dabd7a19f14f88e215b630a1cfba20d5058acb62e705ce29881a0fe",
+  "comparison": [
+    {
+      "trial": "PA",
+      "addedTestSha256": "f11116bff609ce7ade8ba1c60af17ffd0768c668c55d076b57cd254bfe24f0ef",
+      "revision": "d171c6d99d513d089b40080a6cf00f32449cfc80bb35f821c5588347b13e66c3",
+      "previous": {
+        "permittedPaths": 4,
+        "warningBytes": 303,
+        "examples": []
+      },
+      "current": {
+        "permittedPaths": 5,
+        "warningBytes": 561,
+        "examples": [
+          {
+            "line": 6,
+            "symbol": "keep"
+          }
+        ]
+      },
+      "next": "add_regression",
+      "deferred": "add_regression",
+      "changedSelection": "verify",
+      "deniedExamples": 0,
+      "noAdviceWithoutRegression": true,
+      "originalStoreAndLedgerUnchanged": true
+    },
+    {
+      "trial": "PB",
+      "addedTestSha256": "1ef261d0058e42ad814cdf0897c1459e3b2c7b856b386af12f6151f20baa80a4",
+      "revision": "8352145c00a93eefbfab40f18f92a45df9ca8c6df5b18c7aef8e16addb0c3ca7",
+      "previous": {
+        "permittedPaths": 4,
+        "warningBytes": 303,
+        "examples": []
+      },
+      "current": {
+        "permittedPaths": 5,
+        "warningBytes": 561,
+        "examples": [
+          {
+            "line": 6,
+            "symbol": "keep"
+          }
+        ]
+      },
+      "next": "add_regression",
+      "deferred": "add_regression",
+      "changedSelection": "verify",
+      "deniedExamples": 0,
+      "noAdviceWithoutRegression": true,
+      "originalStoreAndLedgerUnchanged": true
+    },
+    {
+      "trial": "last",
+      "addedTestSha256": "d4ccc6d5bec98a79bb4faecfa013065d1ceb09a71c0a287a30b9eae9466eb98e",
+      "revision": "b6ea310586f037c85ec6b0d8bfcd153c005e3d031765d0ef035f59863e034d53",
+      "previous": {
+        "permittedPaths": 4,
+        "warningBytes": 303,
+        "examples": []
+      },
+      "current": {
+        "permittedPaths": 5,
+        "warningBytes": 561,
+        "examples": [
+          {
+            "line": 6,
+            "symbol": "keep"
+          }
+        ]
+      },
+      "next": "add_regression",
+      "deferred": "add_regression",
+      "changedSelection": "verify",
+      "deniedExamples": 0,
+      "noAdviceWithoutRegression": true,
+      "originalStoreAndLedgerUnchanged": true
+    }
+  ],
+  "noAdvice": [
+    {
+      "trial": "TA",
+      "addedTestSha256": "af23b5bc0d8547cd44f0b68fb8d538c5d3675ef40991ebe74c803ddf54723ad7",
+      "newOrPreviousWarning": false,
+      "originalStoreAndLedgerUnchanged": true
+    },
+    {
+      "trial": "TB",
+      "addedTestSha256": "53117a4851d64e0edb3c3399d7fd0b18cf1b239e34acec0d7f0f4bfa45ac1c13",
+      "newOrPreviousWarning": false,
+      "originalStoreAndLedgerUnchanged": true
+    },
+    {
+      "trial": "HA",
+      "addedTestSha256": "5f45605b490626d3acbd0eb4c683ef4806e60033cedf95ff9c343960b3c7635d",
+      "newOrPreviousWarning": false,
+      "originalStoreAndLedgerUnchanged": true
+    },
+    {
+      "trial": "HB",
+      "addedTestSha256": "08548e79ae5c729d3f13b37412ff143f4905016ff0839cc77dc436cb627a88cf",
+      "newOrPreviousWarning": false,
+      "originalStoreAndLedgerUnchanged": true
+    },
+    {
+      "trial": "G-repeat-B",
+      "addedTestSha256": "63c937e86104e67ce5da2c6b098bb3236354ca85a590fcb53752078e60a70a17",
+      "newOrPreviousWarning": false,
+      "originalStoreAndLedgerUnchanged": true
+    }
+  ],
+  "replays": [
+    {
+      "afterMs": 1600,
+      "unchangedBalanceCny": 0.4371152,
+      "before": {
+        "inputBytes": 183100,
+        "outputLimit": 6816,
+        "quoteCny": 0.437112,
+        "admitted": true
+      },
+      "withLastHint": {
+        "inputBytes": 183374,
+        "outputLimit": 6747,
+        "quoteCny": 0.437108,
+        "admitted": true
+      },
+      "latestExampleVisible": true,
+      "scriptedReplies": 1,
+      "verifiedPointers": 3,
+      "originalStoreAndLedgerUnchanged": true
+    },
+    {
+      "afterMs": 301000,
+      "unchangedBalanceCny": 0.4371152,
+      "before": {
+        "inputBytes": 132870,
+        "outputLimit": 8192,
+        "quoteCny": 0.34766,
+        "admitted": true
+      },
+      "withLastHint": {
+        "inputBytes": 133144,
+        "outputLimit": 8192,
+        "quoteCny": 0.348208,
+        "admitted": true
+      },
+      "latestExampleVisible": true,
+      "scriptedReplies": 1,
+      "verifiedPointers": 18,
+      "originalStoreAndLedgerUnchanged": true
+    }
+  ]
+}

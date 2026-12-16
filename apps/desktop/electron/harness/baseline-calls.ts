@@ -1,79 +1,11 @@
 import ts from 'typescript'
-import { redactSecrets } from '@ai-devflow/shared'
 import { isCodingTestInput } from '../coding-test-inputs'
 import type { CodingFileEntry } from '../coding-candidate-workspace'
 import { resolveFile } from './impact'
 import { exportsOf, type Baseline } from './entry-points'
+import { publicCaller, namedCalls, type ImportedUse } from './test-call-sites'
 
 type Read = (path: string) => Promise<{ hash: string; bytes: Buffer }>
-
-type ImportedUse = { localModule: string; symbol: string; forwardedExport?: string }
-
-// Match an actual call through an imported binding. A local with the same
-// name anywhere in this small file is enough to abstain from the hint.
-function namedCalls(source: ts.SourceFile) {
-  const called = new Set<string>(),
-    shadowed = new Set<string>()
-  const members = new Map<string, Set<string>>()
-  function visit(n: ts.Node) {
-    if (ts.isCallExpression(n) && !n.questionDotToken) {
-      const callee = n.expression
-      if (ts.isIdentifier(callee)) called.add(callee.text)
-      if (
-        ts.isPropertyAccessExpression(callee) &&
-        !callee.questionDotToken &&
-        ts.isIdentifier(callee.expression)
-      ) {
-        const local = callee.expression.text
-        const methods = members.get(local) ?? new Set()
-        methods.add(callee.name.text)
-        members.set(local, methods)
-      }
-    }
-    if (
-      (ts.isParameter(n) ||
-        ts.isBindingElement(n) ||
-        ts.isVariableDeclaration(n) ||
-        ts.isFunctionDeclaration(n) ||
-        ts.isFunctionExpression(n) ||
-        ts.isClassLike(n)) &&
-      n.name &&
-      ts.isIdentifier(n.name)
-    )
-      shadowed.add(n.name.text)
-    ts.forEachChild(n, visit)
-  }
-  visit(source)
-  const uses: ImportedUse[] = [],
-    methods: ImportedUse[] = []
-  const limit = 16
-  const safe = (name: string) => /^[a-zA-Z_]\w{0,63}$/u.test(name) && !redactSecrets(name).redacted
-  for (const n of source.statements) {
-    if (!ts.isImportDeclaration(n) || !ts.isStringLiteral(n.moduleSpecifier) || n.importClause?.isTypeOnly)
-      continue
-    const names = n.importClause?.namedBindings
-    if (!names) continue
-    const localModule = n.moduleSpecifier.text
-    for (const item of ts.isNamedImports(names) ? names.elements : [names]) {
-      const local = item.name.text
-      if (shadowed.has(local)) continue
-      let forwardedExport: string | undefined
-      if (ts.isImportSpecifier(item)) {
-        if (item.isTypeOnly) continue
-        forwardedExport = (item.propertyName ?? item.name).text
-        if (!forwardedExport) continue
-        if (called.has(local) && safe(forwardedExport)) uses.push({ localModule, symbol: forwardedExport })
-        if (uses.length === limit) return { direct: uses, members: [] as ImportedUse[] }
-      }
-      for (const symbol of members.get(local) ?? []) {
-        if (methods.length === limit) break
-        if (safe(symbol)) methods.push({ localModule, symbol, ...(forwardedExport && { forwardedExport }) })
-      }
-    }
-  }
-  // Reserve the existing direct-import hints before trying forwarded methods.
-  return { direct: uses, members: methods.slice(0, limit - uses.length) }
-}
 
 // Recognize one unchanged public facade. Never run an import or guess the
 // module from a property name, a computed expression or a mutable binding.
@@ -139,6 +71,10 @@ function forwardedSymbol(tree: ts.SourceFile, symbol: string) {
   if (stars.length === 1 && !tree.text.includes(symbol)) return stars[0]
 }
 
+// Resolve plain relative module paths only. Query strings, escapes and
+// fragments can make a normalized filesystem path disagree with the loader.
+const localPath = (specifier: string) => /^\.\.?\/[\w./-]{1,240}$/u.test(specifier)
+
 // Fresh test files often invoke a new helper directly. A crash on the original
 // code is different from an assertion failure. This is only a hint. Never run
 // generated code, change the test plan, or refuse a submission based on it.
@@ -148,6 +84,7 @@ export async function baselineCallWarning(
   read: Read,
   readable: (file: string) => void,
   changed: string[],
+  savedControls: readonly string[] = [],
 ) {
   const tests = changed.filter((p) => isCodingTestInput(p) && /\.[cm]?[jt]sx?$/u.test(p))
   if (!tests.length) return
@@ -190,11 +127,21 @@ export async function baselineCallWarning(
     )
   }
   const symbols = new Set<string>()
+  const localHelpers = new Set<string>()
+  // Track even unresolved or unreadable imports. A second use must not make
+  // the first module look unique just because we ran out of parse budget.
+  const origins = new Map<string, string | undefined>()
   async function check(file: string, { localModule, symbol, forwardedExport }: ImportedUse) {
     const name = resolveFile(after, file, localModule, 'unique')
+    if (savedControls.length) {
+      const stable = localPath(localModule) && name && name === resolveFile(before, file, localModule, 'unique')
+      const conflict = origins.has(symbol) && origins.get(symbol) !== name
+      origins.set(symbol, stable && !conflict ? name : undefined)
+    }
     if (!name || isCodingTestInput(name)) return
     if (!forwardedExport && (await introduced(name, symbol))) {
       symbols.add(symbol)
+      localHelpers.add(symbol)
       return
     }
     if (forwardedExport && added(name)) return
@@ -202,23 +149,76 @@ export async function baselineCallWarning(
     if (!entry) return
     const specifier = forwardedExport ? forwardedNamespace(entry, forwardedExport) : forwardedSymbol(entry, symbol)
     const target = specifier && resolveFile(after, name, specifier, 'unique')
-    if (target && (await introduced(target, symbol))) symbols.add(symbol)
+    if (target && (await introduced(target, symbol))) {
+      symbols.add(symbol)
+      if (!localPath(specifier)) origins.set(symbol, undefined)
+    }
   }
   // The saved Node plan selects at most eight new files. Give existing
   // direct-import warnings first use of the shared file and byte limits.
   const pending: { file: string; use: ImportedUse }[] = []
-  for (const file of tests.filter((p) => !before.has(p)).slice(0, 8)) {
+  const additions = tests.filter((p) => !before.has(p))
+  let partial = additions.length > 8
+  for (const file of additions.slice(0, 8)) {
     const tree = await parse(file)
-    if (!tree) continue
+    if (!tree) {
+      partial = true
+      continue
+    }
     const uses = namedCalls(tree)
+    if (uses.limited) partial = true
     for (const use of uses.direct) await check(file, use)
     for (const use of uses.members) pending.push({ file, use })
   }
   for (const { file, use } of pending) await check(file, use)
-  if (symbols.size)
-    return {
-      symbols: [...symbols].slice(0, 4),
-      action:
-        'A new test calls a newly exported helper. On the original implementation this may throw before the assertion. Exercise an existing public caller on both versions. Assert the required behavior without catching setup errors or branching on API availability.',
+  const names = [...symbols].slice(0, 4)
+  if (!names.length) return
+  const publicExamples: { helper: string; test: string; line: number; symbol: string }[] = []
+  // A shared entry point does not identify which of several new helpers
+  // is relevant. Keep the warning alone in either direction of ambiguity.
+  const unique = new Map<string, string | undefined>()
+  for (const helper of symbols) {
+    const path = origins.get(helper)
+    if (path) unique.set(path, unique.has(path) ? undefined : helper)
+  }
+  // Use the remaining shared file and byte budget only after checking
+  // every selected new test. Failure to read a control cannot erase a warning.
+  const canLocate = !partial && [...unique.values()].some((helper) => helper && names.includes(helper))
+  for (const test of canLocate ? savedControls.slice(0, 4) : []) {
+    if (added(test) || !before.has(test)) continue
+    const source = await parse(test).catch(() => undefined)
+    if (!source) continue
+    for (const { localModule, symbol, line } of namedCalls(source, 'compared').direct) {
+      if (!localPath(localModule)) continue
+      const path = resolveFile(after, test, localModule, 'unique')
+      if (!path || resolveFile(before, test, localModule, 'unique') !== path) continue
+      const helper = unique.get(path)
+      if (
+        !helper ||
+        !names.includes(helper) ||
+        publicExamples.some((e) => e.helper === helper && e.symbol === symbol)
+      )
+        continue
+      const current = cached.get('new:' + path)
+      const previous = added(path) ? await parse(path, true).catch(() => undefined) : current
+      if (
+        !current ||
+        !previous ||
+        !publicCaller(previous, current, symbol, localHelpers.has(helper) ? helper : undefined)
+      )
+        continue
+      publicExamples.push({ helper, test, line, symbol })
+      if (publicExamples.length === 2) break
     }
+    if (publicExamples.length === 2) break
+  }
+  return {
+    symbols: names,
+    ...(publicExamples.length && { publicExamples }),
+    action:
+      'A new test calls a newly exported helper. On the original implementation this may throw before the assertion. Exercise an existing public caller on both versions. Assert the required behavior without catching setup errors or branching on API availability.' +
+      (publicExamples.length
+        ? ' Inspect publicExamples for calls from that module compared in saved tests. Verify relevance before reusing a call.'
+        : ''),
+  }
 }
