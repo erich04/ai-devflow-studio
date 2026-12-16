@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
 import { proposeNodeExamples, type ApprovedCriteria, type TestEvidence } from '@ai-devflow/shared'
 import { acceptanceTraceFixture } from '@ai-devflow/shared/fixtures'
 import { AcceptanceCoverage, AcceptanceSummary } from './AcceptanceCoverage'
@@ -223,4 +223,80 @@ it('shows a synchronous manual check for legacy Gates and exposes no editor befo
   pending.nodes.find(n => n.stage === 'clarify' && n.kind === 'gate')!.status = 'blocked'
   rerender(<AcceptanceCoverage {...props} run={pending} artifacts={artifacts} />)
   expect(screen.queryByText(/没有可核对|起草 Node/)).toBeNull()
+})
+
+it('reviews the exact base before offline execution, cancels and displays the draft separately from passing evidence', async () => {
+  const run = vi.fn(async (input: { type: string }) => input.type === 'prepare' ? {
+    type: 'preview', ticket: 'op', baseCommitSha: 'a'.repeat(40), caseCount: 1,
+    imageDigest: 'b'.repeat(64), source: 'head',
+  } : input.type === 'run' ? {
+    type: 'draft', baseCommitSha: 'a'.repeat(40), planDigest: 'e'.repeat(64),
+    json: JSON.stringify({ version: 1, entry: 'color.cjs', files: ['color.cjs'], criteria: [{
+      id: 'AC-1', requirement: approval.items[0]!.text, examples: [{ argv: ['desktop'], before: 'Blue\n', after: 'Green\n' }],
+    }] }),
+  } : { type: 'cancelled' })
+  vi.stubGlobal('aiDevFlowDesktop', { draftAcceptanceCases: run })
+  try {
+    startDraft()
+    change('AC-1 参数', 'desktop')
+    click('生成测试简报')
+    expect(screen.getByLabelText('brief.json')).not.toBeVisible()
+    expect(screen.getByText(/corepack pnpm/)).not.toBeVisible()
+    expect(run).not.toHaveBeenCalled()
+    click('核对基线并起草')
+    const modal = await screen.findByRole('dialog', { name: '核对断网执行范围' })
+    expect(modal).toHaveTextContent('aaaaaaaaaaaa')
+    expect(modal).toHaveTextContent('color.cjs')
+    expect(modal).toHaveTextContent('desktop')
+    expect(run.mock.calls.map(([q]) => q.type)).toEqual(['prepare'])
+    click('返回检查')
+    await waitFor(() => expect(run).toHaveBeenCalledWith({ type: 'cancel', ticket: 'op' }))
+    click('核对基线并起草')
+    fireEvent.click(await screen.findByRole('button', { name: '运行基线并生成草稿' }))
+    const draft = await screen.findByRole('region', { name: '待人工复核的用例草稿' })
+    expect(draft).toHaveTextContent('Blue')
+    expect(draft).toHaveTextContent('Green')
+    expect(draft).toHaveTextContent('AC-1.1')
+    expect(within(draft).getByRole('link', { name: '下载用例草稿' })).toHaveAttribute('download', 'tests.draft.json')
+    expect(run).toHaveBeenLastCalledWith({ type: 'run', ticket: 'op' })
+    expect(screen.getByText('0/3 条有用例通过')).toBeTruthy()
+    change('AC-1 预期输出', 'Orange')
+    expect(screen.queryByRole('region', { name: '待人工复核的用例草稿' })).toBeNull()
+    fireEvent.click(screen.getByLabelText('AC-1 留给模型起草'))
+    click('生成测试简报')
+    expect(screen.queryByRole('button', { name: '核对基线并起草' })).toBeNull()
+    expect(screen.getByText(/--deepseek/)).not.toBeVisible()
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('keeps a general test case attached to its approved criterion and exports it without creating a pass', () => {
+  const onDiscuss = vi.fn()
+  const show = (subject: ApprovedCriteria) => <AcceptanceSummary approval={subject} freshness={{}} published onDiscuss={onDiscuss} />
+  const { rerender } = render(show(approval))
+  fireEvent.click(screen.getByRole('button', { name: '为 AC-3 起草用例' }))
+  change('操作步骤或输入', 'GET /api/items?state=done')
+  change('预期结果', '只返回已完成的任务。')
+  change('未覆盖的情况', '没有覆盖组合筛选。')
+  click('加入用例草稿')
+  const list = screen.getByRole('region', { name: '本页用例草稿' })
+  expect(list).toHaveTextContent('AC-3')
+  expect(list).toHaveTextContent('只返回已完成的任务。')
+  expect(list).toHaveTextContent('没有覆盖组合筛选。')
+  expect(within(list).getByRole('link', { name: '下载用例清单' })).toHaveAttribute('download', 'test-cases-v2.md')
+  expect(screen.getByText('0/3 条有用例通过')).toBeVisible()
+  expect(onDiscuss).not.toHaveBeenCalled()
+  fireEvent.click(within(list).getByRole('button', {name: '带到答疑'}))
+  expect(onDiscuss).toHaveBeenCalledWith(expect.objectContaining({ excerpt: expect.stringContaining('GET /api/items') }))
+  rerender(show({ ...approval, revisionDigest: hash('a'), revision: 3 }))
+  expect(screen.queryByText(/GET \/api\/items/)).toBeNull()
+})
+
+it('does not expose sensitive manual test input through a draft or a discussion', () => {
+  render(<AcceptanceSummary approval={approval} freshness={{}} published />)
+  fireEvent.click(screen.getByRole('button', { name: '为 AC-1 起草用例' }))
+  change('操作步骤或输入', 'Authorization: Bearer sk-' + 'S'.repeat(42))
+  change('预期结果', 'OK')
+  click('加入用例草稿')
+  expect(screen.getByRole('alert')).toHaveTextContent('敏感')
+  expect(screen.queryByRole('region', { name: '本页用例草稿' })).toBeNull()
 })

@@ -1,12 +1,15 @@
+import { AcceptanceDraftResult } from './AcceptanceDraftResult'
 import { useState } from 'react'
 import { compileNodeAcceptanceBrief, isApplicationExit, type ApprovedCriteria } from '@ai-devflow/shared'
 
 type Example = { argv: string; output: string; newline: boolean; exitCode: string; stderr: string; errorNewline: boolean }
 type Choice = { kind: 'manual' | 'change' | 'regression'; suggest: boolean; required: string; examples: Example[] }
-const empty: Example = { argv: '[]', output: '', newline: true, exitCode: '0', stderr: '', errorNewline: false }
+const empty: Example = { argv: '', output: '', newline: true, exitCode: '0', stderr: '', errorNewline: false }
 const initial: Choice = { kind: 'manual', suggest: false, required: '', examples: [empty] }
 
-function parseArguments(value: string, label: string): string[] {
+function parseArguments(value: string, label: string, plain = false): string[] {
+  if (plain && !value.trim()) return []
+  if (plain && !value.trimStart().startsWith('[')) return [value]
   try {
     const argv: unknown = JSON.parse(value)
     if (Array.isArray(argv) && argv.every(item => typeof item === 'string')) return argv
@@ -23,7 +26,7 @@ function parseExample(example: Example, label: string) {
   const exitCode = Number(example.exitCode)
   if (!/^(?:0|[1-9][0-9]{0,2})$/u.test(example.exitCode) || !isApplicationExit(exitCode))
     throw new Error(label + ' 退出码需要是 0 到 124 的整数。')
-  const argv = parseArguments(example.argv, label)
+  const argv = parseArguments(example.argv, label, true)
   const stdout = example.output + (example.newline ? '\n' : '')
   const stderr = example.stderr + (example.errorNewline ? '\n' : '')
   return { argv, after: { stdout, stderr, exitCode } }
@@ -40,7 +43,7 @@ function describe(error: unknown) {
   return '请检查输入长度、路径与示例。参数最多 16 个，每个最多 2048 字节，两路输出各最多 8192 字节。'
 }
 
-/** Stays in renderer memory. Never runs the model, writes a plan, or invokes a command. */
+/** The form stays local. A separate confirmation is required to run the reviewed baseline. */
 export function AcceptanceBriefEditor({ approval }: { approval: ApprovedCriteria }) {
   const [entry, setEntry] = useState('')
   const [files, setFiles] = useState('')
@@ -102,7 +105,7 @@ export function AcceptanceBriefEditor({ approval }: { approval: ApprovedCriteria
           </select>
           {choice.kind !== 'manual' && <>
             <label className="acceptance-check"><input type="checkbox" aria-label={id + ' 留给模型起草'}
-              checked={choice.suggest} onChange={event => change({ suggest: event.target.checked })} />留给模型起草</label>
+              checked={choice.suggest} onChange={event => change({ suggest: event.target.checked })} />留给模型起草（仅导出）</label>
             {choice.suggest ? <>
               <label>指定参数 · 每行一个 JSON 数组<textarea rows={2} maxLength={40000} spellCheck={false}
                 aria-label={id + ' 指定参数'} placeholder={'["--unknown"]\n[""]'} value={choice.required}
@@ -115,8 +118,8 @@ export function AcceptanceBriefEditor({ approval }: { approval: ApprovedCriteria
                   examples: choice.examples.map((row, i) => i === index ? { ...row, ...patch } : row),
                 })
                 return <div key={index} className="acceptance-example">
-                  <label>参数 · JSON 数组<input aria-label={label + ' 参数'} value={example.argv} maxLength={40000}
-                    placeholder='["desktop"]' onChange={event => update({ argv: event.target.value })} spellCheck={false} /></label>
+                  <label>参数 · 单个值或多值数组<input aria-label={label + ' 参数'} value={example.argv} maxLength={40000}
+                    placeholder='如 desktop 或 ["--name", "Green"]，无参数时留空' onChange={event => update({ argv: event.target.value })} spellCheck={false} /></label>
                   <label>预期输出 · stdout<textarea aria-label={label + ' 预期输出'} rows={2} value={example.output} maxLength={8192}
                     onChange={event => update({ output: event.target.value })} spellCheck={false} /></label>
                   <div className="acceptance-controls">
@@ -147,15 +150,7 @@ export function AcceptanceBriefEditor({ approval }: { approval: ApprovedCriteria
       })}
       <button type="button" className="primary-button" onClick={generate}>生成测试简报</button>
       {error && <p role="alert">{error}</p>}
-      {result && <div className="acceptance-fields">
-        <p role="status">请核对后将下方文本另存为 brief.json。尚未写入文件或执行测试。</p>
-        <textarea readOnly aria-label="brief.json" spellCheck={false} rows={8} value={result.json}
-          onFocus={event => event.target.select()} />
-        <p className="meta">在 DevFlow 源码库配置固定镜像 DEVFLOW_ACCEPTANCE_IMAGE，使用项目开始改动前的完整提交号生成草稿。</p>
-        <code>corepack pnpm delivery:tests draft brief.json tests.draft.json &lt;项目目录&gt; &lt;基线提交&gt;{result.needsModel ? ' --deepseek' : ''}</code>
-        {result.needsModel && <p className="meta">此命令会调用付费模型。仅在确认数据与预算授权后配置 DEEPSEEK_API_KEY 并执行。</p>}
-        <p className="meta">人工复核草稿，保存为项目的 .devflow/acceptance.json，在编码前提交。测试阶段用离线容器比对基线和新版本。</p>
-      </div>}
+      {result && <AcceptanceDraftResult approval={approval} result={result} />}
     </div>
   </details>
 }

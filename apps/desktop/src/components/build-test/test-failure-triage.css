@@ -1,0 +1,14 @@
+.failure-triage, .failure-routes > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.failure-triage { margin-top: 8px; }
+.failure-routes section { flex: 1 1 220px; min-width: 0; }
+.failure-routes p { font-size: .9rem; margin: 3px 0 0; }
+.test-report .test-full-log { scroll-margin-top: 8px; }

@@ -1,3 +1,4 @@
+import { TestFailureTriage } from './TestFailureTriage'
 import { TestExecutionDetails } from '../TestExecutionDetails'
 import { BuildTestText } from './BuildTestTerms'
 import { memo, useRef, useState } from 'react'
@@ -10,7 +11,9 @@ import { MarginColumn } from '../gate-page/MarginColumn'
 import { MarginHeader } from '../gate-page/MarginHeader'
 import { MaterialFrame } from '../gate-page/MaterialFrame'
 import { useDecisionWorkspace } from '../gate-page/useDecisionWorkspace'
-export function BuildTestWorkspace({ material, reading, openVersion, showCurrent }: { material: BuildTestMaterialView; reading?: string | undefined; openVersion(id: string): void; showCurrent(): void }) {
+export function BuildTestWorkspace({ material, reading, openVersion, showCurrent, onBuild, hasCases }: {
+  onBuild?: (() => void) | undefined; hasCases?: boolean
+  material: BuildTestMaterialView; reading?: string | undefined; openVersion(id: string): void; showCurrent(): void }) {
   const layout = useDecisionWorkspace(material.signature, Boolean(reading))
   return <div ref={layout.workspaceRef} className="gate-workspace build-test-workspace" data-layout={layout.mode} style={gateGridStyle(layout.mode)}>
     <div className="gate-margin-head"><MarginHeader narrow={layout.narrow} unlocated={layout.unlocated} /></div>
@@ -18,6 +21,7 @@ export function BuildTestWorkspace({ material, reading, openVersion, showCurrent
       {material.banner ? <div className="gate-history-banner"><p>{material.banner} <button type="button" className="text-button" onClick={showCurrent}>返回当前材料</button></p></div> : null}
       <div className="gate-material-header"><strong>{material.header}</strong>{material.recordedAt ? <span className="meta">{material.recordedAt}</span> : null}</div>
       {material.subline ? <p className="meta"><BuildTestText text={material.subline} /></p> : null}
+      {!reading && onBuild && material.reports[0] && <TestFailureTriage key={material.signature} report={material.reports[0]} hasCases={!!hasCases} onBuild={onBuild} />}
       {material.list.length > 1 ? <details className="artifact-reading-tools"><summary>阅读工具</summary><label>阅读版本<select aria-label="阅读改动或测试报告" value={reading ?? ''} onChange={e => e.target.value ? openVersion(e.target.value) : showCurrent()}><option value="">当前材料</option>{material.list.map(item => <option key={item.id} value={item.id}>{item.text}</option>)}</select></label></details> : null}
     </div>
     <MaterialFrame materialRef={layout.materialRef} testId="build-test-material" mode={layout.mode} boxes={layout.layout.boxes} newBlocks={material.newBlocks} bars={material.bars} onBlockLink={layout.onBlockLink} onCardLink={layout.onCardLink} onBarActivate={layout.onBarActivate}>
@@ -77,12 +81,15 @@ const BuildTestMaterial = memo(function BuildTestMaterial({ material, markers }:
     </section> : null}
     {material.reports.map(report => <section className="test-report" key={report.id}>
       <h3>{report.title}</h3><p className="meta">{report.recordedAt}</p><p>{report.result}</p>
-      <dl>{report.facts.map((fact, i) => <div key={i}><dd {...(fact.raw ? { 'data-raw-material': true } : {})}><BuildTestText text={fact.text} raw={fact.raw ? [fact.text] : []} /></dd></div>)}</dl>
+      <p className="meta">{report.facts.filter(fact => !fact.raw).map(fact => fact.text).join(' · ')}</p>
       <TestExecutionDetails execution={report.report.evidence.execution} />
       {report.reusedNote ? <p className="meta">{report.reusedNote}</p> : null}
       <strong>{report.keyLinesLabel}</strong>
       <div className="test-key-lines">{report.keyLines.map(line => <div {...attributes(line.key)} key={line.key}><code data-raw-material>{line.text}</code>{mark(line.key)}</div>)}</div>
-      <details><summary>{report.fullLogLabel}</summary><pre data-raw-material>{report.fullLog}</pre></details>
+      <details className="test-full-log"><summary>{report.fullLogLabel}与执行命令</summary>
+        {report.facts.filter(fact => fact.raw).map((fact, index) => <p key={index}>执行命令 <code data-raw-material>{fact.text}</code></p>)}
+        <pre data-raw-material>{report.fullLog}</pre>
+      </details>
     </section>)}
   </>
 })

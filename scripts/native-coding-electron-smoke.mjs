@@ -29,6 +29,9 @@ let legacyDir
 const fast = nativeMode === 'fast'
 const auto = nativeMode === 'auto'
 const comparing = process.argv.includes('--compare-tests')
+const drafting = process.argv.includes('--draft-cases')
+if (drafting && (!buildTestSmoke || liveRoot || !/^node@sha256:[a-f0-9]{64}$/u.test(process.env.DEVFLOW_ACCEPTANCE_IMAGE ?? '')))
+  throw Error('Draft smoke requires the isolated build/test fixture and a locally pinned Node image')
 const weak = process.argv.includes('--weak-regression')
 if (syntaxRepair && (desktopMemory || liveRoot || legacyFixture || manualAcceptance || comparing || process.argv.includes('--fast')))
   throw new Error('Syntax repair smoke requires an isolated native fixture')
@@ -451,6 +454,7 @@ const watchdog = setTimeout(() => {
 }, liveRoot ? 480_000 : desktopMemory && process.argv.includes('--vector-index') ? 360_000 : 180_000)
 try {
   await mkdir(path.join(repositoryPath, 'src'), { recursive: true })
+  if (drafting) await writeFile(path.join(repositoryPath, 'show.mjs'), 'import { message } from "./src/message.js"\nconsole.log(message)\n')
   await writeFile(path.join(repositoryPath, '.gitignore'), 'node_modules\n', 'utf8')
   await writeFile(path.join(repositoryPath, 'src/message.js'), 'export const message = "old"\n', 'utf8')
   await writeFile(
@@ -521,7 +525,7 @@ try {
   const teamProject = await createTeamProject()
   const pairingCode = await createPairingCode(teamProject.id)
 
-  if (comparing) {
+  if (comparing || drafting) {
     await mkdir(userDataDir, { recursive: true })
     await writeFile(path.join(userDataDir, 'native-coding-profile.json'), JSON.stringify({
       version: 1, container: { kind: 'container', image: process.env.DEVFLOW_ACCEPTANCE_IMAGE, network: 'none' },
@@ -597,7 +601,11 @@ try {
   if (desktopMemory) {
     await desktopMemory.run({page,project,run,buildNode,modelRequests,repositoryPath,completePreBuildWorkflow})
   } else if (buildTestSmoke) {
-    await runBuildTestScenario({ page, run, buildNode, project, modelRequests, repositoryPath, testCounterPath })
+    const download = drafting ? path.join(tempRoot, 'tests.draft.json') : undefined
+    if (download) await app.evaluate(({ session }, file) => {
+      session.defaultSession.once('will-download', (_event, item) => item.setSavePath(file))
+    }, download)
+    await runBuildTestScenario({ page, run, buildNode, project, modelRequests, repositoryPath, testCounterPath, download })
   } else {
   let livePrompt
   if (liveRoot) {

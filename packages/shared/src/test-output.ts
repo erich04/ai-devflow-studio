@@ -27,11 +27,26 @@ export function parseTestOutput(output: string, status: string): ParsedTestOutpu
   if (!result.failures.length) result.failures = [...new Set(lines.filter(l => /^\s*(?:×|✕|✖|FAIL\s)/u.test(l) && !/^\s*[×✕✖]\s*failing tests:$/iu.test(l)).map(l => l.trim().replace(/^[×✕✖]\s*/u, '').replace(/\s+\(?[\d.]+\s*ms\)?$/u, '')))].slice(0, 5)
   if (status === 'passed') result.keyLines = lines.filter(Boolean).slice(-6)
   else {
+    // A repeated Node summary can consume the entire excerpt before the
+    // assertion prints its two values. Start with the first comparison block.
+    const assertion = lines.findIndex(line => /\bAssertionError\b|^\s*(?:Expected|Received|Actual)\s*:/iu.test(line))
+    const comparison: number[] = []
+    if (assertion >= 0) {
+      for (let i = assertion; i < Math.min(assertion + 10, lines.length); i++) {
+        const line = lines[i]!
+        if (/^\s*at\s/u.test(line)) break
+        if (line.trim()) comparison.push(i)
+        if (comparison.length >= 6) break
+      }
+    }
     const chosen = new Set<number>()
     lines.forEach((line, index) => {
       if (/not ok\s|\b(?:Assertion)?Error\b|\bexpected\b|\bFAIL\b|✖|[1-9]\d* failed/iu.test(line) && !/^\s*at\s/u.test(line)) for (let j = index; j < Math.min(lines.length, index + 3); j++) if (!/^\s*at\s/u.test(lines[j]!)) chosen.add(j)
     })
-    result.keyLines = (chosen.size ? [...chosen].sort((a, b) => a - b).map(i => lines[i]!) : lines.filter(Boolean).slice(-12)).slice(0, 12)
+    const rest = [...chosen].sort((a, b) => a - b).filter(i => !comparison.includes(i) &&
+      !/^\s*(?:ℹ\s|✖ failing tests:\s*$|$)/iu.test(lines[i]!))
+    const excerpt = [...comparison, ...rest].map(i => lines[i]!)
+    result.keyLines = (excerpt.length ? excerpt : lines.filter(Boolean).slice(-12)).slice(0, 12)
   }
   result.keyLines = result.keyLines.join('\n').slice(0, 2000).split('\n')
   return result

@@ -5,9 +5,12 @@ import {
 } from '@ai-devflow/shared'
 import type { TestEvidenceFreshnessMap } from '../app/test-evidence-freshness'
 import { AcceptanceBriefEditor } from './AcceptanceBriefEditor'
+import type { DiscussionMaterial } from '../app/discussion-reference'
+import { useCaseDrafts } from './CaseDrafts'
 import './acceptance-coverage.css'
 
 type Props = {
+  onDiscuss?: ((material: DiscussionMaterial) => void) | undefined
   run: WorkflowRun
   artifacts: readonly Artifact[]
   tests: readonly TestEvidence[]
@@ -18,7 +21,7 @@ type Props = {
   delivery: GitHubDeliveryIntent | undefined
 }
 
-export function AcceptanceCoverage({ run, artifacts, tests, freshness, delivery, build, refresh, onOpenEvidence }: Props) {
+export function AcceptanceCoverage({ run, artifacts, tests, freshness, delivery, build, refresh, onOpenEvidence, onDiscuss }: Props) {
   // Only the approved subject and the identities used to trace tests matter.
   // Background changes to progress text or an unlinked draft must not reset
   // the editor. A different or unverifiable Gate immediately hides the form.
@@ -52,9 +55,9 @@ export function AcceptanceCoverage({ run, artifacts, tests, freshness, delivery,
     return () => { cancelled = true }
   }, [run, artifacts, source, checked])
   if (source === undefined || (source !== null && checked?.source !== source)) return null
-  if (!source || !checked?.approval) return <p className="meta">没有可核对的已批准验收标准，请人工核对需求与用例。</p>
+  if (!source || !checked?.approval) return <p tabIndex={-1} className="meta">没有可核对的已批准验收标准，请人工核对需求与用例。</p>
   const evidence = selectAcceptanceEvidence(run, tests, delivery, build)
-  return <AcceptanceSummary refresh={refresh} onOpenEvidence={onOpenEvidence} approval={checked.approval} evidence={evidence} freshness={freshness}
+  return <AcceptanceSummary onDiscuss={onDiscuss} refresh={refresh} onOpenEvidence={onOpenEvidence} approval={checked.approval} evidence={evidence} freshness={freshness}
     published={!!run.pullRequestUrl || delivery?.status === 'completed'} />
 }
 
@@ -66,30 +69,41 @@ const labels = {
   independent: '独立检查通过', partial: '部分需人工核对',
 }
 
-export function AcceptanceSummary({ approval, evidence, freshness, refresh, published = false, onOpenEvidence }: {
+type SummaryProps = {
+  onDiscuss?: Props['onDiscuss']
   refresh?: (() => void) | undefined
   approval: ApprovedCriteria
   evidence?: TestEvidence | undefined
   freshness: TestEvidenceFreshnessMap
   published?: boolean
   onOpenEvidence?: Props['onOpenEvidence']
-}) {
+}
+
+export function AcceptanceSummary(props: SummaryProps) {
+  const { approval } = props
+  return <SummaryBody key={JSON.stringify([approval.runId, approval.artifactId, approval.revisionDigest])} {...props} />
+}
+
+function SummaryBody({ approval, evidence, freshness, refresh, published = false, onOpenEvidence, onDiscuss }: SummaryProps) {
+  const cases = useCaseDrafts(approval, onDiscuss)
   const rows = traceAcceptance(approval, evidence)
   const state = evidence && freshness[evidence.id]
   const applies = published ? !!evidence : state === 'current' && /^[0-9a-f]{64}$/u.test(evidence?.sourceTree?.digest ?? '')
   const [onlyGaps, setOnlyGaps] = useState(false)
   const gaps = rows.filter(row => !applies || (row.result !== 'passed' && row.result !== 'independent'))
   const passed = rows.length - gaps.length
+  const failedRun = evidence && evidence.status !== 'passed'
   const filtered = onlyGaps && gaps.length > 0 && passed > 0
   const unknown = state === 'stale' ? '源码已变，需复测' : '适用性待核实'
   return <details open={published} className="acceptance-coverage" data-testid="acceptance-coverage" onToggle={event => {
     if (event.target === event.currentTarget && event.currentTarget.open && evidence && !published) refresh?.()
   }}>
-    <summary>验收标准与用例 <span className="pill soft">{passed}/{rows.length} 条有用例通过</span></summary>
+    <summary>验收标准与用例 <span className="pill soft">{failedRun ? '整轮未通过' : passed + '/' + rows.length + ' 条有用例通过'}</span></summary>
     <div className="acceptance-body">
       <p className="meta">已批准需求 v{approval.revision} · <code title={approval.revisionDigest}>{approval.revisionDigest.slice(0, 12)}</code>
         {evidence ? <> · {published ? '交付提交 ' + evidence.sourceCommitSha?.slice(0, 12) : '最近一次测试'} · <code>{evidence.id}</code></>
           : published ? ' · 无法核对交付测试' : ' · 暂无可关联的测试'}</p>
+      {failedRun && <p className="meta">即使部分用例已通过，本轮结果还不能作为验收通过的依据。请检查失败项并重新测试。</p>}
       <div className="acceptance-controls acceptance-filter">
         <strong>{gaps.length ? `还有 ${gaps.length} 条需人工核对` : '全部标准都有通过记录'}</strong>
         {gaps.length > 0 && passed > 0 && <button type="button" className="text-button"
@@ -110,6 +124,8 @@ export function AcceptanceSummary({ approval, evidence, freshness, refresh, publ
                 {passedCheck && !good ? unknown : labels[row.result]}
               </span>
             </div>
+            <button type="button" className="text-button add-case" aria-label={'为 ' + row.id + ' 起草用例'}
+              onClick={() => cases.start(row.id)}>起草用例</button>
             {row.result === 'manual' && <p className="meta">没有唯一对应的自动验证，请对照交付内容核对这一条。</p>}
             {row.result === 'ambiguous' && <p className="meta">有多条标准的文字相同，无法确定用例归属。</p>}
             {row.result === 'partial' && <p className="meta">独立检查只覆盖部分要求，请核对仅作背景的内容。</p>}
@@ -125,6 +141,7 @@ export function AcceptanceSummary({ approval, evidence, freshness, refresh, publ
         })}
       </ol>
       <p className="meta">只关联去除首尾空白后完全相同且唯一的标准。用例结果来自执行当时，是否覆盖完整需求仍需人工判断。</p>
+      {cases.panel}
       {!published && <AcceptanceBriefEditor key={JSON.stringify([approval.runId, approval.artifactId, approval.revisionDigest])} approval={approval} />}
     </div>
   </details>

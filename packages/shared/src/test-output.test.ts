@@ -23,3 +23,13 @@ it('deduplicates Node failure details and excludes its summary heading', () => {
   const output = '✖ 消息符合保存的测试要求 (18.728ms)\nℹ tests 1\nℹ pass 0\nℹ fail 1\n✖ failing tests:\ntest at test.js:1:117\n✖ 消息符合保存的测试要求 (18.728ms)\nAssertionError: expected fixed'
   expect(parseTestOutput(output, 'failed').failures).toEqual(['消息符合保存的测试要求'])
 })
+
+it('keeps both sides of a Node assertion before repeated run summaries fill the excerpt', () => {
+  const header = '✖ preserves the label (18ms)\nℹ tests 1\nℹ suites 0\nℹ pass 0\nℹ fail 1\nℹ skipped 0\n'
+  const report = header + '✖ failing tests:\n\ntest at test.js:1:117\n✖ preserves the label (18ms)\n' +
+    'AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n+ actual - expected\n\n+ "old"\n- "fixed"\n    at test.js:1:1'
+  const result = parseTestOutput(report, 'failed')
+  expect(result.keyLines.slice(0, 6)).toEqual(expect.arrayContaining(['+ "old"', '- "fixed"']))
+  expect(result.keyLines).not.toContain('ℹ skipped 0')
+  expect(result.lines.join('\n')).toBe(report)
+})

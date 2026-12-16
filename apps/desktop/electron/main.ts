@@ -6,6 +6,7 @@ import { codingHarnessSnapshot } from './native-coding-projection.js'
 import { cleanupNativeCodingSession } from './native-coding-retention.js'
 import { inspectTestEnvironment } from './test-environment.js'
 import { loadNativeCodingProfile } from './native-coding-profile.js'
+import { createAcceptanceDraftService } from './acceptance-draft-service.js'
 import { parseCodingHarnessCommand } from '@ai-devflow/shared'
 import { parseSingleId, parseReviseCodingChangeSet, parseChangeReviewStart, parseChangeReviewCancel, parseConfirmTestEvidence } from './build-test-contract.js'
 import { createCodingChangeHistoryReader } from './coding-change-history.js'
@@ -3313,6 +3314,39 @@ function registerIpcHandlers() {
     const input = parseValidateTestCommandInput(payload)
     await findProject(input.projectId)
     return validateTestCommandSafety(input.testCommand)
+  })
+
+  const draftWindows = new WeakMap<Electron.WebContents, ReturnType<typeof createAcceptanceDraftService>>()
+  ipcMain.handle(ipcChannels.draftAcceptanceCases, async (event, payload: unknown) => {
+    assertContextEngineeringSender(event)
+    let service = draftWindows.get(event.sender)
+    if (!service) {
+      service = createAcceptanceDraftService(async runId => {
+        const store = await getStore()
+        const run = await store.getRun(runId)
+        if (!run) throw Error('Missing workflow')
+        const [project, artifacts, pairing, attempts, workspaces, profile] = await Promise.all([
+          findProject(run.projectId), store.listArtifacts(run.id), store.getDesktopPairingCredential(),
+          store.listCodingAgentRuns(run.id), store.listManagedCodingWorkspaces(run.projectId),
+          loadNativeCodingProfile(path.join(app.getPath('userData'), 'native-coding-profile.json')),
+        ])
+        const actorKey = pairing ? resolveSessionAuthority(project.id, pairing).key : 'local:' + run.creatorId
+        const latest = attempts.filter(item => item.projectId === project.id && item.runId === run.id && item.managedWorkspaceId)
+          .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]
+        const workspace = latest && workspaces.find(w => w.projectId === project.id &&
+          w.codingRunId === latest.id && w.id === latest.managedWorkspaceId)
+        if (latest && (!workspace?.baseCommitSha || path.resolve(workspace.sourcePath) !== path.resolve(project.path)))
+          throw Error('Unverifiable workspace base')
+        return {
+          project, run, artifacts, actorKey,
+          ...(workspace?.baseCommitSha ? { workspaceBase: workspace.baseCommitSha } : {}),
+          image: profile.container?.network === 'none' ? profile.container.image : undefined,
+        }
+      })
+      draftWindows.set(event.sender, service)
+      event.sender.once('destroyed', service.dispose)
+    }
+    return service(payload)
   })
 
   ipcMain.handle(ipcChannels.getTestEvidenceFreshness, async (_, payload: unknown) => {
