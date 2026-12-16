@@ -181,6 +181,13 @@ export function KnowledgeView({
   const citedPlaceCount = groups.reduce((sum, group) => sum + group.citations.length, 0)
 
   // Support context from the task page: the cited place is highlighted and scrolled into view.
+  const memoryRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (supportContext?.focusTarget === 'project-memory' && supportContext.runId === selectedRun?.id) {
+      memoryRef.current?.focus({ preventScroll: true })
+      memoryRef.current?.scrollIntoView?.({ block: 'start' })
+    }
+  }, [supportContext, selectedRun?.id])
   const focusedReferenceRef = useRef<HTMLElement | null>(null)
   const focusedDocumentRef = useRef<HTMLElement | null>(null)
   useEffect(() => {
@@ -434,10 +441,12 @@ export function KnowledgeView({
         </div>
 
         {memoryPanel ? (
-          <section aria-labelledby="knowledge-memory-heading" data-testid="knowledge-memory-section">
+          <section tabIndex={-1} ref={memoryRef} aria-labelledby="knowledge-memory-heading" data-testid="knowledge-memory-section">
             <div className="section-heading section-heading--inline">
               <span>记忆</span>
               <strong id="knowledge-memory-heading">记忆管理</strong>
+              {supportContext?.focusTarget === 'project-memory' && supportContext.runId === selectedRun?.id &&
+                <button type="button" className="text-button" onClick={onReturnToInspector}>返回验收记录</button>}
             </div>
             {memoryPanel}
           </section>

@@ -107,6 +107,7 @@ export type SupportFocusTarget =
   | 'knowledge-review'
   | 'local-tests'
   | 'knowledge-reference'
+  | 'project-memory'
   | 'coding-agent'
   | 'artifact'
   | 'event'

@@ -3,6 +3,39 @@ import type {
   GitHubDeliveryOperatorOutcome,
   GitHubDeliveryRevocationCheck,
 } from '@ai-devflow/shared'
+import { Check, CirclePause, FileDiff, GitPullRequestDraft, ShieldCheck } from 'lucide-react'
+import './delivery-workspace.css'
+
+const progress = [
+  { label: '整理交付包', icon: FileDiff },
+  { label: 'Web 审批', icon: ShieldCheck },
+  { label: '创建草稿 PR', icon: GitPullRequestDraft },
+]
+
+type DeliveryStatus = GitHubDeliveryIntent['status']
+const deliveryStep = {
+  approval_required: [1, '待审批', '请 Lead 或 Owner 在团队控制台的「交付审批」中核对这次提交。以 Web 显示的截止时间为准，修订不会延长原申请的 24 小时有效期。'],
+  approved: [2, '已批准', '等待后台发布这次提交。修改交付材料后需要重新审批。'],
+  publishing_branch: [2, '发布分支中', '正在发布批准的提交，无需再次提交。'],
+  branch_published: [2, '分支已发布', '下一步由后台创建草稿 PR。'],
+  creating_pr: [2, '正在创建草稿', '正在向 GitHub 创建草稿 PR，请等待结果。'],
+  completed: [3, '已交付', '已记录草稿 PR。验收后仍需在 GitHub 完成审阅与合并。'],
+  failed: [null, '交付失败', '先核对 GitHub 上的分支和草稿。重试会发起新尝试，不会重开旧请求。'],
+  recovery_required: [null, '需要核对', '请先核对远端记录与当前提交。恢复操作不会代替审批。'],
+  revoked: [null, '交付已撤销', '请 Owner 在 Web 核对仓库绑定与授权，再发起新的交付。'],
+} as const satisfies Record<DeliveryStatus, readonly [number | null, string, string]>
+
+function DeliveryProgress({ step }: { step: number | null }) {
+  return <ol className="delivery-progress" aria-label="交付进度">
+    {progress.map(({ label, icon: Icon }, index) => {
+      const done = step !== null && index < step
+      return <li key={label} data-done={done} aria-current={step === index ? 'step' : undefined}>
+        {done ? <Check size={15} aria-label="已完成" /> : <Icon size={15} aria-hidden />}
+        <span>{label}</span>
+      </li>
+    })}
+  </ol>
+}
 
 const statusCopy: Record<GitHubDeliveryIntent['status'], string> = {
   approval_required:
@@ -70,116 +103,129 @@ export function GitHubDeliveryPanel({
       ? revocationCheck
       : undefined
 
+  const [step, title, detail] = intent
+    ? deliveryStep[intent.status]
+    : isAcceptanceEvidenceMissing
+      ? [null, '交付依据缺失', '无法唯一确认与本任务记录的 Draft PR 地址对应的已完成 GitHub 交付，业务验收保持阻断。'] as const
+      : hasExactPrPackage
+        ? [0, '待提交', '已附加精确且已脱敏的 PR 交付包。点击「准备 GitHub 交付」后才会固定提交与测试证据。'] as const
+        : [0, '待整理', '先生成绑定到已审查代码来源、精确且已脱敏的 PR 交付包。'] as const
+  const blocked = exactOperatorOutcome?.outcomeCode === 'content_scan_blocked' && intent?.status === 'recovery_required'
   return (
-    <section className="github-delivery-panel" data-testid="github-delivery-panel">
+    <section className="github-delivery-panel" data-testid="github-delivery-panel" aria-label="GitHub 交付">
       <div className="compact-row">
-        <strong>GitHub Delivery</strong>
-        <span className={`pill ${intent ? statusTone[intent.status] : 'soft'}`}>
-          {intent?.status ?? (
-            isAcceptanceEvidenceMissing
-              ? 'evidence_unavailable'
-              : hasExactPrPackage
-                ? 'ready_to_prepare'
-                : 'package_required'
-          )}
+        <strong>{intent ? intent.repository : 'GitHub 交付'}</strong>
+        <span className={`pill ${intent ? statusTone[intent.status] : isAcceptanceEvidenceMissing ? 'bad' : 'soft'}`}>
+          {blocked ? '内容检查未通过' : title}
         </span>
       </div>
-
-      {!intent ? (
-        <p className="meta">
-          {isAcceptanceEvidenceMissing
-            ? '无法唯一确认与本任务记录的 Draft PR 地址对应的已完成 GitHub 交付，业务验收保持阻断。'
-            : hasExactPrPackage
-            ? '已附加精确且已脱敏的 PR 交付包。点击「准备 GitHub 交付」后才会固定提交与测试证据。'
-            : '先生成绑定到已审查代码来源、精确且已脱敏的 PR 交付包。'}
-        </p>
-      ) : (
+      {!isAcceptanceEvidenceMissing && <DeliveryProgress step={step} />}
+      {intent && <div className="delivery-subject">
+        <span>{intent.headBranch} → {intent.baseBranch}</span>
+        <code title={intent.expectedCommitSha}>{intent.expectedCommitSha.slice(0, 8)}</code>
+        <span>第 {intent.deliveryAttempt} 次交付 · 任务 v{intent.runVersion}</span>
+      </div>}
+      <p className="delivery-guidance">
+        {step === null && <CirclePause size={15} aria-hidden />}
+        {blocked ? '发现疑似凭据，不能恢复发布。请从干净的代码重新发起任务并验证。' : detail}
+      </p>
+      {intent ? (
         <>
-          <p className="meta github-delivery-status-copy">{statusCopy[intent.status]}</p>
-          <dl className="github-delivery-evidence">
-            <div>
-              <dt>Repository</dt>
-              <dd><code>{intent.repository}</code></dd>
-            </div>
-            <div>
-              <dt>Base branch</dt>
-              <dd><code>{intent.baseBranch}</code></dd>
-            </div>
-            <div>
-              <dt>Head branch</dt>
-              <dd><code>{intent.headBranch}</code></dd>
-            </div>
-            <div>
-              <dt>Expected commit SHA</dt>
-              <dd><code>{intent.expectedCommitSha}</code></dd>
-            </div>
-            <div>
-              <dt>Run version</dt>
-              <dd><code>runVersion {intent.runVersion}</code></dd>
-            </div>
-            <div>
-              <dt>Delivery series</dt>
-              <dd><code>{intent.deliverySeriesKey}</code></dd>
-            </div>
-            <div>
-              <dt>Delivery attempt</dt>
-              <dd><code>attempt {intent.deliveryAttempt}</code></dd>
-            </div>
-            <div>
-              <dt>Diff source digest</dt>
-              <dd><code>{intent.diffSourceDigest}</code></dd>
-            </div>
-            <div>
-              <dt>Test evidence digest</dt>
-              <dd><code>{intent.testEvidenceDigest}</code></dd>
-            </div>
-            <div>
-              <dt>PR package digest</dt>
-              <dd><code>{intent.prPackageDigest}</code></dd>
-            </div>
-            <div>
-              <dt>Intent digest</dt>
-              <dd><code>{intent.intentDigest}</code></dd>
-            </div>
-            <div>
-              <dt>Intent updatedAt</dt>
-              <dd><time dateTime={intent.updatedAt}>{intent.updatedAt}</time></dd>
-            </div>
-            {exactOperatorOutcome ? (
+          {intent.changedPaths.length > 0 && <details className="delivery-disclosure">
+            <summary>改动文件 · {intent.changedPaths.length}</summary>
+            <ul>{intent.changedPaths.map(path => <li key={path}><code>{path}</code></li>)}</ul>
+          </details>}
+          <details className="delivery-disclosure" key={intent.id + intent.updatedAt}>
+            <summary>技术详情与原始记录</summary>
+            <p className="meta github-delivery-status-copy"><code>{intent.status}</code> · <span>{statusCopy[intent.status]}</span></p>
+            <dl className="github-delivery-evidence">
               <div>
-                <dt>Operator outcome</dt>
-                <dd><code>{exactOperatorOutcome.outcomeCode}</code></dd>
+                <dt>Repository</dt>
+                <dd><code>{intent.repository}</code></dd>
               </div>
-            ) : null}
-            {exactRevocationCheck ? (
               <div>
-                <dt>Credential revocation proof</dt>
-                <dd>
-                  <code>{exactRevocationCheck.outcomeCode}</code>{' '}
-                  <time dateTime={exactRevocationCheck.checkedAt}>
-                    {exactRevocationCheck.checkedAt}
-                  </time>
-                </dd>
+                <dt>Base branch</dt>
+                <dd><code>{intent.baseBranch}</code></dd>
               </div>
-            ) : null}
-          </dl>
+              <div>
+                <dt>Head branch</dt>
+                <dd><code>{intent.headBranch}</code></dd>
+              </div>
+              <div>
+                <dt>Expected commit SHA</dt>
+                <dd><code>{intent.expectedCommitSha}</code></dd>
+              </div>
+              <div>
+                <dt>Run version</dt>
+                <dd><code>runVersion {intent.runVersion}</code></dd>
+              </div>
+              <div>
+                <dt>Delivery series</dt>
+                <dd><code>{intent.deliverySeriesKey}</code></dd>
+              </div>
+              <div>
+                <dt>Delivery attempt</dt>
+                <dd><code>attempt {intent.deliveryAttempt}</code></dd>
+              </div>
+              <div>
+                <dt>Diff source digest</dt>
+                <dd><code>{intent.diffSourceDigest}</code></dd>
+              </div>
+              <div>
+                <dt>Test evidence digest</dt>
+                <dd><code>{intent.testEvidenceDigest}</code></dd>
+              </div>
+              <div>
+                <dt>PR package digest</dt>
+                <dd><code>{intent.prPackageDigest}</code></dd>
+              </div>
+              <div>
+                <dt>Intent digest</dt>
+                <dd><code>{intent.intentDigest}</code></dd>
+              </div>
+              <div>
+                <dt>Intent updatedAt</dt>
+                <dd><time dateTime={intent.updatedAt}>{intent.updatedAt}</time></dd>
+              </div>
+              {exactOperatorOutcome ? (
+                <div>
+                  <dt>Operator outcome</dt>
+                  <dd><code>{exactOperatorOutcome.outcomeCode}</code></dd>
+                </div>
+              ) : null}
+              {exactRevocationCheck ? (
+                <div>
+                  <dt>Credential revocation proof</dt>
+                  <dd>
+                    <code>{exactRevocationCheck.outcomeCode}</code>{' '}
+                    <time dateTime={exactRevocationCheck.checkedAt}>
+                      {exactRevocationCheck.checkedAt}
+                    </time>
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+            {intent.status === 'completed' && <p className="meta">
+              Verify credential revocation 是只读授权阻断证明；它不会执行 Git、push 或创建/修改 PR，也不会向 Renderer 暴露 credential。
+            </p>}
+          </details>
           {intent.status === 'completed' && intent.completion ? (
             <>
-              <p className="meta">
-                Verify credential revocation 是只读授权阻断证明；它不会执行 Git、push 或创建/修改 PR，也不会向 Renderer 暴露 credential。
-              </p>
               <a
                 className="inline-link-button"
                 href={intent.completion.pullRequestUrl}
                 target="_blank"
                 rel="noreferrer"
               >
-                Open Draft PR #{intent.completion.pullRequestNumber}
+                打开草稿 PR #{intent.completion.pullRequestNumber}
               </a>
             </>
           ) : null}
         </>
-      )}
+      ) : <details className="delivery-disclosure">
+        <summary>技术详情与原始记录</summary>
+        <code>{isAcceptanceEvidenceMissing ? 'evidence_unavailable' : hasExactPrPackage ? 'ready_to_prepare' : 'package_required'}</code>
+      </details>}
     </section>
   )
 }

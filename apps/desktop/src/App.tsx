@@ -556,6 +556,12 @@ export function App() {
       desktopPairing?.localProjectId &&
       desktopPairing.localProjectId === selectedRun?.projectId,
   )
+  const deliveryBindings = hasDeliveryProjectBinding && desktopPairing
+    ? githubRepositoryBindings.filter(item => item.teamProjectId === desktopPairing.projectId &&
+      item.organizationId === desktopPairing.organizationId && item.redacted)
+    : []
+  const repositoryBindingState = deliveryBindings.length !== 1 ? 'unknown'
+    : deliveryBindings[0]?.status === 'active' ? 'active' : 'inactive'
   const selectedTeamProjectId = hasSelectedLocalProjectBinding
     ? desktopPairing?.projectId
     : selectedLocalProject
@@ -1733,6 +1739,14 @@ export function App() {
                   onStartRemediationRetry={startRemediationRetry}
                   pairingState={hasDeliveryProjectBinding ? 'paired' : 'unpaired'}
                   hasDeliveryProjectBinding={hasDeliveryProjectBinding}
+                  repositoryBindingState={repositoryBindingState}
+                  runCostLabel={runUsage.costLabel}
+                  onOpenProjectMemory={selectedRun && selectedRun.projectId === selectedLocalProject?.id && selectedNode ? () => {
+                    setSupportContext({ runId: selectedRun.id, nodeId: selectedNode.id, sourceView: 'workbench',
+                      returnView: 'workbench', focusTarget: 'project-memory', label: '验收记录', createdAt: new Date().toISOString() })
+                    setSearchQuery('')
+                    setActiveView('knowledge')
+                  } : undefined}
                   onSyncTeam={syncRemoteTeamState}
                   onRunKnowledgeReview={(previousReviewId) => void runKnowledgeReview(previousReviewId)}
                   {...(desktopApi?.cancelKnowledgeReview ? { onCancelKnowledgeReview: () => void cancelKnowledgeReview() } : {})}

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type {
   GitHubDeliveryIntent,
@@ -54,6 +54,20 @@ function intent(
 }
 
 describe('GitHubDeliveryPanel', () => {
+  it('shows the exact handoff at a glance and lets the reader inspect its identifiers on demand', () => {
+    const current = intent('approval_required')
+    render(<GitHubDeliveryPanel intent={current} hasExactPrPackage />)
+    const progress = screen.getByRole('list', { name: '交付进度' })
+    expect(within(progress).getByText('Web 审批').closest('li')).toHaveAttribute('aria-current', 'step')
+    expect(screen.getByText('22222222')).toBeVisible()
+    expect(screen.getByText(/以 Web 显示的截止时间为准/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /批准/ })).not.toBeInTheDocument()
+    const digest = screen.getByText(current.diffSourceDigest)
+    expect(digest).not.toBeVisible()
+    fireEvent.click(screen.getByText('技术详情与原始记录'))
+    expect(digest).toBeVisible()
+  })
+
   it('shows only an exact safe local operator outcome after restart', () => {
     const recoveryIntent = intent('recovery_required')
     const outcome: GitHubDeliveryOperatorOutcome = {
@@ -133,7 +147,7 @@ describe('GitHubDeliveryPanel', () => {
     />)
 
     expect(screen.getByText('Draft PR 已创建并记录为交付证据；Workflow 会自动推进到 Acceptance。')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open Draft PR #17' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: '打开草稿 PR #17' })).toHaveAttribute(
       'href',
       'https://github.com/erich/ai-devflow-studio/pull/17',
     )

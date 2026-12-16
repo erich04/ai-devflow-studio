@@ -378,6 +378,16 @@ describe('KnowledgeView', () => {
     expect(screen.getByTestId('knowledge-project-instructions')).toHaveTextContent('未找到仓库根目录的 AGENTS.md 或 CLAUDE.md')
   })
 
+  it('lands on memory from the delivered task and offers a direct way back', () => {
+    const props = renderView({ memoryPanel: <p>记忆面板</p>, supportContext: {
+      runId: run.id, nodeId: run.currentNodeId, label: '验收记录', createdAt: new Date().toISOString(),
+      sourceView: 'workbench', returnView: 'workbench', focusTarget: 'project-memory',
+    } })
+    expect(screen.getByTestId('knowledge-memory-section')).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: '返回验收记录' }))
+    expect(props.onReturnToInspector).toHaveBeenCalledOnce()
+  })
+
   it('renders the memory panel under 记忆管理 only when provided', () => {
     renderView({ memoryPanel: <div data-testid="memory-panel-stub">记忆面板</div> })
 
