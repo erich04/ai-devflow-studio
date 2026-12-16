@@ -1,3 +1,4 @@
+import { composeRepairRequest } from '@ai-devflow/shared'
 import { describe, expect, it } from 'vitest'
 import type { RequestPrincipal } from '../auth/request-auth'
 import { createSeedWorkRequestRepository } from './seed-work-request-repository'
@@ -802,4 +803,28 @@ describe('seed Work Request repository', () => {
       claimedByTokenId: null,
     })
   })
+})
+
+it('checks the current repair source only on first creation, without invalidating idempotent replays', async () => {
+  let version = 8
+  const repository = createSeedWorkRequestRepository({
+    projectExists: () => true, canonicalProjectionExists: () => false,
+    repairSource: (runId, orgId, projectId) =>
+      runId === 'run-origin' && orgId === 'org-a' && projectId === 'project-a'
+        ? { version, stage: 'accept', status: 'paused_at_gate' } : undefined,
+  })
+  const { title, request } = composeRepairRequest({
+    runId: 'run-origin', title: 'Colors', route: 'team', projectId: 'project-a', version: 8,
+    stage: 'accept', revision: 'a'.repeat(12), items: [],
+  }, { reason: 'Check light mode.', items: [] })
+  const create = (idempotencyKey: string, text = request) => repository.createWorkRequest({
+    projectId: 'project-a', title, request: text, idempotencyKey, expiresAt: null,
+  }, cookiePrincipal)
+  expect(await create('create-first')).toMatchObject({ ok: true, replayed: false })
+  version++
+  expect(await create('create-first')).toMatchObject({ ok: true, replayed: true })
+  expect(await create('create-stale')).toMatchObject({ ok: false, outcomeCode: 'stale_version' })
+  expect(await create('create-other', request.replace('project-a', 'project-b'))).toMatchObject({ ok: false })
+  expect(await create('create-missing', request.replace('run-origin', 'elsewhere'))).toMatchObject({ ok: false })
+  expect(await repository.listWorkRequests('project-a', cookiePrincipal)).toHaveLength(1)
 })

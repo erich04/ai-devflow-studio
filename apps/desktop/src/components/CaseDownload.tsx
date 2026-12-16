@@ -5,7 +5,7 @@ export function CaseDownload({ content, name, children }: { content: string; nam
   const [source, setSource] = useState<{ content: string; url: string }>()
   // Make the download actionable on the first visible frame, including after edits.
   useLayoutEffect(() => {
-    const type = name.endsWith('.md') ? 'text/markdown' : 'application/json'
+    const type = name.endsWith('.txt') ? 'text/plain' : name.endsWith('.md') ? 'text/markdown' : 'application/json'
     if (typeof URL.createObjectURL !== 'function') {
       setSource({ content, url: 'data:' + type + ';charset=utf-8,' + encodeURIComponent(content) })
       return

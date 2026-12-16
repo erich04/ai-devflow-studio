@@ -1334,6 +1334,32 @@ button {
   opacity: 0.5;
 }
 
+.work-request-panel .request-repair {
+  display: grid;
+  gap: 6px;
+  color: var(--studio-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.work-request-panel .request-repair label,
+.work-request-panel .request-repair button {
+  justify-self: start;
+  cursor: pointer;
+  position: relative;
+  min-height: 0;
+  background: transparent;
+  color: var(--studio-teal);
+  font-weight: 700;
+  padding: 0;
+}
+
+.request-repair label:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+.work-request-panel .request-repair input { position: absolute; inset: 0; opacity: 0; min-height: 0; padding: 0; cursor: pointer; }
+.request-repair [role="alert"] { color: var(--studio-danger, #b43c38); }
+
 .work-request-intake > small {
   color: var(--studio-muted);
 }

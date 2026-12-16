@@ -1,0 +1,35 @@
+.repair-items {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  min-width: 0;
+  margin: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.repair-items label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  align-items: baseline;
+  cursor: pointer;
+}
+.repair-items input { width: auto; margin: 0; }
+.repair-links, .repair-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  overflow-wrap: anywhere;
+}
+.repair-links {
+  font-size: var(--font-size-small, 13px);
+  border-bottom: 1px solid var(--border);
+  padding-block: 8px;
+  margin-bottom: 10px;
+}
+.repair-links button { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.repair-links details[open] { flex-basis: 100%; min-width: 0; }
+.repair-links pre { margin-top: 6px; overflow-wrap: anywhere; }
+.repair-actions a { text-decoration: none; }
+.repair-actions .meta { flex: 1 1 220px; }

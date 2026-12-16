@@ -358,6 +358,10 @@ export default async function Page({ searchParams }: PageProps) {
                   key={activeProject.id}
                   projectId={activeProject.id}
                   initialWorkRequests={workRequests}
+                  sources={projectRuns.map(run => ({
+                    id: run.id, title: run.title, projectId: run.projectId, version: run.version, status: run.status,
+                    stage: run.nodes.find(node => node.id === run.currentNodeId)?.stage ?? '',
+                  }))}
                 />
               )}
             />

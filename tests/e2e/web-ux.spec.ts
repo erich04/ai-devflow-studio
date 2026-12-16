@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { composeRepairRequest } from '../../packages/shared/src/repair-request'
 import { createSessionCookie } from '../../apps/api/src/auth/session-cookie'
 
 const apiUrl = process.env.DEVFLOW_E2E_API_URL!
@@ -106,6 +107,52 @@ test.describe('Web UX in the isolated seed API', () => {
       }
     })
   }
+
+  test('checks an imported repair against a synced task and waits for explicit submission', async ({ page, context, request }, testInfo) => {
+    await signIn(context, 'u-ling')
+    const runId = 'repair-web-' + Date.now()
+    const projectId = 'p-payments'
+    const title = '核对深色模式'
+    const response = await request.post(apiUrl + '/api/sync/run-summary', {
+      headers: {
+        'x-devflow-session-source': 'demo', 'x-devflow-organization-id': 'org-demo',
+        'x-devflow-user-id': 'u-ling', 'x-devflow-user-role': 'lead', 'x-devflow-project-roles': 'p-payments:lead',
+      },
+      data: {
+        kind: 'run', runId, version: 1, projectId, title, status: 'failed',
+        currentNodeId: 'n-test', currentNode: { id: 'n-test', stage: 'test', kind: 'test', status: 'failed' },
+        branchName: 'ai/' + runId, updatedAt: new Date().toISOString(),
+      },
+    })
+    expect(response.status()).toBe(202)
+    const brief = composeRepairRequest({
+      title, projectId, runId, version: 1, route: 'team', stage: 'test', revision: 'a'.repeat(12),
+      items: [{ type: 'criterion', label: 'AC-1', text: '保持原有的高对比度。' }],
+    }, { reason: '浅色主题的文字颜色太浅，请调整并补齐回归用例。', items: [0] })
+    let submissions = 0
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/work-requests')) submissions++
+    })
+    await page.goto(webUrl + '/?projectId=p-payments&view=tasks#work-request')
+    const panel = page.getByRole('region', { name: '团队请求', exact: true })
+    await expect(async () => {
+      await panel.getByLabel('导入返修单').setInputFiles({ name: 'repair.txt', mimeType: 'text/plain', buffer: Buffer.from(brief.text) }, { timeout: 2000 })
+      await expect(panel.getByLabel('团队请求标题')).toHaveValue(brief.title, { timeout: 1500 })
+    }).toPass({ timeout: 10_000 })
+    await expect(panel.getByLabel('团队请求需求说明')).toHaveValue(brief.request)
+    await expect(panel.getByRole('link', { name: '查看原任务' })).toHaveAttribute('href', '/?projectId=p-payments&runId=' + runId)
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      await expect(panel).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await panel.screenshot({ path: testInfo.outputPath('repair-web-' + width + '.png'), style: 'nextjs-portal{display:none}' })
+    }
+    expect(submissions).toBe(0)
+    await panel.getByRole('button', { name: '创建团队请求' }).click()
+    await expect(panel.getByText('团队请求已创建。已配对的桌面端现在可以领取。')).toBeVisible()
+    expect(submissions).toBe(1)
+    await expect(panel.locator('article').filter({ hasText: runId })).toContainText('保持原有的高对比度。')
+  })
 
   test('theme survives reload, shell navigation, and sign-out, and follows system changes', async ({ page, context }) => {
     await signIn(context)

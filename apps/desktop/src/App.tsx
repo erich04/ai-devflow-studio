@@ -1,3 +1,4 @@
+import { RepairLinks } from './components/WorkflowRepair'
 import { buildTestChatContext, changeRevisionLinkForMessage, type BuildTestChatPage } from './app/build-test/chat'
 import { useBuildTestController } from './app/useBuildTestController'
 import { displayCurrentStage } from './app/build-test/facts'
@@ -847,6 +848,27 @@ export function App() {
     selectedRun,
   ])
   const remoteRunIdSet = useMemo(() => new Set(remoteRunIds), [remoteRunIds])
+  const repairScope = JSON.stringify([selectedLocalProject?.id, selectedRun?.id, selectedNode?.id, taskAuthorityKey, activeView])
+  const latestRepairScope = useRef(repairScope)
+  latestRepairScope.current = repairScope
+  const repairHost = desktopApi?.workflowRepair && selectedRun && selectedRun.projectId === selectedLocalProject?.id &&
+    !remoteRunIdSet.has(selectedRun.id) && (!desktopPairing || hasDeliveryProjectBinding) ? {
+    call: desktopApi.workflowRepair,
+    canReturnAcceptance: !desktopPairing || ['lead', 'owner'].includes(desktopPairing.role),
+    onCreated: async (run: WorkflowRun) => {
+      const next = await desktopApi.loadState()
+      if (repairScope !== latestRepairScope.current) return
+      const child = next.runs.find(item => item.id === run.id && item.projectId === selectedRun.projectId)
+      if (!child) throw Error('已创建返修任务，请刷新任务列表查看。')
+      applyLocalExecutionState(next)
+      setSearchQuery('')
+      openNodeDetails()
+      setSelectedRunId(child.id)
+      setSelectedNodeId(child.currentNodeId)
+      setActiveView('workbench')
+      setToast('已打开关联返修任务。请核对新需求并重新审批。')
+    },
+  } : undefined
   const remoteRunCount = scopedRuns.filter((run) => remoteRunIdSet.has(run.id)).length
   const localRunCount = scopedRuns.length - remoteRunCount
   const activeCodingRunIdSet = useMemo(
@@ -1740,6 +1762,12 @@ export function App() {
                   onStartRemediationRetry={startRemediationRetry}
                   pairingState={hasDeliveryProjectBinding ? 'paired' : 'unpaired'}
                   deliveryAuthorityKey={taskAuthorityKey}
+                  repairHost={repairHost}
+                  repairLinks={selectedRun && <RepairLinks run={selectedRun} runs={scopedRuns}
+                    teamId={hasDeliveryProjectBinding ? desktopPairing?.projectId : undefined} onOpen={id => {
+                      setSearchQuery('')
+                      selectRunNode(id, undefined)
+                    }} />}
                   hasDeliveryProjectBinding={hasDeliveryProjectBinding}
                   repositoryBindingState={repositoryBindingState}
                   runCostLabel={runUsage.costLabel}

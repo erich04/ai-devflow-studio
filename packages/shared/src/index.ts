@@ -58,6 +58,7 @@ export * from './workflow-agent'
 export * from './knowledge-review-local-agent'
 export * from './workflow-context-projection'
 export * from './work-authority'
+export * from './repair-request'
 
 export * from './stage-agent-usage'
 export * from './stage-agent-failure'

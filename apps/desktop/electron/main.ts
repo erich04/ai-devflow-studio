@@ -6,7 +6,7 @@ import { codingHarnessSnapshot } from './native-coding-projection.js'
 import { cleanupNativeCodingSession } from './native-coding-retention.js'
 import { inspectTestEnvironment } from './test-environment.js'
 import { loadNativeCodingProfile } from './native-coding-profile.js'
-import { readDesktopDeliveryReceipt } from './delivery-receipt.js'
+import { deliveryConsoleLinks, readDesktopDeliveryReceipt } from './delivery-receipt.js'
 import { createAcceptanceDraftService } from './acceptance-draft-service.js'
 import { parseCodingHarnessCommand } from '@ai-devflow/shared'
 import { parseSingleId, parseReviseCodingChangeSet, parseChangeReviewStart, parseChangeReviewCancel, parseConfirmTestEvidence } from './build-test-contract.js'
@@ -3502,6 +3502,17 @@ function registerIpcHandlers() {
     const input = parseListGateOverridesInput(payload)
     const store = await getStore()
     return reconcilePendingGateOverrides(store, input.runId)
+  })
+
+  ipcMain.handle(ipcChannels.workflowRepair, async (event, payload: unknown) => {
+    assertContextEngineeringSender(event)
+    const result = await (await getStore()).workflowRepair(payload)
+    if (result.type === 'created') wakeRemoteSyncOutbox()
+    if (result.type === 'handoff') {
+      const links = deliveryConsoleLinks(resolveRemoteApiBaseUrl(), process.env.DEVFLOW_WEB_APP_URL, result.projectId)
+      if (links) return { ...result, url: links.tasks }
+    }
+    return result
   })
 
   ipcMain.handle(ipcChannels.createRun, async (_, payload: unknown) => {

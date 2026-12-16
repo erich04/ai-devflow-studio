@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { WorkRequest } from '@ai-devflow/shared'
+import { composeRepairRequest, type WorkRequest } from '@ai-devflow/shared'
 import { WorkRequestPanel } from './WorkRequestPanel'
 
 function request(projectId = 'p-one'): WorkRequest {
@@ -159,4 +159,62 @@ describe('WorkRequestPanel', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('团队请求创建失败，请重试。'))
     expect(screen.queryByText('Failed to fetch')).not.toBeInTheDocument()
   })
+})
+
+it('previews an imported repair for the matching source only and still requires explicit Web submission', async () => {
+  const source = { id: 'run-colors', projectId: 'p-one', version: 7, title: 'Colors', stage: 'accept' as const, status: 'paused_at_gate' }
+  const brief = composeRepairRequest({
+    projectId: source.projectId, runId: source.id, version: source.version, stage: source.stage, title: source.title,
+    revision: 'abcdef012345', route: 'team', items: [],
+  }, { reason: 'Restore the label.', items: [] })
+  const fetcher = vi.fn(async () => new Response('', { status: 409 }))
+  vi.stubGlobal('fetch', fetcher)
+  const { rerender } = render(<WorkRequestPanel projectId="p-one" sources={[source]} initialWorkRequests={[]} />)
+  const upload = screen.getByLabelText('导入返修单')
+  const load = (text: string) => fireEvent.change(upload, { target: { files: [{ size: text.length, text: async () => text }] } })
+  load(brief.text.replace('团队 p-one', '团队 p-two'))
+  expect(await screen.findByText(/与当前团队项目不匹配/)).toBeVisible()
+  expect(screen.getByLabelText('团队请求需求说明')).toHaveValue('')
+  load(brief.text)
+  await waitFor(() => expect(screen.getByLabelText('团队请求标题')).toHaveValue(brief.title))
+  expect(screen.getByLabelText('团队请求需求说明')).toHaveValue(brief.request)
+  expect(fetcher).not.toHaveBeenCalled()
+  expect(screen.getByRole('link', { name: '查看原任务' })).toHaveAttribute('href', '/?projectId=p-one&runId=run-colors')
+  fireEvent.click(screen.getByRole('button', { name: '创建团队请求' }))
+  await screen.findByText(/团队请求创建失败/)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  rerender(<WorkRequestPanel projectId="p-one" sources={[{ ...source, version: 8 }]} initialWorkRequests={[]} />)
+  fireEvent.paste(screen.getByLabelText('团队请求需求说明'), { clipboardData: { getData: () => brief.text } })
+  expect(await screen.findByText(/来源任务已更新/)).toBeVisible()
+  expect(screen.getByRole('button', { name: '创建团队请求' })).toBeDisabled()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('never overwrites an in-progress form with a file that finishes loading later', async () => {
+  const source = { id: 'task', projectId: 'p-one', version: 1, title: 'Colors', stage: 'test' as const, status: 'failed' }
+  const brief = composeRepairRequest({
+    projectId: source.projectId, runId: source.id, version: 1, stage: 'test', title: source.title,
+    revision: 'abcdef012345', route: 'team', items: [],
+  }, { reason: 'Fix.', items: [] })
+  render(<WorkRequestPanel projectId="p-one" initialWorkRequests={[]} sources={[source]} />)
+  let read!: (text: string) => void
+  const pending = new Promise<string>(resolve => { read = resolve })
+  const file = { size: 100, text: () => pending }
+  fireEvent.change(screen.getByLabelText('导入返修单'), { target: { files: [file] } })
+  const title = screen.getByLabelText('团队请求标题')
+  fireEvent.change(title, { target: { value: 'Keep the draft' } })
+  await act(async () => { read(brief.text) })
+  expect(title).toHaveValue('Keep the draft')
+  const field = screen.getByLabelText('团队请求需求说明')
+  fireEvent.paste(field, { clipboardData: { getData: () => brief.text } })
+  expect(screen.getByText(/有未提交的内容/)).toBeVisible()
+  expect(field).toHaveValue('')
+  fireEvent.change(title, { target: { value: '' } })
+  fireEvent.paste(field, { clipboardData: { getData: () => brief.text } })
+  expect(field).toHaveValue(brief.request)
+  fireEvent.change(field, { target: { value: brief.request.replace('任务 task', '任务 other') } })
+  expect(screen.getByRole('button', { name: '创建团队请求' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: '清空返修单' }))
+  expect(field).toHaveValue('')
+  expect(title).toHaveValue('')
 })

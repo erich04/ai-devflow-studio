@@ -484,6 +484,13 @@ export function createSeedTeamRepository(options: { onBudgetLock?: (scope: 'org'
     }
   >()
   const workRequestRepository = createSeedWorkRequestRepository({
+    repairSource: (runId, organizationId, projectId) => {
+      const run = syncedRuns.find(item => item.id === runId && item.projectId === projectId &&
+        runOrganizationIds.get(item.id) === organizationId)
+      if (!run) return
+      const node = run.nodes.find(item => item.id === run.currentNodeId)
+      if (node) return { version: run.version, status: run.status, stage: node.stage }
+    },
     projectExists: (organizationId, projectId) =>
       projectOrganizationIds.get(projectId) === organizationId,
     canonicalProjectionExists: (runId, organizationId, projectId) =>

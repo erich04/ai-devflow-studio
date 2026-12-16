@@ -61,6 +61,8 @@ import {
 } from '@ai-devflow/shared'
 import { GateEnforcementPanel, GateRemediationPanel } from '../GateEnforcementPanel'
 import { useDeliveryReview } from '../DeliveryReceipt'
+import { RepairDialog, type RepairHost } from '../components/WorkflowRepair'
+import type { RepairTarget } from '../../electron/workflow-repair'
 import { DeliveryDecisionDialog, type DeliveryDecision } from '../components/DeliveryDecision'
 import { GitHubDeliveryPanel } from '../GitHubDeliveryPanel'
 import { buildCodingReadinessDisplay } from '../app/coding-runtime-readiness-view-model'
@@ -430,6 +432,8 @@ export function Inspector({
   deliveryAuthorityKey,
   repositoryBindingState = 'unknown',
   runCostLabel,
+  repairHost,
+  repairLinks,
   onOpenProjectMemory,
   onSyncTeam,
   onRunKnowledgeReview,
@@ -565,6 +569,8 @@ export function Inspector({
   deliveryAuthorityKey?: string
   repositoryBindingState?: 'active' | 'inactive' | 'unknown'
   runCostLabel?: string
+  repairHost?: RepairHost | undefined
+  repairLinks?: React.ReactNode
   onOpenProjectMemory?: (() => void) | undefined
   onSyncTeam: () => void
   /** Runs the existing Gate Review in place; a re-run passes the previous review (plan W2). */
@@ -622,6 +628,10 @@ export function Inspector({
   const pendingNodeTab = useRef<{ nodeId: string; tab: string } | null>(null)
   // Action armed by a first click that needs a reminder before submitting (plan §6.1).
   const [armedActionKey, setArmedActionKey] = useState('')
+  const [repairTarget, setRepairTarget] = useState<RepairTarget>()
+  useLayoutEffect(() => {
+    setRepairTarget(undefined)
+  }, [selectedRun?.id, selectedNode?.id, selectedRun?.version, deliveryAuthorityKey, isSelectedCurrentNode])
   const [deliveryDecision, setDeliveryDecision] = useState<DeliveryDecision>()
   const pendingWeb = selectedNode?.kind === 'pr' && isSelectedCurrentNode &&
     selectedGitHubDeliveryIntent?.status === 'approval_required'
@@ -1390,6 +1400,19 @@ export function Inspector({
     )
   }
 
+  const repairSource = repairHost && selectedRun && isSelectedCurrentNode &&
+    ['running', 'failed', 'blocked'].includes(selectedNode.status)
+    ? { runId: selectedRun.id, nodeId: selectedNode.id, version: selectedRun.version } : undefined
+  const returnAcceptance = repairSource && repairHost?.canReturnAcceptance && selectedNode.kind === 'acceptance' &&
+    selectedRun?.status === 'paused_at_gate'
+  const returnFailure = repairSource && selectedNode.kind === 'test' && selectedNode.status === 'failed' && selectedRun?.status === 'failed'
+    ? (evidenceId: string) => setRepairTarget({ ...repairSource, evidenceId }) : undefined
+  const repairDialog = repairTarget && repairHost && repairSource && (returnAcceptance || returnFailure) &&
+    repairTarget.runId === repairSource.runId && repairTarget.nodeId === repairSource.nodeId &&
+    repairTarget.version === repairSource.version && (
+      <RepairDialog target={repairTarget} call={repairHost.call} onCreated={repairHost.onCreated}
+        onCancel={() => setRepairTarget(undefined)} />
+    )
   const acceptanceCoverage = selectedRun && selectedRun.nodes.some(n =>
     n.stage === 'clarify' && n.kind === 'gate' && n.status === 'success') ? (
       <AcceptanceCoverage run={selectedRun} artifacts={workflowArtifacts} tests={testEvidence}
@@ -1523,6 +1546,10 @@ export function Inspector({
   })
   const renderDeliveryHandoff = () => (
     <div className="handoff-bundle" data-testid="delivery-handoff">
+      {returnAcceptance && <div className="repair-actions">
+        <span className="meta">交付不符合预期时，可另建任务跟进，保留原 PR 和验收记录。</span>
+        <button type="button" className="ghost-button" onClick={() => setRepairTarget(repairSource)}>发起返修</button>
+      </div>}
       <div className="handoff-overview">
         <HandoffSummary
           isAcceptance={selectedNode.kind === 'acceptance'}
@@ -1852,13 +1879,15 @@ export function Inspector({
         showCurrent={showCurrent} showCurrentWork={() => setRequestedTab(CURRENT_WORK_TAB)} openVersion={openVersion} openReport={() => setRequestedTab(MATERIALS_TAB)} openSettings={target => onOpenSettings(target, readingPosition())}>
         {view => <>
           <GateDecisionBar />
+          {repairDialog}
           {tabBar}
           <div className="inspector-document-scroll" id="workspace-content" data-testid="workspace-tabpanel" role="tabpanel" ref={tabPanelRef} aria-labelledby={`workspace-tab-${viewModel.tabs.indexOf(viewModel.activeTab)}`}>
+            {repairLinks}
             {acceptanceCoverage && <div data-criteria-panel hidden={viewModel.activeTab.tabId !== MATERIALS_TAB && !(currentWork && selectedNode.stage === 'test' && !documentId)}>
               {acceptanceCoverage}
             </div>}
             {currentWork ? <BuildTestWorkspace material={view.material} reading={documentId || undefined} openVersion={openVersion} showCurrent={showCurrent}
-              hasCases={!!acceptanceCoverage} onBuild={selectedNode.stage === 'test' ? () => onSelectWorkflowNode(buildTest.facts!.buildNode.id) : undefined} /> : viewModel.activeTab.tabId === MATERIALS_TAB ? <>
+              onRepair={returnFailure} hasCases={!!acceptanceCoverage} onBuild={selectedNode.stage === 'test' ? () => onSelectWorkflowNode(buildTest.facts!.buildNode.id) : undefined} /> : viewModel.activeTab.tabId === MATERIALS_TAB ? <>
               <section><h3>改动与测试报告</h3><ul>{view.material.list.map(item => <li key={item.id}><button type="button" className="text-button" onClick={() => openVersion(item.id)}>{item.text}</button></li>)}</ul></section>
               {renderArtifacts()}
             </> : <>{renderTrace()}{latestCodingRun ? <CodingSessionPermissions codingRunId={latestCodingRun.id} status={latestCodingRun.status} /> : null}{renderCodingWorkspace()}</>}
@@ -1945,6 +1974,7 @@ export function Inspector({
           {isReviewConfirmationStale ? <p className="gate-note gate-note--warn" role="alert">审查记录、待审材料或模型已更新，本次未开始审查；请核对后重新开始。</p> : null}
           {tabBar}
           <div className="inspector-document-scroll" id="workspace-content" data-testid="workspace-tabpanel" role="tabpanel" ref={tabPanelRef} aria-labelledby={`workspace-tab-${viewModel.tabs.indexOf(viewModel.activeTab)}`}>
+            {repairLinks}
             {currentWork ? <>
               <GateWorkspace
                 referenceLinks={<p className="meta" data-testid="knowledge-reference-pointer">
@@ -2028,10 +2058,12 @@ export function Inspector({
       </section>
       {tabBar}
       <div className="inspector-document-scroll" id="workspace-content" data-testid="workspace-tabpanel" role="tabpanel" ref={tabPanelRef} aria-labelledby={`workspace-tab-${viewModel.tabs.indexOf(viewModel.activeTab)}`}>
+        {repairLinks}
       {modelReadinessError && primaryNextAction && ['completeAgent','runCodingAgent'].includes(primaryNextAction.id) && <p role="status">{modelReadinessError}<button className="text-button" onClick={() => openSettings('models')}>打开模型与执行方式设置</button></p>}
       {viewModel.activeTab.sections.map((sectionId) => <Fragment key={sectionId}>{sectionRenderers[sectionId]()}</Fragment>)}
       </div>
       {reviewDialog}
+      {repairDialog}
       {deliveryDecision && <DeliveryDecisionDialog pending={deliveryDecision}
         stale={deliveryDecision.key !== deliveryDecisionKey || !isSelectedCurrentNode ||
           isActionDisabled(viewModel.actionCatalog[deliveryDecision.action])}
