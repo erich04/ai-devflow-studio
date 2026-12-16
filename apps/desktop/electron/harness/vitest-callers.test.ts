@@ -141,7 +141,9 @@ it.each([
   'check(value(8,2))?.toBe(6)',
   'check(value(8,2)).toBe?.(6)',
   'check(value(8,2)).toBe(6,7)',
-  "check(value(8,2), 'label').toBe(6)",
+  "check(value(8,2), 'label', 'extra').toBe(6)",
+  'check(value(8,2), ...labels).toBe(6)',
+  'check(6,value(8,2)).toBe(6)',
   'function f(check){check(value(8,2)).toBe(6)}',
   'function f({value}){check(value(8,2)).toBe(6)}',
   "it.skip('disabled',()=>check(value(8,2)).toBe(6))",
@@ -202,11 +204,28 @@ it('keeps the comparison style scoped to the authorized runner', async () => {
   expect((await node.review())?.baselineCalls).not.toHaveProperty('publicExamples')
   expect(await setup({ candidate: regression }).review()).toBeUndefined()
 })
+it.each(["'label'", 'label', '`case ${n}`'])('disregards the optional assertion message %#', async (message) => {
+  const f = setup({ control: saved.replace('value(8,2)', 'value(8,2),' + message) })
+  expect((await f.review())?.baselineCalls?.publicExamples).toEqual([
+    { helper: 'positive', symbol: 'balance', test: f.control, line: 3 },
+  ])
+  const candidate = regression.replace('balance(3,9)', 'balance(3,9),' + message)
+  await expect(setup({ candidate }).inspect()).resolves.toBeUndefined()
+})
+it('keeps dynamic labels out of vacuity checks on an otherwise valid proposal', async () => {
+  const candidate = regression + "\nit('dummy',()=>check(1,explain()).toEqual(1))"
+  await expect(setup({ candidate }).inspect()).rejects.toThrow(/ineffective_regression/)
+})
 it('lets an imported expect alias reach the independent checks', async () => {
   await expect(setup({ candidate: regression }).inspect()).resolves.toBeUndefined()
 })
 it.each([
   regression.replace('balance(3,9)', '1'),
+  regression.replace('balance(3,9)', '1, explain()'),
+  regression
+    .replace('balance(3,9)', '1, label')
+    .replaceAll('check', 'expect')
+    .replace('expect as expect', 'expect'),
   regression.replace("it('empty'", "it.skip('empty'"),
   regression.replace('expect as', 'type expect as'),
   regression.replace("'vitest'", "'./helper'"),

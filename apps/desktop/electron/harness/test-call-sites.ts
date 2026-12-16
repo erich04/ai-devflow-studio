@@ -116,8 +116,8 @@ export function vitestComparisons(source: ts.SourceFile, publicExamples = false)
         ts.isCallExpression(call) &&
         !call.questionDotToken &&
         ts.isIdentifier(call.expression) &&
-        call.arguments.length === 1 &&
-        !ts.isSpreadElement(call.arguments[0]!)
+        (call.arguments.length === 1 || call.arguments.length === 2) &&
+        !call.arguments.some(ts.isSpreadElement)
       )
         candidates.set(call, call.expression.text)
     }

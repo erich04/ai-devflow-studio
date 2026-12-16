@@ -50,7 +50,9 @@ function testSignals(file: string, bytes: Buffer, compareVitest: boolean) {
         const actual = node.arguments[0]
         const pointlessLength = call && ts.isPropertyAccessExpression(matcher) && matcher.name.text === 'toBeGreaterThanOrEqual' &&
           actual && ts.isPropertyAccessExpression(actual) && actual.name.text === 'length' && call.arguments[0]?.getText(source) === '0'
-        if (pointlessLength || vacuous([...node.arguments, ...(call?.arguments ?? [])])) weak++
+        // Vitest's optional failure message is not an observed value.
+        const values = comparisons?.has(node) ? node.arguments.slice(0, 1) : node.arguments
+        if (pointlessLength || vacuous([...values, ...(call?.arguments ?? [])])) weak++
         else if (ts.isPropertyAccessExpression(matcher)) assertions++
       }
       if ((ts.isIdentifier(target) && target.text === 'assert') || (ts.isPropertyAccessExpression(target) &&
