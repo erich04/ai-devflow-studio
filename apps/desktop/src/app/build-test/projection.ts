@@ -75,6 +75,14 @@ export function projectBuildTestDecision(input: { facts: BuildTestFacts; stage: 
         else bar.notes.push(note('这份改动不能再重新自检。'))
       }
     }
+    // Use the same estimates as the full impact text. Keep an unknown amount explicit.
+    const impacts = [
+      ...(items.length && revised < 3 && pending?.changeSetId ? ['按清单修改 ' + costText(f.costs, repair ? 'repairRevise' : 'revise')] : []),
+      repair ? '复测不调用模型' : pending?.origin === 'change_acceptance' ? '批准不调用模型' : '测试免费，失败自动修一次 ' + costText(f.costs, 'repair'),
+      '拒绝后重做 ' + start,
+      ...(bar.buttons.some(b => b.id === 'rerunSelfCheck') ? ['重新自检 ' + costText(f.costs, 'selfCheck')] : []),
+    ]
+    bar.costSummary = [exec, ...impacts].join(' · ')
     for (const button of bar.buttons) {
       const action = button.id === 'reviseChange' ? 'revise' : button.id === 'reviseRepair' ? 'repairRevise' : button.id === 'rerunSelfCheck' ? 'selfCheck' : undefined
       const budget = action && f.costs?.budget[action]

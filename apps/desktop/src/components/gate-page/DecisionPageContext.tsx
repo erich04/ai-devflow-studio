@@ -1,3 +1,4 @@
+import type { DiscussionMaterial } from '../../app/discussion-reference'
 import { createContext, useContext, type ReactNode } from 'react'
 import type { CardView, CostLineLink, GateButton, GateDecisionView, NoteLink } from '../../app/gate-decision/projection'
 import type { MarginOrder } from '../../app/gate-decision/placement'
@@ -5,6 +6,8 @@ import type { GateScopeValue } from './GateDecisionScope'
 import type { CardLinkProps } from './FindingCard'
 
 export type DecisionPageValue = Pick<GateScopeValue, 'apply' | 'storageNotes' | 'armed' | 'setArmed' | 'pendingFocus' | 'focusCard' | 'clearPendingFocus' | 'lastVisitedCardId' | 'setLastVisitedCardId' | 'goNext' | 'onlyUnhandled' | 'setOnlyUnhandled' | 'drafts' | 'setDraft' | 'listExpanded' | 'setListExpanded' | 'flashItem' | 'showItem' | 'showCurrentVersion'> & {
+  discussMaterial?: ((material: DiscussionMaterial) => void) | undefined
+  revisionKey: string | undefined
   view: Omit<GateDecisionView, 'material'>
   dispatch(button: GateButton, extra?: { reason?: string }): void
   dispatchLink(link: NoteLink | CostLineLink): void

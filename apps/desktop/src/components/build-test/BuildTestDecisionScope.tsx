@@ -28,20 +28,32 @@ export function BuildTestDecisionScope({ controller, stage, reading, revisionLis
   const [pendingFocus, setPendingFocus] = useState<{ serial: number; cardId: string }>()
   const [lastVisitedCardId, setLastVisitedCardId] = useState<string>()
   const [onlyUnhandled, setOnlyUnhandled] = useState(false)
-  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [revisionDrafts, setRevisionDrafts] = useState<Record<string, Record<string, string>>>({})
   const [listExpanded, setListExpanded] = useState(false)
   const [flashItem, setFlashItem] = useState<{ itemId: string; serial: number }>()
   const identity = `${shown?.id ?? ''}:${shown?.request.status ?? ''}`
   useEffect(() => setArmed(undefined), [identity])
+  const revisionKey = target ? listKey(target) : undefined
+  useEffect(() => { setListExpanded(false) }, [revisionKey])
+  const drafts = revisionKey ? revisionDrafts[revisionKey] ?? {} : {}
+  const setDraft = (key: string, value: string | undefined) => {
+    if (!revisionKey) return
+    setRevisionDrafts(byRevision => {
+      const next = { ...byRevision[revisionKey] }
+      if (value === undefined) delete next[key]
+      else next[key] = value
+      return { ...byRevision, [revisionKey]: next }
+    })
+  }
   useEffect(() => { onChatPage?.({ runId: f.run.id, stage, reading }); return () => onChatPage?.(undefined) }, [f.run.id, stage, reading, onChatPage])
   const serial = useRef(0)
   useEffect(() => { if (revisionFocus && target && revisionFocus.listKey === listKey(target)) { setListExpanded(true); setFlashItem({ itemId: revisionFocus.itemId, serial: revisionFocus.serial }) } }, [revisionFocus, target ? listKey(target) : ''])
   const focusCard = (cardId: string) => { showCurrentWork(); if (reading) showCurrent(); setPendingFocus({ cardId, serial: ++serial.current }) }
   const apply = (op: RevisionListOp) => target && view.bar.list.actionable ? revisionLists.apply(target, op) : { ok: false as const, message: '这份改动的修订清单当前只读。' }
-  return <DecisionPageProvider value={{ renderText: (text, raw) => <BuildTestText text={text} raw={raw} />, view, apply, storageNotes: [revisionLists.droppedNotice, revisionLists.saveError].filter((x): x is string => Boolean(x)), armed, setArmed, pendingFocus, focusCard,
+  return <DecisionPageProvider value={{ discussMaterial: onDiscuss, revisionKey, renderText: (text, raw) => <BuildTestText text={text} raw={raw} />, view, apply, storageNotes: [revisionLists.droppedNotice, revisionLists.saveError].filter((x): x is string => Boolean(x)), armed, setArmed, pendingFocus, focusCard,
     clearPendingFocus: n => setPendingFocus(p => p?.serial === n ? undefined : p), lastVisitedCardId, setLastVisitedCardId,
     goNext: () => { const id = nextCardTarget(view.margin.navigationOrder, lastVisitedCardId, id => !['open', 'fixing', 'retesting'].includes(view.margin.cards.find(c => c.id === id)?.status ?? '')); if (id) focusCard(id) },
-    onlyUnhandled, setOnlyUnhandled, drafts, setDraft: (key, value) => setDrafts(p => { const next = { ...p }; if (value === undefined) delete next[key]; else next[key] = value; return next }), listExpanded, setListExpanded, flashItem,
+    onlyUnhandled, setOnlyUnhandled, drafts, setDraft, listExpanded, setListExpanded, flashItem,
     showItem: itemId => { setListExpanded(true); setFlashItem({ itemId, serial: ++serial.current }) }, showCurrentVersion: showCurrent,
     dispatch: (button, extra) => { if (button.id === 'returnToCurrent') return showCurrent(); void controller.dispatch(button.id, view, extra).then(ok => {
       if (ok && target && ['reviseChange', 'reviseRepair'].includes(button.id)) revisionLists.apply(target, { type: 'markSubmitted', text: view.bar.list.composedText, proposals: [], itemCount: view.bar.list.count ?? 0 })

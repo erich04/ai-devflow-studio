@@ -274,7 +274,7 @@ export function GateDecisionScope({ page, run, artifacts, reviews, revisionLists
     armed, setArmed, pendingFocus, focusCard, clearPendingFocus, lastVisitedCardId, setLastVisitedCardId, goNext,
     onlyUnhandled, setOnlyUnhandled, drafts, setDraft, listExpanded, setListExpanded, flashItem, showItem, retry, showCurrentVersion,
   }
-  return <GateScopeContext.Provider value={value}><DecisionPageProvider value={{ ...value, marginOrder: BATCH1_MARGIN_ORDER,
+  return <GateScopeContext.Provider value={value}><DecisionPageProvider value={{ ...value, revisionKey: currentListKey, marginOrder: BATCH1_MARGIN_ORDER,
     renderCard: (card, props) => <GateCard card={card} {...props} />, markerLabel: markerLabels, markerTone,
     dispatch: item => {
       const context = { current: input.current.artifact, ...(listTarget ? { target: listTarget } : {}), ...(designIdentity ? { designIdentity } : {}) }

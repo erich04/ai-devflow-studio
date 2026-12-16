@@ -81,6 +81,7 @@ export async function runBuildTestScenario({ page, run, buildNode, project, mode
     await page.keyboard.press('Escape')
     await expect(page.getByRole('button', { name: /意见 1/ }).first()).toBeFocused()
     await bar.getByRole('button', { name: '按清单修改，生成改动 v2（1 项）', exact: true }).click()
+    await page.getByRole('dialog', { name: '确认修订内容' }).getByRole('button', { name: '确认提交修订' }).click()
     await expect(bar).toContainText('改动 v2 · 你的决定', { timeout: 30_000 })
     await expect.poll(async () => (await history()).reviews.at(-1)?.status).toBe('completed')
     const revised = await history()

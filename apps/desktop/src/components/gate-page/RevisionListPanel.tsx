@@ -9,7 +9,7 @@ const OWN_DRAFT = 'list:own'
 const editKey = (itemId: string) => `list:edit:${itemId}`
 
 /**
- * The revision list inside the bar (design §5.5, FR-9). Every change goes through the list reducer.
+ * The revision list for the current decision (design §5.5, FR-9). Every change goes through the list reducer.
  * The model and cost line with 「更改」 stays beside the generate button only (decision 75).
  */
 export function RevisionListPanel() {

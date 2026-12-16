@@ -211,9 +211,10 @@ export async function verifyDesignInElectron(input: {
     const bar = page.getByTestId('gate-decision-bar')
     await expect(bar).toContainText('方案 v1 · 你的决定', { timeout: 15_000 })
     await bar.getByRole('button', { name: /^修订清单/ }).click()
-    await bar.getByRole('button', { name: '＋ 添加其他修改', exact: true }).click()
-    await bar.getByRole('textbox', { name: '其他修改', exact: true }).fill(`${DESIGN_CHANGE_MARKER}: keep the reset filter.`)
-    await bar.getByRole('button', { name: '加入修订清单', exact: true }).click()
+    const revisionPane = page.getByTestId('workbench-workspace')
+    await revisionPane.getByRole('button', { name: '＋ 添加其他修改', exact: true }).click()
+    await revisionPane.getByRole('textbox', { name: '其他修改', exact: true }).fill(`${DESIGN_CHANGE_MARKER}: keep the reset filter.`)
+    await revisionPane.getByRole('button', { name: '加入修订清单', exact: true }).click()
     // The model and cost line with 「更改」 sits beside the generate button only (decision 75).
     await bar.locator('.gate-bar-costs').getByRole('button', { name: '更改', exact: true }).click()
     await page.getByRole('combobox', { name: '设计执行器' }).selectOption('direct-provider')
@@ -222,6 +223,7 @@ export async function verifyDesignInElectron(input: {
     const beforeRevisionCalls = input.requestCount()
     input.setHold(true)
     await generate.click()
+    await page.getByRole('dialog', { name: '确认修订内容' }).getByRole('button', { name: '确认提交修订' }).click()
     await expect.poll(input.requestCount, { timeout: 30_000 }).toBeGreaterThan(beforeRevisionCalls)
     await expect(bar).toContainText('正在生成方案 v2')
     await bar.getByRole('button', { name: '停止', exact: true }).click()
@@ -231,6 +233,7 @@ export async function verifyDesignInElectron(input: {
     assert.deepEqual(cancelledRevision.artifacts, completed.artifacts)
     input.setHold(false)
     await generate.click()
+    await page.getByRole('dialog', { name: '确认修订内容' }).getByRole('button', { name: '确认提交修订' }).click()
     try {
       await expect.poll(async () => (await page.evaluate(() => window.aiDevFlowDesktop!.loadState())).artifacts
         .filter((item) => item.kind === 'design').length, { timeout: 30_000 }).toBe(2)

@@ -2600,6 +2600,7 @@ describe('App', () => {
     await waitFor(() => expect(within(bar).getByRole('button', { name: generateName })).toBeEnabled())
     expect(api.completeWorkflowAgentNode).not.toHaveBeenCalled()
     fireEvent.click(within(bar).getByRole('button', { name: generateName }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: '确认修订内容' })).getByRole('button', { name: '确认提交修订' }))
     const changeRequest = expect.stringContaining(`来自答疑：采用已保存的答疑提案「${f.proposal.title}」`)
     await waitFor(() => expect(api.completeWorkflowAgentNode).toHaveBeenCalledWith(expect.objectContaining({
       nodeId: f.run.currentNodeId, designRevision: { ...f.selection, changeRequest },
@@ -2610,6 +2611,7 @@ describe('App', () => {
     await waitFor(() => expect(within(screen.getByTestId('gate-decision-bar')).getByRole('button', { name: generateName })).toBeEnabled())
     expect(screen.getByTestId('gate-decision-bar')).toHaveTextContent('方案 v2 没有生成：已取消阶段生成。修订清单保留，可以修改后重新生成。')
     fireEvent.click(within(screen.getByTestId('gate-decision-bar')).getByRole('button', { name: generateName }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: '确认修订内容' })).getByRole('button', { name: '确认提交修订' }))
     await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('新版方案已生成，旧版已保留'))
     expect(state.runs[0]).toMatchObject({ status: 'paused_at_gate', currentNodeId: f.run.currentNodeId })
     expect(state.artifacts).toContainEqual(f.design)
@@ -5266,9 +5268,9 @@ describe('App', () => {
     }
     const addOwnItem = (text: string) => {
       openList()
-      fireEvent.click(within(gateBar()).getByRole('button', { name: '＋ 添加其他修改' }))
-      fireEvent.change(within(gateBar()).getByRole('textbox', { name: '其他修改' }), { target: { value: text } })
-      fireEvent.click(within(gateBar()).getByRole('button', { name: '加入修订清单' }))
+      fireEvent.click(within(screen.getByTestId('workbench-workspace')).getByRole('button', { name: '＋ 添加其他修改' }))
+      fireEvent.change(within(screen.getByTestId('workbench-workspace')).getByRole('textbox', { name: '其他修改' }), { target: { value: text } })
+      fireEvent.click(within(screen.getByTestId('workbench-workspace')).getByRole('button', { name: '加入修订清单' }))
     }
     const OWN = '补一条多个关键词的验收标准。'
     const OWN_TEXT = `修订清单（共 1 项，针对需求 v1）：\n1. 我添加的：${OWN}`
@@ -5344,12 +5346,29 @@ describe('App', () => {
       fireEvent.click(within(merged).getByRole('button', { name: '保存答案' }))
       expect(within(gateBar()).getByRole('button', { name: /^修订清单 2 项/ })).toBeInTheDocument()
       openList()
-      const list = within(gateBar()).getByRole('region', { name: /^对需求 v1 的修改/ })
+      const list = within(screen.getByTestId('workbench-workspace')).getByRole('region', { name: /^对需求 v1 的修改/ })
       expect(list).toHaveTextContent('来自问题 2')
       expect(list).toHaveTextContent('来自问题 1')
       fireEvent.click(within(list).getAllByRole('button', { name: '移出' })[0]!)
       expect(within(gateBar()).getByRole('button', { name: /^修订清单 1 项/ })).toBeInTheDocument()
       expect(screen.getByRole('article', { name: /^问题 2 · 需要你决定/ })).toBeInTheDocument()
+    })
+
+    it('switches between the list and discussion without losing an unfinished revision or taking over the reading pane', async () => {
+      await openGatePage(await buildF1())
+      await waitFor(() => expect(gateBar()).toHaveAttribute('data-row', '15'))
+      openList()
+      const aside = screen.getByTestId('workbench-workspace')
+      const list = within(aside).getByRole('region', { name: /^对需求 v1 的修改/ })
+      expect(gateBar()).not.toContainElement(list)
+      fireEvent.click(within(list).getByRole('button', { name: '＋ 添加其他修改' }))
+      fireEvent.change(within(list).getByRole('textbox', { name: '其他修改' }), { target: { value: OWN } })
+      fireEvent.click(within(aside).getByRole('button', { name: '答疑' }))
+      expect(within(aside).queryByRole('region', { name: /^对需求/ })).toBeNull()
+      expect(within(aside).getByRole('tablist', { name: '独立会话' })).toBeVisible()
+      fireEvent.click(within(aside).getByRole('button', { name: /^修订清单/ }))
+      expect(within(aside).getByRole('textbox', { name: '其他修改' })).toHaveValue(OWN)
+      expect(within(aside).queryByRole('tablist', { name: '独立会话' })).toBeNull()
     })
 
     it('keeps the revision list on this machine across a remount (AC24)', async () => {
@@ -5361,7 +5380,7 @@ describe('App', () => {
       render(<App />)
       await waitFor(() => expect(within(gateBar()).getByRole('button', { name: /^修订清单 1 项/ })).toBeInTheDocument())
       openList()
-      expect(gateBar()).toHaveTextContent(OWN)
+      expect(screen.getByTestId('workbench-workspace')).toHaveTextContent(OWN)
     })
 
     it('submits exactly the request with its proposals, then generates on the clarify agent; the pending page keeps the submitted text (AC26, findings 8, 13)', async () => {
@@ -5383,6 +5402,7 @@ describe('App', () => {
       addOwnItem(OWN)
       expect(gateBar()).toHaveTextContent(`将用 Direct Provider · ${agentProvider.name} · ${agentProvider.model} 生成，可能产生费用`)
       fireEvent.click(barButton('提交修订，生成 v2（1 项）'))
+      fireEvent.click(within(screen.getByRole('dialog', { name: '确认修订内容' })).getByRole('button', { name: '确认提交修订' }))
       await waitFor(() => expect(api.completeWorkflowAgentNode).toHaveBeenCalledTimes(1))
       expect(api.requestClarificationChanges).toHaveBeenCalledTimes(1)
       expect(api.requestClarificationChanges).toHaveBeenCalledWith({
@@ -5406,7 +5426,7 @@ describe('App', () => {
       // No readiness paragraph above the sections on gate pages (finding 11).
       expect(screen.getByTestId('workspace-tabpanel').querySelector(':scope > p[role="status"]')).toBeNull()
       openList()
-      expect(gateBar().querySelector('.gate-list-submitted')).toHaveTextContent(OWN)
+      expect(screen.getByTestId('workbench-workspace').querySelector('.gate-list-submitted')).toHaveTextContent(OWN)
       // Regenerating sends the choice the request was submitted with (finding 13).
       vi.mocked(api.completeWorkflowAgentNode).mockClear()
       fireEvent.click(barButton('重新生成需求 v2'))
@@ -5418,7 +5438,7 @@ describe('App', () => {
       render(<App />)
       await waitFor(() => expect(gateBar()).toHaveTextContent('需求 v1 的修订请求已记录'))
       openList()
-      expect(gateBar().querySelector('.gate-list-submitted')).toHaveTextContent(OWN)
+      expect(screen.getByTestId('workbench-workspace').querySelector('.gate-list-submitted')).toHaveTextContent(OWN)
     })
 
     it('treats a lost request response as committed when the recorded feedback matches, without a second request', async () => {
@@ -5434,6 +5454,7 @@ describe('App', () => {
       await waitFor(() => expect(gateBar()).toHaveAttribute('data-row', '15'))
       addOwnItem(OWN)
       fireEvent.click(barButton('提交修订，生成 v2（1 项）'))
+      fireEvent.click(within(screen.getByRole('dialog', { name: '确认修订内容' })).getByRole('button', { name: '确认提交修订' }))
       await waitFor(() => expect(api.completeWorkflowAgentNode).toHaveBeenCalledTimes(1))
       expect(api.requestClarificationChanges).toHaveBeenCalledTimes(1)
       await waitFor(() => expect(gateBar()).toHaveTextContent('正在生成需求 v2'))
@@ -5449,6 +5470,7 @@ describe('App', () => {
       await waitFor(() => expect(gateBar()).toHaveAttribute('data-row', '15'))
       addOwnItem(OWN)
       fireEvent.click(barButton('提交修订，生成 v2（1 项）'))
+      fireEvent.click(within(screen.getByRole('dialog', { name: '确认修订内容' })).getByRole('button', { name: '确认提交修订' }))
       await waitFor(() => expect(gateBar()).toHaveTextContent('需求版本已变化，修订请求没有提交。修订清单保留在需求 v1 上；请阅读当前版本后重新决定。'))
       expect(gateBar().querySelector('.gate-note')?.textContent ?? '').not.toMatch(/Clarification revision changed/u)
       expect(api.completeWorkflowAgentNode).not.toHaveBeenCalled()
@@ -5743,11 +5765,12 @@ describe('App', () => {
       expect(toggle).toHaveAttribute('aria-expanded', 'false')
       fireEvent.click(await within(pane).findByRole('button', { name: '已加入修订清单（第 1 项）' }))
       await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'true'))
-      const list = within(gateBar()).getByRole('region', { name: /^对需求 v1 的修改/ })
+      const list = within(screen.getByTestId('workbench-workspace')).getByRole('region', { name: /^对需求 v1 的修改/ })
       expect(list).toHaveTextContent('来自答疑')
       // 「移出」 re-enables the chat button; re-adding is local only (AC46).
       fireEvent.click(within(list).getByRole('button', { name: '移出' }))
       await waitFor(() => expect(toggle).toHaveAccessibleName(/^修订清单 0 项/))
+      fireEvent.click(within(pane).getByRole('button', { name: '答疑' }))
       fireEvent.click(await within(pane).findByRole('button', { name: '加入修订清单' }))
       await waitFor(() => expect(toggle).toHaveAccessibleName(/^修订清单 1 项/))
       expect(within(pane).getByRole('button', { name: '已加入修订清单（第 1 项）' })).toBeInTheDocument()
@@ -8190,13 +8213,15 @@ it('imports #247 drafts into the requirement revision list and submits them from
   const bar = () => screen.getByTestId('gate-decision-bar')
   await waitFor(() => expect(within(bar()).getByRole('button', { name: /^修订清单 2 项/ })).toBeInTheDocument())
   fireEvent.click(within(bar()).getByRole('button', { name: /^修订清单 2 项/ }))
-  expect(bar()).toHaveTextContent('验收标准写明多个关键词取交集。')
-  expect(bar()).toHaveTextContent('补充撤销范围。')
+  const list = screen.getByTestId('workbench-workspace')
+  expect(list).toHaveTextContent('验收标准写明多个关键词取交集。')
+  expect(list).toHaveTextContent('补充撤销范围。')
   // The old form, its footer and its popover drafts are gone (design §3.19).
   expect(screen.queryByRole('button', { name: '请求修订当前版本' })).not.toBeInTheDocument()
   expect(screen.queryByText(/份未清除的修订草稿/)).not.toBeInTheDocument()
   await waitFor(() => expect(within(bar()).getByRole('button', { name: '提交修订，生成 v2（2 项）' })).toBeEnabled())
   fireEvent.click(within(bar()).getByRole('button', { name: '提交修订，生成 v2（2 项）' }))
+  fireEvent.click(within(screen.getByRole('dialog', { name: '确认修订内容' })).getByRole('button', { name: '确认提交修订' }))
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
   const reason = vi.mocked(save).mock.calls[0]![0].reason as string
   expect(reason).toMatch(/^修订清单（共 2 项，针对需求 v1）：/u)

@@ -48,7 +48,7 @@ export type GateButtonId = 'startCoding' | 'returnToDesign' | 'redevelop' | 'app
 export type NoteLink = { label: string; action: 'openProjectSettings' | 'openTeamSettings' | 'stopSelfCheck' | 'reload'; busy?: boolean } | { label: string; action: 'openVersion'; artifactId: string }
   | { label: '打开模型与执行方式设置'; action: 'openModelSettings' }
 export type CostLineLink = NoteLink | { label: '更换审查模型'; action: 'openModelSettings' } | { label: '更改'; action: 'openStageSettings' }
-export type GateNote = { tone: 'block' | 'neutral' | 'warn' | 'error' | 'ok'; text: string; technical?: string; raw?: string[]; link?: NoteLink }
+export type GateNote = { secondary?: true; tone: 'block' | 'neutral' | 'warn' | 'error' | 'ok'; text: string; technical?: string; raw?: string[]; link?: NoteLink }
 export type GateButton = { id: GateButtonId; label: string; primary: boolean; enabled: boolean; disabledReason?: string; confirmBefore?: string; danger?: true; reason?: { label: string; placeholder: string; confirmLabel: string; cancelLabel: string } }
 export type CostLine = { kind: 'review' | 'generation' | 'action' | 'run'; buttonId?: GateButtonId; text: string; link?: CostLineLink }
 export type ListItemView = {
@@ -146,6 +146,7 @@ export type GateDecisionView = {
     notes: GateNote[]
     buttons: GateButton[]
     costLines: CostLine[]
+    costSummary?: string
     stop?: { target: 'review' | 'generation' | 'coding' | 'revision'; busy?: true }
     list: ListView
     meta: MetaView
@@ -501,7 +502,7 @@ export function projectGateDecision(input: GateProjectionInput): GateDecisionVie
   }
   if (mode === 'current' && !history && input.codingBrief) {
     const blocked = exceedsCodingBrief(input.codingBrief)
-    notes.push({ tone: blocked ? 'block' : 'neutral', text: briefCapacityMessage(input.codingBrief) })
+    notes.push({ tone: blocked ? 'block' : 'neutral', text: briefCapacityMessage(input.codingBrief), ...(!blocked ? { secondary: true } : {}) })
     if (blocked) buttons = buttons.map(item => item.id === 'confirm' || item.id === 'confirmWithout'
       ? { ...item, enabled:false, disabledReason:'请先精简当前版本，再确认。' } : item)
   }
