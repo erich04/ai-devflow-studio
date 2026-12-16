@@ -6,7 +6,7 @@ import type { NativeCodingSession } from '../native-coding-session'
 import {protectedDeliveryPath} from './deliverables'
 import { testDelivery,needsRegression,requiresImplementation } from './instructions'
 import { unverifiedNewTests, eligibleNewTest, checkNodeLiterals, testSelection } from './extra-tests'
-import { vitestComparisons } from './test-call-sites'
+import { conditionalTest, vitestComparisons } from './test-assertions'
 import { currentPublicCheck } from './public-checks'
 import { redactSensitiveText } from '@ai-devflow/shared'
 
@@ -38,6 +38,7 @@ function testSignals(file: string, bytes: Buffer, compareVitest: boolean) {
   const visit = (node: ts.Node) => {
     if (ts.isThrowStatement(node) && (ts.isIfStatement(node.parent) || (ts.isBlock(node.parent) && ts.isIfStatement(node.parent.parent)))) assertions++
     if (ts.isCallExpression(node)) {
+      if (compareVitest && conditionalTest(node)) return
       const target = node.expression
       if (ts.isPropertyAccessExpression(target) && ts.isIdentifier(target.expression) &&
           suiteNames.has(target.expression.text) && ['skip', 'todo'].includes(target.name.text)) return
@@ -51,7 +52,7 @@ function testSignals(file: string, bytes: Buffer, compareVitest: boolean) {
         const pointlessLength = call && ts.isPropertyAccessExpression(matcher) && matcher.name.text === 'toBeGreaterThanOrEqual' &&
           actual && ts.isPropertyAccessExpression(actual) && actual.name.text === 'length' && call.arguments[0]?.getText(source) === '0'
         // Vitest's optional failure message is not an observed value.
-        const values = comparisons?.has(node) ? node.arguments.slice(0, 1) : node.arguments
+        const values = compareVitest ? node.arguments.slice(0, 1) : node.arguments
         if (pointlessLength || vacuous([...values, ...(call?.arguments ?? [])])) weak++
         else if (ts.isPropertyAccessExpression(matcher)) assertions++
       }

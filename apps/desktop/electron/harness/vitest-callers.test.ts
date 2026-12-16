@@ -14,9 +14,8 @@ import { reviewNodeTests } from './node-test-reach'
 import { inspectProposal } from './proposal'
 
 const header = "import {it, expect as check} from 'vitest'\n"
-const original = 'export function balance(a:number,b:number){return a-b}'
-const updated =
-  'export function balance(a:number,b:number){return positive(a-b)}\nexport const positive=(a:number)=>Math.max(a,0)'
+const original = 'export function balance(a,b){return a-b}'
+const updated = 'export function balance(a,b){return positive(a-b)}\nexport const positive=(a)=>Math.max(a,0)'
 const saved = header + "import {balance as value} from './quota'\nit('keeps room',()=>check(value(8,2)).toBe(6))"
 const direct = header + "import {positive} from './quota'\nit('empty',()=>check(positive(-6)).toBe(0))"
 const regression = header + "import {balance} from './quota'\nit('empty',()=>check(balance(3,9)).toBe(0))"
@@ -198,6 +197,64 @@ it('observes grants, unchanged bytes and selected edits before offering a public
     expect(await g.review()).toBeUndefined()
     expect(g.read).not.toHaveBeenCalled()
   }
+})
+it.each(['it.skipIf(true)', 'it.runIf(false)', 'it.skip.each([1])', 'it.each([1]).skip', 'it.todo.each([1])'])(
+  'recognizes the disabled suite chain %s in examples and proposals',
+  async (method) => {
+    const control = saved.replace('it(', method + '(')
+    expect((await setup({ control }).review())?.baselineCalls).not.toHaveProperty('publicExamples')
+    await expect(setup({ candidate: regression.replace('it(', method + '(') }).inspect()).rejects.toThrow(
+      /ineffective_regression/,
+    )
+  },
+)
+it.each([
+  "vi.mock('./quota',()=>({positive:()=>0}))",
+  "vi['doMock']('./quota')",
+  "vi.spyOn(moduleUnderTest,'positive')",
+])('keeps a mocked fresh test out of public examples %#', async (statement) => {
+  const candidate = direct.replace('import {it,', 'import {vi,it,') + '\n' + statement
+  const hint = (await setup({ candidate }).review())?.baselineCalls
+  expect(hint?.symbols).toEqual(['positive'])
+  expect(hint).not.toHaveProperty('publicExamples')
+})
+it.each([
+  'function inner(check){}',
+  'const other=({check})=>check',
+  'function other(){const check = 2}',
+  'const f = function check(){}',
+])('ignores unrelated local names in another function %#', async (extra) => {
+  const control = extra + '\n' + saved
+  expect((await setup({ control }).review())?.baselineCalls?.publicExamples).toEqual([
+    { helper: 'positive', symbol: 'balance', test: 'src/quota.test.ts', line: 4 },
+  ])
+  await expect(setup({ candidate: regression + '\n' + extra }).inspect()).resolves.toBeUndefined()
+})
+it('ignores a dynamic failure message even when an unrelated function has an expect parameter', async () => {
+  const candidate =
+    regression
+      .replaceAll('check', 'expect')
+      .replace('expect as expect', 'expect')
+      .replace('balance(3,9)', '1,String(1)') + '\nfunction other(expect){}'
+  await expect(setup({ candidate }).inspect()).rejects.toThrow(/ineffective_regression/)
+})
+it('never points to a test helper used exclusively under a conditional registration', async () => {
+  const f = setup({
+    candidate: direct.replace("it('empty'", "it.skipIf(true)('empty'") + "\nit('other',()=>check(1+1).toBe(2))",
+  })
+  expect((await f.review())?.baselineCalls?.publicExamples).toBeUndefined()
+})
+it('does not recommend unrelated exports from the same Vitest module', async () => {
+  const f = setup({ implementation: original + '\nexport const positive=x=>Math.max(x,0)' })
+  const hint = (await f.review())?.baselineCalls
+  expect(hint?.symbols).toEqual(['positive'])
+  expect(hint).not.toHaveProperty('publicExamples')
+})
+it('recognizes an explicit alias for the existing function', async () => {
+  const f = setup({ implementation: original + '\nexport const positive=balance' })
+  expect((await f.review())?.baselineCalls?.publicExamples).toEqual([
+    { helper: 'positive', symbol: 'balance', test: f.control, line: 3 },
+  ])
 })
 it('keeps the comparison style scoped to the authorized runner', async () => {
   const node = setup({ command: 'node --test' })
