@@ -926,6 +926,7 @@ export function gateApprovalSubject(node: WorkflowNode, target: InspectorApprova
 }
 
 function approveGateLabel(node: WorkflowNode, target: InspectorApprovalTarget | undefined): string {
+  if (node.kind === 'acceptance') return '核对并验收'
   if (node.kind === 'gate' && (node.stage === 'clarify' || node.stage === 'design')) {
     return `确认${gateApprovalSubject(node, target)}`
   }
@@ -1572,7 +1573,8 @@ function buildNextAction(input: {
     }
     // Final review is required by approve_acceptance even if a team's policy only warns.
     if (!input.latestAgentReview || hasMissingReviewReason(decision)) {
-      return statusOf('blocked', 'warning', '验收缺少 AI 审查', `${reviewCost}请先审查当前验收材料，再由负责人确认。`, {
+      return statusOf('blocked', 'warning', input.outdatedReviewLabel ? '需重新审查验收材料' : '验收缺少 AI 审查',
+        `${reviewCost}${input.outdatedReviewLabel ? '旧审查无法证明覆盖当前版本。' : ''}请先审查当前验收材料，再由负责人确认。`, {
         primaryActionId: 'runKnowledgeReview',
       })
     }

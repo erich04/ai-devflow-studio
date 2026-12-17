@@ -822,7 +822,8 @@ describe('workflow runtime', () => {
       createdAt: '2026-07-31T12:11:30.000Z',
     }
     await store.saveAgentReview(review)
-    const completed = await executeApplied(runtime, {
+    const signoff = { packet: acceptanceArtifact, review, pairing: null }
+    const accept: ExecuteWorkflowCommandInput = {
       runId: created.run.id,
       command: { type: 'approve_acceptance', nodeId: ids.accept },
       approval: {
@@ -839,7 +840,19 @@ describe('workflow runtime', () => {
         reason: 'Within budget.',
       },
       now: '2026-07-31T12:12:00.000Z',
-    })
+    }
+    // Another window can review the same bundle without advancing the run.
+    for (const changed of [
+      { review: { ...review, id: 'previous' } },
+      { review: { ...review, summary: 'Prior feedback' } },
+      { packet: { ...acceptanceArtifact, content: 'Another acceptance bundle' } },
+    ]) {
+      const stale = await runtime.execute({ ...accept, expectedAcceptance: { ...signoff, ...changed } })
+      expect(stale.applied).toBe(false)
+      expect(stale.blockers[0]?.code).toBe('stale_run')
+      expect((await store.getRun(created.run.id))?.version).toBe(10)
+    }
+    const completed = await executeApplied(runtime, { ...accept, expectedAcceptance: signoff })
     expect(completed.run).toMatchObject({
       status: 'completed',
       version: 11,

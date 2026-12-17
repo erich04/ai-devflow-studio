@@ -65,6 +65,7 @@ import { useDeliveryReview } from '../DeliveryReceipt'
 import type { LinkInput, ReviewDraft } from '../app/acceptance-links'
 import { RepairDialog, type RepairHost } from '../components/WorkflowRepair'
 import type { RepairTarget } from '../../electron/workflow-repair'
+import { AcceptanceDecision } from '../components/AcceptanceDecision'
 import { DeliveryDecisionDialog, type DeliveryDecision } from '../components/DeliveryDecision'
 import { GitHubDeliveryPanel } from '../GitHubDeliveryPanel'
 import { buildCodingReadinessDisplay } from '../app/coding-runtime-readiness-view-model'
@@ -416,6 +417,7 @@ export function Inspector({
   onReloadPolicy,
   roleCanApprove,
   currentUserRole,
+  acceptanceActorId,
   evaluatedAt,
   stageFailures,
   teamMembers,
@@ -530,7 +532,7 @@ export function Inspector({
   isLoadingGateEnforcement: boolean
   canApprove: boolean
   canSaveOverride: boolean
-  onApprove: () => void
+  onApprove: (options?: { expectedAcceptance: import('@ai-devflow/shared').AcceptanceIdentity }) => void
   onCompleteAgentNode: () => void
   /** Gate page 「提交修订…」 / 「生成方案…」 with the composed list (design §3.4, §3.6). */
   onSubmitGateRevision?: ((input: GateWriteContext & { text: string; proposals: Artifact[]; itemCount: number }) => void) | undefined
@@ -554,6 +556,7 @@ export function Inspector({
   /** The role check alone; `canApprove` also includes the policy decision. */
   roleCanApprove?: boolean | undefined
   currentUserRole?: string | undefined
+  acceptanceActorId?: string | undefined
   evaluatedAt?: string | undefined
   /** Latest sanitized stage failure per node of the selected run. */
   stageFailures?: Record<string, { details: StageAgentFailureDetails; at: string }> | undefined
@@ -638,7 +641,9 @@ export function Inspector({
   const [armedActionKey, setArmedActionKey] = useState('')
   const [repair, setRepair] = useState<{ target: RepairTarget; draft?: ReviewDraft }>()
   const repairTarget = repair?.target
+  const [checkingAcceptance, setCheckingAcceptance] = useState(false)
   useLayoutEffect(() => {
+    setCheckingAcceptance(false)
     setRepair(undefined)
   }, [selectedRun?.id, selectedNode?.id, selectedRun?.version, deliveryAuthorityKey, isSelectedCurrentNode])
   const [deliveryDecision, setDeliveryDecision] = useState<DeliveryDecision>()
@@ -892,7 +897,7 @@ export function Inspector({
     runTests: onRunTests,
     openTestStep: () => { if (testStepNode) onSelectWorkflowNode(testStepNode.id) },
     completeAgent: onCompleteAgentNode,
-    approveGate: onApprove,
+    approveGate: () => selectedNode.kind === 'acceptance' ? setCheckingAcceptance(true) : onApprove(),
     runCodingAgent: () => onRunCodingAgent(),
     reviewCodingChangeSet: focusCodingPanel,
     viewCodingPermission: focusCodingPanel,
@@ -2081,6 +2086,21 @@ export function Inspector({
       </div>
       {reviewDialog}
       {repairDialog}
+      {checkingAcceptance && selectedRun && selectedNode.kind === 'acceptance' && <AcceptanceDecision
+        current={{ run: selectedRun, node: selectedNode, artifacts: workflowArtifacts, reviews: runAgentReviews,
+          actorId: acceptanceActorId ?? selectedRun.creatorId, authorityKey: deliveryAuthorityKey, role: currentUserRole,
+          delivery: selectedGitHubDeliveryIntent, tests: testEvidence, links: reviewLinks }}
+        disabled={!isSelectedCurrentNode || viewModel.nextAction.primaryActionId !== 'approveGate' ||
+          isActionDisabled(viewModel.actionCatalog.approveGate)}
+        onCancel={() => setCheckingAcceptance(false)}
+        onApprove={expectedAcceptance => {
+          setCheckingAcceptance(false)
+          onApprove({ expectedAcceptance })
+        }}
+        onRepair={returnAcceptance && repairSource ? draft => {
+          setCheckingAcceptance(false)
+          setRepair({ target: repairSource, draft })
+        } : undefined} />}
       {deliveryDecision && <DeliveryDecisionDialog pending={deliveryDecision}
         stale={deliveryDecision.key !== deliveryDecisionKey || !isSelectedCurrentNode ||
           isActionDisabled(viewModel.actionCatalog[deliveryDecision.action])}

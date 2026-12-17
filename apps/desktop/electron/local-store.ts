@@ -261,6 +261,7 @@ export type WorkflowMutation = {
   requireUnstartedBuild?: true
   /** Source snapshots checked inside the serialized commit, before any writes. */
   expectedArtifacts?: readonly Artifact[]
+  expectedSignoff?: { review: AgentReviewResult; pairing: DesktopPairingCredential | null }
   run: WorkflowRun
   artifacts?: readonly Artifact[]
   events?: readonly AgentEvent[]
@@ -3807,6 +3808,7 @@ function assertWorkflowMutationScope(mutation: WorkflowMutation): void {
   }
   const runId = mutation.run.id
   if (
+    (mutation.expectedSignoff && mutation.expectedSignoff.review.runId !== runId) ||
     mutation.expectedArtifacts?.some((artifact) => artifact.runId !== runId) ||
     mutation.artifacts?.some((artifact) => artifact.runId !== runId) ||
     mutation.events?.some((event) => event.runId !== runId) ||
@@ -11841,6 +11843,18 @@ class SqlJsLocalStore implements LocalStore {
       [expectedRun.id,expectedRun.id],
     ).length) return { committed: false, reason: 'stale_run' }
 
+    // A new review, edit to feedback or switch of account need not advance
+    // the run. Compare them in the same serialized write as the approval.
+    if (mutation.expectedSignoff) {
+      const { review, pairing } = mutation.expectedSignoff
+      const [latest, previous] = selectJson<AgentReviewResult>(this.db,
+        'select json from agent_reviews where run_id = ? and node_id = ? order by created_at desc, rowid desc limit 2',
+        [expectedRun.id, expectedRun.currentNodeId])
+      const active = selectJson<DesktopPairingCredential>(this.db,
+        "select json from desktop_pairing_credentials where id = 'default'")[0] ?? null
+      if (!latest || previous?.createdAt === latest.createdAt || !isDeepStrictEqual(review, latest) ||
+          !isDeepStrictEqual(active, pairing)) return { committed: false, reason: 'stale_run' }
+    }
     for (const expected of mutation.expectedArtifacts ?? []) {
       const current = selectJson<Artifact>(this.db, 'select json from artifacts where id = ? limit 1', [expected.id])[0]
       if (!current || !isDeepStrictEqual(current, expected)) return { committed: false, reason: 'stale_artifact' }

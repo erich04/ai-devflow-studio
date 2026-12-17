@@ -1745,6 +1745,8 @@ export function App() {
                   onReloadPolicy={() => void gateEnforcement.refresh().catch(() => {})}
                   roleCanApprove={gateEnforcement.roleCanApprove}
                   currentUserRole={currentUser?.role}
+                  acceptanceActorId={selectedRun && desktopPairing?.localProjectId === selectedRun.projectId
+                    ? desktopPairing.userId : selectedRun?.creatorId}
                   evaluatedAt={gateEnforcement.evaluatedAt}
                   stageFailures={stageFailures}
                   teamMembers={teamMembers}

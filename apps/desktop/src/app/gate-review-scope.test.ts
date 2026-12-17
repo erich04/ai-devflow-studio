@@ -45,6 +45,11 @@ describe('describeGateReviewScope (#251)', () => {
       .toEqual({ appliesToCurrent: true, reviewedLabel: undefined })
   })
 
+  it('cannot verify final acceptance using a legacy review without a subject manifest', () => {
+    const node = { id: 'accept', stage: 'accept', kind: 'acceptance', artifactIds: ['bundle'] } as WorkflowNode
+    expect(describeGateReviewScope({ review: reviewOf(undefined), run, node, artifacts: [], formatTime }).appliesToCurrent).toBe(false)
+  })
+
   it('labels design reviews by recorded time', () => {
     const design = { id: 'd1', runId: 'run-1', nodeId: 'design-agent', kind: 'design', updatedAt: '2026-10-18T03:00:00.000Z' } as Artifact
     const designGate = { id: 'design-gate', stage: 'design', kind: 'gate', artifactIds: ['d2'] } as WorkflowNode

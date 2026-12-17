@@ -127,6 +127,7 @@ export type RunProjectTestsResult = {
 export type ApproveGateInput = {
   runId: string
   nodeId: string
+  expectedAcceptance?: import('@ai-devflow/shared').AcceptanceIdentity
   expectedClarificationRevision?: ClarificationRevisionIdentity
   /** Required on the design-review Gate: the design version the approver saw (plan S4, Z2). */
   expectedDesignRevision?: DesignRevisionIdentity
