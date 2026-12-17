@@ -1,0 +1,78 @@
+.acceptance-personal {
+  display: grid;
+  gap: 5px;
+  border-left: 3px solid var(--border);
+  margin-top: 10px;
+  padding-left: 12px;
+  font-size: var(--font-size-xs);
+}
+.acceptance-personal a { text-decoration: none; }
+.check-links, .check-verdict, .check-verdict label, .check-files label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: var(--font-size-xs);
+}
+.check-links { margin-top: 6px; }
+.check-issue { font-weight: 650; color: var(--accent); }
+.check-location {
+  max-width: 100%;
+  padding: 3px 8px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+  white-space: normal;
+  text-align: left;
+  color: var(--text);
+  background: var(--surface);
+}
+.check-location:hover { border-color: var(--accent); }
+.check-verdict {
+  min-width: 0;
+  gap: 6px 16px;
+  padding: 8px 12px 12px;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.check-verdict label { cursor: pointer; }
+.check-verdict input { margin: 0; width: auto; }
+.check-files { display: grid; min-width: 0; gap: 8px; }
+.check-files select { flex: 1 1 160px; min-width: 0; }
+.check-files input, .check-files select {
+  padding: 6px 8px;
+  color: var(--text);
+  background: var(--surface);
+  font: inherit;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.check-lines {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  max-height: min(260px, 32vh);
+  overflow: auto;
+  min-width: 0;
+}
+.check-lines button {
+  display: grid;
+  grid-template-columns: minmax(85px, max-content) minmax(0, 1fr);
+  color: var(--text);
+  width: 100%;
+  gap: 6px;
+  text-align: left;
+  border: 0;
+  padding: 6px 8px;
+  border-radius: 0;
+  background: color-mix(in srgb, #26a269 9%, var(--surface));
+  font-size: var(--font-size-xs);
+}
+.check-lines button[data-side="old"] { background: color-mix(in srgb, #ef655c 10%, var(--surface)); }
+.check-lines button span { font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.check-lines button:hover, .check-lines button:focus-visible { outline: 1px solid currentColor; outline-offset: -1px; }
+.check-lines button[aria-pressed="true"] { box-shadow: inset 4px 0 0 var(--accent); }
+.check-lines button[aria-pressed="true"] span { color: var(--text); font-weight: 650; }
+.check-lines code { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }

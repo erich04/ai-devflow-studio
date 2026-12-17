@@ -1766,6 +1766,14 @@ export function App() {
                   pairingState={hasDeliveryProjectBinding ? 'paired' : 'unpaired'}
                   deliveryAuthorityKey={taskAuthorityKey}
                   repairHost={repairHost}
+                  reviewLinks={selectedNode?.kind === 'acceptance' && selectedRun && desktopPairing &&
+                    hasDeliveryProjectBinding && selectedGitHubDeliveryIntent?.status === 'completed' &&
+                    selectedGitHubDeliveryIntent.organizationId === desktopPairing.organizationId &&
+                    selectedGitHubDeliveryIntent.teamProjectId === desktopPairing.projectId ? {
+                    run: selectedRun, delivery: selectedGitHubDeliveryIntent, diffs: codingDiffArtifacts,
+                    account: JSON.stringify([desktopPairing.organizationId, desktopPairing.projectId,
+                      desktopPairing.userId, desktopPairing.authAccountId]),
+                  } : undefined}
                   repairLinks={selectedRun && <RepairLinks run={selectedRun} runs={scopedRuns}
                     teamId={hasDeliveryProjectBinding ? desktopPairing?.projectId : undefined} onOpen={id => {
                       setSearchQuery('')

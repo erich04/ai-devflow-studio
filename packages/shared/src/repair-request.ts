@@ -16,6 +16,7 @@ export type RepairPlan = RepairReference & {
   items: { type: 'criterion' | 'issue'; label: string; text: string }[]
   omitted?: number
   reviewUnavailable?: boolean
+  approvalDigest?: string
 }
 
 export type RepairSelections = { reason: string; items: number[] }

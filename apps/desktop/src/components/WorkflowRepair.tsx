@@ -5,6 +5,7 @@ import {
 import type { RepairResult, RepairTarget, WorkflowRepair } from '../../electron/workflow-repair'
 import { ipcErrorMessage } from '../app/ipc-error'
 import { CaseDownload } from './CaseDownload'
+import type { ReviewDraft } from '../app/acceptance-links'
 import { ReviewDialog } from './ReviewDialog'
 import './workflow-repair.css'
 
@@ -22,8 +23,9 @@ function handoffMatches(result: Handoff, preview: Preview, brief: RepairBrief) {
     result.brief.text === brief.text
 }
 
-export function RepairDialog({ call, target, onCancel, onCreated }: Pick<RepairHost, 'call' | 'onCreated'> & {
+export function RepairDialog({ call, target, onCancel, onCreated, draft }: Pick<RepairHost, 'call' | 'onCreated'> & {
   target: RepairTarget
+  draft?: ReviewDraft | undefined
   onCancel(): void
 }) {
   const [preview, setPreview] = useState<Preview>()
@@ -52,13 +54,24 @@ export function RepairDialog({ call, target, onCancel, onCreated }: Pick<RepairH
     void pending.current.then(result => {
       if (!active) return
       if (result.type !== 'preview') throw Error('无法核对返修来源。')
+      if (draft) {
+        if (draft.commit !== result.plan.commit || draft.revisionDigest !== result.plan.approvalDigest)
+          throw Error('交付提交或验收标准已变化，请返回后重新核对。')
+        const selected = draft.items.map(item => result.plan.items.findIndex(candidate => candidate.type === 'criterion' &&
+          candidate.label === item.id && candidate.text === item.text.replace(/\s+/gu, ' ').trim()))
+        if (!selected.length || selected.some(index => index < 0))
+          throw Error('部分标准无法安全带入，请返回后从验收记录手动发起返修。')
+        setItems(selected)
+        setReason(draft.reason)
+      } else {
+        setItems(result.plan.items.flatMap((entry, index) => entry.type === 'issue' ? [index] : []))
+      }
       setPreview(result)
-      setItems(result.plan.items.flatMap((entry, index) => entry.type === 'issue' ? [index] : []))
     }).catch(err => {
       if (active) setError(ipcErrorMessage(err, '无法核对返修来源，请刷新后重试。'))
     })
     return () => { active = false; alive.current = false }
-  }, [call, target])
+  }, [call, target, draft])
   const plan = preview?.plan
   const team = plan?.route === 'team'
   async function confirm() {
@@ -95,7 +108,7 @@ export function RepairDialog({ call, target, onCancel, onCreated }: Pick<RepairH
       onClick={() => { setChecked(undefined); setError('') }}>返回编辑</button>}>
     {!plan && !error && <p role="status">正在核对原任务、审查和测试记录…</p>}
     {plan && <>
-      <strong>{plan.title} · v{plan.version} · {plan.stage === 'test' ? '测试' : '业务验收'}</strong>
+      <strong>{plan.title} · 任务 v{plan.version} · {plan.stage === 'test' ? '测试' : '业务验收'}</strong>
       {handoff ? <>
         <p>尚未提交。请下载或复制返修单，在 Web 的「团队请求」中导入并核对。团队提交后可在桌面端领取，原任务和 PR 保留。</p>
         <div className="repair-actions">

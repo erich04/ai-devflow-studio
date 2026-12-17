@@ -62,6 +62,7 @@ import {
 } from '@ai-devflow/shared'
 import { GateEnforcementPanel, GateRemediationPanel } from '../GateEnforcementPanel'
 import { useDeliveryReview } from '../DeliveryReceipt'
+import type { LinkInput, ReviewDraft } from '../app/acceptance-links'
 import { RepairDialog, type RepairHost } from '../components/WorkflowRepair'
 import type { RepairTarget } from '../../electron/workflow-repair'
 import { DeliveryDecisionDialog, type DeliveryDecision } from '../components/DeliveryDecision'
@@ -436,6 +437,7 @@ export function Inspector({
   stageUsage,
   acceptanceMemory,
   repairHost,
+  reviewLinks,
   repairLinks,
   onOpenProjectMemory,
   onSyncTeam,
@@ -574,6 +576,7 @@ export function Inspector({
   runCostLabel?: string
   stageUsage?: ReturnType<typeof import('../app/run-usage-summary').buildStageUsage>
   acceptanceMemory?: import('../../electron/acceptance-memory').AcceptanceMemory | undefined
+  reviewLinks?: LinkInput | undefined
   repairHost?: RepairHost | undefined
   repairLinks?: React.ReactNode
   onOpenProjectMemory?: (() => void) | undefined
@@ -633,9 +636,10 @@ export function Inspector({
   const pendingNodeTab = useRef<{ nodeId: string; tab: string } | null>(null)
   // Action armed by a first click that needs a reminder before submitting (plan §6.1).
   const [armedActionKey, setArmedActionKey] = useState('')
-  const [repairTarget, setRepairTarget] = useState<RepairTarget>()
+  const [repair, setRepair] = useState<{ target: RepairTarget; draft?: ReviewDraft }>()
+  const repairTarget = repair?.target
   useLayoutEffect(() => {
-    setRepairTarget(undefined)
+    setRepair(undefined)
   }, [selectedRun?.id, selectedNode?.id, selectedRun?.version, deliveryAuthorityKey, isSelectedCurrentNode])
   const [deliveryDecision, setDeliveryDecision] = useState<DeliveryDecision>()
   const pendingWeb = selectedNode?.kind === 'pr' && isSelectedCurrentNode &&
@@ -1411,16 +1415,18 @@ export function Inspector({
   const returnAcceptance = repairSource && repairHost?.canReturnAcceptance && selectedNode.kind === 'acceptance' &&
     selectedRun?.status === 'paused_at_gate'
   const returnFailure = repairSource && selectedNode.kind === 'test' && selectedNode.status === 'failed' && selectedRun?.status === 'failed'
-    ? (evidenceId: string) => setRepairTarget({ ...repairSource, evidenceId }) : undefined
+    ? (evidenceId: string) => setRepair({ target: { ...repairSource, evidenceId } }) : undefined
   const repairDialog = repairTarget && repairHost && repairSource && (returnAcceptance || returnFailure) &&
     repairTarget.runId === repairSource.runId && repairTarget.nodeId === repairSource.nodeId &&
     repairTarget.version === repairSource.version && (
-      <RepairDialog target={repairTarget} call={repairHost.call} onCreated={repairHost.onCreated}
-        onCancel={() => setRepairTarget(undefined)} />
+      <RepairDialog draft={repair?.draft} target={repairTarget} call={repairHost.call} onCreated={repairHost.onCreated}
+        onCancel={() => setRepair(undefined)} />
     )
   const acceptanceCoverage = selectedRun && selectedRun.nodes.some(n =>
     n.stage === 'clarify' && n.kind === 'gate' && n.status === 'success') ? (
       <AcceptanceCoverage run={selectedRun} artifacts={workflowArtifacts} tests={testEvidence}
+        links={reviewLinks}
+        onRepair={returnAcceptance && repairSource ? draft => setRepair({ target: repairSource, draft }) : undefined}
         onDiscuss={onDiscussMaterial} onOpenEvidence={onSelectWorkflowNode}
         freshness={testEvidenceFreshness} refresh={refreshTestEvidence} delivery={selectedGitHubDeliveryIntent} build={latestCodingRun} />
     ) : null
@@ -1553,7 +1559,7 @@ export function Inspector({
     <div className="handoff-bundle" data-testid="delivery-handoff">
       {returnAcceptance && <div className="repair-actions">
         <span className="meta">交付不符合预期时，可另建任务跟进，保留原 PR 和验收记录。</span>
-        <button type="button" className="ghost-button" onClick={() => setRepairTarget(repairSource)}>发起返修</button>
+        <button type="button" className="ghost-button" onClick={() => repairSource && setRepair({ target: repairSource })}>发起返修</button>
       </div>}
       <div className="handoff-overview">
         <HandoffSummary
