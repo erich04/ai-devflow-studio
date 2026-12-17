@@ -39,3 +39,25 @@ it('keeps private project settings outside the approved baseline, candidate and 
     await rm(root, { force: true, recursive: true })
   }
 })
+
+it('reports the automated contract from the base commit independently of local additions or deletions', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'devflow-acceptance-presence-'))
+  try {
+    const git = (...args: string[]) => promisify(execFile)('git', args, { cwd: root })
+    const commit = async () => {
+      await git('add', '.')
+      await git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Fixture')
+      return (await git('rev-parse', 'HEAD')).stdout.trim()
+    }
+    await git('init', '-q')
+    await writeFile(path.join(root, 'main.js'), 'run()')
+    const before = await commit()
+    await mkdir(path.join(root, '.devflow'))
+    const manifest = path.join(root, '.devflow/acceptance.json')
+    await writeFile(manifest, '{}')
+    expect((await inspectCodingInput(root, before)).hasBaseAcceptance).toBeUndefined()
+    const base = await commit()
+    await rm(manifest)
+    expect((await inspectCodingInput(root, base)).hasBaseAcceptance).toBe(true)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})

@@ -1,6 +1,7 @@
 /** Harness turn protocol is versioned independently of executor implementation and file patches. */
 import type { CodingCommandRule, CodingPermissionMode } from './coding-command-policy'
 export const CODING_HARNESS_PROTOCOL_VERSION = 2 as const
+export const MAX_MANUAL_VALIDATION_LENGTH = 8000
 export const NATIVE_CODING_EXECUTOR_UNAVAILABLE = 'Native 任务尚未结算。请在模型与执行方式中切回 DevFlow Native，再重新打开任务或重启应用继续恢复。'
 export type CodingHarnessStatus = 'ready' | 'running' | 'waiting_input' | 'waiting_task' | 'waiting_permission' | 'review' | 'paused' | 'reconciling' | 'applying' | 'verifying' | 'completed' | 'cancelled' | 'failed' | 'delivery_conflict'
 type CommandBase = { protocolVersion: 2; codingRunId: string }
@@ -175,7 +176,29 @@ export type CodingHarnessSnapshot = CodingHarnessSummary & {
   messages: Array<{ id: string; role: 'user' | 'assistant' | 'tool'; text: string; truncated?: boolean }>
   question?: { id: string; text: string; options: string[] }
   permission?: { id: string; title: string; details: string; kind?: 'command' | 'dependencies' | 'network' | 'mcp' | 'test_inputs' }
-  execution?: { authorizationExpiresAt?: string; testCommand: string; canIncludeNewTests?: boolean; includeNewTests?: true; canVerifyRegression?: boolean; verifyRegression?: true; dependencyCommand?: string; baseline: string; inputDigest?: string; dirtyPaths?: string[]; maxTokens?: number; maxCostUsd?: number; profiles: Array<{ kind: 'os_sandbox' | 'trusted_local' | 'container'; available: boolean; reason: string; npmRegistry?: boolean }> }
+  execution?: {
+    model?: string
+    requiredChecks?: 'offline_container' | 'approved_tests'
+    authorizationExpiresAt?: string
+    testCommand: string
+    canIncludeNewTests?: boolean
+    includeNewTests?: true
+    canVerifyRegression?: boolean
+    verifyRegression?: true
+    dependencyCommand?: string
+    baseline: string
+    inputDigest?: string
+    dirtyPaths?: string[]
+    maxTokens?: number
+    maxCostUsd?: number
+    profiles: Array<{
+      kind: 'os_sandbox' | 'trusted_local' | 'container'
+      available: boolean
+      reason: string
+      npmRegistry?: boolean
+      network?: 'none' | 'bridge'
+    }>
+  }
   revision?: { id: string; digest: string; summary: string; regression?: CodingRegressionProof; files: Array<{ path: string; kind: string; sourcePath?: string; beforeHash: string | null; afterHash: string | null; binary: boolean; diff: string; truncated?: boolean; numbered?: true; changedSinceLastReview?: boolean; newLines?: { added: number[]; removed: number[] } }> }
   detail?: CodingHarnessDetail & { text: string; total: number; previous: number | null; next: number | null }
   /** Advisory conflicts with the initial memory at read time, independent of model output. */
@@ -218,7 +241,7 @@ export function parseCodingHarnessCommand(value: unknown): CodingHarnessCommand 
   for (const field of ['codingRunId', 'commandId', 'questionId', 'permissionId']) if (field in input && (typeof input[field] !== 'string' || !/^[A-Za-z0-9_.:-]{1,200}$/u.test(input[field]))) throw new Error('Invalid coding command identity')
   for (const field of ['expectedVersion', 'objectiveVersion']) if (field in input && (!Number.isSafeInteger(input[field]) || Number(input[field]) < 1)) throw new Error('Invalid coding command version')
   if ('text' in input && (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 32000)) throw new Error('Invalid coding input')
-  for (const field of ['manualValidationPlan', 'manualValidationEvidence']) if (field in input && (typeof input[field] !== 'string' || !input[field].trim() || input[field].length > 8000)) throw new Error('Invalid manual validation input')
+  for (const field of ['manualValidationPlan', 'manualValidationEvidence']) if (field in input && (typeof input[field] !== 'string' || !input[field].trim() || input[field].length > MAX_MANUAL_VALIDATION_LENGTH)) throw new Error('Invalid manual validation input')
   if ('feedback' in input && (typeof input.feedback !== 'string' || !input.feedback.trim() || input.feedback.length > 8000)) throw new Error('Invalid revision feedback')
   if ('comparisonOverride' in input && (typeof input.comparisonOverride !== 'string' || !input.comparisonOverride.trim() || input.comparisonOverride.length > 2000)) throw new Error('Invalid test comparison override')
   if ('reviewOverride' in input && (typeof input.reviewOverride !== 'string' || !input.reviewOverride.trim() || input.reviewOverride.length > 2000)) throw new Error('Invalid peer review override')

@@ -16,6 +16,9 @@ it('reports post-approval drift before settlement without rewriting the accepted
     const review = (await fixture.get()).snapshot
     await fixture.executor.harness!.command({ protocolVersion: 2, type: 'approve', codingRunId: 'coding', commandId: 'approve', expectedVersion: review.version, objectiveVersion: review.objectiveVersion, revisionDigest: review.revision!.digest }, async () => {})
     const original = (await fixture.store.getNativeCodingSession('native-coding'))!
+    expect(review.execution?.model).toBe(original.model)
+    const unsafe = await codingHarnessSnapshot({ ...original, model: 'https://example.invalid/?token=do-not-display' }, { store: fixture.store })
+    expect(unsafe.execution?.model).toBeUndefined()
     await writeFile(path.join(fixture.delivery, 'value.ts'), 'external edit')
     const drifted = await codingHarnessSnapshot(original, { store: fixture.store })
     expect(drifted.status).toBe('delivery_conflict')

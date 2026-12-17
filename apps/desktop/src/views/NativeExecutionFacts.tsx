@@ -21,7 +21,10 @@ export function NativeExecutionFacts({ snapshot, finished }: { snapshot: CodingH
   const { execution, cost } = snapshot
   return <div className="native-facts">
     <span>目标 v{snapshot.objectiveVersion}</span>
+    {execution?.model && <span>模型 · {execution.model}</span>}
     <span>{cost.costUsd === null ? '费用待核定' : '已用 $' + cost.costUsd.toFixed(4)}{execution?.maxCostUsd != null && ' · 上限 $' + execution.maxCostUsd}</span>
+    {snapshot.status === 'waiting_permission' && !snapshot.permission && execution?.maxTokens !== undefined &&
+      <span>任务上限 {execution.maxTokens.toLocaleString('en-US')} tokens</span>}
     {!!cost.pendingSettlements && <span>{cost.pendingSettlements} 笔待结算</span>}
     {!finished && execution?.authorizationExpiresAt && <Deadline expiresAt={execution.authorizationExpiresAt} />}
   </div>

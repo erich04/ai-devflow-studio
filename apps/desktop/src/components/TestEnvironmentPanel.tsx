@@ -5,7 +5,7 @@ import type { TestEnvironmentPreview } from '@ai-devflow/shared'
 export type InspectTestEnvironment = (input: { projectId: string }) => Promise<TestEnvironmentPreview>
 
 const planNotes = {
-  absent: '当前提交未配置验收计划。可先用 delivery:tests draft 起草用例，复核后单独提交 .devflow/acceptance.json。',
+  absent: '当前提交未配置验收计划。需求批准后，可在任务的「材料与版本」中打开「验收标准与用例」，起草并复核用例。',
   git_unavailable: '无法确认基线。请打开有完整提交记录的 Git 仓库根目录。',
   uncommitted: '发现尚未提交的 .devflow/acceptance.json。请核对用例并先提交计划，再创建编码工作区。',
   changed: '验收计划或输入文件已变动。请检查清单与声明的文件是否仍然可读，确认计划和基线一致。',
@@ -33,7 +33,13 @@ function Preview({ execution, plan }: TestEnvironmentPreview) {
     {plan.status === 'committed' ? <>
       <p><strong>{plan.criteria} 项验收标准</strong> · {plan.changes} 条变更 · {plan.regressions} 条回归</p>
       <p className="meta">当前提交 {hash(plan.baseCommitSha)} · 计划 {hash(plan.planDigest)}</p>
-      {execution.mode !== 'container' && <p role="alert">独立验收需要离线容器。请在宿主 native-coding-profile.json 设置 testExecution 为 container，并指定固定摘要的断网镜像。</p>}
+      {execution.mode !== 'container' && <>
+        <p role="alert">这份计划的独立验收需要离线容器。请配置好执行环境后再刷新。</p>
+        <details>
+          <summary>查看容器配置要求</summary>
+          <p>在宿主 native-coding-profile.json 设置 testExecution 为 container，并指定固定摘要的断网镜像。</p>
+        </details>
+      </>}
       <p className="meta">这里只预览当前提交。运行时以托管工作区的基线为准，DevFlow Native 还需授权离线容器和自动测试。</p>
     </> : <p className="meta">{planNotes[plan.status]}</p>}
   </>

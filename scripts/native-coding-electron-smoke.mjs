@@ -638,15 +638,20 @@ try {
       await page.getByRole('checkbox', { name: '本任务没有适用的自动测试，事先选择人工验收' }).check()
       await page.getByRole('textbox', { name: '人工验收计划', exact: true }).fill('Inspect src/message.js in the frozen diff and confirm the export changed from old to new.')
     }
-    const capture = async name => {
+    const capture = async (name, width = 1440, height = 900) => {
       if (liveRoot || !process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT) return
       const output = path.resolve(process.env.DEVFLOW_NATIVE_SMOKE_OUTPUT)
       await mkdir(output, { recursive: true })
-      await page.setViewportSize({ width: 1440, height: 900 })
+      await page.setViewportSize({ width, height })
       await page.getByRole('region', { name: 'Native 编码任务', exact: true }).first().evaluate(element => element.scrollIntoView({ block: 'start' }))
+      if (name === 'authorization-compact' && process.platform === 'darwin' && nativeMode === 'agent' && !manualAcceptance && !syntaxRepair) {
+        // A click would scroll the nested inspector and mask a hidden first action.
+        await expect(page.getByRole('button', { name: '授权并开始', exact: true })).toBeInViewport({ ratio: 0.99 })
+      }
       await page.screenshot({ path: path.join(output, (manualAcceptance ? 'manual' : nativeMode) + '-' + name + '.png'), fullPage: true })
     }
     await page.getByRole('button', { name: '授权并开始', exact: true }).waitFor({ timeout: 15000 })
+    await capture('authorization-compact', 1120, 800)
     await capture('authorization')
     await page.getByRole('button', { name: '授权并开始', exact: true }).click({ timeout: 15000 })
     if (!fast) {
