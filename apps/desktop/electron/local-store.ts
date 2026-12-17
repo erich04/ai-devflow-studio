@@ -18,6 +18,7 @@ import { appendCodingCallCost, retainRecordedCodingCost } from './coding-call-co
 import { constants, existsSync } from 'node:fs'
 import * as hindsight from './hindsight-store'
 import * as projectMemory from './project-memory-store'
+import { acceptanceMemoryAction, type AcceptanceMemoryResult } from './acceptance-memory.js'
 import { activeProjectMemoryConfiguration, projectMemoryPairingMatches, captureApprovalProjectMemory, captureCodingRunProjectMemory, captureConversationProjectMemory, captureReviewResultProjectMemory } from './project-memory-capture'
 import * as automaticMemory from './automatic-memory-store'
 import type { HindsightConfiguration, HindsightConfigurationInput, HindsightProjection, HindsightSourceInput, HindsightClaim, HindsightSettlement } from './hindsight-store'
@@ -847,6 +848,7 @@ export type LocalStore = {
   getProjectMemoryConfiguration(projectId: string): Promise<ProjectMemoryConfiguration | null>
   listProjectMemoryConfigurations(): Promise<ProjectMemoryConfiguration[]>
   configureProjectMemory(input: projectMemory.ProjectMemoryConfigurationInput): Promise<ProjectMemoryConfiguration>
+  acceptanceMemory(input: unknown): Promise<AcceptanceMemoryResult>
   recordProjectMemoryDocument(config: ProjectMemoryConfiguration, input: ProjectMemoryDocumentInput): Promise<ProjectMemoryDocument | null>
   listProjectMemoryDocuments(projectId?: string): Promise<ProjectMemoryDocument[]>
   currentProjectMemorySources(projectId: string, bankId: string, ids: readonly string[]): Promise<ProjectMemoryDocument[]>
@@ -4667,6 +4669,9 @@ class SqlJsLocalStore implements LocalStore {
     const config = projectMemory.configureProjectMemory(this.db, input, new Date().toISOString())
     await this.persist()
     return config
+  }
+  async acceptanceMemory(input: unknown) {
+    return acceptanceMemoryAction(input, this, (config, id) => projectMemory.memoryReceiptSource(this.db, config, id))
   }
   /** Re-checks that the configuration is current; captures call it inside their own mutation. */
   async recordProjectMemoryDocument(config: ProjectMemoryConfiguration, input: ProjectMemoryDocumentInput) {
@@ -14520,6 +14525,7 @@ const LOCAL_STORE_METHOD_EXECUTION = {
   getProjectMemoryConfiguration: 'direct',
   listProjectMemoryConfigurations: 'direct',
   configureProjectMemory: 'durable',
+  acceptanceMemory: 'durable',
   recordProjectMemoryDocument: 'durable',
   listProjectMemoryDocuments: 'direct',
   currentProjectMemorySources: 'direct',

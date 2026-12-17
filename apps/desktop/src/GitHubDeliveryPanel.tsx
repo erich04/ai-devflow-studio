@@ -77,6 +77,7 @@ export function GitHubDeliveryPanel({
   revocationCheck,
   hasExactPrPackage,
   web = {},
+  accepted = false,
   surface = 'pr',
 }: {
   intent: GitHubDeliveryIntent | undefined
@@ -84,6 +85,7 @@ export function GitHubDeliveryPanel({
   revocationCheck?: GitHubDeliveryRevocationCheck
   hasExactPrPackage: boolean
   web?: ReturnType<typeof useDeliveryReview>
+  accepted?: boolean
   surface?: 'pr' | 'acceptance'
 }) {
   const isAcceptanceEvidenceMissing = surface === 'acceptance' && !intent
@@ -113,6 +115,7 @@ export function GitHubDeliveryPanel({
       : hasExactPrPackage
         ? [0, '待提交', '已附加精确且已脱敏的 PR 交付包。点击「准备 GitHub 交付」后才会固定提交与测试证据。'] as const
         : [0, '待整理', '先生成绑定到已审查代码来源、精确且已脱敏的 PR 交付包。'] as const
+  const acceptedDelivery = surface === 'acceptance' && accepted && intent?.status === 'completed' && intent.completion
   const blocked = exactOperatorOutcome?.outcomeCode === 'content_scan_blocked' && intent?.status === 'recovery_required'
   return (
     <section className="github-delivery-panel" data-testid="github-delivery-panel" aria-label="GitHub 交付">
@@ -130,7 +133,7 @@ export function GitHubDeliveryPanel({
       </div>}
       <p className="delivery-guidance">
         {step === null && <CirclePause size={15} aria-hidden />}
-        {blocked ? '发现疑似凭据，不能恢复发布。请从干净的代码重新发起任务并验证。' : web.notice ?? detail}
+        {blocked ? '发现疑似凭据，不能恢复发布。请从干净的代码重新发起任务并验证。' : web.notice ?? (acceptedDelivery ? '业务验收已通过。合并状态以 GitHub 为准，请核对最新提交、检查结果和审阅意见，再按团队流程合并。' : detail)}
       </p>
       {web.panel}
       {intent ? (
@@ -221,7 +224,7 @@ export function GitHubDeliveryPanel({
                 target="_blank"
                 rel="noreferrer"
               >
-                打开草稿 PR #{intent.completion.pullRequestNumber}
+                {acceptedDelivery ? '前往 GitHub 查看 PR' : '打开草稿 PR'} #{intent.completion.pullRequestNumber}
               </a>
             </>
           ) : null}

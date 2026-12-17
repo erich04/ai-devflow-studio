@@ -9,7 +9,7 @@ import {
 } from '@ai-devflow/shared'
 import { createLocalStore, type LocalStore } from './local-store'
 import {
-  approvedWorkflowArtifacts, backfillConversationProjectMemory, buildLegacyMemoryDocument, LEGACY_MEMORY_DOCUMENT_ID, migrateLegacyProjectMemory,
+  approvedWorkflowArtifacts, captureApprovalProjectMemory, backfillConversationProjectMemory, buildLegacyMemoryDocument, LEGACY_MEMORY_DOCUMENT_ID, migrateLegacyProjectMemory,
 } from './project-memory-capture'
 import { createDesktopAgentRuntime } from './agent-runtime-runtime'
 import type { WorkbenchConversation } from './workbench-conversation-contract'
@@ -251,6 +251,84 @@ describe('project memory capture', () => {
       event('pending-gate', { designAudit: { version: 1, action: 'approved', artifactId: 'design', updatedAt: now, contentDigest: 'd', actorId: 'u' } }),
       event('gate', { designAudit: { version: 1, action: 'approved', artifactId: 'design', updatedAt: 'other', contentDigest: 'd', actorId: 'u' } }),
     ], artifacts).map((artifact) => artifact.id)).toEqual(['approved', 'bundle'])
+  })
+})
+
+describe('accepted task retrospective', () => {
+  async function completed(options: { memory?: boolean; approval?: boolean } = {}) {
+    const setup = await fixture(options)
+    const { store, project } = setup
+    const { run } = createWorkflowRunFromRequest({
+      title: 'Colors', request: 'Use green', creatorId: setup.owner.userId, projectId: project.id,
+      branchName: 'test/colors', runId: 'colors', now,
+    })
+    const accepted = run.nodes.find(n => n.kind === 'acceptance')!
+    for (const node of run.nodes) node.status = 'success'
+    run.currentNodeId = accepted.id
+    run.status = 'completed'
+    accepted.artifactIds = ['bundle']
+    const bundle: Artifact = { id: 'bundle', runId: run.id, nodeId: accepted.id, kind: 'acceptance', title: '验收',
+      content: 'Private bundle contents', summary: 'Colors', redacted: true, updatedAt: now }
+    const events: AgentEvent[] = options.approval === false ? [] : [{
+      id: 'decision', runId: run.id, nodeId: accepted.id, sequence: 1, kind: 'approval', timestamp: now, message: 'Approved',
+    }]
+    await store.createWorkflow({ run, events, artifacts: [bundle] })
+    await captureApprovalProjectMemory(store, run, events)
+    const target = { projectId: project.id, runId: run.id, nodeId: accepted.id, version: run.version }
+    return { ...setup, target, read: { type: 'read' as const, target } }
+  }
+  const text = '修改默认色时，同时检查浅色和暗色主题的可读性。'
+
+  it('shows only exact source statuses, records one authored lesson and respects forgetting after restart', async () => {
+    const { store, dbPath, read, target } = await completed()
+    const state = await store.acceptanceMemory(read)
+    expect(state).toMatchObject({ state: 'available', bundle: 'queued', lesson: 'missing' })
+    if (state.state !== 'available') throw Error('Expected available memory')
+    const save = { type: 'save', target, stamp: state.stamp, text }
+    const [one, two] = await Promise.all([store.acceptanceMemory(save), store.acceptanceMemory(save)])
+    expect(one).toMatchObject({ lesson: 'queued' })
+    expect(two).toMatchObject({ lesson: 'queued' })
+    expect(JSON.stringify(one)).not.toContain(text)
+    expect(JSON.stringify(one)).not.toContain('Private bundle')
+    const docs = await store.listProjectMemoryDocuments()
+    expect(docs).toHaveLength(2)
+    const lesson = docs.find(doc => doc.sourceKind === 'retrospective')!
+    expect(lesson.payload).toBe(text)
+    await expect(store.acceptanceMemory({ ...save, text: 'different' })).rejects.toThrow()
+    const due = later(5000)
+    for (let n = 0; n < 2; n++) {
+      const claim = (await store.claimProjectMemoryDocument(due))!
+      expect(claim.action).toBe('submit')
+      await store.settleProjectMemoryDocument(claim.document.id, claim.leaseToken, 'retained', due)
+    }
+    store.close(); stores.splice(stores.indexOf(store), 1)
+    const reopened = await createLocalStore({ dbPath }); stores.push(reopened)
+    expect(await reopened.acceptanceMemory(read)).toMatchObject({ bundle: 'retained', lesson: 'retained' })
+    await reopened.forgetProjectMemoryDocument(target.projectId, lesson.id)
+    expect(await reopened.acceptanceMemory(read)).toMatchObject({ lesson: 'delete_pending' })
+    await expect(reopened.acceptanceMemory(save)).rejects.toThrow()
+    expect((await reopened.listProjectMemoryDocuments()).filter(doc => doc.sourceKind === 'retrospective')).toHaveLength(1)
+  })
+
+  it('requires the current approval, scope, enabled bank and a clean manually entered note', async () => {
+    for (const [options, status] of [[{ memory: false }, 'disabled'], [{ approval: false }, 'unverified']] as const) {
+      const { store, read, target } = await completed(options)
+      expect(await store.acceptanceMemory(read)).toEqual({ state: status })
+      await expect(store.acceptanceMemory({ type: 'save', target, text, stamp: 'a'.repeat(64) })).rejects.toThrow()
+      expect(await store.listProjectMemoryDocuments()).toHaveLength(0)
+    }
+    const { store, target, read } = await completed()
+    const state = await store.acceptanceMemory(read)
+    if (state.state !== 'available') throw Error('Expected available memory')
+    const save = { type: 'save', target, stamp: state.stamp, text }
+    for (const input of [
+      { ...save, text: ' ' }, { ...save, text: '/Users/private/logs' },
+      { ...save, text: 'x'.repeat(3000) }, { ...save, actor: 'owner' },
+      { ...save, target: { ...target, projectId: 'other' } }, { ...save, target: { ...target, version: 42 } },
+    ]) await expect(store.acceptanceMemory(input)).rejects.toThrow()
+    await store.clearProjectMemory(target.projectId)
+    await expect(store.acceptanceMemory(save)).rejects.toThrow()
+    expect((await store.listProjectMemoryDocuments()).some(doc => doc.sourceKind === 'retrospective')).toBe(false)
   })
 })
 

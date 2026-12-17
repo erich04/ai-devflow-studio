@@ -95,3 +95,10 @@
   font-size: var(--font-size-xs);
   text-decoration: none;
 }
+
+.acceptance-memory { display: grid; gap: 8px; border-top: 1px solid var(--border); padding-top: 10px; }
+.acceptance-memory .compact-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.acceptance-memory [role="status"], .stage-usage { font-size: var(--font-size-xs); line-height: 1.6; }
+.stage-usage summary { cursor: pointer; color: var(--text); }
+.stage-usage dl { padding-block: 8px; }
+.stage-usage dd { font-variant-numeric: tabular-nums; }

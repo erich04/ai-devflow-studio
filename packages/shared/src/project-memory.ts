@@ -14,8 +14,8 @@ export const PROJECT_MEMORY_CONVERSATION_IDLE_MS = 3 * 60_000
 export const PROJECT_MEMORY_MAX_RETAIN_ATTEMPTS = 3
 
 /** `legacy`: the Memory an earlier DevFlow version kept locally, copied in once per bank. `commit`: one day of Git commit messages. */
-export type ProjectMemorySourceKind = 'conversation' | 'coding_run' | 'artifact' | 'legacy' | 'commit'
-export const PROJECT_MEMORY_SOURCE_KINDS: readonly ProjectMemorySourceKind[] = ['conversation', 'coding_run', 'artifact', 'legacy', 'commit']
+export type ProjectMemorySourceKind = 'conversation' | 'coding_run' | 'artifact' | 'legacy' | 'commit' | 'retrospective'
+export const PROJECT_MEMORY_SOURCE_KINDS: readonly ProjectMemorySourceKind[] = ['conversation', 'coding_run', 'artifact', 'legacy', 'commit', 'retrospective']
 export type ProjectMemoryDocumentStatus = 'queued' | 'submitted' | 'retained' | 'excluded' | 'failed' | 'delete_pending' | 'deleted'
 
 export type ProjectMemoryPairingBinding = {

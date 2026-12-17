@@ -253,6 +253,7 @@ export const ipcChannels = {
   runProjectTests: 'devflow:local-tests:run',
   loadEnforcementPolicy: 'devflow:enforcement:policy:load',
   evaluateGateEnforcement: 'devflow:enforcement:gate:evaluate',
+  acceptanceMemory: 'devflow:run:acceptance-memory',
   workflowRepair: 'devflow:run:repair',
   createRun: 'devflow:run:create',
   deleteRun: 'devflow:run:delete',
@@ -779,6 +780,7 @@ export type DevFlowDesktopApi = BuildTestDesktopApi & ContextEngineeringApi & {
   runProjectTests: (input: RunProjectTestsInput) => Promise<RunProjectTestsResult>
   loadEnforcementPolicy: (input: LoadEnforcementPolicyInput) => Promise<PolicySnapshot>
   evaluateGateEnforcement: (input: EvaluateGateEnforcementInput) => Promise<GateEnforcementDecision>
+  acceptanceMemory: import('./acceptance-memory').AcceptanceMemory
   workflowRepair: import('./workflow-repair').WorkflowRepair
   createRun: (input: CreateRunInput) => Promise<WorkflowRun>
   deleteRun: (input: DeleteRunInput) => Promise<DeleteRunResult>

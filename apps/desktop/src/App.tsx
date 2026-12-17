@@ -20,7 +20,7 @@ import { ProjectMemoryPanel } from './components/ProjectMemoryPanel'
 import { buildAgentEvidenceGroups } from './app/agent-evidence-view-model'
 import { buildTeamConnectionView, deliveryIntentsRevokedByRepair } from './app/team-connection-view-model'
 import { formatLocalTime, settingsSectionForTaskTarget, type InspectorReadingPosition, type SettingsSection } from './app/desktop-view-model'
-import { buildRunUsageSummary } from './app/run-usage-summary'
+import { buildStageUsage, buildRunUsageSummary } from './app/run-usage-summary'
 import { buildTestRunReadiness } from './app/test-run-readiness'
 import { useTestEvidenceFreshness } from './app/test-evidence-freshness'
 import { runtimeSourceLabel } from './app/team-overview-copy'
@@ -685,6 +685,9 @@ export function App() {
     .filter((usage) => usage.runId === selectedRun?.id && usage.nodeId === selectedNode?.id)
     .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0]
   const runUsage = buildRunUsageSummary(selectedRun?.id, agentTokenUsage, codingRuns, agentTraces)
+  const stageUsage = useMemo(() => selectedRun && selectedNode?.kind === 'acceptance'
+    ? buildStageUsage(selectedRun, agentTokenUsage, codingRuns, agentTraces) : [],
+  [selectedRun, selectedNode?.kind, agentTokenUsage, codingRuns, agentTraces])
   const selectedCodingRuns = useMemo(
     () =>
       codingRuns
@@ -1771,6 +1774,10 @@ export function App() {
                   hasDeliveryProjectBinding={hasDeliveryProjectBinding}
                   repositoryBindingState={repositoryBindingState}
                   runCostLabel={runUsage.costLabel}
+                  stageUsage={stageUsage}
+                  acceptanceMemory={desktopApi?.acceptanceMemory && selectedRun &&
+                    !remoteRunIdSet.has(selectedRun.id) && selectedRun.projectId === selectedLocalProject?.id
+                    ? desktopApi.acceptanceMemory : undefined}
                   onOpenProjectMemory={selectedRun && selectedRun.projectId === selectedLocalProject?.id && selectedNode ? () => {
                     setSupportContext({ runId: selectedRun.id, nodeId: selectedNode.id, sourceView: 'workbench',
                       returnView: 'workbench', focusTarget: 'project-memory', label: '验收记录', createdAt: new Date().toISOString() })

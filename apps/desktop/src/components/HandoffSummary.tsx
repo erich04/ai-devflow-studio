@@ -7,6 +7,8 @@ type SummaryProps = {
   role: string | undefined
   binding: 'active' | 'inactive' | 'unknown'
   cost: string | undefined
+  breakdown?: { label: string; costLabel: string; tokenLabel: string }[] | undefined
+  memory?: React.ReactNode
   review: AgentReviewResult | undefined
   hasBundle: boolean
   prPackage: Artifact | undefined
@@ -15,7 +17,7 @@ type SummaryProps = {
 }
 
 export function HandoffSummary({
-  isAcceptance, finished, paired, role, binding, cost, review, hasBundle, prPackage, onConnect, onMemory,
+  isAcceptance, finished, paired, role, binding, cost, breakdown, memory, review, hasBundle, prPackage, onConnect, onMemory,
 }: SummaryProps) {
   const roleLabel = role === 'owner' ? 'Owner' : role === 'lead' ? 'Lead' : role === 'member' ? 'Member' : '待核实'
   return <section className="handoff-summary" aria-label={isAcceptance ? '验收前核对' : '交付包概览'}>
@@ -39,7 +41,14 @@ export function HandoffSummary({
       <span>任务费用 · {cost ?? '暂无用量记录'}</span>
       <span>独立答疑单独计费</span>
     </div>
-    {isAcceptance && finished && onMemory &&
-      <button className="text-button" type="button" onClick={onMemory}>查看项目记忆</button>}
+    {isAcceptance && !!breakdown?.length && <details className="stage-usage">
+      <summary>分阶段费用</summary>
+      <dl>{breakdown.map(line => <div key={line.label}>
+        <dt>{line.label}</dt><dd>{line.tokenLabel} tokens · {line.costLabel}</dd>
+      </div>)}</dl>
+      <p className="meta">只汇总当前任务有用量记录的环节。独立答疑、项目记忆和关联返修另计。</p>
+    </details>}
+    {isAcceptance && finished && (memory || (onMemory &&
+      <button className="text-button" type="button" onClick={onMemory}>查看项目记忆</button>))}
   </section>
 }

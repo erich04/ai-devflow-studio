@@ -1,6 +1,7 @@
 import { TestExecutionDetails } from '../components/TestExecutionDetails'
 import { buildMaterial } from '../app/build-test/material'
 import type { BuildTestChatPage } from '../app/build-test/chat'
+import { AcceptanceMemoryCard } from '../components/AcceptanceMemoryCard'
 import { HandoffSummary } from '../components/HandoffSummary'
 import { AcceptanceCoverage } from '../components/AcceptanceCoverage'
 import { BuildTestDecisionScope } from '../components/build-test/BuildTestDecisionScope'
@@ -432,6 +433,8 @@ export function Inspector({
   deliveryAuthorityKey,
   repositoryBindingState = 'unknown',
   runCostLabel,
+  stageUsage,
+  acceptanceMemory,
   repairHost,
   repairLinks,
   onOpenProjectMemory,
@@ -569,6 +572,8 @@ export function Inspector({
   deliveryAuthorityKey?: string
   repositoryBindingState?: 'active' | 'inactive' | 'unknown'
   runCostLabel?: string
+  stageUsage?: ReturnType<typeof import('../app/run-usage-summary').buildStageUsage>
+  acceptanceMemory?: import('../../electron/acceptance-memory').AcceptanceMemory | undefined
   repairHost?: RepairHost | undefined
   repairLinks?: React.ReactNode
   onOpenProjectMemory?: (() => void) | undefined
@@ -1558,6 +1563,11 @@ export function Inspector({
           paired={hasDeliveryProjectBinding}
           binding={repositoryBindingState}
           cost={runCostLabel}
+          breakdown={stageUsage}
+          memory={selectedRun?.status === 'completed' && selectedNode.status === 'success' &&
+            selectedNode.kind === 'acceptance' && acceptanceMemory &&
+            <AcceptanceMemoryCard key={deliveryAuthorityKey} call={acceptanceMemory} onManage={onOpenProjectMemory}
+              target={{ runId: selectedRun.id, projectId: selectedRun.projectId, nodeId: selectedNode.id, version: selectedRun.version }} />}
           review={latestReviewScope?.appliesToCurrent === false ? undefined : latestAgentReview}
           hasBundle={artifacts.some(artifact => artifact.kind === 'acceptance')}
           prPackage={handoffPrPackage}
@@ -1573,6 +1583,7 @@ export function Inspector({
           {...(selectedGitHubDeliveryRevocationCheck
             ? { revocationCheck: selectedGitHubDeliveryRevocationCheck }
             : {})}
+          accepted={selectedRun?.status === 'completed' && selectedNode.status === 'success'}
           surface={selectedNode.kind === 'acceptance' ? 'acceptance' : 'pr'}
           hasExactPrPackage={handoffPrPackage?.redacted === true && handoffPrPackage.githubDeliverySource?.stateVersion === 1}
         />
